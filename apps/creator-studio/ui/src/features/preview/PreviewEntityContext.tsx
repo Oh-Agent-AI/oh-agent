@@ -17,6 +17,10 @@ export function entityVerificationLabel(level: EntityVerificationLevel): string 
     : "未验证";
 }
 
+/** 位置只显示契约里真实存在的 pose，不补尺寸/材质等没有来源的字段。 */
+const poseText = (pose: PreviewEntityReference["pose"]): string =>
+  [pose.x, pose.y, pose.z].map(value => value.toFixed(2)).join(", ");
+
 export function PreviewEntityChip(props: Readonly<{
   reference: PreviewEntityReference;
   status: PreviewEntityReferenceStatus;
@@ -41,17 +45,32 @@ export function PreviewEntityDiagnosticCard(props: Readonly<{
   diagnostic: PreviewEntityDiagnosticState;
   onInspect: () => void;
   onFocus: () => void;
+  onClear: () => void;
 }>) {
-  const { reference, status, verification, diagnostic, onInspect, onFocus } = props;
+  const { reference, status, verification, diagnostic, onInspect, onFocus, onClear } = props;
   const inspection = diagnostic.inspection;
   const verificationNote = verification === "host-verified"
     ? "Host 验证通过：同实体、同 Project/City/World 版本的诊断已写入 Task Ledger，并通过 Host 可信检查。"
     : verification === "client-reported"
       ? "试玩通过：同版本诊断已写入 Task Ledger，来源为 City 客户端回报——未经 Host 独立验证，不能当作发布级验证通过。"
       : "诊断证据尚未写入当前 Task Ledger；不会仅凭这段结果显示“已验证”。";
-  return <section className="preview-entity-diagnostic" aria-label="对象诊断">
-    <div className="preview-entity-diagnostic-head"><div><span>当前对象</span><strong>{reference.label}</strong></div><button className="secondary" onClick={onFocus}>定位</button></div>
-    <code>{reference.entityId}</code>
+  return <section className="preview-entity-diagnostic" aria-label="对象属性">
+    <div className="preview-entity-diagnostic-head">
+      <div>
+        <span>对象属性</span>
+        <strong>{reference.label}</strong>
+        <small>{reference.entityKind} · {reference.entityId}</small>
+      </div>
+      <div className="preview-entity-diagnostic-actions">
+        <button className="secondary" onClick={onFocus}>定位</button>
+        <button className="secondary" aria-label="关闭对象属性" onClick={onClear}>×</button>
+      </div>
+    </div>
+    <dl className="preview-inspector-properties">
+      <div><dt>位置 (m)</dt><dd>{poseText(reference.pose)}</dd></div>
+      <div><dt>朝向 (rad)</dt><dd>{reference.pose.heading.toFixed(2)}</dd></div>
+      <div><dt>证据</dt><dd className="is-note">{entityVerificationLabel(verification)}</dd></div>
+    </dl>
     {status !== "current" && <p className="library-error">对象上下文已过期，请在 Preview 重新选择，不能按同名对象继续。</p>}
     {diagnostic.status === "idle" && <p>可直接查询当前渲染 City 的真实支撑面；不需要先打开调试标签。</p>}
     {diagnostic.status === "loading" && <p role="status">正在读取当前世界的四轮支撑与承托面…</p>}

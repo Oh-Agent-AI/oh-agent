@@ -43,9 +43,12 @@ export function SessionSidebar(props: Readonly<{
   return <aside className="session-sidebar" {...workspaceAreaProps("sessions", 0, "创作 Sessions")}>
     <div className="session-sidebar-heading"><div><span>OH AGENT STUDIO</span><h2>Sessions</h2></div>
       <button type="button" aria-label="新建 Session" disabled={props.creating} onClick={props.onCreate}>＋</button></div>
-    <div className="session-project-scope"><strong>{props.scopeTitle}</strong><span>当前 Project 的创作会话</span>
-      {props.projectRevision !== null && <small>Project revision {props.projectRevision}</small>}
-      {props.worldRevision && <code title={props.worldRevision}>World {props.worldRevision}</code>}
+    <div className="session-artifact">
+      <span className="section-label">当前作品</span>
+      <div className="session-project-scope"><strong>{props.scopeTitle}</strong><span>当前作品的创作会话</span>
+        {props.projectRevision !== null && <small>Project revision {props.projectRevision}</small>}
+        {props.worldRevision && <code title={props.worldRevision}>World {props.worldRevision}</code>}
+      </div>
     </div>
     <button type="button" className="secondary session-create" disabled={props.creating} onClick={props.onCreate}>{props.creating ? "正在创建…" : "新建 Session"}</button>
     <label className="session-search"><span>搜索 Sessions</span>
@@ -96,5 +99,6 @@ export function SessionSidebar(props: Readonly<{
         </div>;
       })}
     </div>
+    <div className="session-sidebar-foot"><span>本机工作区</span><span>{props.sessions.length} 个会话</span></div>
   </aside>;
 }

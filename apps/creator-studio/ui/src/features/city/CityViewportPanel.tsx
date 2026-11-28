@@ -32,6 +32,8 @@ export function CityViewportPanel(props: Readonly<{
   getProjectEngine: () => CityEngine | null;
   onSelectTarget: (target: string) => void;
   onEntitySelect: (selection: CityEntitySelection | null, source: PreviewViewportSource) => void;
+  /** 关闭对象 Inspector；只清 UI 选区，不碰任何 Preview/任务状态。 */
+  onClearSelection: () => void;
   selectedEntity: PreviewEntityReference | null;
   selectedEntityStatus: PreviewEntityReferenceStatus;
   selectedEntityVerification: EntityVerificationLevel;
@@ -91,7 +93,22 @@ export function CityViewportPanel(props: Readonly<{
   const isolatedPatchResult = projectCityKey && projectCity?.key === projectCityKey && projectCity.city && scopedProjectPatch
     ? validateWorldPlanPatch(scopedProjectPatch, projectCity.city.seed, CITY_GENERATOR_VERSION) : null;
   return <section className="viewport" aria-label="City 实时视口">
-    <div className="viewport-head"><div className="section-title">城市视图</div><span className="viewport-hint">拖动旋转 · 滚轮缩放</span><div className="viewport-head-actions"><button className="secondary" aria-pressed={props.previewLocked} disabled={!props.previewLocked && !props.canLockPreview} onClick={props.onTogglePreviewLock}>{props.previewLocked ? "解锁 Preview" : "锁定 Preview"}</button><button className="secondary reset-view" onClick={onResetView}>重置视角</button></div></div>
+    <div className="viewport-head">
+      <div className="viewport-head-title"><span className="section-title">城市视图</span><span className="viewport-hint">拖动旋转 · 滚轮缩放</span></div>
+      <div className="viewport-head-actions">
+        {canPick && <SceneTargetPicker key={props.selectionScope} getEngine={() => draftCityView
+          ? draftViewStatusRef.current === "ready" ? draftEngineRef.current : null
+          : props.getProjectEngine()} onSelect={props.onSelectTarget} />}
+        {agentCityPreview && agentPreviewId && <button type="button" className="secondary preview-compare" aria-pressed={showBase}
+          onClick={() => {
+            const base = agentCityPreview.baseEngine, preview = comparisonEngine.current;
+            if (base && preview) (showBase ? preview : base).copyOrbitViewFrom(showBase ? base : preview);
+            setBaseForPreview(showBase ? null : agentPreviewId);
+          }}>{showBase ? "查看 Agent 修改" : "查看修改前"}</button>}
+        <button className="secondary" aria-pressed={props.previewLocked} disabled={!props.previewLocked && !props.canLockPreview} onClick={props.onTogglePreviewLock}>{props.previewLocked ? "解锁 Preview" : "锁定 Preview"}</button>
+        <button className="secondary reset-view" onClick={onResetView}>重置视角</button>
+      </div>
+    </div>
     <div className="viewport-base">{installedWorldView && "defaultSeed" in installedWorldView.manifest.entry ? <div className="viewport-frame"><CityViewport key={draftCityView ? `${draftCityView.cityId}:${draftCityView.revision}:${installedWorldView.manifest.contentDigest}` : installedWorldView.manifest.contentDigest} seed={installedWorldView.manifest.entry.defaultSeed} worldProfile={installedWorldView.profile} isolatedDraft isolatedProjectPatch={installedWorldView.patch as PlanPatchV1 | null} worldScene={installedWorldView} onEntitySelect={selection => onEntitySelect(selection, "draft")} registerProbe={false} onEngineChange={engine => { if (draftCityView && draftCityViewRef.current === draftCityView) draftEngineRef.current = engine; }} onViewportStatus={(status, code) => {
       if (draftCityView) {
         draftViewStatusRef.current = status; draftViewFailureRef.current = code;
@@ -126,15 +143,6 @@ export function CityViewportPanel(props: Readonly<{
         ? "当前项目没有绑定的 City 布局快照，视口无法恢复它编辑的城市。请在 City 中重新生成道路地图后新建项目。"
         : "先打开 City 生成道路地图，这里会显示同一座实时城市。"}</div>}</div>
     {props.agentFeedback && <div className="viewport-agent-feedback" role="status">{props.agentFeedback}</div>}
-    {canPick && <SceneTargetPicker key={props.selectionScope} getEngine={() => draftCityView
-      ? draftViewStatusRef.current === "ready" ? draftEngineRef.current : null
-      : props.getProjectEngine()} onSelect={props.onSelectTarget} />}
-    {agentCityPreview && agentPreviewId && <button type="button" className="preview-compare" aria-pressed={showBase}
-      onClick={() => {
-        const base = agentCityPreview.baseEngine, preview = comparisonEngine.current;
-        if (base && preview) (showBase ? preview : base).copyOrbitViewFrom(showBase ? base : preview);
-        setBaseForPreview(showBase ? null : agentPreviewId);
-      }}>{showBase ? "查看 Agent 修改" : "查看修改前"}</button>}
     {agentCityPreview && <div aria-hidden={showBase} style={{ visibility: showBase ? "hidden" : "visible" }} className="viewport-frame viewport-agent-preview"><CityViewport key={agentPreviewId} seed={agentCityPreview.seed} preparedBase={agentCityPreview.preparedBase} worldProfile={agentCityPreview.profile} isolatedDraft={agentCityPreview.isolated} previewPatch={agentCityPreview.patch} worldScene={agentCityPreview.worldScene} worldScenePreview={agentCityPreview.worldScenePreview} registerProbe="agent-preview" focusSignal={focusSignal}
       onEntitySelect={selection => onEntitySelect(selection, "agent")}
       onEngineChange={engine => { comparisonEngine.current = engine; setAgentEngine(engine); }} onViewportStatus={(status, code) => {
@@ -147,6 +155,6 @@ export function CityViewportPanel(props: Readonly<{
       }} />
       <div className="viewport-savebar" role="status">Agent 临时预览{agentCityPreview.layoutDrift ? " · 使用当前城市视图，项目绑定布局较旧" : ""}</div></div>}
     {selectedEntity && <PreviewEntityDiagnosticCard reference={selectedEntity} status={selectedEntityStatus} verification={selectedEntityVerification} diagnostic={entityDiagnostic}
-      onInspect={onInspectEntity} onFocus={onFocusEntity} />}
+      onInspect={onInspectEntity} onFocus={onFocusEntity} onClear={props.onClearSelection} />}
   </section>;
 }

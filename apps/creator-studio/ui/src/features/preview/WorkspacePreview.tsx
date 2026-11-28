@@ -5,8 +5,9 @@ import "./workspacePreview.css";
 
 const tabs = { city: "城市", game: "玩法", story: "剧情", tests: "测试" } as const;
 type ContentTab = Exclude<keyof typeof tabs, "tests">;
+export type PreviewBadge = Readonly<{ label: string; tone: "candidate" | "locked" | "saved" }>;
 
-export function WorkspacePreview({ children, title, saveStatus, step, busy, hasProject, browserPreview, playtest, diagnostics, releaseRequest, contentOpen, contentTab, onCloseContent, toolPanel, onAction, onOpenContent, onOpenTests, focus, onToggleFocus }: Readonly<{
+export function WorkspacePreview({ children, title, saveStatus, badge, step, busy, hasProject, browserPreview, playtest, diagnostics, releaseRequest, contentOpen, contentTab, onCloseContent, toolPanel, onAction, onOpenContent, onOpenTests, focus, onToggleFocus }: Readonly<{
   children: ReactNode;
   contentOpen: boolean;
   contentTab: ContentTab;
@@ -14,6 +15,7 @@ export function WorkspacePreview({ children, title, saveStatus, step, busy, hasP
   toolPanel?: ReactNode;
   title: string;
   saveStatus: string | null;
+  badge?: PreviewBadge;
   step: WorkspaceStep;
   busy: boolean;
   hasProject: boolean;
@@ -51,11 +53,13 @@ export function WorkspacePreview({ children, title, saveStatus, step, busy, hasP
     setOpen(null);
     onOpenContent(tab);
   };
+  const evidence = step.evidence ?? (browserPreview ? "浏览器场景预览 · 合成数据" : hasProject ? "试玩使用固定版本" : "");
   return <section className="workspace-preview" {...workspaceAreaProps("preview", 2, "游戏预览工作区")}>
     <div ref={previewHeading} tabIndex={-1} className="workspace-preview-heading">
       <div className="workspace-preview-identity">
         <strong title={title}>{title}</strong>
-        {saveStatus && <span>{saveStatus}</span>}
+        {badge && <span className={`preview-badge ${badge.tone}`}>{badge.label}</span>}
+        {saveStatus && <small>{saveStatus}</small>}
       </div>
       <span role="status">{step.status}</span>
       {action && step.label && <button className="workspace-next-action" type="button" disabled={busy}
@@ -68,12 +72,12 @@ export function WorkspacePreview({ children, title, saveStatus, step, busy, hasP
       <button className="workspace-focus-toggle" type="button" aria-pressed={focus === "preview"}
         onClick={onToggleFocus}>{focus === "preview" ? "返回三栏" : "全屏预览"}</button>
     </div>
-    <div className="workspace-preview-canvas">{children}</div>
-    <div className="workspace-preview-dock" role="tablist" aria-label="作品工作区">
+    <div className="workspace-preview-tabs" role="tablist" aria-label="作品工作区">
       {(Object.keys(tabs) as (keyof typeof tabs)[]).map(tab => <button key={tab} type="button" role="tab" aria-selected={activeTab === tab}
         onClick={() => selectTab(tab)}>{tabs[tab]}</button>)}
-      <span>{step.evidence ?? (browserPreview ? "浏览器场景预览 · 合成数据" : hasProject ? "试玩使用固定版本" : "")}</span>
+      <span className="preview-evidence" title={evidence}>{evidence}</span>
     </div>
+    <div className="workspace-preview-canvas">{children}</div>
     {toolPanel}
     <div ref={details} tabIndex={-1} id="workspace-preview-details" className="workspace-preview-details" hidden={!drawer}>
       {drawer === "playtest" && playtest}

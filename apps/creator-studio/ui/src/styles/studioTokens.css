@@ -1,0 +1,293 @@
+/* Studio 2.0 workspace tokens and skin.
+ *
+ * 只在工作区路由生效（.studio-workspace），不改项目库/探索/发布页。
+ * 视觉基线来自 UI/UX 2.0 原型稿：中性灰底、白色纸面、
+ * 一条 1px 分隔线代替卡片阴影，主色仍是现有品牌的 #28765b。
+ * 这里只做呈现层覆盖：面板顺序、状态唯一来源、Host 回执都不在此文件里改变。
+ */
+.studio-workspace {
+  --studio-bg: #f5f6f7;
+  --studio-paper: #fff;
+  --studio-sidebar: #f1f3f4;
+  --studio-ink: #232b32;
+  --studio-muted: #7b858e;
+  --studio-line: #e1e5e8;
+  --studio-accent: #28765b;
+  --studio-accent-bg: #e4f2e9;
+  --studio-warn: #90611d;
+  --studio-warn-bg: #fff1d8;
+  --studio-danger: #9c2b2b;
+  color: var(--studio-ink);
+  background: var(--studio-bg);
+  font-size: 13px;
+}
+
+/* 三栏贴边：分隔条就是 6px 的列（与 workspaceLayout 扣掉的宽度一致）。
+ * 只在宽屏且非"全屏预览"时生效——否则会盖掉现有的 [data-focus=preview]
+ * 与 ≤800px 单列规则（同特异性、本文件后加载）。 */
+@media (min-width: 801px) {
+  .studio-workspace.session-centric-workspace:not([data-focus="preview"]) {
+    grid-template-columns:
+      var(--studio-session-width, 232px) 6px
+      var(--studio-agent-width, minmax(350px, 35%)) 6px
+      minmax(360px, 1fr);
+    gap: 0;
+    padding: 0;
+    background: var(--studio-bg);
+  }
+}
+.studio-workspace.session-centric-workspace { gap: 0; padding: 0; background: var(--studio-bg); }
+.studio-workspace .workspace-splitter { border-radius: 0; background: var(--studio-line); }
+.studio-workspace .workspace-splitter::after { inset: 0; left: 2px; right: 2px; border-radius: 0; background: transparent; }
+.studio-workspace .workspace-splitter:hover::after,
+.studio-workspace .workspace-splitter:focus-visible::after,
+.studio-workspace .workspace-splitter[data-dragging="true"]::after { background: #79a991; }
+
+/* ---- Sessions ---- */
+.studio-workspace .session-sidebar {
+  gap: 10px;
+  padding: 16px 12px 10px;
+  color: var(--studio-ink);
+  background: var(--studio-sidebar);
+  border: 0;
+  border-radius: 0;
+}
+.studio-workspace .session-sidebar-heading { padding: 0 6px; }
+.studio-workspace .session-sidebar-heading span { color: var(--studio-muted); font-size: 10px; letter-spacing: .08em; }
+.studio-workspace .session-sidebar-heading h2 { margin: 1px 0 0; color: var(--studio-ink); font-size: 14px; font-weight: 650; }
+.studio-workspace .session-sidebar-heading button {
+  min-width: 28px; min-height: 28px; padding: 2px 8px;
+  color: var(--studio-ink); background: transparent; border: 0; border-radius: 6px; font-size: 16px; line-height: 1;
+}
+.studio-workspace .session-sidebar-heading button:hover { background: #e8ebed; }
+.studio-workspace .session-artifact { display: grid; gap: 6px; }
+.studio-workspace .session-artifact .section-label {
+  margin: 8px 6px 0; color: var(--studio-muted);
+  font-size: 10px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase;
+}
+.studio-workspace .session-project-scope {
+  gap: 3px; padding: 10px;
+  background: var(--studio-paper); border: 1px solid var(--studio-line); border-radius: 8px;
+}
+.studio-workspace .session-project-scope strong { color: var(--studio-ink); font-size: 12px; font-weight: 650; }
+.studio-workspace .session-project-scope span,
+.studio-workspace .session-project-scope small { color: var(--studio-muted); font-size: 10px; }
+.studio-workspace .session-project-scope code { color: #50616b; font-size: 10px; }
+.studio-workspace .session-create { width: 100%; min-height: 30px; color: var(--studio-ink); background: var(--studio-paper); border-color: var(--studio-line); font-size: 12px; }
+.studio-workspace .session-create:hover { background: #fafbfc; }
+.studio-workspace .session-search { gap: 4px; }
+.studio-workspace .session-search span { color: var(--studio-muted); font-size: 10px; letter-spacing: .04em; }
+.studio-workspace .session-search input,
+.studio-workspace .session-rename input {
+  min-height: 32px; padding: 6px 9px;
+  color: var(--studio-ink); background: #fafbfc;
+  border: 1px solid var(--studio-line); border-radius: 6px; font-size: 12px;
+}
+.studio-workspace .session-search input:focus,
+.studio-workspace .session-rename input:focus { border-color: var(--studio-accent); outline: none; }
+.studio-workspace .session-preview-lock { color: #31554e; background: var(--studio-accent-bg); font-size: 10px; }
+.studio-workspace .session-list { gap: 2px; }
+.studio-workspace .session-row {
+  gap: 4px; padding: 8px; color: var(--studio-ink);
+  background: transparent; border: 0; border-radius: 6px;
+}
+.studio-workspace .session-row:hover { background: #e8ebed; }
+.studio-workspace .session-row.active { background: var(--studio-accent-bg); border: 0; }
+/* 全局 .studio-workspace button 把每个按钮刷成深绿（特异性 0,1,1 高于
+ * .session-row-main 的 0,1,0）；会话行本体是 button，必须在这里显式还原成透明。 */
+.studio-workspace .session-row-main {
+  min-height: 0; padding: 2px; color: inherit; background: transparent; border: 0; font-weight: 400;
+}
+.studio-workspace .session-row-main:hover { background: transparent; }
+.studio-workspace .session-row.closed { background: transparent; border: 1px dashed var(--studio-line); }
+.studio-workspace .session-row-heading strong { color: inherit; font-size: 12px; font-weight: 620; }
+.studio-workspace .session-row-heading small { color: var(--studio-muted); font-size: 10px; }
+.studio-workspace .session-row-summary { color: var(--studio-muted); font-size: 11px; -webkit-line-clamp: 1; }
+.studio-workspace .session-row-meta { color: #8a949b; font-size: 10px; }
+.studio-workspace .session-row-actions button {
+  min-height: 22px; padding: 1px 6px; color: var(--studio-muted);
+  background: transparent; border: 0; border-radius: 4px; font-size: 10px;
+}
+.studio-workspace .session-row-actions button:hover { color: var(--studio-ink); background: #dfe4e6; }
+.studio-workspace .session-sidebar-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-top: auto; padding: 10px 6px 0;
+  color: var(--studio-muted); border-top: 1px solid var(--studio-line); font-size: 11px;
+}
+
+/* ---- Conversation ---- */
+.studio-workspace.session-centric-workspace > .panel {
+  gap: 0; padding: 0;
+  color: var(--studio-ink); background: var(--studio-paper);
+  border: 0; border-left: 1px solid var(--studio-line); border-radius: 0;
+}
+.studio-workspace.session-centric-workspace > .panel > .inspector-heading { display: none; }
+.studio-workspace .agent-workspace { gap: 10px; padding: 12px 16px 10px; font-size: 13px; line-height: 1.55; }
+/* 全局 header 规则带深色背景和 56px 最小高（style.css:48/76），聊天区头部
+ * 必须显式复位，否则会变成一块深色条并把标题顶出滚动视口。 */
+.studio-workspace .conversation-header {
+  position: sticky; top: 0; z-index: 2;
+  display: flex; align-items: center; gap: 8px;
+  min-height: 0; padding: 2px 0 10px;
+  background: var(--studio-paper);
+  border-bottom: 1px solid var(--studio-line);
+}
+.studio-workspace .conversation-header > div { flex: 1; min-width: 0; }
+.studio-workspace .conversation-header h2 {
+  margin: 0; overflow: hidden; color: var(--studio-ink);
+  font-size: 14px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap;
+}
+.studio-workspace .conversation-header small { color: var(--studio-muted); font-size: 11px; }
+.studio-workspace .agent-workspace-heading { padding-bottom: 8px; border-bottom: 1px solid var(--studio-line); }
+.studio-workspace .agent-workspace-heading .section-title { color: var(--studio-muted); font-size: 10px; letter-spacing: .06em; }
+.studio-workspace .agent-workspace-heading p { color: var(--studio-ink); font-size: 13px; font-weight: 600; }
+.studio-workspace .agent-connection { color: var(--studio-muted); font-size: 11px; }
+.studio-workspace .agent-selector,
+.studio-workspace .agent-executor { font-size: 12px; }
+.studio-workspace .agent-executor select { min-height: 30px; border-color: var(--studio-line); border-radius: 6px; font-size: 12px; }
+/* 全局工作区按钮是深绿实心；Agent 选择器是头部的一行状态，不是主操作。 */
+.studio-workspace .agent-dir-trigger {
+  min-height: 32px; padding: 4px 10px; color: var(--studio-ink);
+  background: #f7f8f8; border: 1px solid var(--studio-line); border-radius: 6px; font-size: 12px; font-weight: 500;
+}
+.studio-workspace .agent-dir-trigger:hover { background: #eef1f2; }
+.studio-workspace .agent-dir-list { color: var(--studio-ink); background: var(--studio-paper); border-color: var(--studio-line); }
+.studio-workspace .agent-timeline { gap: 12px; padding: 4px 2px 8px 0; }
+.studio-workspace .agent-user-message { margin-left: 14%; padding: 10px 13px; background: #edf1f3; color: var(--studio-ink); border-radius: 12px 12px 3px 12px; font-size: 13px; }
+.studio-workspace .agent-decision-card {
+  gap: 8px; padding: 12px;
+  color: var(--studio-ink); background: #fcfdfc;
+  border: 1px solid #d9e4dd; border-left-width: 3px; border-radius: 9px; font-size: 13px;
+}
+.studio-workspace .agent-decision-card h3 { font-size: 13px; }
+.studio-workspace .agent-result-state span { font-size: 10px; }
+.studio-workspace .agent-compose,
+.studio-workspace .agent-workspace > .goal-composer {
+  gap: 6px; padding: 10px;
+  color: var(--studio-ink); background: var(--studio-paper);
+  border: 1px solid #dce1e4; border-radius: 10px;
+  box-shadow: none;
+}
+.studio-workspace .agent-compose:focus-within { border-color: var(--studio-accent); }
+.studio-workspace .agent-compose textarea,
+.studio-workspace .agent-workspace > .goal-composer textarea {
+  min-height: 62px; padding: 6px 1px; color: var(--studio-ink); background: transparent; font-size: 13px;
+}
+.studio-workspace .agent-compose-tools select { border: 0; background: transparent; color: var(--studio-ink); font-size: 12px; }
+.studio-workspace .agent-compose-tools button { min-height: 30px; }
+.studio-workspace .agent-target-chip { padding: 3px 7px; background: #e6f0e9; border: 1px solid #d4e3d8; border-radius: 5px; color: #2e7055; font-size: 11px; }
+.studio-workspace .agent-workspace .muted { color: var(--studio-muted); font-size: 12px; }
+
+/* ---- Preview ---- */
+.studio-workspace .workspace-preview {
+  color: var(--studio-ink); background: #f7f8f8;
+  border: 0; border-left: 1px solid var(--studio-line); border-radius: 0;
+}
+.studio-workspace .workspace-preview-heading {
+  min-height: 52px; gap: 8px; padding: 9px 14px;
+  background: var(--studio-paper); border-bottom: 1px solid var(--studio-line);
+}
+.studio-workspace .workspace-preview-identity { gap: 6px 8px; }
+.studio-workspace .workspace-preview-identity strong { color: var(--studio-ink); font-size: 14px; font-weight: 650; }
+.studio-workspace .workspace-preview-identity small { color: var(--studio-muted); font-size: 11px; }
+.studio-workspace .workspace-preview-heading > span[role="status"] { color: var(--studio-muted); font-size: 11px; }
+.studio-workspace .workspace-preview-heading .workspace-next-action {
+  min-height: 30px; padding: 4px 10px; color: #fff; background: var(--studio-accent); border: 0; border-radius: 6px; font-size: 12px;
+}
+.studio-workspace .workspace-preview-heading .workspace-next-action:hover { background: #21664d; }
+.studio-workspace .workspace-preview-heading .workspace-focus-toggle {
+  min-height: 30px; padding: 4px 10px; color: var(--studio-ink);
+  background: var(--studio-paper); border: 1px solid var(--studio-line); border-radius: 6px; font-size: 12px;
+}
+.studio-workspace .workspace-preview-heading .workspace-focus-toggle[aria-pressed="true"] { color: #fff; background: var(--studio-accent); border-color: var(--studio-accent); }
+.studio-workspace .preview-badge {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px;
+  border-radius: 4px; font-size: 11px; font-weight: 500; white-space: nowrap;
+  background: #eceff1; color: #63717c;
+}
+.studio-workspace .preview-badge.candidate { background: var(--studio-warn-bg); color: var(--studio-warn); }
+.studio-workspace .preview-badge.locked { background: #eceff1; color: #44515a; }
+.studio-workspace .preview-badge.saved { background: var(--studio-accent-bg); color: var(--studio-accent); }
+.studio-workspace .workspace-preview-tabs {
+  display: flex; align-items: stretch; gap: 16px; height: 38px; padding: 0 14px;
+  background: var(--studio-paper); border-bottom: 1px solid var(--studio-line);
+}
+.studio-workspace .workspace-preview-tabs button {
+  padding: 6px 2px; color: #717d85; background: transparent;
+  border: 0; border-bottom: 2px solid transparent; border-radius: 0; font-size: 12px;
+}
+.studio-workspace .workspace-preview-tabs button:hover { color: var(--studio-ink); background: transparent; }
+.studio-workspace .workspace-preview-tabs button[aria-selected="true"] { color: #23684f; border-bottom-color: #348365; font-weight: 650; }
+.studio-workspace .workspace-preview-tabs .preview-evidence {
+  margin-left: auto; align-self: center; overflow: hidden;
+  color: var(--studio-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap;
+}
+.studio-workspace .workspace-preview-canvas { background: #eef1f0; }
+.studio-workspace .workspace-preview-details { color: var(--studio-ink); background: #f5f6f7; border-top-color: var(--studio-line); }
+
+/* 视口标题变成画布上方的工具条，而不是浮在图上的黑底胶囊。 */
+.studio-workspace .viewport { padding: 0; gap: 0; }
+.studio-workspace .viewport-head {
+  position: static; inset: auto; width: auto;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 12px; background: #fdfdfd; border-bottom: 1px solid var(--studio-line);
+  pointer-events: auto;
+}
+.studio-workspace .viewport-head-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.studio-workspace .viewport-head .section-title,
+.studio-workspace .viewport-hint {
+  position: static; left: auto; margin: 0; padding: 0;
+  color: var(--studio-ink); background: none; border-radius: 0; font-size: 11px;
+}
+.studio-workspace .viewport-hint { color: var(--studio-muted); }
+.studio-workspace .viewport-head-actions { gap: 5px; }
+.studio-workspace .viewport-head-actions button { min-height: 26px; padding: 3px 9px; font-size: 11px; }
+.studio-workspace .viewport-frame { border: 0; border-radius: 0; }
+.studio-workspace .viewport-head .scene-target-picker,
+.studio-workspace .viewport-head .preview-compare {
+  position: static; inset: auto; display: flex; align-items: center; gap: 6px;
+}
+.studio-workspace .viewport-head .scene-target-picker button,
+.studio-workspace .viewport-head .preview-compare { min-height: 26px; padding: 3px 9px; font-size: 11px; }
+.studio-workspace .viewport-head .scene-target-picker span {
+  padding: 0; color: var(--studio-muted); background: none; font-size: 11px;
+}
+.studio-workspace .viewport-savebar { left: 12px; bottom: 12px; padding: 5px 10px; font-size: 10px; }
+
+/* 对象属性从浮层改成画布下方的 Inspector，切换对象时不再遮住场景。 */
+.studio-workspace .preview-entity-diagnostic {
+  position: static; inset: auto; width: auto; max-height: 38%;
+  gap: 8px; padding: 12px 15px;
+  color: var(--studio-ink); background: var(--studio-paper);
+  border: 0; border-top: 1px solid var(--studio-line); border-radius: 0; box-shadow: none;
+}
+.studio-workspace .preview-entity-diagnostic-head span { color: var(--studio-accent); font-size: 10px; letter-spacing: .08em; }
+.studio-workspace .preview-entity-diagnostic-head strong { font-size: 13px; }
+.studio-workspace .preview-entity-diagnostic-head small { color: var(--studio-muted); font-size: 10px; overflow-wrap: anywhere; }
+.studio-workspace .preview-entity-diagnostic-actions { display: flex; gap: 4px; }
+.studio-workspace .preview-entity-diagnostic-actions button { min-height: 26px; padding: 2px 8px; font-size: 11px; }
+.studio-workspace .preview-entity-diagnostic > code { color: #50616b; font-size: 10px; }
+.studio-workspace .preview-entity-diagnostic > p,
+.studio-workspace .preview-diagnostic-summary p { color: var(--studio-muted); font-size: 11px; }
+.studio-workspace .preview-inspector-properties { display: grid; gap: 5px; margin: 0; }
+.studio-workspace .preview-inspector-properties > div { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; align-items: baseline; }
+.studio-workspace .preview-inspector-properties dt { color: var(--studio-muted); font-size: 11px; }
+.studio-workspace .preview-inspector-properties dd { margin: 0; overflow-wrap: anywhere; color: var(--studio-ink); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+.studio-workspace .preview-inspector-properties dd.is-note { font-family: inherit; }
+.studio-workspace .preview-diagnostic-summary > strong { color: var(--studio-ink); font-size: 12px; }
+
+/* 工作区底栏在 .studio-workspace 之外（它是 grid 的兄弟），所以单独上色。 */
+.studio-status.studio-workspace-status {
+  min-height: 26px; padding: 0 14px;
+  color: #73807e; background: #f9faf9; border-top: 1px solid #e1e5e8; font-size: 11px;
+}
+.studio-status.studio-workspace-status span + span { border-left: 1px solid #e1e5e8; padding-left: 14px; }
+
+@media (max-width: 1100px) {
+  .studio-workspace .workspace-preview-tabs { gap: 12px; padding: 0 10px; }
+}
+@media (max-width: 800px) {
+  .studio-workspace .workspace-preview-heading { min-height: 46px; }
+  .studio-workspace .workspace-preview-tabs { height: 34px; }
+  .studio-workspace .preview-entity-diagnostic { max-height: none; }
+}

@@ -22,6 +22,8 @@ export function AgentWorkspace(props: Readonly<{
   agentPreviewStatus: AgentPreviewStatus | null;
   busy: boolean;
   scopeTitle?: string;
+  /** 当前会话标题：聊天区头部要能回答"这是哪一段创作"，不能只靠左侧高亮。 */
+  sessionTitle?: string;
   target?: string;
   targetReference?: StudioEntityTarget;
   targetReferenceStatus?: PreviewEntityReferenceStatus;
@@ -55,8 +57,12 @@ export function AgentWorkspace(props: Readonly<{
   const connectionLabel = !taskController.capabilities ? "正在检查连接" : !taskController.capabilities.studioOnline ? "Studio 离线"
     : selected?.available && selected.modes.some(mode => mode.restricted) ? "可用于创作" : "请选择可用 Agent";
   return <section className="agent-panel agent-workspace" {...workspaceAreaProps("agent", 1, "Agent 面板")}>
+    <header className="conversation-header">
+      <div><h2 title={props.sessionTitle}>{props.sessionTitle ?? "创作会话"}</h2><small>{scope}</small></div>
+      <span className="agent-connection">{connectionLabel}</span>
+      <button className="agent-sessions-toggle" type="button" onClick={props.onToggleSessions}>Sessions</button>
+    </header>
     <AgentSelector controller={taskController} />
-    <div className="agent-workspace-heading"><div><span className="section-title">当前作品</span><p className="muted">{scope}</p></div><span className="agent-connection">{connectionLabel}</span><button className="agent-sessions-toggle" type="button" onClick={props.onToggleSessions}>Sessions</button></div>
     <StudioTaskPanel target={props.target} targetReference={props.targetReference} targetReferenceStatus={props.targetReferenceStatus} onClearTarget={props.onClearTarget} onViewChanges={props.onViewChanges} controller={taskController} goal={goal} onGoalChange={onGoalChange} projectReady={(scopeReady ?? (!!project && !busy))} commitBlockedReason={commitBlockedReason} tools={<>
     <details className="agent-copy-brief"><summary>复制目标给外部 Agent</summary>
       <GoalBriefComposer goal={goal} onGoalChange={onGoalChange} scope={scope} context={props.target} />

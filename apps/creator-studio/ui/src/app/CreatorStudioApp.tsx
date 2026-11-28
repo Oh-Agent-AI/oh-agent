@@ -682,6 +682,15 @@ export function CreatorStudioApp() {
   const [lockedPreview, setLockedPreview] = useState<AgentColliderPreview | null>(null);
   const activePreview = lockedPreview ?? taskPreview;
   const previewLocked = lockedPreview !== null;
+  // 预览身份徽标只读现有状态：候选来自 Host 证据过的 taskPreview，锁定来自本地锁。
+  // 没有候选时就是当前基线，不把浏览器演示说成"正式"。
+  const previewBadge = taskPreview
+    ? { label: "候选 · 未保存", tone: "candidate" as const }
+    : previewLocked
+      ? { label: "已锁定", tone: "locked" as const }
+      : draftCityView || installedWorldView
+        ? { label: "只读预览", tone: "locked" as const }
+        : { label: browserPreview ? "演示基线" : "正式基线", tone: "saved" as const };
   useEffect(() => { setLockedPreview(null); }, [previewResetScope]);
   useEffect(() => {
     if (lockedPreview && taskPreview && lockedPreview.previewId !== taskPreview.previewId) setMessage("Agent 已生成新改动；Preview 当前已锁定，解锁并查看对应预览后才能保存。");
@@ -1495,6 +1504,7 @@ export function CreatorStudioApp() {
       : task?.phase === "failed" ? "本次任务未生成可预览的改动" : null}
     selectionScope={activePanel === "story" ? "" : selectionScope} getProjectEngine={() => baseViewportStatusRef.current === "ready" ? isolatedProjectEngineRef.current : null}
     onSelectTarget={target => { setSelection({ scope: selectionScope, target }); setEntityDiagnostic(idlePreviewEntityDiagnostic); openWorkspacePanel("agent"); }}
+    onClearSelection={() => { setSelection(null); setEntityDiagnostic(idlePreviewEntityDiagnostic); }}
     onEntitySelect={selectPreviewEntity} selectedEntity={selectedEntity} selectedEntityStatus={selectedEntityStatus} selectedEntityVerification={selectedEntityVerification}
     entityDiagnostic={entityDiagnostic} onFocusEntity={focusSelectedEntity} onInspectEntity={() => void inspectSelectedEntity()} projectSceneView={projectSceneView}
     installedWorldView={installedWorldView} draftCityView={draftCityView} draftCityViewRef={draftCityViewRef} draftEngineRef={draftEngineRef}
@@ -1565,6 +1575,7 @@ export function CreatorStudioApp() {
       {route.section === "workspace" ? <WorkspacePreview
         title={draftCityView?.name ?? (installedWorldView ? "世界包预览" : project?.title ?? "城市场景")}
         saveStatus={editingGame ? hasUncommittedProjectEdits ? "未保存" : "草稿已保存" : null}
+        badge={previewBadge}
         step={activePanel === "story" ? { status: "剧情创作" } : nextStep} hasProject={editingGame && activePanel !== "story"} busy={busy} browserPreview={browserPreview}
         contentOpen={contentOpen} contentTab={activePanel === "story" ? "story" : activePanel === "play" || activePanel === "code" ? "game" : "city"}
         onCloseContent={() => setContentOpen(false)} onOpenTests={() => openWorkspacePanel("agent")}
@@ -1617,7 +1628,7 @@ export function CreatorStudioApp() {
         <div className="inspector-heading"><h2>Agent 创作伙伴</h2></div>
         {message && <p className="status status-banner" role="status">{message}</p>}
 
-        <div hidden={activePanel === "story"}><AgentWorkspace project={project} taskController={studioTasks} browserPreview={browserPreview} agentCommit={agentCommit} agentActivity={agentActivity} agentCityPreview={agentCityPreview} agentPreviewStatus={agentPreviewStatus} busy={busy} onToggleSessions={() => setNarrowSessionsOpen(value => !value)}
+        <div hidden={activePanel === "story"}><AgentWorkspace project={project} taskController={studioTasks} browserPreview={browserPreview} sessionTitle={studioSessions.activeSession?.label ?? "新的创作会话"} agentCommit={agentCommit} agentActivity={agentActivity} agentCityPreview={agentCityPreview} agentPreviewStatus={agentPreviewStatus} busy={busy} onToggleSessions={() => setNarrowSessionsOpen(value => !value)}
           goal={activeSessionId ? studioSessions.draft : draftCityView?.cityId ? cityGoals.get(draftCityView.cityId) ?? "" : project ? projectGoals.get(project.projectId) ?? "" : ""}
           onGoalChange={goal => { if (activeSessionId) studioSessions.setDraft(goal); else if (draftCityView) updateCityGoal(draftCityView.cityId, goal); else if (project) updateProjectGoal(project.projectId, goal); }} onResolve={resolveAgentCommit}
           commitBlockedReason={studioTasks.task ? taskCommitBlockedReason(studioTasks.task, taskScope ? ("projectId" in taskScope ? taskScope.projectId : taskScope.cityId) : null, taskScope?.revision ?? null, hasUncommittedProjectEdits)
@@ -1637,6 +1648,10 @@ export function CreatorStudioApp() {
       </aside>}
       {route.section === "evidence" && <aside className="panel evidence-workspace" aria-label="证据中心工作区">{diagnostics}</aside>}
     </div>}
+    {route.section === "workspace" && <footer className="studio-status studio-workspace-status" role="status">
+      <span>● 本机工作区 · {browserPreview ? "浏览器演示 · 合成数据" : "真实 Host"}</span>
+      <span>{draftCityView ? `City revision ${draftCityView.revision}` : project ? `Project revision ${project.revision}` : "未打开作品"}</span>
+    </footer>}
     {route.section !== "projects" && route.section !== "workspace" && <footer className="studio-status" role="status"><span>{route.section === "home" ? "从创作目标或真实最近项目开始" : route.section === "evidence" ? "真实 Candidate / Build / Run / Trace / Ground 证据" : route.section === "explore" ? "City 实例与 Game Build 分离管理；Story 可在工作区创作" : route.section === "releases" ? "真实 Build 与 Installation；候选发布后端待接入" : ""}</span><span>{route.section === "home" ? "复制目标不会创建或执行 Agent Task" : route.section === "evidence" ? "信任级与 Host 分歧必须可见；本地 Ground 查询不写 Run" : route.section === "explore" ? "Story Registry 已接入；安装关系需单独确认" : route.section === "releases" ? "安装预检与更新确认门控保持不变" : ""}</span></footer>}
   </main>;
 }
