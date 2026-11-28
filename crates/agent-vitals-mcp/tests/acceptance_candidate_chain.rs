@@ -101,7 +101,7 @@ fn acceptance_candidate_chain_round1() {
         "assertions": [
             {"id": "game-clears", "kind": "outcome", "expectOutcome": "success"},
             {"id": "hud-shows-v2", "kind": "hudFlag", "key": "version", "equals": "Tower Defense v2"},
-            {"id": "no-runtime-errors", "kind": "counterAtLeast", "key": "errors", "value": 0},
+            {"id": "no-runtime-errors", "kind": "counterEquals", "key": "errors", "value": 0},
         ],
     });
     let tested = dispatch("creator_code_test", &json!({

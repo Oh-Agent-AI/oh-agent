@@ -3073,7 +3073,7 @@ mod tests {
             "entryAnchorId":"road-spawn:a","bindings":{"points":["road-checkpoint:ab","road-checkpoint:bc","road-checkpoint:cd"]},"parameterOverrides":{"timeLimitTicks":2400}});
         let mount_preview = preview_scene_operations(&home, "studio-instance", project_id, 2, &json!([{"op":"mount.bind","mount":mount}])).unwrap();
         commit_preview_as(&home, LOCAL_CREATOR_OWNER, "studio-instance", project_id, mount_preview["previewId"].as_str().unwrap(), 2, "bind-model-release").unwrap();
-        seed_host_verified_candidate(&home, &project_id, 3);
+        seed_host_verified_candidate(&home, project_id, 3);
         let release = publish_project_release(&home, project_id, 3).unwrap();
         let release_read = read_city_release(&home, release["releaseId"].as_str().unwrap(), "city-layout-v1-test", "world-rev-test").unwrap();
         assert_eq!(release_read["scene"]["objects"].as_array().unwrap().len(), 1);
@@ -4999,7 +4999,9 @@ fn list_typed_mounts(home: &Path, project_id: &str, expected_revision: Option<u6
 // 旧绑定不会冒充新绑定）；本侧不做任何自动迁移写——Mount 只经 bind/unbind 变更。
 
 /// Resolver 锚点投影（保序）：(id, kind, capabilities)，来自布局快照的 anchors 数组。
-fn resolver_anchor_map(layout: &Value) -> Result<Vec<(String, String, Vec<String>)>, &'static str> {
+type ResolverAnchorEntry = (String, String, Vec<String>);
+
+fn resolver_anchor_map(layout: &Value) -> Result<Vec<ResolverAnchorEntry>, &'static str> {
     let anchors = layout.get("anchors").and_then(Value::as_array).ok_or("creator_layout_snapshot_invalid")?;
     let mut map = Vec::new();
     for anchor in anchors {

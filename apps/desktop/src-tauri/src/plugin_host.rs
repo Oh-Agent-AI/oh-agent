@@ -3403,13 +3403,13 @@ mod tests {
                 "rotationRadians": {"x": 0.0, "y": 0.0, "z": 0.0}, "scale": {"x": 1.0, "y": 1.0, "z": 1.0}}});
         let gate_ok = crate::creator_projects::embedded_scene_preview(
             &json!([{"op": "scene.object.upsert", "object": legal_object}])).unwrap();
-        assert_eq!(gate_ok.0, true, "legal collider must pass: {:?}", gate_ok.1);
+        assert!(gate_ok.0, "legal collider must pass: {:?}", gate_ok.1);
         let illegal = crate::creator_projects::embedded_scene_preview(
             &json!([{"op": "scene.object.upsert", "object": {"id": "bad", "kind": "model"}}])).unwrap();
-        assert_eq!(illegal.0, false, "model without asset must fail");
+        assert!(!illegal.0, "model without asset must fail");
         let mount = crate::creator_projects::embedded_scene_preview(
             &json!([{"op": "mount.bind", "mount": {"mountId": "m1"}}])).unwrap();
-        assert_eq!(mount.0, false, "mount must fail with actionable diagnostics");
+        assert!(!mount.0, "mount must fail with actionable diagnostics");
     }
 
     #[test]

@@ -1562,16 +1562,16 @@ mod tests {
         // 队列空了：不再投递（截图请求由独立文件面走）。
         assert_eq!(serve_preview_playtest(&home, "preview-pt-input", 1_400), None);
         // 回执：seq 1 失败（合法错误码），seq 2 成功。
-        assert_eq!(record_playtest_ack(&home, "preview-pt-input", &json!({"sessionId":session_id,"seq":1,
-            "ok":false,"errorCode":"game_run_not_found"})).unwrap(), true);
-        assert_eq!(record_playtest_ack(&home, "preview-pt-input", &json!({"sessionId":session_id,"seq":2,"ok":true})).unwrap(), true);
+        assert!(record_playtest_ack(&home, "preview-pt-input", &json!({"sessionId":session_id,"seq":1,
+            "ok":false,"errorCode":"game_run_not_found"})).unwrap());
+        assert!(record_playtest_ack(&home, "preview-pt-input", &json!({"sessionId":session_id,"seq":2,"ok":true})).unwrap());
         let session = read_json(&playtest_path(&home, "preview-pt-input").unwrap(), 256 * 1024).unwrap().unwrap();
         assert_eq!(session["lastError"], "game_run_not_found");
         assert!(session["lastInputAcceptedAtMs"].as_u64().is_some());
         assert_eq!(session["steps"].as_array().unwrap()[0]["ok"], false);
         assert_eq!(session["steps"].as_array().unwrap()[1]["ok"], true);
         // 陈旧回执（会话 id 不符）与畸形回执。
-        assert_eq!(record_playtest_ack(&home, "preview-pt-input", &json!({"sessionId":"playtest-other","seq":2,"ok":true})).unwrap(), false);
+        assert!(!record_playtest_ack(&home, "preview-pt-input", &json!({"sessionId":"playtest-other","seq":2,"ok":true})).unwrap());
         assert_eq!(record_playtest_ack(&home, "preview-pt-input", &json!({"sessionId":session_id,"seq":2,"ok":"yes"})).unwrap_err(), "playtest_input_result_invalid");
         assert_eq!(record_playtest_ack(&home, "preview-pt-input", &json!({"sessionId":session_id,"seq":2,"ok":true,"errorCode":"BAD CODE"})).unwrap_err(), "playtest_input_result_invalid");
         // 投影：studio_status_for 附带 playtest 子对象。
@@ -1673,8 +1673,8 @@ mod tests {
         assert!(!directory.join("capture-request.json").exists());
         // 落盘：绑定 previewId/buildId/tick；像素预算与词表在入口收口。
         let data_url = format!("data:image/jpeg;base64,{}", "A".repeat(64));
-        assert_eq!(store_preview_screenshot(&home, "preview-pt-shot", &json!({"captureId":"cap-shot-1",
-            "dataUrl":data_url,"width":1100,"height":760,"downscaled":false})).unwrap(), true);
+        assert!(store_preview_screenshot(&home, "preview-pt-shot", &json!({"captureId":"cap-shot-1",
+            "dataUrl":data_url,"width":1100,"height":760,"downscaled":false})).unwrap());
         let stored: Value = serde_json::from_slice(&std::fs::read(directory.join("screenshot.json")).unwrap()).unwrap();
         assert_eq!(stored["captureId"], "cap-shot-1");
         assert_eq!(stored["previewId"], "preview-pt-shot");
