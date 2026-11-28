@@ -25,6 +25,7 @@ import "../city.css";
 export type CityViewportProps = {
   /** 城市种子。Studio 传当前项目绑定的布局快照 seed，保证和 City 是同一座城。 */
   seed: number;
+  preparedBase?: PreparedCityBase;
   /** 缺省读与 City 共享的窗口偏好；City 改窗口后 Studio 跟随，避免装出不同布局。 */
   windowDays?: CityViewportWindowDays;
   worldProfile?: CityWorldProfileV1;
@@ -47,7 +48,7 @@ export type CityViewportProps = {
   /** Ephemeral preview only: overrides stores without writing to them. */
   previewPatch?: PlanPatchV1 | null;
   /** Only the primary viewport owns the local diagnostic probe. */
-  registerProbe?: boolean;
+  registerProbe?: boolean | "agent-preview";
   onViewportStatus?: (status: "loading" | "ready" | "failed", failureCode?: string) => void;
   onEntitySelect?: (selection: CityEntitySelection | null) => void;
   /** 视口内移动成功后回调：父页面经 preview→commit 把补丁写通到项目 revision
@@ -66,7 +67,13 @@ type ViewportLoadState = Readonly<{ stage: "data" | "model" | "planning" | "moun
  * 暂停/恢复沿用引擎已注册的宿主 __AV_PLUGIN_SUSPENDED__/RESUMED__ 事件与
  * visibilitychange，销毁入口就是组件卸载时的 engine.dispose()。
  */
-export function CityViewport({ seed, windowDays, worldProfile, onEngineChange, editable = false, focusSignal = 0, projectPatch = null, isolatedDraft = false, isolatedProjectPatch = null, worldScene, worldScenePreview = false, previewPatch, registerProbe = true, onViewportStatus, onEntitySelect, onPatchCommit }: CityViewportProps) {
+export type PreparedCityBase = Readonly<{
+  model: NonNullable<CityEngine["currentModel"]>;
+  layout: NonNullable<CityEngine["currentLayout"]>;
+  backdrop: CityEngine["currentBackdrop"];
+}>;
+
+export function CityViewport({ seed, preparedBase, windowDays, worldProfile, onEngineChange, editable = false, focusSignal = 0, projectPatch = null, isolatedDraft = false, isolatedProjectPatch = null, worldScene, worldScenePreview = false, previewPatch, registerProbe = true, onViewportStatus, onEntitySelect, onPatchCommit }: CityViewportProps) {
   const days = windowDays ?? readCityWindowDays();
   const language = useCityLanguage();
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -81,7 +88,7 @@ export function CityViewport({ seed, windowDays, worldProfile, onEngineChange, e
   const [sceneFailure, setSceneFailure] = useState<CitySceneFailure | null>(null);
   const [sceneFailureCode, setSceneFailureCode] = useState<string | undefined>();
   const [firstModelFrame, setFirstModelFrame] = useState(false);
-  const [worldSceneReady, setWorldSceneReady] = useState(false);
+  const [mountedWorldScene, setMountedWorldScene] = useState<{ engine: CityEngine; source: NonNullable<CityViewportProps["worldScene"]> } | null>(null);
   const statusCallbackRef = useRef(onViewportStatus);
   statusCallbackRef.current = onViewportStatus;
   const entitySelectRef = useRef(onEntitySelect);
@@ -90,19 +97,17 @@ export function CityViewport({ seed, windowDays, worldProfile, onEngineChange, e
   const [localPatch, setLocalPatch] = useState<PlanPatchV1 | null>(null);
   const [stalePatchCount, setStalePatchCount] = useState(0);
   const [appliedPreview, setAppliedPreview] = useState<PlanPatchV1 | null | undefined>(undefined);
-  useEffect(() => { statusCallbackRef.current?.(sceneUnavailable || ((isolatedDraft || previewPatch !== undefined) && stalePatchCount > 0) ? "failed" : firstModelFrame && (!worldScene || worldSceneReady) && (previewPatch === undefined || appliedPreview === previewPatch) ? "ready" : "loading", sceneFailureCode ?? ((isolatedDraft || previewPatch !== undefined) && stalePatchCount > 0 ? "city_patch_stale" : undefined)); }, [sceneUnavailable, firstModelFrame, sceneFailureCode, isolatedDraft, previewPatch, appliedPreview, stalePatchCount, worldScene, worldSceneReady]);
   // 选取与移动状态：editable 下点会话楼 → 聚焦 + 就近候选；移动经修复会话提交。
   const [engineState, setEngineState] = useState<CityEngine | null>(null);
   useEffect(() => {
     if (!engineState || !firstModelFrame || !worldScene) return;
-    setWorldSceneReady(false);
     let cancelled = false;
     let mounted: Awaited<ReturnType<typeof loadWorldSceneModels>> | null = null;
     void (worldScenePreview ? loadWorldScenePreview : loadWorldSceneModels)(worldScene.scene, worldScene.assets, worldScene.files).then(result => {
       if (cancelled) { result.dispose(); return; }
       mounted = result;
       engineState.addOverlay(result.group, { previewEntities: true });
-      setWorldSceneReady(true);
+      setMountedWorldScene({ engine: engineState, source: worldScene });
     }).catch(() => { if (!cancelled) { setSceneFailureCode("world_scene_load_failed"); setSceneUnavailable(true); } });
     return () => { cancelled = true; if (mounted) { engineState.removeOverlay(mounted.group); mounted.dispose(); } };
   }, [engineState, firstModelFrame, worldScene, worldScenePreview]);
@@ -231,7 +236,7 @@ export function CityViewport({ seed, windowDays, worldProfile, onEngineChange, e
   void editTick;
 
   useEffect(() => {
-    if (isolatedDraft) { setProjection(null); setDataLoaded(true); setCityLoad({ stage: "model", work: null }); return; }
+    if (isolatedDraft || preparedBase) { setProjection(null); setDataLoaded(true); setCityLoad({ stage: "model", work: null }); return; }
     let active = true;
     const loading = new AbortController();
     setDataLoaded(false); setDataErrorCode(null); setProjection(null);
@@ -249,7 +254,7 @@ export function CityViewport({ seed, windowDays, worldProfile, onEngineChange, e
       setCityLoad({ stage: "data", work: null });
     });
     return () => { active = false; loading.abort(); };
-  }, [days, isolatedDraft, dataRetry]);
+  }, [days, isolatedDraft, preparedBase, dataRetry]);
 
   // 修复补丁双源合并：本地存档（City 修复模式写入）与项目 cityPatch（Agent/MCP/
   // Studio 写通）按 updatedAt 取较新者——两边都是同一座城的合法编辑来源，
@@ -258,14 +263,14 @@ export function CityViewport({ seed, windowDays, worldProfile, onEngineChange, e
     return selectViewportPatch(isolatedDraft, seed, localPatch, projectPatch, isolatedProjectPatch, previewPatch);
   }, [localPatch, projectPatch, isolatedProjectPatch, previewPatch, seed, isolatedDraft]);
   useEffect(() => {
-    if (isolatedDraft) { setLocalPatch(null); return; }
+    if (isolatedDraft || preparedBase) { setLocalPatch(null); return; }
     let active = true;
     void cityPlanPatchStore("read").then((store) => {
       if (!active) return;
       setLocalPatch(store?.patches[String(seed)] ?? null);
     }).catch(() => { if (active) setLocalPatch(null); });
     return () => { active = false; };
-  }, [seed, isolatedDraft]);
+  }, [seed, isolatedDraft, preparedBase]);
 
   useEffect(() => {
     if (!firstModelFrame) return;
@@ -279,6 +284,17 @@ export function CityViewport({ seed, windowDays, worldProfile, onEngineChange, e
   useEffect(() => () => { geographyAbort.current?.abort(); }, []);
   useEffect(() => {
     const engine = engineRef.current;
+    if (engine && preparedBase) {
+      try {
+        engine.applyPreparedLayout(preparedBase.model, preparedBase.layout, preparedBase.backdrop);
+        setFirstModelFrame(true);
+      } catch (error) {
+        setSceneFailure(classifyCitySceneFailure(error));
+        setSceneUnavailable(true);
+        setSceneFailureCode("prepared_layout_mount_failed");
+      }
+      return;
+    }
     if ((!projection && !isolatedDraft) || !engine) return;
     const patchForSeed = patch?.seed === seed ? patch : null;
     const patchKey = patchForSeed ? hashPlanPatch(patchForSeed) : "";
@@ -352,14 +368,24 @@ export function CityViewport({ seed, windowDays, worldProfile, onEngineChange, e
       }
     });
     return () => preparation.abort();
-  }, [projection, seed, profile, patch, isolatedDraft]);
+  }, [projection, seed, profile, patch, isolatedDraft, preparedBase]);
+  useEffect(() => {
+    const stale = (isolatedDraft || previewPatch !== undefined) && stalePatchCount > 0;
+    const ready = firstModelFrame && engineState === engineRef.current && (!preparedBase || engineState?.currentLayout === preparedBase.layout)
+      && (!worldScene || (mountedWorldScene?.source === worldScene && mountedWorldScene.engine === engineState))
+      && (previewPatch === undefined || appliedPreview === previewPatch);
+    statusCallbackRef.current?.(sceneUnavailable || stale ? "failed" : ready ? "ready" : "loading",
+      sceneFailureCode ?? (stale ? "city_patch_stale" : undefined));
+  }, [sceneUnavailable, firstModelFrame, sceneFailureCode, isolatedDraft, previewPatch, appliedPreview, stalePatchCount, worldScene, mountedWorldScene, patch, preparedBase, engineState]);
 
   const dataAvailable = projection !== null && projection.status !== "unavailable";
-  const cityLoading = !sceneUnavailable && (!dataLoaded || (isolatedDraft ? !firstModelFrame : dataAvailable && projection.status !== "empty" && !firstModelFrame));
+  const cityLoading = !sceneUnavailable && (!dataLoaded || (isolatedDraft || preparedBase ? !firstModelFrame : dataAvailable && projection.status !== "empty" && !firstModelFrame));
   // 与 CityApp 的 __AV_CITY_PROBE__ 同款轻量调试口：工作台/自动化用它读视口装配状态。
   useEffect(() => {
-    if (!registerProbe) return;
-    (window as Window & { __CITY_VIEWPORT_PROBE__?: () => Record<string, unknown> }).__CITY_VIEWPORT_PROBE__ = () => ({
+    if (!registerProbe || (registerProbe === "agent-preview" && !import.meta.env.DEV)) return;
+    const key = registerProbe === "agent-preview" ? "__CITY_AGENT_PREVIEW_PROBE__" : "__CITY_VIEWPORT_PROBE__";
+    const probes = window as Window & Partial<Record<typeof key, () => Record<string, unknown>>>;
+    probes[key] = () => ({
       seed, engine: engineRef.current?.diagnosticState() ?? null, projection: projection?.status ?? null,
       worldRevision: engineRef.current?.getCitySdkLayoutView()?.worldRevision ?? null,
       roadCandidate: import.meta.env.DEV ? (() => {
@@ -379,10 +405,10 @@ export function CityViewport({ seed, windowDays, worldProfile, onEngineChange, e
           kits: (inspected.kits ?? []).map((kit) => kit.sessionId) } : null;
       })(),
     });
-    return () => { delete (window as Window & { __CITY_VIEWPORT_PROBE__?: () => Record<string, unknown> }).__CITY_VIEWPORT_PROBE__; };
+    return () => { delete probes[key]; };
   });
   const sceneMessage = sceneUnavailable ? `${cityText(citySceneFailureMessage(sceneFailure ?? { surface: "webgl", code: "webgl_context_unavailable", summarySafe: true }), language)}${sceneFailure?.surface === "layout" ? ` (${sceneFailure.code})` : ""}`
-    : !isolatedDraft && dataLoaded && !dataAvailable ? cityText("City 数据暂不可用", language)
+    : !isolatedDraft && !preparedBase && dataLoaded && !dataAvailable ? cityText("City 数据暂不可用", language)
     : projection?.status === "empty" ? cityText("当前时间范围没有会话", language)
     : null;
   return (

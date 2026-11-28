@@ -844,8 +844,8 @@ export class CityEngine {
     if (!this.disposed && !this.contextLost) this.renderFrame();
   }
 
-  /** Mount a trusted, allowlisted remote projection of the already-laid-out city. */
-  applyRemoteModel(model: CityModel, layout: CityLayout, backdrop: BackdropMode): void {
+  /** Mount a prepared, read-only layout without rebuilding its roads or terrain. */
+  applyPreparedLayout(model: CityModel, layout: CityLayout, backdrop: BackdropMode): void {
     this.seed = layout.seed;
     this.backdrop = backdrop;
     this.planPatchValue = null;
@@ -1495,6 +1495,10 @@ export class CityEngine {
     const bounds = new THREE.Box3().setFromObject(object);
     if (bounds.isEmpty()) return;
     const highlight = new THREE.Box3Helper(bounds, new THREE.Color(0x86e7cf));
+    // Review outlines must remain legible when a collider lies under terrain.
+    const material = highlight.material as THREE.LineBasicMaterial;
+    material.depthTest = false;
+    material.depthWrite = false;
     highlight.renderOrder = 1000;
     this.previewEntityHighlight = highlight;
     this.scene.add(highlight);

@@ -1,8 +1,13 @@
 // Browser interaction regression using a synthetic host; no user City data.
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "../apps/desktop/ui-dev/node_modules/playwright/index.mjs";
+
+const generatorSource = readFileSync(new URL("../apps/agent-city/ui/src/engine/generatorVersion.ts", import.meta.url), "utf8");
+const generatorVersion = Number(generatorSource.match(/export const CITY_GENERATOR_VERSION = (\d+);/)?.[1]);
+if (!Number.isSafeInteger(generatorVersion)) throw new Error("Current City generator version could not be read");
 
 const port = await new Promise((resolve, reject) => {
   const server = createServer().listen(0, "127.0.0.1", () => {
@@ -14,7 +19,7 @@ const port = await new Promise((resolve, reject) => {
 const server = spawn(process.execPath, ["node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--port", String(port), "--strictPort"], {
   cwd: new URL("../apps/creator-studio/ui/", import.meta.url), stdio: "ignore",
 });
-let browser;
+let browser, page;
 try {
   const url = `http://127.0.0.1:${port}/`;
   let ready = false;
@@ -25,14 +30,19 @@ try {
   }
   if (!ready) throw new Error("Studio test server did not start");
   browser = await chromium.launch({ headless: true, ...(process.env.CREATOR_TEST_CHROME ? { executablePath: process.env.CREATOR_TEST_CHROME } : {}), args: ["--use-gl=angle", "--use-angle=swiftshader"] });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.setDefaultTimeout(15_000);
+  page.on("pageerror", error => console.error("Studio browser error:", error.message));
   await page.addInitScript(() => {
+    window.__CITY_ISOLATION_FIXTURE__ = true;
     const city = { schemaVersion: 1, cityId: "city-test", revision: 0, name: "测试沙漠", seed: 42,
       profile: { schemaVersion: 1, id: "arid-dunes", version: 1, biome: "arid", geography: { generator: "arid-dunes-v1", parameters: { dunes: { duneScale: 190, duneAmplitude: 11, orientationDeg: 18 } } }, visuals: { themeId: "desert" } } };
     const project = { projectId: "project-test", revision: 0, title: "测试项目", kind: "city-minigame-project", game: {}, mounts: [], scene: { schemaVersion: 1, objects: [] } };
     window.__testProject = project;
     let latestOperations = [];
     window.__testResponses = []; window.__testCommits = 0;
+    window.__testTask = null;
+    const sessionId = "session-test";
     window.__bindTestCity = revision => { project.cityId = city.cityId; project.cityRevision = city.revision; project.cityLayout = { seed: city.seed, worldRevision: revision, layout: { schemaVersion: 1, id: "synthetic-layout", coordinateSystem: "city-local-m-v1", anchors: [], links: [] } }; window.dispatchEvent(new Event("__CREATOR_PROJECT_CHANGED__")); };
     window.__AV_PLUGIN_INSTANCE__ = "studio-test";
     window.__TAURI__ = { core: { invoke: async (command, args) => {
@@ -45,15 +55,22 @@ try {
         for (const operation of latestOperations) if (operation.op === "city.patch.upsert") project.cityPatch = structuredClone(operation.patch);
       }
       const results = { "creator.city.list": { cities: [{ cityId: city.cityId, revision: 0, name: city.name }], nextCursor: null },
-        "creator.city.read": city, "creator.city.diagnostic.record": {}, "creator.project.list": { projects: [{ projectId: project.projectId, revision: project.revision, title: project.title }] }, "creator.project.read": project, "creator.layout.list": { layouts: [] },
+        "creator.city.read": city, "creator.city.world_package.read": { worldPackage: null }, "creator.city.diagnostic.record": {}, "creator.project.list": { projects: [{ projectId: project.projectId, revision: project.revision, title: project.title }] }, "creator.project.read": structuredClone(project), "creator.layout.list": { layouts: [] },
         "creator.scene.preview": { previewId: "preview-test", projectId: project.projectId, baseRevision: request.payload.baseRevision, expiresInMs: 600000, changedObjects: [{ id: "skinId", action: "updated" }] },
-        "creator.city.source.export": { directoryName: "city-source-1234", cityRevision: 0 } };
+        "creator.session.list": { sessions: [{ sessionId, label: "回归会话", state: "open", createdAtMs: 1, updatedAtMs: 1, latestTask: null }] },
+        "creator.session.open": { sessionId, jobs: window.__testTask ? [window.__testTask] : [] },
+        "creator.session.status": { jobs: window.__testTask ? [window.__testTask] : [] },
+        "creator.task.status": window.__testTask,
+        "creator.events.subscribe": { events: [], nextAfterEventId: 0, hasMore: false, waitTimedOut: true },
+        "creator.city.source.export": { directoryName: "city-source-1234", cityRevision: 0, assetCount: 0 } };
+      if (request.method === "creator.events.subscribe") await new Promise(resolve => setTimeout(resolve, 250));
       return { version: 1, requestId: request.requestId, ok: true, result: results[request.method] ?? {} };
     } } };
   });
   await page.goto(url, { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: "项目", exact: true }).first().click();
+  await page.getByRole("navigation", { name: "项目与实例" }).getByRole("button", { name: /City 实例/ }).click();
   await page.getByRole("button", { name: /测试沙漠/ }).click();
+  await page.getByRole("button", { name: "打开只读预览", exact: true }).click();
   const back = page.getByRole("button", { name: "返回项目视图" });
   await back.waitFor();
   await page.waitForFunction(() => window.__CITY_VIEWPORT_PROBE__?.().worldRevision, null, { timeout: 60000 });
@@ -64,14 +81,17 @@ try {
   await page.getByText(/城市源码已导出/).waitFor();
   await back.click();
   if (await back.count()) throw new Error("City preview did not close");
-  await page.getByRole("button", { name: /测试项目/ }).click();
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("__AV_PLUGIN_COMMAND__", {
+    detail: { version: 1, instanceId: "studio-test", requestId: "test-projects", commandId: "creator.project.back" },
+  })));
+  await page.getByRole("button", { name: "继续编辑 测试项目" }).click();
   const sendCall = async (id, method, payload) => page.evaluate(({ id, method, payload }) => {
     window.dispatchEvent(new CustomEvent("__AV_PLUGIN_EVENT__", { detail: { version: 1, source: "host", payload: { kind: "plugin.call.request", call: { callId: `pc_${id.repeat(32)}`, method, payload } } } }));
   }, { id, method, payload });
   await sendCall("a", "creator.scene.preview", { projectId: "project-test", baseRevision: 0, operations: [{ op: "skin.select", skinId: "miami-vice" }] });
   await page.waitForFunction(() => window.__testResponses.some(item => item.callId === `pc_${"a".repeat(32)}`));
   await sendCall("b", "creator.project.commit", { projectId: "project-test", previewId: "preview-test", expectedRevision: 0, operationId: "op-test" });
-  await page.getByRole("group", { name: "等待确认的 Agent 修改" }).waitFor();
+  await page.getByRole("region", { name: "确认外部 Agent 修改" }).waitFor();
   await page.waitForFunction(() => window.__testResponses.some(item => item.callId === `pc_${"b".repeat(32)}` && item.response.error?.code === "creator_confirmation_required"));
   await sendCall("e", "creator.operation.status", { projectId: "project-test", operationId: "op-test" });
   await page.waitForFunction(() => window.__testResponses.some(item => item.callId === `pc_${"e".repeat(32)}` && item.response.result?.status === "awaiting_confirmation"));
@@ -82,40 +102,40 @@ try {
   await sendCall("c", "creator.scene.preview", { projectId: "project-test", baseRevision: 1, operations: [{ op: "skin.select", skinId: "miami-vice" }] });
   await page.waitForFunction(() => window.__testResponses.some(item => item.callId === `pc_${"c".repeat(32)}`));
   await sendCall("d", "creator.project.commit", { projectId: "project-test", previewId: "preview-test", expectedRevision: 1, operationId: "op-cancel" });
-  const approval = page.getByRole("group", { name: "等待确认的 Agent 修改" });
+  const approval = page.getByRole("region", { name: "确认外部 Agent 修改" });
   await approval.getByRole("button", { name: "取消" }).click();
   if (await page.evaluate(() => window.__testCommits) !== 1) throw new Error("Cancelled edit changed the project");
   const patch = { version: 1, seed: 42, scaleTier: 1, updatedAt: 0, roadOps: [], siteOps: [], buildingMoves: { building: "parcel" }, suppressedContext: [] };
   await sendCall("f", "creator.scene.preview", { projectId: "project-test", baseRevision: 1, operations: [{ op: "city.patch.upsert", patch }] });
   await page.waitForFunction(() => window.__testResponses.some(item => item.callId === `pc_${"f".repeat(32)}`));
   await sendCall("9", "creator.project.commit", { projectId: "project-test", previewId: "preview-test", expectedRevision: 1, operationId: "op-no-viewport" });
-  const unavailable = page.getByRole("group", { name: "等待确认的 Agent 修改" });
+  const unavailable = page.getByRole("region", { name: "确认外部 Agent 修改" });
   await unavailable.waitFor();
   if (!await unavailable.getByRole("button", { name: "确认保存" }).isDisabled()) throw new Error("City patch approval was enabled without a 3D preview");
   await unavailable.getByRole("button", { name: "取消" }).click();
   await page.evaluate(revision => window.__bindTestCity(revision), worldRevision);
   await page.waitForFunction(() => window.__CITY_VIEWPORT_PROBE__?.().worldRevision, null, { timeout: 60000 });
-  await sendCall("1", "creator.scene.preview", { projectId: "project-test", baseRevision: 1, operations: [{ op: "city.patch.upsert", patch: { ...patch, buildingMoves: {}, generatorVersion: 6 } }] });
+  await sendCall("1", "creator.scene.preview", { projectId: "project-test", baseRevision: 1, operations: [{ op: "city.patch.upsert", patch: { ...patch, buildingMoves: {}, generatorVersion } }] });
   await page.waitForFunction(() => window.__testResponses.some(item => item.callId === `pc_${"1".repeat(32)}`));
   await sendCall("2", "creator.project.commit", { projectId: "project-test", previewId: "preview-test", expectedRevision: 1, operationId: "op-city-preview" });
-  const cityApproval = page.getByRole("group", { name: "等待确认的 Agent 修改" });
+  const cityApproval = page.getByRole("region", { name: "确认外部 Agent 修改" });
   await cityApproval.getByText(/三维临时预览已显示/).waitFor({ timeout: 60000 });
   if (await page.evaluate(() => window.__testCommits) !== 1) throw new Error("3D preview persisted without approval");
   await cityApproval.getByRole("button", { name: "取消" }).click();
   if (await page.evaluate(() => window.__testCommits) !== 1) throw new Error("Cancelling the 3D preview persisted changes");
-  await sendCall("3", "creator.scene.preview", { projectId: "project-test", baseRevision: 1, operations: [{ op: "city.patch.upsert", patch: { ...patch, buildingMoves: {}, generatorVersion: 6, siteOps: [{ t: "remove", id: "missing-site" }] } }] });
+  await sendCall("3", "creator.scene.preview", { projectId: "project-test", baseRevision: 1, operations: [{ op: "city.patch.upsert", patch: { ...patch, buildingMoves: {}, generatorVersion, siteOps: [{ t: "remove", id: "missing-site" }] } }] });
   await page.waitForFunction(() => window.__testResponses.some(item => item.callId === `pc_${"3".repeat(32)}`));
   await sendCall("4", "creator.project.commit", { projectId: "project-test", previewId: "preview-test", expectedRevision: 1, operationId: "op-stale-preview" });
-  const stale = page.getByRole("group", { name: "等待确认的 Agent 修改" });
+  const stale = page.getByRole("region", { name: "确认外部 Agent 修改" });
   await stale.getByText(/预览失败或包含失效项/).waitFor({ timeout: 60000 });
   if (!await stale.getByRole("button", { name: "确认保存" }).isDisabled()) throw new Error("Stale City patch was enabled for approval");
   await stale.getByRole("button", { name: "取消" }).click();
   if (await page.evaluate(() => window.__testCommits) !== 1) throw new Error("Stale preview persisted changes");
-  const roadPatch = { ...patch, buildingMoves: {}, generatorVersion: 6, roadOps: [{ t: "restyle", edge: road.id, width: road.width === 5 ? 8 : 5 }] };
+  const roadPatch = { ...patch, buildingMoves: {}, generatorVersion, roadOps: [{ t: "restyle", edge: road.id, width: road.width === 5 ? 8 : 5 }] };
   await sendCall("5", "creator.scene.preview", { projectId: "project-test", baseRevision: 1, operations: [{ op: "city.patch.upsert", patch: roadPatch }] });
   await page.waitForFunction(() => window.__testResponses.some(item => item.callId === `pc_${"5".repeat(32)}`));
   await sendCall("6", "creator.project.commit", { projectId: "project-test", previewId: "preview-test", expectedRevision: 1, operationId: "op-road-preview" });
-  const roadApproval = page.getByRole("group", { name: "等待确认的 Agent 修改" });
+  const roadApproval = page.getByRole("region", { name: "确认外部 Agent 修改" });
   await roadApproval.getByText(/基准路网已匹配，三维临时预览已显示/).waitFor({ timeout: 60000 });
   if (await roadApproval.getByRole("button", { name: "确认保存" }).isDisabled()) throw new Error("Valid road change was not available for confirmation");
   if (await page.evaluate(() => window.__testCommits) !== 1) throw new Error("Road preview persisted changes");
@@ -124,7 +144,62 @@ try {
   if (await page.evaluate(() => window.__testCommits) !== 2) throw new Error("Confirmed road edit did not commit exactly once");
   const savedRoad = await page.evaluate(() => window.__testProject.cityPatch?.roadOps?.[0]);
   if (savedRoad?.edge !== road.id || savedRoad?.width !== roadPatch.roadOps[0].width) throw new Error("Confirmed road edit did not survive project reload");
-  console.log("Creator Studio synthetic browser: city navigation and Agent confirmation passed.");
+  console.log("Creator Studio synthetic browser: City navigation and patch confirmation passed.");
+
+  const tabs = page.getByRole("tablist", { name: "作品工作区" });
+  if (await tabs.getByRole("tab").count() !== 4) throw new Error("Expected one four-tab workspace navigation");
+  await tabs.getByRole("tab", { name: "剧情", exact: true }).click();
+  await page.getByRole("region", { name: "作品内容" }).getByRole("button", { name: "关闭内容" }).waitFor();
+  if (await page.getByRole("navigation", { name: "编辑工具" }).count()) throw new Error("Content drawer repeats workspace tabs");
+  await tabs.getByRole("tab", { name: "测试", exact: true }).click();
+  await tabs.getByRole("tab", { name: "测试", exact: true, selected: true }).waitFor();
+  await tabs.getByRole("tab", { name: "城市", exact: true }).click();
+  await page.getByRole("button", { name: "关闭内容" }).click();
+  console.log("Creator Studio synthetic browser: workspace tab navigation passed.");
+
+  await page.evaluate(() => {
+    const project = window.__testProject;
+    delete project.cityId;
+    delete project.cityRevision;
+    delete project.cityPatch;
+    project.cityLayout.worldRevision = "city-road-v2:42:old-saved-layout";
+    window.dispatchEvent(new Event("__CREATOR_PROJECT_CHANGED__"));
+  });
+  await page.waitForFunction(() => {
+    const probe = window.__CITY_VIEWPORT_PROBE__?.();
+    return probe?.firstModelFrame && probe?.editable && probe?.worldRevision !== "city-road-v2:42:old-saved-layout";
+  }, null, { timeout: 60000 });
+  const collider = { id: "review-box", kind: "collider", shape: "box", sizeMeters: { x: 4, y: 2, z: 3 },
+    transform: { positionMeters: { x: 0, y: 1, z: 0 }, rotationRadians: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } } };
+  await sendCall("7", "creator.scene.preview", { projectId: "project-test", baseRevision: 2, operations: [{ op: "scene.object.upsert", object: collider }] });
+  await page.waitForFunction(() => window.__testResponses.some(item => item.callId === `pc_${"7".repeat(32)}` && item.response.ok));
+  await page.evaluate(() => {
+    window.__testTask = {
+      kind: "studio-task", taskId: "task-test", sessionId: "session-test", goalId: "goal-test",
+      goalRevision: 1, humanRequest: "创建一个 Box", planRevision: 1, phase: "awaiting-review", proposedChangeSetId: "preview-test",
+      artifact: { kind: "creator-project", projectId: "project-test", expectedRevision: 2 },
+      evidence: [{ evidenceId: "evidence-test", planRevision: 1, criterionId: "agent-preview", kind: "preview",
+        trustLevel: "host-observed", summary: "新增 1 项", createdAtMs: 1,
+        data: { previewId: "preview-test", changedObjects: [{ id: "review-box", kind: "sceneObject" }] } }],
+    };
+  });
+  await page.getByText("完整场景预览已显示 · 等待确认").waitFor({ timeout: 60000 });
+  await page.getByText(/使用当前城市视图，项目绑定布局较旧/).waitFor();
+  await page.waitForFunction(() => {
+    const base = window.__CITY_VIEWPORT_PROBE__?.();
+    const preview = window.__CITY_AGENT_PREVIEW_PROBE__?.();
+    const target = preview?.scene?.camera?.target;
+    return preview?.worldRevision === base?.worldRevision && Array.isArray(target)
+      && Math.hypot(target[0], target[1] - 0.5, target[2]) < 0.1;
+  });
+  await page.getByRole("button", { name: "查看修改前", exact: true }).click();
+  await page.getByRole("button", { name: "查看改动", exact: true }).click();
+  await page.getByRole("button", { name: "查看修改前", exact: true }).waitFor();
+  if (await page.evaluate(() => window.__testCommits) !== 2) throw new Error("Scene preview persisted before confirmation");
+  console.log("Creator Studio synthetic browser: one tab row, isolated preview and camera framing passed.");
+} catch (error) {
+  if (page) console.error(await page.getByRole("status").allTextContents().catch(() => []));
+  throw error;
 } finally {
   await browser?.close();
   server.kill("SIGTERM");

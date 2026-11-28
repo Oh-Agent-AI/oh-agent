@@ -320,3 +320,10 @@ Tool spec 变更必须通过 `crates/agent-vitals-mcp/src/mcp/mod.rs` 的注册�
 **Wave 4 边界全套检查（2026-11-28，全部通过）**：MCP 233 / 桌面 592 / UI 141 / SDK 87 / agent-city typecheck / clippy（MCP+桌面）/ `git diff --check`。
 
 **PR14 残留（如实）**：code-game scope 会话内保持（跨重启恢复需工作区列表面 + 摘要重绑策略，属下一阶段）；Remix 入口在 Candidate 面板（项目目录卡片上的 Remix 需 release 数据进目录行，推迟）；E2E 真机验收未执行。
+
+### 旧 worktree 复审（2026-11-28，常规缺陷修复）
+
+- 两个 SDK 归档的主体分别已由 `25ba7bb4`、`d9cbc1b9` 纳入开发线。保留当前冻结快照、Runner 预算与 verdict 合同。旧构建及预览脚本仅留档。
+- Studio Preview 保留宿主校验的 `targetRefs`、确认回执和分级证据。旧的通用任务 artifact rebase、客户端接地结果直接追加验收证据、把对象身份拼进任务文本的方案仅留档。
+- 基于当前实现修复两处现存行为：取消后同步结束 Task 与 Job，提交新版计划清除旧取消及失败信息。对象引用在相同世界版本下也必须匹配当前已就绪的 `previewId`。旧 Codex 工具允许清单与自动审批配置仅留档，受限执行继续走现有 ACP 路径。
+- 场景确认真机回归使用本地调试版 Oh Agent.app 与独立数据目录。Pull 提交首次在 Studio 打开时超时。修复后，在线与无头路径都由宿主复核 Preview，证据包含宿主生成的对象变更分类。修复版收到 `sceneObject` 证据时，项目仍为 revision 0 且没有 `regression-box`。桌面显示「完整场景预览已显示」，点击「确认保存」后，MCP 回读确认任务为 `accepted`、项目为 revision 1、碰撞体已落盘。外部创建的任务通过切换再返回对应 Session 加载。浏览器夹具另行验证取消不写入、确认只提交一次。

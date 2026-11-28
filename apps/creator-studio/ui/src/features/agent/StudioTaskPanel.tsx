@@ -84,7 +84,7 @@ export function StudioTaskPanel({ controller, goal, onGoalChange, projectReady, 
     ? String((previewEvidence!.data as Record<string, unknown>).previewId) : "";
   // 验证状态分三级：Host 独立验证 > City 客户端回报（试玩通过）> 未验证；
   // Story 目标没有客户端试玩通道，如实停在未验证。
-  const entityVerification = task && targetReference?.kind === "city"
+  const entityVerification = task && targetReferenceStatus === "current" && targetReference?.kind === "city"
     ? entityVerificationLevel(task.evidence, targetReference.reference) : "none";
   const confirmSaveNow = async () => {
     if (!task || !previewEvidence || !previewId || committing) return;

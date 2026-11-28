@@ -367,6 +367,7 @@ struct Preview {
     base_revision: u64,
     operation_hash: String,
     document: String,
+    changed_objects: Vec<Value>,
     created: SystemTime,
     semantic_ok: Option<bool>,
     validation_digest: Option<String>,
@@ -1382,7 +1383,7 @@ fn run_task_preview_verify(_home: &Path, _owner: &str, _instance: &str, payload:
         if preview.project_id != project { return Err("creator_preview_project_mismatch"); }
     }
     Ok(json!({"previewId":preview_id,"projectId":preview.project_id,"baseRevision":preview.base_revision,
-        "operationHash":preview.operation_hash}))
+        "operationHash":preview.operation_hash,"changedObjects":preview.changed_objects}))
 }
 
 fn run_candidate_create(home: &Path, _owner: &str, _instance: &str, payload: &Value) -> Result<Value, &'static str> {
@@ -2599,7 +2600,7 @@ fn game_preview_inner(home: &Path, actor: &str, project_id: &str, base_revision:
     let mut active_previews = previews().lock().unwrap_or_else(|p| p.into_inner());
     active_previews.retain(|_, item| item.created.elapsed().is_ok_and(|age| age <= PREVIEW_TTL));
     if active_previews.len() >= MAX_ACTIVE_PREVIEWS { return Err("creator_preview_budget_exceeded"); }
-    active_previews.insert(preview_id.clone(), Preview { actor: actor.into(), project_id: project_id.into(), base_revision, operation_hash: digest(&normalized), document: document.to_string(), created: SystemTime::now(),
+    active_previews.insert(preview_id.clone(), Preview { actor: actor.into(), project_id: project_id.into(), base_revision, operation_hash: digest(&normalized), document: document.to_string(), changed_objects: Vec::new(), created: SystemTime::now(),
         semantic_ok, validation_digest, capability_version, validation_source: source });
     let game_id = game.get("id").and_then(Value::as_str).filter(|id| valid_id(id)).unwrap_or("game").to_owned();
     Ok(json!({"previewId":preview_id,"projectId":project_id,"baseRevision":revision,"expiresInMs":PREVIEW_TTL.as_millis(),
@@ -2653,7 +2654,7 @@ fn vehicle_preview_inner(home: &Path, actor: &str, project_id: &str, base_revisi
     let mut active_previews = previews().lock().unwrap_or_else(|p| p.into_inner());
     active_previews.retain(|_, item| item.created.elapsed().is_ok_and(|age| age <= PREVIEW_TTL));
     if active_previews.len() >= MAX_ACTIVE_PREVIEWS { return Err("creator_preview_budget_exceeded"); }
-    active_previews.insert(preview_id.clone(), Preview { actor: actor.into(), project_id: project_id.into(), base_revision, operation_hash: digest(&normalized), document: serialized, created: SystemTime::now(),
+    active_previews.insert(preview_id.clone(), Preview { actor: actor.into(), project_id: project_id.into(), base_revision, operation_hash: digest(&normalized), document: serialized, changed_objects: Vec::new(), created: SystemTime::now(),
         semantic_ok, validation_digest, capability_version, validation_source: source });
     drop(active_previews);
     Ok(json!({"previewId":preview_id,"projectId":project_id,"baseRevision":revision,"vehicleId":vehicle_id,"expiresInMs":PREVIEW_TTL.as_millis(),
@@ -2782,11 +2783,6 @@ fn scene_preview_inner(home: &Path, actor: &str, project_id: &str, base_revision
     let serialized = serde_json::to_string(&document).map_err(|_| "creator_project_invalid")?;
     if serialized.len() > MAX_PROJECT_BYTES { return Err("creator_project_budget_exceeded"); }
     let preview_id = new_id("preview-")?;
-    let mut active_previews = previews().lock().unwrap_or_else(|p| p.into_inner());
-    active_previews.retain(|_, item| item.created.elapsed().is_ok_and(|age| age <= PREVIEW_TTL));
-    if active_previews.len() >= MAX_ACTIVE_PREVIEWS { return Err("creator_preview_budget_exceeded"); }
-    active_previews.insert(preview_id.clone(), Preview { actor: actor.into(), project_id: project_id.into(), base_revision, operation_hash: digest(&normalized), document: serialized.clone(), created: SystemTime::now(),
-        semantic_ok, validation_digest, capability_version, validation_source: source });
     let paths: Vec<&str> = touched.iter().map(|(path, _)| path.as_str()).collect();
     let changed_objects: Vec<Value> = touched.iter().map(|(path, action)| {
         // 稳定 id 可能含点（valid_id 允许 `.`）：只有 scene.objects. 前缀剥离，
@@ -2798,6 +2794,13 @@ fn scene_preview_inner(home: &Path, actor: &str, project_id: &str, base_revision
             else { "sceneObject" };
         json!({"id":id,"path":path,"kind":kind,"action":action})
     }).collect();
+    // Pull task evidence needs the host's change classification to apply the Studio preview gate.
+    let mut active_previews = previews().lock().unwrap_or_else(|p| p.into_inner());
+    active_previews.retain(|_, item| item.created.elapsed().is_ok_and(|age| age <= PREVIEW_TTL));
+    if active_previews.len() >= MAX_ACTIVE_PREVIEWS { return Err("creator_preview_budget_exceeded"); }
+    active_previews.insert(preview_id.clone(), Preview { actor: actor.into(), project_id: project_id.into(), base_revision, operation_hash: digest(&normalized), document: serialized.clone(), changed_objects: changed_objects.clone(), created: SystemTime::now(),
+        semantic_ok, validation_digest, capability_version, validation_source: source });
+    drop(active_previews);
     // 响应 changedObjects 优先用 SDK diff（§5.2）；缺失/截断时 Rust 通用规则兜底。
     // diff 只用于展示，不参与提交判定。
     let sdk_diff_objects = validation.and_then(|value| value.get("diff"))
@@ -3096,6 +3099,10 @@ mod tests {
         let preview = preview_scene_operations(&home, "studio-instance", project_id, 0,
             &json!([{"op":"scene.object.upsert","object":collider}])).unwrap();
         assert_eq!(preview["diff"]["paths"][0], "scene.objects.wall-1");
+        let verified = run_task_preview_verify(&home, LOCAL_CREATOR_OWNER, "studio-instance",
+            &json!({"projectId":project_id,"previewId":preview["previewId"]})).unwrap();
+        assert_eq!(verified["changedObjects"][0]["id"], "wall-1");
+        assert_eq!(verified["changedObjects"][0]["kind"], "sceneObject");
         // 语义搬运后：尺寸出界由 SDK 判负（签发但提交拒绝）；结构侧只看 ID/预算。
         let invalid = json!({"id":"wall-2","kind":"collider","shape":"box","sizeMeters":{"x":0.01,"y":2,"z":6},"transform":{
             "positionMeters":{"x":10,"y":1,"z":-2},"rotationRadians":{"x":0,"y":0,"z":0},"scale":{"x":1,"y":1,"z":1}}});

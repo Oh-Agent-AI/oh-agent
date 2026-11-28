@@ -1740,7 +1740,7 @@ fn task_plan_submit(data_home: &Path, payload: &Value) -> Result<Value, ToolErro
     }
     tx.execute("UPDATE creator_studio_tasks SET goal_revision=goal_revision+1,plan_revision=?2,step_ids_json=?3,phase='awaiting-plan-approval',updated_at_ms=?4 WHERE task_id=?1",
         rusqlite::params![task_id,expected_revision,serde_json::to_string(&step_ids).unwrap(),now_ms()]).map_err(|error| ToolError::new("storage_unavailable", format!("{error}")))?;
-    tx.execute("UPDATE creator_jobs SET status='awaiting-plan-approval',progress_json=?2,updated_at_ms=?3 WHERE job_id=?1",
+    tx.execute("UPDATE creator_jobs SET status='awaiting-plan-approval',progress_json=?2,failure_json='{}',cancel_requested=0,updated_at_ms=?3 WHERE job_id=?1",
         rusqlite::params![task_id,json!({"planRevision":expected_revision,"stepIds":step_ids}).to_string(),now_ms()]).map_err(|error| ToolError::new("storage_unavailable", format!("{error}")))?;
     let result = json!({"taskId":task_id,"phase":"awaiting-plan-approval","planRevision":expected_revision});
     append_event(&tx,&task_id,"plan","studio","creator-declared","任务计划已提交",&json!({"planRevision":expected_revision,"stepCount":steps.len(),"phase":"awaiting-plan-approval"}))?;
@@ -2010,7 +2010,7 @@ pub fn task_execute_with_executor(data_home: &Path, payload: &Value, executor: &
     execution_cancellations().lock().unwrap_or_else(|error| error.into_inner()).remove(&task_id);
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|error| ToolError::new("storage_unavailable", error.to_string()))?;
     let (_, _, current_plan, current_phase) = task_row(&tx, &task_id)?;
-    if cancelled.load(std::sync::atomic::Ordering::Relaxed) || current_phase == "cancelled" {
+    if current_phase == "cancelled" {
         connection_upsert(&tx,&push_agent_id,&session_id,ConnectionUpdate { executor:None,transport:None,state:"offline",capabilities:None,stable_error:Some(Some("codex_cancelled")),at_ms:now_ms() })?;
         tx.commit().map_err(|error| ToolError::new("storage_unavailable", error.to_string()))?;
         return Err(ToolError::new("codex_cancelled", "Task execution was cancelled."));
@@ -2018,7 +2018,25 @@ pub fn task_execute_with_executor(data_home: &Path, payload: &Value, executor: &
     if current_phase != "executing" || current_plan != expected_plan_revision {
         return Err(ToolError::new("creator_task_invalid_transition", "The task changed while the executor was running."));
     }
-    // PR11：区分「执行器自身失败」（崩溃/超时/取消——终态失败，既有语义不变）
+    let cancel_requested: bool = tx.query_row("SELECT cancel_requested FROM creator_jobs WHERE job_id=?1", [&task_id], |row| row.get(0))
+        .map_err(|error| ToolError::new("storage_unavailable", error.to_string()))?;
+    let executor_cancel_code = result.as_ref().err().map(|error| error.code)
+        .filter(|code| matches!(*code, "codex_cancelled" | "acp_cancelled"));
+    if cancel_requested || cancelled.load(std::sync::atomic::Ordering::Relaxed) || executor_cancel_code.is_some() {
+        let code = executor_cancel_code.unwrap_or("codex_cancelled");
+        let at_ms = now_ms();
+        tx.execute("UPDATE creator_studio_tasks SET phase='cancelled',updated_at_ms=?2 WHERE task_id=?1",
+            rusqlite::params![task_id,at_ms]).map_err(|error| ToolError::new("storage_unavailable", error.to_string()))?;
+        tx.execute("UPDATE creator_jobs SET status='cancelled',progress_json=?2,failure_json=?3,cancel_requested=1,updated_at_ms=?4 WHERE job_id=?1",
+            rusqlite::params![task_id,json!({"execution":{"operationId":operation_id,"executor":executor_name,"status":"cancelled","code":code}}).to_string(),json!({"code":code}).to_string(),at_ms])
+            .map_err(|error| ToolError::new("storage_unavailable", error.to_string()))?;
+        append_event(&tx,&task_id,"cancel","host","host-observed","执行器已取消",&json!({"code":code,"phase":"cancelled"}))?;
+        connection_upsert(&tx,&push_agent_id,&session_id,ConnectionUpdate { executor:None,transport:None,state:"offline",capabilities:None,stable_error:Some(Some(code)),at_ms })?;
+        tx.commit().map_err(|error| ToolError::new("storage_unavailable", error.to_string()))?;
+        notify_event_subscribers();
+        return Err(ToolError::new(code, "Task execution was cancelled."));
+    }
+    // PR11：区分「执行器自身失败」（崩溃/超时）
     // 与「执行器回块后的验收复核失败」（code-game 修复轮的唯一入口）。执行器回块
     // 里真实指认的 buildId 用于修复轮诊断（verdict/断言摘录/测试记录摘要）。
     let executor_returned = result.is_ok();
@@ -2646,9 +2664,6 @@ fn task_cancel(data_home: &Path, payload: &Value) -> Result<Value, ToolError> {
     let task_id = task_id_arg(payload, "taskId")?;
     let operation_id = task_id_arg(payload, "operationId")?;
     let hash = task_hash(payload)?;
-    if let Some(flag) = execution_cancellations().lock().unwrap_or_else(|error| error.into_inner()).get(&task_id) {
-        flag.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
     let mut db = open_db(&sessions_db(data_home)?, false)?;
     ensure_schema(&db)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|error| ToolError::new("storage_unavailable", format!("{error}")))?;
@@ -2661,7 +2676,9 @@ fn task_cancel(data_home: &Path, payload: &Value) -> Result<Value, ToolError> {
     let result = json!({"taskId":task_id,"phase":"cancelled"});
     append_event(&tx,&task_id,"cancel","studio","creator-declared","任务已取消",&json!({"phase":"cancelled"}))?;
     task_save_receipt(&tx, &operation_id, &hash, &result)?;
+    let flag = execution_cancellations().lock().unwrap_or_else(|error| error.into_inner()).get(&task_id).cloned();
     tx.commit().map_err(|error| ToolError::new("storage_unavailable", format!("{error}")))?;
+    if let Some(flag) = flag { flag.store(true, std::sync::atomic::Ordering::Relaxed); }
     notify_event_subscribers();
     task_payload(data_home, &task_id)
 }
@@ -3659,10 +3676,16 @@ mod tests {
         assert_eq!(failed["phase"], "failed");
         assert_eq!(failed["failure"]["code"], "codex_timeout");
         task_dispatch(&home, "creator.task.plan.submit", &studio_plan(task_id, 2, "execute-revise-failure"), None).unwrap();
+        assert!(job_payload(&home, task_id).unwrap()["failure"].is_null());
         task_dispatch(&home, "creator.task.plan.approve", &json!({"taskId":task_id,"planRevision":2,"expectedArtifactRevision":3,"operationId":"execute-approve-retry"}), None).unwrap();
         let cancelled = crate::mcp::creator_agent_executor::tests::FakeExecutor::failure("codex_cancelled");
         assert_eq!(task_execute_with_executor(&home, &json!({"taskId":task_id,"expectedPlanRevision":2,"expectedArtifactRevision":3,"operationId":"execute-cancelled"}), &cancelled).unwrap_err().code, "codex_cancelled");
+        assert_eq!(task_payload(&home, task_id).unwrap()["phase"], "cancelled");
+        assert_eq!(job_payload(&home, task_id).unwrap()["status"], "cancelled");
         task_dispatch(&home, "creator.task.plan.submit", &studio_plan(task_id, 3, "execute-revise-preview"), None).unwrap();
+        let revised_job = job_payload(&home, task_id).unwrap();
+        assert_eq!(revised_job["cancelRequested"], false);
+        assert!(revised_job["failure"].is_null());
         task_dispatch(&home, "creator.task.plan.approve", &json!({"taskId":task_id,"planRevision":3,"expectedArtifactRevision":3,"operationId":"execute-approve-preview"}), None).unwrap();
         let missing = crate::mcp::creator_agent_executor::tests::FakeExecutor::failure("preview_required");
         assert_eq!(task_execute_with_executor(&home, &json!({"taskId":task_id,"expectedPlanRevision":3,"expectedArtifactRevision":3,"operationId":"execute-missing-preview"}), &missing).unwrap_err().code, "preview_required");
@@ -3851,14 +3874,14 @@ mod tests {
         let running = std::thread::spawn(move || task_execute_with_executor(&execute_home,&json!({"taskId":execute_task,"expectedPlanRevision":1,"expectedArtifactRevision":3,"operationId":"external-cancel-execute"}),&WaitingExecutor));
         std::thread::sleep(std::time::Duration::from_millis(200));
         let db = open_db(&sessions_db(&home).unwrap(),false).unwrap();
-        db.execute("UPDATE creator_studio_tasks SET phase='cancelled' WHERE task_id=?1",[task_id]).unwrap();
-        db.execute("UPDATE creator_jobs SET status='cancelled',cancel_requested=1 WHERE job_id=?1",[task_id]).unwrap();
+        db.execute("UPDATE creator_jobs SET cancel_requested=1 WHERE job_id=?1",[task_id]).unwrap();
         drop(db);
         let error = running.join().unwrap().unwrap_err();
         assert_eq!(error.code,"codex_cancelled");
         assert!(started.elapsed() < std::time::Duration::from_secs(3));
         let status = task_payload(&home,task_id).unwrap();
         assert_eq!(status["phase"],"cancelled");
+        assert_eq!(job_payload(&home,task_id).unwrap()["status"],"cancelled");
         assert!(status["evidence"].as_array().unwrap().is_empty());
         std::fs::remove_dir_all(home).unwrap();
     }

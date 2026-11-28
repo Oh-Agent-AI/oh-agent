@@ -3,9 +3,13 @@ import type { WorkspaceAction, WorkspaceStep } from "./workspaceNextStep";
 import { workspaceAreaProps } from "../workspace/workspaceFocus";
 import "./workspacePreview.css";
 
-export function WorkspacePreview({ children, title, saveStatus, step, busy, hasProject, browserPreview, playtest, diagnostics, releaseRequest, contentOpen, onCloseContent, toolPanel, onAction, onOpenStory, onOpenCity, storyActive, focus, onToggleFocus }: Readonly<{
+const tabs = { city: "城市", game: "玩法", story: "剧情", tests: "测试" } as const;
+type ContentTab = Exclude<keyof typeof tabs, "tests">;
+
+export function WorkspacePreview({ children, title, saveStatus, step, busy, hasProject, browserPreview, playtest, diagnostics, releaseRequest, contentOpen, contentTab, onCloseContent, toolPanel, onAction, onOpenContent, onOpenTests, focus, onToggleFocus }: Readonly<{
   children: ReactNode;
   contentOpen: boolean;
+  contentTab: ContentTab;
   onCloseContent: () => void;
   toolPanel?: ReactNode;
   title: string;
@@ -18,9 +22,8 @@ export function WorkspacePreview({ children, title, saveStatus, step, busy, hasP
   playtest: ReactNode;
   diagnostics: ReactNode;
   onAction: (action: Exclude<WorkspaceAction, "details">) => void;
-  onOpenStory: () => void;
-  onOpenCity: () => void;
-  storyActive: boolean;
+  onOpenContent: (tab: ContentTab) => void;
+  onOpenTests: () => void;
   /** 布局模式：preview = 收起 Session 与对话，预览占满（设计基线 §1）。 */
   focus: "balanced" | "preview";
   onToggleFocus: () => void;
@@ -42,11 +45,11 @@ export function WorkspacePreview({ children, title, saveStatus, step, busy, hasP
   }, [releaseRequest, hasProject]);
   const drawer = contentOpen ? null : open;
   const action = step.action;
-  const activeTab = storyActive ? "story" : open === "playtest" ? "game" : open === "diagnostics" ? "tests" : "city";
-  const selectTab = (tab: "city" | "story" | "game" | "tests") => {
-    if (tab === "story") { setOpen(null); onOpenStory(); return; }
-    onOpenCity();
-    setOpen(tab === "game" ? "playtest" : tab === "tests" ? "diagnostics" : null);
+  const activeTab = contentOpen ? contentTab : drawer === "playtest" ? "game" : drawer === "diagnostics" ? "tests" : "city";
+  const selectTab = (tab: keyof typeof tabs) => {
+    if (tab === "tests") { onOpenTests(); setOpen("diagnostics"); return; }
+    setOpen(null);
+    onOpenContent(tab);
   };
   return <section className="workspace-preview" {...workspaceAreaProps("preview", 2, "游戏预览工作区")}>
     <div ref={previewHeading} tabIndex={-1} className="workspace-preview-heading">
@@ -66,13 +69,12 @@ export function WorkspacePreview({ children, title, saveStatus, step, busy, hasP
         onClick={onToggleFocus}>{focus === "preview" ? "返回三栏" : "全屏预览"}</button>
     </div>
     <div className="workspace-preview-canvas">{children}</div>
-    {toolPanel}
-    <div className="workspace-preview-dock" role="tablist" aria-label="Live Preview">
-      {(["city", "story", "game", "tests"] as const).map(tab => <button key={tab} type="button" role="tab" aria-selected={activeTab === tab}
-        aria-expanded={tab === "game" || tab === "tests" ? drawer === (tab === "game" ? "playtest" : "diagnostics") : undefined}
-        onClick={() => selectTab(tab)}>{tab === "city" ? "City" : tab === "story" ? "Story" : tab === "game" ? "Game" : "Tests"}</button>)}
+    <div className="workspace-preview-dock" role="tablist" aria-label="作品工作区">
+      {(Object.keys(tabs) as (keyof typeof tabs)[]).map(tab => <button key={tab} type="button" role="tab" aria-selected={activeTab === tab}
+        onClick={() => selectTab(tab)}>{tabs[tab]}</button>)}
       <span>{step.evidence ?? (browserPreview ? "浏览器场景预览 · 合成数据" : hasProject ? "试玩使用固定版本" : "")}</span>
     </div>
+    {toolPanel}
     <div ref={details} tabIndex={-1} id="workspace-preview-details" className="workspace-preview-details" hidden={!drawer}>
       {drawer === "playtest" && playtest}
       {drawer === "diagnostics" && diagnostics}

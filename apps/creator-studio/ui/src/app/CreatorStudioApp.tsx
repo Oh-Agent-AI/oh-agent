@@ -55,6 +55,7 @@ import { idlePreviewEntityDiagnostic, type PreviewEntityDiagnosticState } from "
 import { useProjectSceneAssets } from "../features/preview/useProjectSceneAssets";
 import { useAgentScenePreview } from "../features/preview/useAgentScenePreview";
 import { composeProjectSceneView } from "../features/preview/projectSceneView";
+import { scenePreviewEntityIds, readScenePreviewBaseline } from "../features/preview/scenePreview";
 import { CITY_GENERATOR_VERSION, type PlanPatchV1 } from "../../../../agent-city/ui/src/engine/planPatch";
 import { SessionSidebar } from "../features/session/SessionSidebar";
 import { useStudioSessions } from "../features/session/useStudioSessions";
@@ -348,19 +349,20 @@ export function CreatorStudioApp() {
   // 视口引擎实例（creator.scene.capture 从这里取帧）；projectRef 供宿主转发的
   // 处理器读取当前 revision（handlers effect 的闭包是空依赖，拿不到新 state）。
   const studioEngineRef = useRef<CityEngine | null>(null);
-  const [baseViewport, setBaseViewport] = useState<{ engine: CityEngine | null; status: "loading" | "ready" | "failed" }>({ engine: null, status: "loading" });
+  const [baseViewport, setBaseViewport] = useState<{ engine: CityEngine | null; layout: CityEngine["currentLayout"]; status: CityViewStatus }>({ engine: null, layout: null, status: "loading" });
   const isolatedProjectEngineRef = useRef<CityEngine | null>(null);
   const baseViewportStatusRef = useRef<"loading" | "ready" | "failed">("loading");
   const setBaseEngine = (engine: CityEngine | null, isolated = false) => {
     isolatedProjectEngineRef.current = isolated ? engine : null;
     baseViewportStatusRef.current = "loading";
     studioEngineRef.current = engine;
-    setBaseViewport({ engine, status: "loading" });
+    setBaseViewport({ engine, layout: null, status: "loading" });
   };
   const setBaseStatus = (status: "loading" | "ready" | "failed") => {
     baseViewportStatusRef.current = status;
     const engine = studioEngineRef.current;
-    setBaseViewport(previous => previous.engine === engine && previous.status === status ? previous : { engine, status });
+    const layout = engine?.currentLayout ?? null;
+    setBaseViewport(previous => previous.engine === engine && previous.status === status && previous.layout === layout ? previous : { engine, layout, status });
   };
   const projectRef = useRef<Project | null>(null);
   projectRef.current = project;
@@ -1112,31 +1114,35 @@ export function CreatorStudioApp() {
     return composeProjectSceneView(projectCity?.worldScene, { scene: loaded.scene, assets: loaded.assets, files: loaded.files });
   }, [project, projectCity?.worldScene, loadedProjectScene.key, loadedProjectScene.state]);
 
+  const sceneBaseline = useMemo(() => baseViewport.status === "ready" && baseViewport.engine === studioEngineRef.current
+    && project?.cityLayout && viewportSeed !== null
+    ? readScenePreviewBaseline(baseViewport.engine, viewportSeed, project.cityLayout.worldRevision, !!projectCityKey)
+    : null, [baseViewport, project?.cityLayout, viewportSeed, projectCityKey]);
   // A second, read-only renderer keeps the original edit session and its pending saves alive.
   // Task scene previews replay the complete saved scene; city patches still require one complete patch.
   const agentCityPreview = useMemo(() => {
     if (!project || hasUncommittedProjectEdits || draftCityView || viewportSeed === null || !project.cityLayout?.worldRevision
-      || baseViewport.status !== "ready" || baseViewport.engine !== studioEngineRef.current
-      || !matchesPreviewBase(baseViewport.engine, viewportSeed, project.cityLayout.worldRevision)) return null;
+      || baseViewport.status !== "ready" || baseViewport.engine !== studioEngineRef.current) return null;
     if (activePreview?.sceneOperations) {
       const plan = agentScenePreview.plan;
       const loaded = agentScenePreview.state;
       if (activePreview.projectId !== project.projectId || activePreview.revision !== project.revision || !plan
-        || loaded?.context !== plan || loaded.status !== "ready" || !loaded.assets || !loaded.files) return null;
+        || !sceneBaseline || loaded?.context !== plan || loaded.status !== "ready" || !loaded.assets || !loaded.files) return null;
       if (projectCityKey && !projectCity?.city) return null;
       const worldScene = composeProjectSceneView(projectCity?.worldScene, { scene: plan.scene, assets: loaded.assets, files: loaded.files });
       if (!worldScene) return null;
-      return { patch: null, worldScene, worldScenePreview: true, seed: viewportSeed, worldRevision: project.cityLayout.worldRevision,
+      return { ...sceneBaseline, worldScene, worldScenePreview: true, seed: viewportSeed,
         baseEngine: baseViewport.engine, isolated: !!projectCityKey, profile: projectCityKey ? projectCity!.city!.profile : worldProfile };
     }
     const raw = agentCommit?.proposal.cityPatch;
-    if (!agentCommit?.proposal.requiresCityPreview || !raw || typeof raw !== "object" || Array.isArray(raw)
+    if (!matchesPreviewBase(baseViewport.engine, viewportSeed, project.cityLayout.worldRevision)
+      || !agentCommit?.proposal.requiresCityPreview || !raw || typeof raw !== "object" || Array.isArray(raw)
       || project.projectId !== agentCommit.projectId || project.revision !== agentCommit.expectedRevision
       || (raw as { seed?: unknown }).seed !== viewportSeed) return null;
     if (projectCityKey && (!projectCity?.city || projectCity.key !== projectCityKey || !validateWorldPlanPatch(raw, viewportSeed, CITY_GENERATOR_VERSION).ok)) return null;
     return { patch: raw as PlanPatchV1, seed: viewportSeed, worldRevision: project.cityLayout.worldRevision, baseEngine: baseViewport.engine, isolated: !!projectCityKey,
       profile: projectCityKey ? projectCity!.city!.profile : worldProfile };
-  }, [activePreview, agentScenePreview.plan, agentScenePreview.state, agentCommit, project, hasUncommittedProjectEdits, draftCityView, viewportSeed, projectCityKey, projectCity, worldProfile, baseViewport]);
+  }, [activePreview, agentScenePreview.plan, agentScenePreview.state, agentCommit, project, hasUncommittedProjectEdits, draftCityView, viewportSeed, projectCityKey, projectCity, worldProfile, baseViewport, sceneBaseline]);
   // R2 诊断：sceneOperations 预览未就绪时，给出具体卡住的门控（与上方 memo 同条件）。
   const scenePreviewGateReason = useMemo<string | null>(() => {
     if (!activePreview?.sceneOperations) return null;
@@ -1147,7 +1153,7 @@ export function CreatorStudioApp() {
     if (baseViewport.status !== "ready") return "基线视口尚未就绪";
     if (baseViewport.engine !== studioEngineRef.current) return "基线引擎不匹配";
     if (!project.cityLayout?.worldRevision) return "项目未绑定 City 布局";
-    if (!matchesPreviewBase(baseViewport.engine, viewportSeed, project.cityLayout.worldRevision)) return "基线种子与布局不一致";
+    if (!sceneBaseline) return "无法读取与项目匹配的城市视口";
     if (activePreview.projectId !== project.projectId) return "预览属于其他项目";
     if (activePreview.revision !== project.revision) return `预览基线 ${activePreview.revision} ≠ 当前 ${project.revision}`;
     const plan = agentScenePreview.plan;
@@ -1159,21 +1165,19 @@ export function CreatorStudioApp() {
     if (!loaded.assets || !loaded.files) return "资产快照不完整";
     if (projectCityKey && !projectCity?.city) return "项目 City 实例尚未加载";
     return null;
-  }, [activePreview, agentScenePreview.plan, agentScenePreview.state, project, hasUncommittedProjectEdits, draftCityView, viewportSeed, projectCityKey, projectCity, baseViewport]);
+  }, [activePreview, agentScenePreview.plan, agentScenePreview.state, project, hasUncommittedProjectEdits, draftCityView, viewportSeed, projectCityKey, projectCity, baseViewport, sceneBaseline]);
   const agentViewportPreviewId = activePreview?.sceneOperations ? activePreview.previewId : agentCommit?.previewId;
   // 预览就绪后自动把镜头带到第一个改动对象；同一 Preview 只定位一次（手动“查看改动”仍可重定位）。
-  const autoFocusPreviewRef = useRef<string | null>(null);
+  const autoFocusPreviewRef = useRef<{ id: string; engine: CityEngine } | null>(null);
   useEffect(() => {
+    const engine = agentPreviewEngineRef.current;
     if (!activePreview?.sceneOperations || !agentCityPreview || agentPreviewStatus?.context !== agentCityPreview
-      || agentPreviewStatus.status !== "ready" || !agentPreviewEngineRef.current) return;
-    if (autoFocusPreviewRef.current === activePreview.previewId) return;
-    autoFocusPreviewRef.current = activePreview.previewId;
-    const evidence = studioTasks.task?.evidence.find(item => item.kind === "preview" && item.trustLevel === "host-observed"
-      && (item.data as { previewId?: unknown } | null)?.previewId === activePreview.previewId);
-    const changed = (evidence?.data as { changedObjects?: unknown } | null)?.changedObjects;
-    const entityId = Array.isArray(changed) ? changed.find(item => typeof (item as { id?: unknown })?.id === "string") : null;
-    if (entityId) agentPreviewEngineRef.current.focusEntity(String((entityId as { id: string }).id));
-  }, [activePreview, agentCityPreview, agentPreviewStatus, studioTasks.task]);
+      || agentPreviewStatus.status !== "ready" || !engine) return;
+    if (autoFocusPreviewRef.current?.id === activePreview.previewId && autoFocusPreviewRef.current.engine === engine) return;
+    if (scenePreviewEntityIds(activePreview.sceneOperations).some(id => engine.focusEntity(id))) {
+      autoFocusPreviewRef.current = { id: activePreview.previewId, engine };
+    }
+  }, [activePreview, agentCityPreview, agentPreviewStatus]);
 
   const resolveAgentCommit = async (approve: boolean) => {    const pending = agentCommit;
     if (!pending || busy) return;
@@ -1371,19 +1375,20 @@ export function CreatorStudioApp() {
     const current = projectRef.current;
     if (!current?.cityId || current.cityRevision === undefined) return null;
     if (source === "draft" && (draftCityViewRef.current?.cityId !== current.cityId || draftCityViewRef.current.revision !== current.cityRevision)) return null;
-    if (source === "agent") {
-      const taskPreviewMatches = !!activePreview?.sceneOperations && activePreview.projectId === current.projectId && activePreview.revision === current.revision;
-      const commitPreviewMatches = agentCommit?.projectId === current.projectId && agentCommit.expectedRevision === current.revision;
-      if (!taskPreviewMatches && !commitPreviewMatches) return null;
-    }
+    const previewId = source === "agent" ? agentViewportPreviewId : undefined;
+    if (source === "agent" && (!previewId || !agentCityPreview || agentPreviewStatus?.context !== agentCityPreview
+      || agentPreviewStatus.status !== "ready")) return null;
     const worldRevision = entityEngineFor(source)?.getCitySdkLayoutView()?.worldRevision
       ?? (source === "base" ? current.cityLayout?.worldRevision : undefined);
     return worldRevision ? { projectId: current.projectId, cityId: current.cityId, projectRevision: current.revision,
-      cityRevision: current.cityRevision, worldRevision } : null;
+      cityRevision: current.cityRevision, worldRevision, ...(previewId ? { previewId } : {}) } : null;
   };
   const selectedEntityScope = selectedEntity ? entityScopeFor(selectedEntitySource.current) : null;
+  const selectedEntityScopeRef = useRef(selectedEntityScope);
+  selectedEntityScopeRef.current = selectedEntityScope;
   const selectedEntityStatus = selectedEntity ? previewEntityReferenceStatus(selectedEntity, selectedEntityScope) : "wrong-project" as const;
-  const selectedEntityVerification = selectedEntity ? entityVerificationLevel(studioTasks.task?.evidence ?? [], selectedEntity) : "none" as const;
+  const selectedEntityVerification = selectedEntity && selectedEntityStatus === "current"
+    ? entityVerificationLevel(studioTasks.task?.evidence ?? [], selectedEntity) : "none" as const;
   const selectPreviewEntity = (picked: CityEntitySelection | null, source: PreviewViewportSource) => {
     if (!picked) {
       if (selectedEntitySource.current === source) { setSelection(null); setEntityDiagnostic(idlePreviewEntityDiagnostic); }
@@ -1403,20 +1408,13 @@ export function CreatorStudioApp() {
     if (source === "draft" && (draftCityViewRef.current?.cityId !== current.cityId || draftCityViewRef.current.revision !== current.cityRevision)) {
       setMessage("独立城市预览不属于当前 Project 的绑定版本，请返回项目视图后重新选择对象。"); return;
     }
-    let previewId: string | undefined;
-    if (source === "agent") {
-      if (activePreview?.sceneOperations && activePreview.projectId === current.projectId && activePreview.revision === current.revision) previewId = activePreview.previewId;
-      else if (agentCommit?.projectId === current.projectId && agentCommit.expectedRevision === current.revision) previewId = agentCommit.previewId;
-      if (!previewId) { setMessage("Agent Preview 已过期，请重新生成预览并选择对象。"); return; }
-    }
-    const worldRevision = entityEngineFor(source)?.getCitySdkLayoutView()?.worldRevision;
-    if (!worldRevision) { setMessage("当前 Preview 的 World Revision 尚未就绪，请稍后重新选择对象。"); return; }
+    const scope = entityScopeFor(source);
+    if (!scope) { setMessage("当前 Preview 尚未就绪，请稍后重新选择对象。"); return; }
     try {
       const reference = parsePreviewEntityReference({
-        schemaVersion: 1, projectId: current.projectId, cityId: current.cityId,
+        ...scope, schemaVersion: 1,
         entityId: picked.entityId, label: picked.label, entityKind: picked.kind,
-        projectRevision: current.revision, cityRevision: current.cityRevision, worldRevision,
-        ...(previewId ? { previewId } : {}), pose: picked.pose,
+        pose: picked.pose,
       });
       selectedEntitySource.current = source;
       setSelection({ scope: selectionScope, target: reference.label, reference });
@@ -1443,9 +1441,8 @@ export function CreatorStudioApp() {
         ...(reference.support?.regionId ? { regionId: reference.support.regionId } : {}),
       }));
       if (engine.getCitySdkLayoutView()?.worldRevision !== reference.worldRevision) throw new Error("revision_conflict");
-      const current = projectRef.current;
-      if (!current || current.projectId !== reference.projectId || current.revision !== reference.projectRevision) throw new Error("preview_entity_reference_stale");
       if (selectionRef.current?.reference !== reference) return;
+      if (previewEntityReferenceStatus(reference, selectedEntityScopeRef.current) !== "current") throw new Error("preview_entity_reference_stale");
       if (inspection.status === "ready") {
         const supported = attachPreviewEntitySupport(reference, {
           ...(inspection.regionId ? { regionId: inspection.regionId } : {}), ...(inspection.layerId ? { surfaceId: inspection.layerId } : {}),
@@ -1466,13 +1463,15 @@ export function CreatorStudioApp() {
     const evidence = studioTasks.task?.evidence.find(item => item.kind === "preview" && item.trustLevel === "host-observed"
       && (item.data as { previewId?: unknown } | null)?.previewId === studioTasks.task?.proposedChangeSetId);
     const changed = (evidence?.data as { changedObjects?: unknown } | null)?.changedObjects;
-    const ids = Array.isArray(changed) ? changed.flatMap(item => item && typeof item === "object" && typeof (item as { id?: unknown }).id === "string" ? [String((item as { id: string }).id)] : []) : [];
+    const ids = activePreview?.sceneOperations ? scenePreviewEntityIds(activePreview.sceneOperations)
+      : Array.isArray(changed) ? changed.flatMap(item => item && typeof item === "object" && typeof (item as { id?: unknown }).id === "string" ? [String((item as { id: string }).id)] : []) : [];
     const entityId = selectedEntity && ids.includes(selectedEntity.entityId) ? selectedEntity.entityId : ids[0];
     if (!entityId) { setMessage("当前结果没有可定位的实体 ID，请查看原始差异。"); return; }
     setAgentRevealSignal(value => value + 1);
     if (agentCityPreview) {
       if (agentPreviewStatus?.context !== agentCityPreview || agentPreviewStatus.status !== "ready") { setMessage("Agent 三维 Preview 尚未就绪，就绪后再定位改动。"); return; }
-      if (!agentPreviewEngineRef.current?.focusEntity(entityId)) setMessage("Preview 中没有这个 entityId，请重新选择对象；未按名称替换目标。");
+      const engine = agentPreviewEngineRef.current;
+      if (!engine || ![entityId, ...ids.filter(id => id !== entityId)].some(id => engine.focusEntity(id))) setMessage("当前预览中没有可定位的改动对象。");
       return;
     }
     if (activePreview?.sceneOperations) { setMessage("完整场景 Preview 尚未就绪，不能定位或保存。"); return; }
@@ -1567,9 +1566,10 @@ export function CreatorStudioApp() {
         title={draftCityView?.name ?? (installedWorldView ? "世界包预览" : project?.title ?? "城市场景")}
         saveStatus={editingGame ? hasUncommittedProjectEdits ? "未保存" : "草稿已保存" : null}
         step={activePanel === "story" ? { status: "剧情创作" } : nextStep} hasProject={editingGame && activePanel !== "story"} busy={busy} browserPreview={browserPreview}
-        contentOpen={contentOpen} onCloseContent={() => setContentOpen(false)} onOpenStory={() => openStoryTool()} onOpenCity={() => openWorkspacePanel("agent")} storyActive={activePanel === "story" && contentOpen}
-        toolPanel={<WorkspaceContentDrawer open={contentOpen} panel={activePanel} onClose={() => setContentOpen(false)}
-          onSelect={tool => tool === "story" ? openStoryTool() : openWorkspacePanel(tool)}>
+        contentOpen={contentOpen} contentTab={activePanel === "story" ? "story" : activePanel === "play" || activePanel === "code" ? "game" : "city"}
+        onCloseContent={() => setContentOpen(false)} onOpenTests={() => openWorkspacePanel("agent")}
+        onOpenContent={tab => tab === "story" ? openStoryTool() : openWorkspacePanel(tab === "city" ? "project" : activePanel === "code" ? "code" : "play")}
+        toolPanel={<WorkspaceContentDrawer open={contentOpen} onClose={() => setContentOpen(false)}>
 
         {activePanel === "code" && <CodeGamePreviewPanel request={creatorRequest} browserPreview={browserPreview} requestedBuildId={codePreviewBuildId} requestedSourceCityId={codePreviewSourceCityId} workspaceId={codeGameWorkspace?.workspaceId ?? null} onMessage={setMessage} />}
         {activePanel === "project" && <ProjectPanel
@@ -1600,7 +1600,9 @@ export function CreatorStudioApp() {
           setPreviewId={setPreviewId} setPreviewKind={setPreviewKind} onPreviewGame={() => void preview()} onPreviewScene={() => void previewScene()}
           onImportModel={() => void importModel()} onPreviewMount={() => void previewMount()} onPreviewSkin={value => void previewSkin(value)} onCommit={() => void commit()}
           onOpenProject={() => openWorkspacePanel("project")} onMessage={setMessage}
-        />}</>}
+        />}
+          {editingGame && contentOpen && candidatePanel}
+        </>}
           {storyTool && <div hidden={activePanel !== "story"} className="workspace-story-tool">
             <StoryEditorPanel request={creatorRequest} browserPreview={browserPreview} initialStoryId={storyTool.storyId} agentSlot={storyAgentSlot} onDraftStateChange={setStoryHasDraft} taskController={studioTasks} onTaskScopeChange={setStoryTaskScope} />
           </div>}

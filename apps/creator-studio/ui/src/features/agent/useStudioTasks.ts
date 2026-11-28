@@ -119,6 +119,18 @@ export function useStudioTasks(request: CreatorRequest, scope: TaskScope, enable
             try {
               await request("creator.connection.heartbeat", { agentId: "creator-studio-local", sessionId, state: "online" });
               await refreshConnections(sessionId);
+              // A Pull agent can create a new task after this Session was opened.
+              // Task events are keyed by taskId, so discover it before subscribing.
+              if (!taskRef.current || ["accepted", "rejected", "failed", "cancelled"].includes(taskRef.current.phase)) {
+                const previous = taskRef.current;
+                const latest = await request<{ jobs?: unknown[] }>("creator.session.status", { sessionId });
+                if (generation !== generationRef.current || taskRef.current !== previous) return;
+                const job = (latest.jobs ?? []).find(item => item && typeof item === "object" && (item as { kind?: unknown }).kind === "studio-task");
+                if (job) {
+                  const next = parseStudioTask(job);
+                  if (next.taskId !== previous?.taskId) applyTask(next);
+                }
+              }
             } catch (cause) {
               if (generation === generationRef.current) setConnectionError(cause instanceof Error ? cause.message : "creator_connection_heartbeat_failed");
             }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { validateWorldPlanPatch, type CityInstanceV1, type CityProjectAssetCatalogV1, type CityWorldProfileV1, type SceneDraftV1 } from "@oh-agent/city-sdk";
 import type { CityViewStatus, CityWorldSnapshot, Project, ProjectCityState } from "../../contracts/creatorStudio";
 // 视口与 City 插件共享同一份引擎与装配管线，保证 Studio 看到的是同一座城市。
-import { CityViewport } from "../../../../../agent-city/ui/src/viewport/CityViewport";
+import { CityViewport, type PreparedCityBase } from "../../../../../agent-city/ui/src/viewport/CityViewport";
 import type { CityEngine, CityEntitySelection } from "../../../../../agent-city/ui/src/engine/CityEngine";
 import type { EntityVerificationLevel, PreviewEntityReference, PreviewEntityReferenceStatus } from "../../contracts/previewContext";
 import { PreviewEntityDiagnosticCard, type PreviewEntityDiagnosticState } from "../preview/PreviewEntityContext";
@@ -14,7 +14,9 @@ import { CITY_GENERATOR_VERSION, type PlanPatchV1 } from "../../../../../agent-c
 import { SceneTargetPicker } from "./SceneTargetPicker";
 
 export type AgentCityPreview = {
-  patch: PlanPatchV1 | null;
+  patch?: PlanPatchV1;
+  preparedBase?: PreparedCityBase;
+  layoutDrift?: boolean;
   worldScene?: { scene: SceneDraftV1; assets: CityProjectAssetCatalogV1; files: ReadonlyMap<string, Uint8Array> };
   worldScenePreview?: boolean;
   seed: number;
@@ -79,6 +81,7 @@ export function CityViewportPanel(props: Readonly<{
     onEntitySelect, selectedEntity, selectedEntityStatus, selectedEntityVerification, entityDiagnostic, onFocusEntity, onInspectEntity,
   } = props;
   const comparisonEngine = useRef<CityEngine | null>(null);
+  const initializedComparison = useRef<CityEngine | null>(null);
   const [baseForPreview, setBaseForPreview] = useState<string | null>(null);
   useEffect(() => { setBaseForPreview(null); }, [props.agentRevealSignal]);
   const showBase = !!agentPreviewId && baseForPreview === agentPreviewId;
@@ -132,13 +135,17 @@ export function CityViewportPanel(props: Readonly<{
         if (base && preview) (showBase ? preview : base).copyOrbitViewFrom(showBase ? base : preview);
         setBaseForPreview(showBase ? null : agentPreviewId);
       }}>{showBase ? "查看 Agent 修改" : "查看修改前"}</button>}
-    {agentCityPreview && <div aria-hidden={showBase} style={{ visibility: showBase ? "hidden" : "visible" }} className="viewport-frame viewport-agent-preview"><CityViewport key={agentPreviewId} seed={agentCityPreview.seed} worldProfile={agentCityPreview.profile} isolatedDraft={agentCityPreview.isolated} previewPatch={agentCityPreview.patch} worldScene={agentCityPreview.worldScene} worldScenePreview={agentCityPreview.worldScenePreview} registerProbe={false} focusSignal={focusSignal}
+    {agentCityPreview && <div aria-hidden={showBase} style={{ visibility: showBase ? "hidden" : "visible" }} className="viewport-frame viewport-agent-preview"><CityViewport key={agentPreviewId} seed={agentCityPreview.seed} preparedBase={agentCityPreview.preparedBase} worldProfile={agentCityPreview.profile} isolatedDraft={agentCityPreview.isolated} previewPatch={agentCityPreview.patch} worldScene={agentCityPreview.worldScene} worldScenePreview={agentCityPreview.worldScenePreview} registerProbe="agent-preview" focusSignal={focusSignal}
       onEntitySelect={selection => onEntitySelect(selection, "agent")}
       onEngineChange={engine => { comparisonEngine.current = engine; setAgentEngine(engine); }} onViewportStatus={(status, code) => {
-        if (status === "ready" && agentCityPreview.baseEngine) comparisonEngine.current?.copyOrbitViewFrom(agentCityPreview.baseEngine);
+        const engine = comparisonEngine.current;
+        if (status === "ready" && engine && agentCityPreview.baseEngine && initializedComparison.current !== engine) {
+          engine.copyOrbitViewFrom(agentCityPreview.baseEngine);
+          initializedComparison.current = engine;
+        }
         onAgentViewportStatus(status, code);
       }} />
-      <div className="viewport-savebar" role="status">Agent 临时预览 · 不会保存到城市</div></div>}
+      <div className="viewport-savebar" role="status">Agent 临时预览{agentCityPreview.layoutDrift ? " · 使用当前城市视图，项目绑定布局较旧" : ""}</div></div>}
     {selectedEntity && <PreviewEntityDiagnosticCard reference={selectedEntity} status={selectedEntityStatus} verification={selectedEntityVerification} diagnostic={entityDiagnostic}
       onInspect={onInspectEntity} onFocus={onFocusEntity} />}
   </section>;

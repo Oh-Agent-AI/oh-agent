@@ -10,7 +10,7 @@ const reference = parsePreviewEntityReference({
   entityKind: "scene-model", projectRevision: 4, cityRevision: 8, worldRevision: "world-v3", previewId: "preview-a",
   pose: { x: 12, y: 3, z: -8, heading: Math.PI / 2 },
 });
-const scope = { projectId: "project-a", cityId: "city-a", projectRevision: 4, cityRevision: 8, worldRevision: "world-v3" };
+const scope = { projectId: "project-a", cityId: "city-a", projectRevision: 4, cityRevision: 8, worldRevision: "world-v3", previewId: "preview-a" };
 
 test("preview entity references preserve stable identity, revision, pose and support", () => {
   assert.equal(reference.entityId, "taxi-17");
@@ -18,6 +18,9 @@ test("preview entity references preserve stable identity, revision, pose and sup
   assert.equal(previewEntityReferenceStatus(reference, null), "stale");
   assert.equal(previewEntityReferenceStatus(reference, { ...scope, projectRevision: 5 }), "stale");
   assert.equal(previewEntityReferenceStatus(reference, { ...scope, worldRevision: "world-v4" }), "stale");
+  assert.equal(previewEntityReferenceStatus(reference, { ...scope, previewId: "preview-b" }), "stale");
+  assert.equal(previewEntityReferenceStatus(reference, { ...scope, previewId: undefined }), "stale");
+  assert.equal(previewEntityReferenceStatus({ ...reference, previewId: undefined }, { ...scope, previewId: undefined }), "current");
   assert.equal(previewEntityReferenceStatus(reference, { ...scope, projectId: "project-b" }), "wrong-project");
   const supported = attachPreviewEntitySupport(reference, { regionId: "bridge-road", surfaceId: "bridge-deck" });
   assert.deepEqual(supported.support, { regionId: "bridge-road", surfaceId: "bridge-deck" });

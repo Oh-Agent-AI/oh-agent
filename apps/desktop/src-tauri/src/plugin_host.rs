@@ -782,8 +782,10 @@ fn poll_plugin_call_queue(app: &tauri::AppHandle) {
     if definition.local_calls.is_empty() { return; }
     let home = crate::overview::data_home();
     let _ = agent_vitals_runtime::query::plugin_calls::release_orphaned_claims(&home, &plugin_id, &instance_id);
+    let mut broker_methods = definition.local_calls.clone();
+    if plugin_id == "creator-studio" { broker_methods.push("creator.task.preview.verify".into()); }
     let Ok(calls) = agent_vitals_runtime::query::plugin_calls::claim_pending(
-        &home, &plugin_id, &instance_id, &definition.local_calls, 8,
+        &home, &plugin_id, &instance_id, &broker_methods, 8,
     ) else { return; };
     for (index, call) in calls.iter().enumerate() {
         // 方法请求预算（§5.5）：宿主按描述符执行；信封包装开销单独留余量。
@@ -792,10 +794,13 @@ fn poll_plugin_call_queue(app: &tauri::AppHandle) {
         // PR05 纯宿主本地方法：City 冻结快照服务不依赖视口，Studio 在场也由宿主
         // 直接作答（webview 没有 handler，投递只会得到 plugin_call_method_unavailable）；
         // 预算由描述符 localCallBudgets 执行，超预算由 respond_with_budget 终结。
-        if method == "creator.code.test.city_snapshot" || method == "creator.code.test.record"
+        if (plugin_id == "creator-studio" && method == "creator.task.preview.verify")
+            || method == "creator.code.test.city_snapshot" || method == "creator.code.test.record"
             || method == "creator.code.project.create" {
             let payload = call.get("payload").filter(|value| value.is_object()).cloned().unwrap_or_else(|| json!({}));
-            let result = if method == "creator.code.test.city_snapshot" {
+            let result = if method == "creator.task.preview.verify" {
+                answer_headless_call(&home, &method, &payload)
+            } else if method == "creator.code.test.city_snapshot" {
                 crate::creator_code_game::city_test_snapshot(&home, &payload)
             } else if method == "creator.code.build" {
                 // PR14：基线构建（MCP crate 实现；build 返回 data 直接回执）。
@@ -817,7 +822,7 @@ fn poll_plugin_call_queue(app: &tauri::AppHandle) {
             if let Some(call_id) = call["callId"].as_str() {
                 if let Err(code) = agent_vitals_runtime::query::plugin_calls::respond_with_budget(
                     &home, &plugin_id, &instance_id, call_id, &response, response_budget) {
-                    agent_vitals_runtime::logging::log_warn("plugin_host", &format!("local snapshot response not recorded code={code}"));
+                    agent_vitals_runtime::logging::log_warn("plugin_host", &format!("local host response not recorded code={code}"));
                 }
             }
             continue;

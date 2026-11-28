@@ -21,6 +21,7 @@ export type PreviewEntityScope = Readonly<{
   projectRevision: number;
   cityRevision: number;
   worldRevision: string;
+  previewId?: string;
 }>;
 
 export type PreviewEntityReferenceStatus = "current" | "wrong-project" | "stale";
@@ -72,7 +73,8 @@ export function previewEntityReferenceStatus(reference: PreviewEntityReference, 
   if (!current) return "stale";
   if (reference.projectId !== current.projectId) return "wrong-project";
   return reference.cityId === current.cityId && reference.projectRevision === current.projectRevision
-    && reference.cityRevision === current.cityRevision && reference.worldRevision === current.worldRevision ? "current" : "stale";
+    && reference.cityRevision === current.cityRevision && reference.worldRevision === current.worldRevision
+    && reference.previewId === current.previewId ? "current" : "stale";
 }
 
 export function previewEntityTaskContext(reference: PreviewEntityReference): string {

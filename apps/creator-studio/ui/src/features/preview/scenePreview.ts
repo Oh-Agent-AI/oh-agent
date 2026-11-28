@@ -1,7 +1,32 @@
 import { validateSceneDraft, type SceneDraftV1 } from "@oh-agent/city-sdk";
+import type { CityEngine } from "../../../../../agent-city/ui/src/engine/CityEngine";
 
 const object = (value: unknown): Record<string, unknown> | null => value && typeof value === "object" && !Array.isArray(value)
   ? value as Record<string, unknown> : null;
+
+type SceneBaselineEngine = Pick<CityEngine, "currentSeed" | "currentModel" | "currentLayout" | "currentBackdrop" | "getCitySdkLayoutView">;
+
+export function readScenePreviewBaseline(engine: SceneBaselineEngine | null, seed: number, pinnedRevision: string, independent: boolean) {
+  if (!engine || engine.currentSeed !== seed || engine.currentLayout?.seed !== seed || !engine.currentModel) return null;
+  const worldRevision = engine.getCitySdkLayoutView()?.worldRevision;
+  if (!worldRevision || (independent && worldRevision !== pinnedRevision)) return null;
+  // A legacy layout snapshot only records road facts. Scene object coordinates can
+  // be reviewed against the current same-seed view, whose exact layout we reuse.
+  return { worldRevision, layoutDrift: worldRevision !== pinnedRevision, preparedBase: {
+    model: engine.currentModel, layout: engine.currentLayout, backdrop: engine.currentBackdrop,
+  } };
+}
+
+export function scenePreviewEntityIds(operations: readonly Record<string, unknown>[]): string[] {
+  const ids = new Set<string>();
+  for (const operation of operations) {
+    const id = object(operation.object)?.id ?? operation.objectId;
+    if (typeof id !== "string") continue;
+    if (operation.op === "scene.object.remove" || operation.op === "anchor.remove") ids.delete(id);
+    else ids.add(id);
+  }
+  return [...ids];
+}
 
 export function isSceneObjectPreviewOperations(operations: unknown): boolean {
   return Array.isArray(operations) && operations.length > 0 && operations.length <= 128 && operations.every(operation => {

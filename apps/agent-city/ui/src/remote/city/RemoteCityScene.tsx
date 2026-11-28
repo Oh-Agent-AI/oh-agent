@@ -82,7 +82,7 @@ function RemoteCitySceneContent({ snapshot, battle, palettes, heroBuildingId, di
         rows: new Map() } as unknown as CityModel;
       const layout = hydrateRemoteCityLayout(snapshot.layout);
       current.setLabelsVisible(true);
-      current.applyRemoteModel(model, layout, snapshot.layout.backdrop);
+      current.applyPreparedLayout(model, layout, snapshot.layout.backdrop);
       const camera = current.captureReturnView();
       cityCamera.current = { ...snapshot.layout.camera, controls: camera.controls };
       current.restoreReturnView(cityCamera.current);
