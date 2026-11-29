@@ -112,6 +112,10 @@ const vectors = [
   { id: "scene-v2-reject-dangling-path", entry: "scene.v2.apply", args: { scene: touringV2, operations: [
     { op: "scene.path.remove", pathId: pathV2.id },
   ] } },
+  { id: "scene-v2-max-operations", entry: "scene.v2.apply", args: { scene: emptyV2,
+    operations: Array.from({ length: 128 }, () => ({ op: "scene.object.remove", objectId: "missing" })) } },
+  { id: "scene-v2-over-operations", entry: "scene.v2.apply", args: { scene: emptyV2,
+    operations: Array.from({ length: 129 }, () => ({ op: "scene.object.remove", objectId: "missing" })) } },
   { id: "game-pack-ok", entry: "game.pack.validate", args: { raw: flightPack } },
   { id: "game-pack-invalid", entry: "game.pack.validate", args: { raw: { ...flightPack, slots: {} } } },
   { id: "world-parameters-direct-ok", entry: "world.parameters.validate",

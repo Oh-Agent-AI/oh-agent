@@ -6,6 +6,7 @@ import {
 } from "../src/sceneV2";
 import type { Result } from "../src/types";
 import { validateSceneDraft } from "../src/validate";
+import { CREATOR_LIMITS_V1 } from "../src/creatorCapabilities";
 
 const transform = {
   positionMeters: { x: 0, y: 50, z: 0 }, rotationRadians: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 },
@@ -112,4 +113,12 @@ test("applies batches atomically with forward references and referential deletes
     { op: "scene.object.remove", objectId: airplane.id },
   ]), "scene_transform_invalid");
   expectCode(applySceneOperationsV2(empty, [{ op: "scene.object.remove", objectId: airplane.id, extra: true }]), "scene_v2_operation_invalid");
+});
+
+test("scene operation batches respect the existing Creator preview limit", () => {
+  assert.equal(SCENE_V2_LIMITS.operations, 128);
+  assert.equal(SCENE_V2_LIMITS.operations, CREATOR_LIMITS_V1.maxOperationsPerPreview);
+  const remove = { op: "scene.object.remove", objectId: "missing" };
+  assert.deepEqual(expectValue(applySceneOperationsV2(empty, Array(128).fill(remove))), empty);
+  expectCode(applySceneOperationsV2(empty, Array(129).fill(remove)), "scene_v2_operations_invalid");
 });
