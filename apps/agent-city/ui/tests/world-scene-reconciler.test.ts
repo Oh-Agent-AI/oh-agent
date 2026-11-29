@@ -230,6 +230,24 @@ test("reconciler drives independent motion in world coordinates and preserves ph
   runtime.dispose();
 });
 
+test("resetting motion updates only the selected entity on the next paused frame", async () => {
+  const runtime = new WorldBehaviorAdapter("city-1/reset");
+  const h = harness(scope, runtime);
+  const motion = { kind: "orbit" as const, centerMeters: { x: 0, y: 50, z: 0 }, radiusMeters: 10,
+    speedMetersPerSecond: 5, phaseRadians: 0, orientToPath: true };
+  const make = (id: string) => ({ ...plane(id), components: { motion } });
+  await apply(h, scene([make("a"), make("b")]));
+  runtime.tick(0, true);
+  const initial = h.assets[0]!.root.getWorldPosition(new THREE.Vector3());
+  runtime.tick(2, false);
+  const other = h.assets[1]!.root.getWorldPosition(new THREE.Vector3());
+  runtime.resetMotion("a");
+  runtime.tick(0, true);
+  assert.ok(h.assets[0]!.root.getWorldPosition(new THREE.Vector3()).distanceTo(initial) < 1e-8);
+  assert.ok(h.assets[1]!.root.getWorldPosition(new THREE.Vector3()).distanceTo(other) < 1e-8);
+  h.reconciler.dispose(); runtime.dispose();
+});
+
 test("failed behavior preflight leaves the previously rendered scene and lease unchanged", async () => {
   const runtime = new WorldBehaviorAdapter("city-1/session-1");
   const h = harness(scope, runtime, false);

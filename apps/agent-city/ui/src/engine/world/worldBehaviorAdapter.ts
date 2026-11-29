@@ -68,6 +68,12 @@ export class WorldBehaviorAdapter implements BehaviorAdapter {
     this.entities.delete(id);
   }
 
+  /** The next frame samples the persisted phase, even when the preview is paused. */
+  resetMotion(id: string): void {
+    if (!this.entities.get(id)?.motion) throw new Error("behavior_not_found");
+    this.motion.reset(this.scope, id);
+  }
+
   tick(deltaSeconds: number, paused: boolean): void {
     if (!Number.isFinite(deltaSeconds) || deltaSeconds < 0) throw new Error("motion_clock_invalid");
     if ([...this.entities.values()].some(entry => entry.motion)) {
