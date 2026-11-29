@@ -153,17 +153,26 @@ export class AssetStage {
     });
     return { ready: !!this.model, diagnostic: this.diagnostic ?? null, ref: this.ref ? structuredClone(this.ref) : null, view: this.selectedView,
       time: this.elapsed, playing: this.playing, speed: this.speed, animation: this.animation ?? null, sizeMeters: size,
+      camera: { position: this.viewport.camera.position.toArray(), target: this.viewport.controls.target.toArray(),
+        fov: this.viewport.camera.fov, near: this.viewport.camera.near, far: this.viewport.camera.far },
+      viewportPixels: { width: this.viewport.renderer.domElement.width, height: this.viewport.renderer.domElement.height },
       modelTriangles, stageDrawCalls: info.render.calls, stageTriangles: info.render.triangles,
       gpuGeometries: info.memory.geometries, gpuTextures: info.memory.textures };
   }
 
   async screenshot(): Promise<Blob> {
+    return (await this.screenshotEvidence()).image;
+  }
+
+  /** Capture the rendered frame and its inspection state together, before any later preview can replace it. */
+  async screenshotEvidence(): Promise<{ image: Blob; inspection: ReturnType<AssetStage["validate"]> }> {
     if (this.disposed || !this.model) throw new Error("asset_stage_not_ready");
-    this.draw();
-    return new Promise((resolve, reject) => this.viewport.renderer.domElement.toBlob(blob => {
+    const inspection = this.validate();
+    const image = await new Promise<Blob>((resolve, reject) => this.viewport.renderer.domElement.toBlob(blob => {
       if (blob) resolve(blob);
       else reject(new Error("asset_stage_capture_failed"));
     }, "image/png"));
+    return { image, inspection };
   }
 
   unload(): void {

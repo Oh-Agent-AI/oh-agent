@@ -60,13 +60,19 @@ try {
       frames[view] = await crypto.subtle.digest("SHA-256", Uint8Array.from(bytes));
     }
     const baseline = await image();
+    const evidence = await stage.screenshotEvidence();
+    const evidenceBytes = [...new Uint8Array(await evidence.image.arrayBuffer())];
     await stage.seek(0.1);
     const seekFirst = await image();
     await stage.seek(0);
     const reset = await image();
     await stage.seek(0.1);
     const seekSecond = await image();
+    await stage.seek(0);
+    const pendingEvidence = stage.screenshotEvidence();
     await stage.preview({ ...ref, params: { ...ref.params, color: "#115ad9" } });
+    const previousEvidence = await pendingEvidence;
+    const previousBytes = [...new Uint8Array(await previousEvidence.image.arrayBuffer())];
     const blue = await image();
     const failure = await stage.preview({ ...ref, digest: "sha256:" + "0".repeat(64) });
     const afterFailure = await image();
@@ -84,6 +90,8 @@ try {
     }
     return {
       initial, ended, cleared, final: stage.validate(), firstPng: baseline,
+      evidenceMatches: String(baseline) === String(evidenceBytes), evidence: evidence.inspection,
+      evidenceSurvivedReplacement: String(previousBytes) === String(baseline) && previousEvidence.inspection.ref.params.color === ref.params.color,
       seekChanged: String(baseline) !== String(seekFirst),
       repeatable: String(seekFirst) === String(seekSecond) && String(baseline) === String(reset),
       colorChanged: String(baseline) !== String(blue), failedPreserved: !failure && String(blue) === String(afterFailure),
@@ -92,6 +100,13 @@ try {
   });
   assert.equal(result.initial.ref.id, "official.aircraft.biplane");
   assert.ok(result.initial.modelTriangles > 0);
+  assert.ok(result.evidenceMatches);
+  assert.ok(result.evidenceSurvivedReplacement);
+  assert.deepEqual(result.evidence.ref, result.initial.ref);
+  assert.equal(result.evidence.view, "hero");
+  assert.equal(result.evidence.time, 0);
+  assert.equal(result.evidence.camera.position.length, 3);
+  assert.ok(result.evidence.viewportPixels.width > 0 && result.evidence.viewportPixels.height > 0);
   assert.equal(new Set(result.viewHashes).size, 5);
   assert.ok(result.seekChanged && result.repeatable && result.colorChanged && result.failedPreserved);
   assert.equal(result.ended.time, 60);

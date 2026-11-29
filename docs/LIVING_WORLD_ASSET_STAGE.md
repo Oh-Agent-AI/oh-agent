@@ -12,6 +12,8 @@ npm run dev --prefix apps/agent-city/ui
 
 本地调试页的 `window.assetStage` 支持 `list()`、`inspect(ref)`、`preview(ref)`、`validate()`、`screenshot()` 及 `unload()`。候选类型为 SDK 的 `SceneAssetRefV2`。Factory 走官方目录和精确 pin 校验。使用 GLB 时，调用方给 `AssetStage` 注入现有受授权资产读取器。舞台对照完整引用，校验 GLB 容器及字节摘要，再解析候选。独立开发页只列内置工厂，GLB 正反例由自动化提供受控读取器。
 
+`screenshotEvidence()` 同时返回 PNG `image` 和对应渲染帧的 `inspection`，包含资产引用、播放时间、镜头位置和目标、视口像素及资源统计。后续候选切换不会改变已捕获的证据；该截图只证明模型舞台渲染，不代表 City 持久化或空间净空通过。
+
 `validate()` 返回模型尺寸和三角面数、整个舞台 draw call 与渲染三角面数，以及当前渲染器的几何与纹理分配数。资源分配数用于比较装配、卸载和重复运行。截图通过固定视角和显式时间可复现。显式 seek 从新实例重放动画起点，范围为 0–60 秒。卸载或关闭会使等待中的旧模型失效，旧载入完成时释放其资源。
 
 ## 复验
