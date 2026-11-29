@@ -100,3 +100,57 @@ test("applies metre positions and maps each asset forward axis to the sampled ta
     assert.ok(target.quaternion.equals(rotation));
   }
 });
+
+test("world animations use scoped bindings, pause, and replace atomically", async () => {
+  const { WorldAnimationRuntime } = await import("../src/engine/world/animationRuntime");
+  const runtime = new WorldAnimationRuntime();
+  const stepsA: number[] = [];
+  const stepsB: number[] = [];
+  const bindingA = new Map([["propeller/1", (dt: number) => stepsA.push(dt)]]);
+  const bindingB = new Map([["propeller/1", (dt: number) => stepsB.push(dt)]]);
+  const spec = { id: "propeller", version: "1", enabled: true };
+  runtime.attach("city-a", "plane", spec, bindingA);
+  runtime.attach("city-b", "plane", spec, bindingB);
+  runtime.tick(0.5, false);
+  runtime.tick(10, true);
+  assert.deepEqual(stepsA, [0.5]);
+  assert.deepEqual(stepsB, [0.5]);
+  assert.throws(() => runtime.update("city-a", "plane", { ...spec, version: "2" }, bindingA), /animation_binding_unavailable/);
+  runtime.update("city-b", "plane", { ...spec, enabled: false }, bindingB);
+  runtime.tick(0.25, false);
+  assert.deepEqual(stepsA, [0.5, 0.25]);
+  assert.deepEqual(stepsB, [0.5]);
+  runtime.disposeScope("city-a");
+  runtime.update("city-b", "plane", spec, bindingB);
+  runtime.tick(0.75, false);
+  assert.deepEqual(stepsA, [0.5, 0.25]);
+  assert.deepEqual(stepsB, [0.5, 0.75]);
+  runtime.detach("city-b", "plane");
+  runtime.tick(1, false);
+  assert.deepEqual(stepsB, [0.5, 0.75]);
+  assert.throws(() => runtime.tick(NaN, false), /animation_clock_invalid/);
+});
+
+test("independent official models animate without a Flight Game run", async () => {
+  const { installCanvasShim } = await import("../../../../scripts/city-kit/scene-hash.mjs");
+  installCanvasShim();
+  const { createSceneFactoryModel } = await import("../src/engine/assets/sceneAssetFactories");
+  const { OFFICIAL_ASSET_FACTORIES_V1 } = await import("@oh-agent/city-sdk");
+  const { WorldAnimationRuntime } = await import("../src/engine/world/animationRuntime");
+  const descriptor = OFFICIAL_ASSET_FACTORIES_V1.find(item => item.id === "official.aircraft.biplane")!;
+  const ref = { kind: "factory" as const, id: descriptor.id, version: descriptor.version, digest: descriptor.digest, params: {} };
+  const first = createSceneFactoryModel(ref);
+  const second = createSceneFactoryModel(ref);
+  assert.ok(first.ok && second.ok);
+  const runtime = new WorldAnimationRuntime();
+  runtime.attach("city", "first", { id: "propeller", version: "1", enabled: true }, first.value.animations);
+  runtime.attach("city", "second", { id: "propeller", version: "1", enabled: false }, second.value.animations);
+  const propellerA = first.value.root.children[8]!;
+  const propellerB = second.value.root.children[8]!;
+  runtime.tick(0.5, false);
+  assert.notEqual(propellerA.rotation.x, 0);
+  assert.equal(propellerB.rotation.x, 0);
+  runtime.disposeScope("city");
+  first.value.dispose();
+  second.value.dispose();
+});
