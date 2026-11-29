@@ -84,3 +84,19 @@ test("small forward distances do not disappear in modular arithmetic", () => {
     speedMetersPerSecond: 1, phaseRadians: 0, orientToPath: true };
   assert.ok(sampleMotion(motion, 1e-12).positionMeters.z > 0);
 });
+
+test("applies metre positions and maps each asset forward axis to the sampled tangent", async () => {
+  const { Group, Vector3 } = await import("three");
+  const { m } = await import("../src/engine/worldScale");
+  const { applyMotionSample } = await import("../src/engine/world/applyMotionSample");
+  const sample = { positionMeters: { x: 12, y: 40, z: -8 }, tangent: { x: 0, y: 0.6, z: 0.8 } };
+  for (const [axis, forward] of [["+X", new Vector3(1, 0, 0)], ["-Z", new Vector3(0, 0, -1)]] as const) {
+    const target = new Group();
+    applyMotionSample(target, sample, true, axis);
+    assert.deepEqual(target.position.toArray(), [m(12), m(40), m(-8)]);
+    assert.ok(forward.applyQuaternion(target.quaternion).distanceTo(new Vector3(0, 0.6, 0.8)) < 1e-10);
+    const rotation = target.quaternion.clone();
+    applyMotionSample(target, { ...sample, tangent: { x: 1, y: 0, z: 0 } }, false, axis);
+    assert.ok(target.quaternion.equals(rotation));
+  }
+});
