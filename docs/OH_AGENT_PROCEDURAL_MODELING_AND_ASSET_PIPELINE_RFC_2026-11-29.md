@@ -372,7 +372,7 @@ Agent 可以读取 `build diagnostics`、检查选中部件、请求固定镜头
 
 ## 11. 开发分期与 PR 拆分
 
-与前述 [Studio Agent MCP 执行 RFC](https://chatgpt.com/library?file_id=libfile_3d8642990a5c81919eb4864de1c4bb50&account_id=personal) 的 `COMM-06` 和 Living World RFC 的 `W08` 对齐；并行开发可以先做纯合同与 Stage 集成，但生产 City 绑定依赖 W00/W03/W05 的门禁。
+与前述 [Studio Agent MCP 执行 RFC](./OH_AGENT_STUDIO_AGENT_MCP_EXECUTION_RFC_2026-11-29.md) 的 `COMM-06` 和 Living World RFC 的 `W08` 对齐；并行开发可以先做纯合同与 Stage 集成，但生产 City 绑定依赖 W00/W03/W05 的门禁。
 
 | 阶段 / 建议 PR | 主要工作 | 完成标准 | 依赖 |
 | --- | --- | --- | --- |
@@ -457,7 +457,7 @@ PR 应携带变更前后的实际调用图和受影响 Scene V2/World Package �
 
 - [Living World Engine 架构重构 RFC v1.1](https://github.com/Oh-Agent-AI/oh-agent/blob/integration/living-world-baseline/docs/OH_AGENT_LIVING_WORLD_ENGINE_REFACTOR_RFC_V1.1_2026-11-28.md)：W00/W03/W05/W08 的职责与门禁。
 - [W02-B Asset Stage](https://github.com/Oh-Agent-AI/oh-agent/blob/integration/living-world-baseline/docs/LIVING_WORLD_ASSET_STAGE.md)：已有 `inspect/preview/validate/screenshot/unload`、工厂和 GLB 约束。
-- [Studio Agent MCP 执行 RFC（2026-11-29）](https://chatgpt.com/library?file_id=libfile_3d8642990a5c81919eb4864de1c4bb50&account_id=personal)：Tool-driven Agent、Host Candidate、可信回执和 `COMM-06`。
+- [Studio Agent MCP 执行 RFC（2026-11-29）](./OH_AGENT_STUDIO_AGENT_MCP_EXECUTION_RFC_2026-11-29.md)：Tool-driven Agent、Host Candidate、可信回执和 `COMM-06`。
 - [City Scene W03 集成记录](https://github.com/Oh-Agent-AI/oh-agent/blob/integration/living-world-baseline/docs/OH_AGENT_LIVING_WORLD_ENGINE_W03_CITY_SCENE_INTEGRATION.md)：City Scene grant / candidate / receipt 约束。
 
 ### 外部一手技术资料
