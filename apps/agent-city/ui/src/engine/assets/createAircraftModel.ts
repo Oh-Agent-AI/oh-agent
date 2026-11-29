@@ -358,10 +358,10 @@ function makeWingTexture(): THREE.Texture {
   return toTexture(canvas);
 }
 
-function makeBodyTexture(): THREE.Texture {
+function makeBodyTexture(color: string): THREE.Texture {
   const { canvas, ctx } = canvas2d(BODY_W, BODY_H);
   const random = seededRandom(0xa17c);
-  ctx.fillStyle = "#c8452c";
+  ctx.fillStyle = color;
   ctx.fillRect(0, 0, BODY_W, BODY_H);
 
   // 腹部压暗、背部提亮：Lathe 单一圆柱的光照单调，涂装补一层体积感。
@@ -466,8 +466,8 @@ type AircraftAnimation = {
 };
 
 /** Each caller owns the returned model, including its animation state and render resources. */
-export function createAircraftModel(radius: number) {
-  return new AircraftModel(radius);
+export function createAircraftModel(radius: number, color = "#c8452c") {
+  return new AircraftModel(radius, color);
 }
 
 class AircraftModel {
@@ -482,8 +482,8 @@ class AircraftModel {
   private readonly disposables: Array<{ dispose: () => void }> = [];
   private clock = 0;
 
-  constructor(r: number) {
-    const bodyTexture = makeBodyTexture();
+  constructor(r: number, color: string) {
+    const bodyTexture = makeBodyTexture(color);
     const wingTexture = makeWingTexture();
     const bodyMaterial = new THREE.MeshStandardMaterial({ map: bodyTexture, roughness: 0.5, metalness: 0.1 });
     const clothMaterial = new THREE.MeshStandardMaterial({ map: wingTexture, roughness: 0.82 });
@@ -656,7 +656,11 @@ class AircraftModel {
     this.clock += dt;
     this.updateScarf(this.clock, speedRatio, turnNorm);
     this.scarf.geometry.computeVertexNormals();
-    this.propeller.rotation.x += dt * propellerRadiansPerSecond;
+    this.advancePropeller(dt, propellerRadiansPerSecond);
+  }
+
+  advancePropeller(dt: number, radiansPerSecond: number): void {
+    this.propeller.rotation.x += dt * radiansPerSecond;
   }
 
   dispose(): void {

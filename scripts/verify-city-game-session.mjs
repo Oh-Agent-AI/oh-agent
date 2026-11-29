@@ -538,6 +538,33 @@ function fakeEngine() {
   second.dispose();
   assert.equal(disposed.size, 40);
   flight.dispose();
+
+  const paint = [];
+  const recordingContext = new Proxy(ctx2dShim, {
+    set: (_context, key, value) => {
+      if (key === "fillStyle") paint.push(value);
+      return true;
+    },
+  });
+  const factoryDocument = { createElement: () => ({ width: 1, height: 1, getContext: () => recordingContext }) };
+  const { createSceneFactoryModel } = load("engine/assets/sceneAssetFactories.ts", { document: factoryDocument });
+  const { OFFICIAL_ASSET_FACTORIES_V1 } = await import("../packages/agent-vitals-city-sdk/dist/index.js");
+  const { id, version, digest, boundsMeters } = OFFICIAL_ASSET_FACTORIES_V1.find(asset => asset.id === "official.aircraft.biplane");
+  const ref = { kind: "factory", id, version, digest, params: { radiusMeters: 1.5, color: "#2288cc" } };
+  const unavailable = createSceneFactoryModel({ ...ref, version: "0.0.0" });
+  assert.equal(unavailable.ok, false);
+  assert.equal(paint.length, 0, "a stale pin must allocate no canvas or geometry");
+  const built = createSceneFactoryModel(ref);
+  assert.equal(built.ok, true);
+  assert.equal(paint[0], ref.params.color, "the catalog color is applied to the body texture");
+  const size = new THREE.Box3().setFromObject(built.value.root, true).getSize(new THREE.Vector3());
+  for (const axis of ["x", "y", "z"]) {
+    assert.ok(size[axis] <= boundsMeters[axis] * ref.params.radiusMeters, `catalog bounds must contain the ${axis} extent`);
+  }
+  const scenicBefore = sceneHash(THREE, built.value.root);
+  built.value.animations.get("propeller/1")(0.1);
+  assert.notDeepEqual(sceneHash(THREE, built.value.root), scenicBefore);
+  built.value.dispose();
 }
 
 console.log("verify-city-game-session: ok");
