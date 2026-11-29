@@ -14,7 +14,7 @@
  * - Base 与 Candidate 是两个 Reconciler 实例，不共享可变 Object3D/Material。
  */
 import * as THREE from "three";
-import type { SceneDraftV2, SceneObjectV2 } from "@oh-agent/city-sdk";
+import type { SceneDraftV2, SceneObjectV2, ScenePathV1 } from "@oh-agent/city-sdk";
 import {
   appliedEntitySignature,
   prepareWorldScene,
@@ -23,7 +23,7 @@ import {
   type SceneEntityDefinition,
 } from "./sceneDefinition";
 import { diffWorldScenes, type DiffSummary, type ReconcilePlan } from "./sceneDiff";
-import type { AssetInstanceLease, AssetInstanceManager } from "./assetInstanceManager";
+import type { AssetInstance, AssetInstanceLease, AssetInstanceManager } from "./assetInstanceManager";
 import { m, METER_MODEL_SCALE } from "../worldScale";
 
 export type ViewRole = "base" | "candidate" | "asset-stage";
@@ -79,9 +79,18 @@ export type PickAdapter = Readonly<{
   unregister(entityId: string): void;
 }>;
 
+export type BehaviorContext = Readonly<{
+  /** Resolved from the exact candidate being swapped, never from a global latest scene. */
+  path?: ScenePathV1;
+  /** Animation callbacks belong to this entity's current asset lease. */
+  animations?: AssetInstance["animations"];
+}>;
+
 export type BehaviorAdapter = Readonly<{
-  attach(entityId: string, object: SceneObjectV2, root: THREE.Object3D): void;
-  update?(entityId: string, object: SceneObjectV2, root: THREE.Object3D, previous: SceneObjectV2): void;
+  /** Must not mutate runtime state; reject unsupported bindings before the swap frame. */
+  validate?(entityId: string, object: SceneObjectV2, root: THREE.Object3D, context: BehaviorContext): void;
+  attach(entityId: string, object: SceneObjectV2, root: THREE.Object3D, context: BehaviorContext): void;
+  update?(entityId: string, object: SceneObjectV2, root: THREE.Object3D, previous: SceneObjectV2, context: BehaviorContext): void;
   detach(entityId: string): void;
 }>;
 
@@ -93,8 +102,8 @@ export type WorldSceneReconcilerOptions = Readonly<{
   pick?: PickAdapter;
   behavior?: BehaviorAdapter;
   createStaticObject?: (object: SceneObjectV2) => THREE.Object3D;
-  /** 一帧真正被 Draft Renderer 呈现后 resolve frameId；测试注入手动调度器。 */
-  requestFrame?: () => Promise<number>;
+  /** Resolve only after the renderer has presented a frame, with an increasing frame ID. */
+  requestFrame: () => Promise<number>;
   now?: () => number;
   onReceipt?: (receipt: SceneRenderReceipt) => void;
 }>;
@@ -142,14 +151,6 @@ export type ReconcilerStats = Readonly<{
   lastPlan: DiffSummary | null;
 }>;
 
-let sharedFrameId = 0;
-
-const defaultRequestFrame = (): Promise<number> => new Promise(resolve => {
-  const raf = (globalThis as { requestAnimationFrame?: (callback: () => void) => number }).requestAnimationFrame;
-  if (raf) raf(() => resolve(++sharedFrameId));
-  else setTimeout(() => resolve(++sharedFrameId), 16);
-});
-
 const boxGeometry = new THREE.BoxGeometry(1, 1, 1);
 const anchorGeometry = new THREE.OctahedronGeometry(m(1));
 const colliderMaterial = new THREE.MeshBasicMaterial({ color: 0x32edb4, wireframe: true, transparent: true, opacity: 0.8 });
@@ -189,6 +190,8 @@ class StaleStage extends Error {
   }
 }
 
+class BehaviorStageError extends Error {}
+
 export class WorldSceneReconciler {
   private readonly root: THREE.Object3D;
   private readonly scope: SceneRuntimeScope;
@@ -224,7 +227,8 @@ export class WorldSceneReconciler {
     this.pick = options.pick;
     this.behavior = options.behavior;
     this.createStaticObject = options.createStaticObject ?? defaultStaticObject;
-    this.requestFrame = options.requestFrame ?? defaultRequestFrame;
+    if (typeof options.requestFrame !== "function") throw new Error("scene_frame_observer_required");
+    this.requestFrame = options.requestFrame;
     this.now = options.now ?? (() => (typeof performance === "undefined" ? Date.now() : performance.now()));
     this.onReceipt = options.onReceipt;
   }
@@ -296,13 +300,28 @@ export class WorldSceneReconciler {
           await this.stageEntity(op.after, stage, generation);
         }
       }
+      if (generation !== this.generation || this.disposed) throw new StaleStage();
+      if (this.behavior?.validate) {
+        const affected = new Set(plan.ops.filter(op => op.kind === "add" || op.kind === "replaceAsset" || op.kind === "behavior"
+          || (op.kind === "appearance" && stage.staged.has(op.id))).map(op => op.id));
+        for (const id of affected) {
+          const definition = next.entities.get(id);
+          const staged = stage.staged.get(id);
+          const current = this.runtime.get(id);
+          if (!definition || (!staged && !current)) throw new BehaviorStageError("behavior_entity_unavailable");
+          const root = staged?.content ?? current!.content;
+          const lease = staged ? staged.lease : current!.lease;
+          try { this.behavior.validate(id, definition.object, root, this.behaviorContext(definition, lease, next)); }
+          catch (error) { throw new BehaviorStageError(error instanceof Error ? error.message : "behavior_invalid"); }
+        }
+      }
     } catch (error) {
       this.releaseStage(stage);
       if (this.pendingStage === stage) this.pendingStage = null;
       if (generation !== this.generation || this.disposed) return this.stale(generation, request, plan);
       return this.failed(generation, request, plan.summary, [{
-        code: error instanceof StaleStage ? "scene_stage_stale" : "scene_asset_stage_failed",
-        path: "asset", message: error instanceof Error ? error.message : "Asset staging failed.", severity: "error",
+        code: error instanceof StaleStage ? "scene_stage_stale" : error instanceof BehaviorStageError ? "scene_behavior_stage_failed" : "scene_asset_stage_failed",
+        path: error instanceof BehaviorStageError ? "behavior" : "asset", message: error instanceof Error ? error.message : "Asset staging failed.", severity: "error",
       }]);
     }
     this.lastStageDurationMs = this.now() - stageStarted;
@@ -315,6 +334,7 @@ export class WorldSceneReconciler {
     let frameId: number;
     try {
       frameId = await this.requestFrame();
+      if (!Number.isSafeInteger(frameId) || frameId < 0) throw new Error("scene_frame_invalid");
     } catch {
       this.releaseStage(stage);
       if (this.pendingStage === stage) this.pendingStage = null;
@@ -330,7 +350,31 @@ export class WorldSceneReconciler {
 
     const swapStarted = this.now();
     const diagnostics: SceneDiagnostic[] = [];
-    if (plan.ops.length > 0) this.applyPlan(plan, stage, diagnostics);
+    const appearance = this.applyInPlaceAppearances(plan, stage);
+    if (!appearance.ok) {
+      this.releaseStage(stage);
+      if (this.pendingStage === stage) this.pendingStage = null;
+      if (!appearance.restored) {
+        // An adapter that cannot restore its previous parameters is no longer
+        // trustworthy. Do not let a later empty diff certify its state.
+        this.clearRuntime();
+        this.rendered = null;
+      }
+      return this.failed(generation, request, plan.summary, [{
+        code: appearance.restored ? "scene_appearance_not_applied" : "scene_appearance_restore_failed",
+        path: appearance.id, message: "Asset appearance update failed.", severity: "error",
+      }]);
+    }
+    const childrenBeforeSwap = new Set(this.root.children);
+    try {
+      if (plan.ops.length > 0) this.applyPlan(plan, stage, diagnostics, next);
+      if (diagnostics.some(item => item.severity === "error")) throw new Error("scene_swap_incomplete");
+    } catch {
+      this.invalidateFailedSwap(plan, stage, childrenBeforeSwap);
+      return this.failed(generation, request, plan.summary, [{
+        code: "scene_swap_failed", path: "$", message: "Scene swap failed; the preview must be rebuilt.", severity: "error",
+      }]);
+    }
     this.rendered = next;
     this.committedGeneration = generation;
     this.pendingStage = null;
@@ -342,6 +386,7 @@ export class WorldSceneReconciler {
     let observedFrame: number;
     try {
       observedFrame = await this.requestFrame();
+      if (!Number.isSafeInteger(observedFrame) || observedFrame <= frameId) throw new Error("scene_frame_invalid");
     } catch {
       return this.failed(generation, request, plan.summary, [{
         code: "scene_frame_unavailable", path: "$", message: "Frame observation failed after swap.", severity: "error",
@@ -393,7 +438,9 @@ export class WorldSceneReconciler {
     const entity = this.runtime.get(id);
     const instance = entity?.lease?.instance;
     if (!instance?.applyParameters || after.parameters === null) return false;
-    return instance.canApplyParameters?.(after.parameters) !== false;
+    // An updater alone is not a promise that this particular edit is safe in
+    // place. Without an affirmative preflight, stage a replacement instead.
+    return instance.canApplyParameters?.(after.parameters) === true;
   }
 
   private async stageEntity(entity: SceneEntityDefinition, stage: PendingStage, generation: number): Promise<void> {
@@ -411,14 +458,41 @@ export class WorldSceneReconciler {
       throw new StaleStage();
     }
     stage.leases.set(entity.id, lease);
-    const content = lease.instance.root;
-    // Factory / GLB 都按米建模；Scene V2 transform 是米。容器负责 authored transform，
-    // content 单独承担米→世界单位（1 单位 = 2 米），W04 采样只写 content。
-    content.scale.multiplyScalar(METER_MODEL_SCALE);
+    // Keep the asset's authored root transform intact: behavior writes its pose to
+    // this separate container, while the asset remains expressed in metres.
+    const content = new THREE.Group();
+    content.scale.setScalar(METER_MODEL_SCALE);
+    content.add(lease.instance.root);
     stage.staged.set(entity.id, { content, lease });
   }
 
-  private applyPlan(plan: ReconcilePlan, stage: PendingStage, diagnostics: SceneDiagnostic[]): void {
+  /** Apply only reversible parameter edits before mutating the scene graph. */
+  private applyInPlaceAppearances(plan: ReconcilePlan, stage: PendingStage):
+    { ok: true } | { ok: false; id: string; restored: boolean } {
+    const applied: Array<{ instance: AssetInstance; previous: NonNullable<SceneEntityDefinition["parameters"]> }> = [];
+    for (const op of plan.ops) {
+      if (op.kind !== "appearance" || stage.staged.has(op.id)) continue;
+      const instance = this.runtime.get(op.id)?.lease?.instance;
+      let ok = false;
+      const restorable = !!(instance?.applyParameters && op.before.parameters && op.after.parameters);
+      if (instance?.applyParameters && op.before.parameters && op.after.parameters) {
+        // Include the current instance: a failed adapter may already have mutated it.
+        applied.push({ instance, previous: op.before.parameters });
+        try { ok = instance.applyParameters(op.after.parameters); } catch { /* restore below */ }
+      }
+      if (!ok) {
+        let restored = restorable;
+        for (const entry of applied.reverse()) {
+          try { if (entry.instance.applyParameters?.(entry.previous) !== true) restored = false; }
+          catch { restored = false; }
+        }
+        return { ok: false, id: op.id, restored };
+      }
+    }
+    return { ok: true };
+  }
+
+  private applyPlan(plan: ReconcilePlan, stage: PendingStage, diagnostics: SceneDiagnostic[], next: NormalizedWorldScene): void {
     const replaced = new Set<string>();
     for (const op of plan.ops) {
       switch (op.kind) {
@@ -432,7 +506,7 @@ export class WorldSceneReconciler {
             diagnostics.push({ code: "scene_stage_missing", path: op.id, message: "Staged entity disappeared.", severity: "error" });
             break;
           }
-          this.attach(op.after, staged);
+          this.attach(op.after, staged, next);
           stage.leases.delete(op.id);
           this.appliedAdds += 1;
           break;
@@ -443,7 +517,7 @@ export class WorldSceneReconciler {
             diagnostics.push({ code: "scene_stage_missing", path: op.id, message: "Staged replacement disappeared.", severity: "error" });
             break;
           }
-          if (this.replace(op.id, op.after, staged)) {
+          if (this.replace(op.id, op.after, staged, next)) {
             replaced.add(op.id);
             stage.leases.delete(op.id);
             this.appliedAssetReplacements += 1;
@@ -462,7 +536,7 @@ export class WorldSceneReconciler {
           if (replaced.has(op.id)) break;
           const staged = stage.staged.get(op.id);
           if (staged) {
-            this.replace(op.id, op.after, staged);
+            this.replace(op.id, op.after, staged, next);
             replaced.add(op.id);
             stage.leases.delete(op.id);
             this.appliedAssetReplacements += 1;
@@ -470,11 +544,6 @@ export class WorldSceneReconciler {
           }
           const entity = this.runtime.get(op.id);
           if (!entity) break;
-          const applied = entity.lease?.instance.applyParameters?.(op.after.parameters ?? {}) ?? false;
-          if (!applied) {
-            diagnostics.push({ code: "scene_appearance_not_applied", path: op.id, message: "Appearance requires asset replacement.", severity: "warning" });
-            break;
-          }
           this.commitEntity(entity, op.after, op.after.object);
           this.appliedAppearancesInPlace += 1;
           break;
@@ -483,8 +552,9 @@ export class WorldSceneReconciler {
           if (replaced.has(op.id)) break;
           const entity = this.runtime.get(op.id);
           if (!entity) break;
-          if (this.behavior?.update) this.behavior.update(op.id, op.after.object, entity.content, op.before.object);
-          else if (this.behavior) { this.behavior.detach(op.id); this.behavior.attach(op.id, op.after.object, entity.content); }
+          const context = this.behaviorContext(op.after, entity.lease, next);
+          if (this.behavior?.update) this.behavior.update(op.id, op.after.object, entity.content, op.before.object, context);
+          else if (this.behavior) { this.behavior.detach(op.id); this.behavior.attach(op.id, op.after.object, entity.content, context); }
           this.commitEntity(entity, op.after, op.after.object);
           this.appliedBehaviorUpdates += 1;
           break;
@@ -493,14 +563,19 @@ export class WorldSceneReconciler {
     }
   }
 
-  private attach(entity: SceneEntityDefinition, staged: StagedEntity): void {
+  private behaviorContext(entity: SceneEntityDefinition, lease: AssetInstanceLease | null, next: NormalizedWorldScene): BehaviorContext {
+    const path = entity.pathIds.length ? next.paths.get(entity.pathIds[0]!) : undefined;
+    return Object.freeze({ ...(path ? { path } : {}), ...(lease?.instance.animations ? { animations: lease.instance.animations } : {}) });
+  }
+
+  private attach(entity: SceneEntityDefinition, staged: StagedEntity, next: NormalizedWorldScene): void {
     const container = new THREE.Group();
     container.name = `world-entity:${entity.id}`;
     applyAuthoredTransform(container, entity.object.transform);
     container.add(staged.content);
     this.root.add(container);
     this.pick?.register(entity.id, container);
-    this.behavior?.attach(entity.id, entity.object, staged.content);
+    this.behavior?.attach(entity.id, entity.object, staged.content, this.behaviorContext(entity, staged.lease, next));
     this.runtime.set(entity.id, {
       entityId: entity.id,
       root: container,
@@ -512,10 +587,10 @@ export class WorldSceneReconciler {
     });
   }
 
-  private replace(id: string, after: SceneEntityDefinition, staged: StagedEntity): boolean {
+  private replace(id: string, after: SceneEntityDefinition, staged: StagedEntity, next: NormalizedWorldScene): boolean {
     const entity = this.runtime.get(id);
     if (!entity) {
-      this.attach(after, staged);
+      this.attach(after, staged, next);
       return true;
     }
     const previous = entity.content;
@@ -526,7 +601,7 @@ export class WorldSceneReconciler {
     applyAuthoredTransform(entity.root, after.object.transform);
     entity.root.add(staged.content);
     this.pick?.register(id, entity.root);
-    this.behavior?.attach(id, after.object, staged.content);
+    this.behavior?.attach(id, after.object, staged.content, this.behaviorContext(after, staged.lease, next));
     previousLease?.release();
     this.commitEntity(entity, after, after.object);
     entity.content = staged.content;
@@ -552,6 +627,28 @@ export class WorldSceneReconciler {
 
   private clearRuntime(): void {
     for (const id of [...this.runtime.keys()].sort()) this.detach(id);
+  }
+
+  /** Adapter exceptions can leave a partial swap. Clear this scope, not sibling views. */
+  private invalidateFailedSwap(plan: ReconcilePlan, stage: PendingStage, previousChildren: Set<THREE.Object3D>): void {
+    const ids = new Set([...this.runtime.keys(), ...plan.changedEntityIds]);
+    for (const id of ids) {
+      try { this.pick?.unregister(id); } catch { /* continue cleanup */ }
+      try { this.behavior?.detach(id); } catch { /* continue cleanup */ }
+    }
+    for (const entity of this.runtime.values()) {
+      try { entity.lease?.release(); } catch { /* continue cleanup */ }
+      entity.root.removeFromParent();
+    }
+    this.runtime.clear();
+    for (const child of [...this.root.children]) if (!previousChildren.has(child)) child.removeFromParent();
+    for (const lease of stage.leases.values()) {
+      try { lease.release(); } catch { /* continue cleanup */ }
+    }
+    stage.leases.clear();
+    stage.staged.clear();
+    if (this.pendingStage === stage) this.pendingStage = null;
+    this.rendered = null;
   }
 
   private releaseStage(stage: PendingStage): void {

@@ -42,6 +42,13 @@ export class WorldBehaviorRuntime {
     if (entities?.size === 0) this.scopes.delete(scope);
   }
 
+  /** Reset only this entity to its persisted phase; no City revision changes. */
+  reset(scope: string, entityId: string): void {
+    const entry = this.scopes.get(scope)?.get(entityId);
+    if (!entry) throw new Error("behavior_not_found");
+    entry.clock = new MotionClock();
+  }
+
   disposeScope(scope: string): void { this.scopes.delete(scope); }
 
   /** Advance only the selected owner; callers can pause a preview without stopping its neighbors. */

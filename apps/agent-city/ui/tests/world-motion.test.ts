@@ -98,6 +98,27 @@ test("behavior scopes retain phase on speed edits and release independently", as
   assert.equal(runtime.tick(0, false).size, 0);
 });
 
+test("reset returns one entity to persisted phase without changing neighboring scopes", () => {
+  const runtime = new WorldBehaviorRuntime();
+  const motion = { kind: "orbit" as const, centerMeters: { x: 0, y: 20, z: 0 }, radiusMeters: 10,
+    speedMetersPerSecond: 5, phaseRadians: 0.7, orientToPath: true };
+  runtime.attach("city-a", "one", motion);
+  runtime.attach("city-a", "two", motion);
+  runtime.attach("city-b", "one", motion);
+  const initial = runtime.tick(0, false).get("city-a")!.get("one");
+  runtime.tick(3, false);
+  const before = runtime.tick(0, false);
+  runtime.reset("city-a", "one");
+  const after = runtime.tick(0, true);
+  assert.deepEqual(after.get("city-a")!.get("one"), initial);
+  assert.deepEqual(after.get("city-a")!.get("two"), before.get("city-a")!.get("two"));
+  assert.deepEqual(after.get("city-b")!.get("one"), before.get("city-b")!.get("one"));
+  assert.throws(() => runtime.reset("city-b", "missing"), /behavior_not_found/);
+  runtime.disposeScope("city-a");
+  runtime.attach("city-a", "one", motion);
+  assert.deepEqual(runtime.tickScope("city-a", 0, true).get("one"), initial);
+});
+
 
 test("equivalent reordered geometry preserves phase on update", async () => {
   const { WorldBehaviorRuntime } = await import("../src/engine/world/behaviorRuntime");

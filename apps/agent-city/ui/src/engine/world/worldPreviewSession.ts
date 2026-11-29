@@ -1,0 +1,51 @@
+import * as THREE from "three";
+import type { AssetInstanceManager } from "./assetInstanceManager";
+import { RenderFrameObserver } from "./renderFrameObserver";
+import { WorldBehaviorAdapter } from "./worldBehaviorAdapter";
+import { WorldSceneReconciler, type PickAdapter, type ReconcileRequest, type ReconcileResult,
+  type SceneRenderReceipt, type SceneRuntimeScope } from "./worldSceneReconciler";
+
+/** One isolated preview; its owner supplies the engine's frame loop and renderer. */
+export class WorldPreviewSession {
+  private readonly frames = new RenderFrameObserver();
+  private readonly behavior: WorldBehaviorAdapter;
+  private readonly reconciler: WorldSceneReconciler;
+  private paused = false;
+  private disposed = false;
+
+  constructor(options: { root: THREE.Object3D; scope: SceneRuntimeScope; assets: AssetInstanceManager;
+    pick?: PickAdapter; onReceipt?: (receipt: SceneRenderReceipt) => void }) {
+    // Each adapter is session-owned, so the scope string need not identify a global registry.
+    this.behavior = new WorldBehaviorAdapter("preview");
+    this.reconciler = new WorldSceneReconciler({ ...options, behavior: this.behavior, requestFrame: this.frames.requestFrame });
+  }
+
+  reconcile(request: ReconcileRequest): Promise<ReconcileResult> { return this.reconciler.stageAndApply(request); }
+  setPaused(paused: boolean): void { this.paused = paused; }
+  resetMotion(entityId: string): void { this.behavior.resetMotion(entityId); }
+
+  /** Invoke once from the existing engine loop. A failed draw never confirms a frame. */
+  renderFrame(deltaSeconds: number, draw: () => void): void {
+    if (this.disposed) throw new Error("scene_scope_disposed");
+    try {
+      this.behavior.tick(deltaSeconds, this.paused);
+      draw();
+      this.frames.presented();
+    } catch (error) {
+      this.frames.suspend("scene_frame_unavailable");
+      throw error;
+    }
+  }
+
+  suspend(): void { this.frames.suspend(); }
+  resume(): void { if (!this.disposed) this.frames.resume(); }
+  stats(): ReturnType<WorldSceneReconciler["stats"]> { return this.reconciler.stats(); }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.frames.dispose();
+    this.reconciler.dispose();
+    this.behavior.dispose();
+  }
+}
