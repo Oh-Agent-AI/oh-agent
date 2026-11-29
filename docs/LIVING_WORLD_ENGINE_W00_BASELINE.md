@@ -43,3 +43,9 @@
 `scripts/build-macos-app.sh` 从 Living World worktree 构建了 arm64 诊断包，内置 CLI 为 1.4.0，authority schema 为 v33。应用可执行文件 SHA-256 为 `25d645e3b8424535a1f8c51b37b63613c0b3cfb517ce7d9a9f57f4b919f49785`。
 
 通过 `open` 在独立数据目录启动应用，并用包内 CLI 的 MCP 连接真实 Headless Host。City 创建、相同 operationId 重放、不同输入复用 operationId 的拒绝，以及按 revision 0 回读均通过。结构化证据的 SHA-256 为 `515b90131680ff0e9874a9098c61b726602ec5600e3a7b0cbb3938413ffaf0f0`。Mac 锁屏阻止原生窗口操作，Studio WebView 流程与真实 City 快照场景尚未运行。
+
+## W00 补验与 W01/W02 代码复核
+
+使用同一 arm64 诊断包的 MCP 新建独立 Tower Defense 工作区，成功生成密封构建。120 tick 合成场景的运行回执为 `executionOk=true`、`verdict=inconclusive`，真实 City 绑定和 Tower Defense 桌面流程仍待验。包内 MCP 同次返回官方双翼飞机的精确资产 pin，公开目录未返回构建输入路径。上述预检证据 SHA-256 为 `4e0f72ede93b740c5061817f31de189566ab454123afbdc21dc1ac81eff772e4`。
+
+在 `c9bd7e5d` 复跑通过 City SDK 177 项、Desktop 嵌入校验器 9 项（含 27 个锁步向量）、City 和 Studio 类型检查、能力目录与嵌入产物一致性，以及 `scripts/verify-city-game-session.mjs`。后者覆盖官方 Flight 外观和动画对照、独立工厂实例、参数绑定以及资源释放事件。原生 GPU 资源计数和 Studio 窗口验收待补。
