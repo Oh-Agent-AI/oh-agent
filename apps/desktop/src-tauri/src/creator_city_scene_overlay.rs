@@ -6,7 +6,7 @@
 //! `creator_projects.rs` never accept a raw scene + "commit" claim from a caller.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
@@ -143,6 +143,7 @@ fn commit_reviewed_scene_with(home: &Path, actor: &str, operation_id: &str, proo
 
 #[derive(Clone)]
 struct CitySceneCandidate {
+    home: PathBuf,
     owner: String,
     instance: String,
     city_id: String,
@@ -383,7 +384,7 @@ pub(crate) fn preview_city_scene(home: &Path, owner: &str, instance: &str, city_
             sweep_candidates(&mut store);
             let candidate = store.get(id).ok_or("city_scene_candidate_expired")?.clone();
             if candidate.created.elapsed() > SCENE_CANDIDATE_TTL { store.remove(id); return Err("city_scene_candidate_expired"); }
-            if candidate.owner != owner || candidate.instance != instance { return Err("permission_denied"); }
+            if candidate.home != home || candidate.owner != owner || candidate.instance != instance { return Err("permission_denied"); }
             if candidate.city_id != city_id { return Err("city_scene_candidate_scope_mismatch"); }
             if candidate.base_revision != base_revision { return Err("revision_conflict"); }
             if candidate.candidate_revision != expected { return Err("city_scene_candidate_stale"); }
@@ -397,6 +398,7 @@ pub(crate) fn preview_city_scene(home: &Path, owner: &str, instance: &str, city_
     let diff = scene_diff(&base_scene, &next_scene)?;
     let preview_id = new_id("city-scene-preview-")?;
     let candidate = CitySceneCandidate {
+        home: home.to_path_buf(),
         owner: owner.to_owned(),
         instance: instance.to_owned(),
         city_id: city_id.to_owned(),
@@ -461,7 +463,7 @@ pub(crate) fn commit_city_scene(home: &Path, owner: &str, instance: &str, city_i
         sweep_candidates(&mut store);
         let candidate = store.get(candidate_id).ok_or("city_scene_candidate_expired")?.clone();
         if candidate.created.elapsed() > SCENE_CANDIDATE_TTL { store.remove(candidate_id); return Err("city_scene_candidate_expired"); }
-        if candidate.owner != owner || candidate.instance != instance { return Err("permission_denied"); }
+        if candidate.home != home || candidate.owner != owner || candidate.instance != instance { return Err("permission_denied"); }
         if candidate.city_id != city_id { return Err("city_scene_candidate_scope_mismatch"); }
         if candidate.candidate_revision != candidate_revision { return Err("city_scene_candidate_stale"); }
         if candidate.scene_digest != scene_digest { return Err("city_scene_candidate_stale"); }
@@ -480,7 +482,7 @@ pub(crate) fn commit_city_scene(home: &Path, owner: &str, instance: &str, city_i
     let store = candidates().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let current = store.get(candidate_id).ok_or("city_scene_candidate_expired")?;
     if current.created.elapsed() > SCENE_CANDIDATE_TTL { return Err("city_scene_candidate_expired"); }
-    if current.owner != owner || current.instance != instance { return Err("permission_denied"); }
+    if current.home != home || current.owner != owner || current.instance != instance { return Err("permission_denied"); }
     if current.city_id != city_id { return Err("city_scene_candidate_scope_mismatch"); }
     if current.base_revision != expected_revision { return Err("revision_conflict"); }
     if current.candidate_revision != candidate_revision || current.scene_digest != scene_digest || current.preview_id != preview_id {
@@ -505,7 +507,7 @@ pub(crate) fn commit_city_scene(home: &Path, owner: &str, instance: &str, city_i
 }
 
 /// Discard an uncommitted candidate. Never touches the City document.
-pub(crate) fn discard_city_scene(_home: &Path, owner: &str, instance: &str, city_id: &str,
+pub(crate) fn discard_city_scene(home: &Path, owner: &str, instance: &str, city_id: &str,
     candidate_id: &str) -> Result<Value, &'static str> {
     if !valid_id(owner) || !valid_id(instance) || !valid_id(city_id) || !valid_id(candidate_id) {
         return Err("city_scene_identity_invalid");
@@ -513,7 +515,7 @@ pub(crate) fn discard_city_scene(_home: &Path, owner: &str, instance: &str, city
     let mut store = candidates().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     sweep_candidates(&mut store);
     let Some(candidate) = store.get(candidate_id) else { return Ok(json!({"discarded": false})); };
-    if candidate.owner != owner || candidate.instance != instance { return Err("permission_denied"); }
+    if candidate.home != home || candidate.owner != owner || candidate.instance != instance { return Err("permission_denied"); }
     if candidate.city_id != city_id { return Err("city_scene_candidate_scope_mismatch"); }
     store.remove(candidate_id);
     Ok(json!({"discarded": true}))
@@ -888,6 +890,22 @@ mod tests {
         assert_eq!(commit_city_scene(&home, "owner", "studio-1", &city_b, candidate_id, 1,
             preview["sceneDigest"].as_str().unwrap(), preview["previewId"].as_str().unwrap(), 0, "cross-city", true,
             &receipt_for(&preview)).unwrap_err(), "city_scene_candidate_scope_mismatch");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn candidate_cannot_be_discarded_or_committed_from_another_data_home() {
+        let home = temp_home("w03-scene-home-a-");
+        let other_home = temp_home("w03-scene-home-b-");
+        let city_id = new_city(&home);
+        let preview = preview_city_scene(&home, "owner", "studio-1", &city_id, 0, None, None, &scene_ops("plane-1", 0)).unwrap();
+        let candidate_id = preview["candidateId"].as_str().unwrap();
+        assert_eq!(discard_city_scene(&other_home, "owner", "studio-1", &city_id, candidate_id).unwrap_err(), "permission_denied");
+        assert_eq!(commit_city_scene(&other_home, "owner", "studio-1", &city_id, candidate_id, 1,
+            preview["sceneDigest"].as_str().unwrap(), preview["previewId"].as_str().unwrap(), 0,
+            "cross-home", true, &receipt_for(&preview)).unwrap_err(), "permission_denied");
+        assert_eq!(discard_city_scene(&home, "owner", "studio-1", &city_id, candidate_id).unwrap()["discarded"], true);
+        assert_eq!(crate::creator_cities::read_city(&home, &city_id).unwrap()["revision"], 0);
         std::fs::remove_dir_all(home).unwrap();
     }
 
