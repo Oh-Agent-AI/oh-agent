@@ -71,7 +71,7 @@ export function WorkspacePreview({ children, title, saveStatus, badge, step, bus
           setOpen("playtest");
           window.requestAnimationFrame(() => details.current?.focus());
         }}>{step.label}</button>}
-      <button className="workspace-mobile-chat" type="button" onClick={onShowChat}>对话</button>
+      {focus !== "preview" && <button className="workspace-mobile-chat" type="button" onClick={onShowChat}>对话</button>}
       <button className="workspace-focus-toggle" type="button" aria-pressed={focus === "preview"}
         onClick={onToggleFocus}>{focus === "preview" ? "返回三栏" : "全屏预览"}</button>
     </div>

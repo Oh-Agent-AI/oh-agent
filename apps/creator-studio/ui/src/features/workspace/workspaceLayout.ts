@@ -14,6 +14,8 @@ export const WORKSPACE_MIN_PREVIEW = 420;
 export const WORKSPACE_SPLITTER = 6;
 
 const MIN_TOTAL = WORKSPACE_MIN_SESSIONS + WORKSPACE_MIN_AGENT + WORKSPACE_MIN_PREVIEW;
+/** 三栏真正装得下的容器宽（含两条 6px 分隔条）；与 studioTokens.css 的断点同源。 */
+export const WORKSPACE_THREE_PANE_MIN = MIN_TOTAL + WORKSPACE_SPLITTER * 2;
 
 const clamp = (value: number, min: number, max: number): number => Math.min(Math.max(value, min), Math.max(min, max));
 

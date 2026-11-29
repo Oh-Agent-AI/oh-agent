@@ -34,6 +34,9 @@
 /* 单栏切换入口只在 ≤700px 出现；必须先声明隐藏，后面的媒体查询才能打开。 */
 .studio-workspace .agent-mobile-preview,
 .studio-workspace .workspace-mobile-chat { display: none; min-height: 28px; padding: 3px 9px; font-size: 11px; }
+/* 关闭按钮的基础隐藏也要排在这组媒体查询之前，否则后声明的 display:none
+ * 会盖掉 ≤1011px 的抽屉关闭入口（和移动切换按钮同一个坑）。 */
+.studio-workspace .session-sidebar-close { display: none; }
 @media (min-width: 1012px) {
   .studio-workspace.session-centric-workspace:not([data-focus="preview"]) {
     grid-template-columns:
@@ -48,6 +51,8 @@
     grid-template-columns: minmax(320px, 42%) 6px minmax(0, 1fr);
     grid-template-areas: "agent split-agent preview";
   }
+  /* 旧的 ≤800 规则给了 520px 最小高；窗口只有 500 高时会竖向溢出。 */
+  .studio-workspace.session-centric-workspace > .workspace-preview { min-height: 0; }
   .studio-workspace.session-centric-workspace > .session-sidebar,
   .studio-workspace.session-centric-workspace > .workspace-splitter { display: none; }
   .studio-workspace .agent-sessions-toggle { display: inline-flex; }
@@ -59,7 +64,8 @@
   }
 }
 @media (max-width: 700px) {
-  .studio-workspace.session-centric-workspace,
+  /* 必须带 :not([data-focus=preview])：全屏预览时 [data-focus=preview] 的
+   * "preview" 单区域规则要生效，不能被这里的 "agent" 覆盖。 */
   .studio-workspace.session-centric-workspace:not([data-focus="preview"]) {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: "agent";
@@ -92,7 +98,6 @@
 }
 .studio-workspace .session-sidebar-heading { padding: 0 6px; }
 .studio-workspace .session-sidebar-actions { display: flex; align-items: center; gap: 4px; }
-.studio-workspace .session-sidebar-close { display: none; }
 .studio-workspace .session-sidebar-heading span { color: var(--studio-muted); font-size: 10px; letter-spacing: .08em; }
 .studio-workspace .session-sidebar-heading h2 { margin: 1px 0 0; color: var(--studio-ink); font-size: 14px; font-weight: 650; }
 .studio-workspace .session-sidebar-heading button {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import {
-  clampWorkspaceWidths, defaultWorkspaceWidths, readWorkspaceLayout, rememberWorkspaceLayout,
+  WORKSPACE_THREE_PANE_MIN, clampWorkspaceWidths, defaultWorkspaceWidths, readWorkspaceLayout, rememberWorkspaceLayout,
   type WorkspaceFocus, type WorkspaceWidths,
 } from "./workspaceLayout";
 
@@ -42,11 +42,13 @@ export function useWorkspaceLayout(container: RefObject<HTMLDivElement | null>, 
     if (switched) auto.current = !stored;
     if (stored) setFocusState(stored.focus);
     const total = element.clientWidth;
-    if (stored) setWidths(total > 12 ? clampWorkspaceWidths(stored.widths, total) : stored.widths);
+    // 双栏/单栏不消费三栏像素宽：此时不要用窄容器夹取存档，否则窗口放大后
+    // 用户原来的三栏比例已经被压成最小值了。
+    if (stored) setWidths(total >= WORKSPACE_THREE_PANE_MIN ? clampWorkspaceWidths(stored.widths, total) : stored.widths);
     else if ((switched || !widthsRef.current) && total > 12) setWidths(defaultWorkspaceWidths(total));
     const observer = new ResizeObserver(() => {
       const width = element.clientWidth;
-      if (width <= 12) return;
+      if (width <= 12 || width < WORKSPACE_THREE_PANE_MIN) return;
       setWidths(current => {
         if (!current) return defaultWorkspaceWidths(width);
         return auto.current ? defaultWorkspaceWidths(width) : clampWorkspaceWidths(current, width);
