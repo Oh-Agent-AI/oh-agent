@@ -42,3 +42,27 @@ test("spline motion uses the same arc length table at different time steps", () 
   const end = sampleMotion(motion, path.lengthMeters + 100, path).positionMeters;
   assert.ok(Math.hypot(end.x - 30, end.y - 5, end.z - 20) < 1e-9);
 });
+
+test("behavior scopes retain phase on speed edits and release independently", async () => {
+  const { WorldBehaviorRuntime } = await import("../src/engine/world/behaviorRuntime");
+  const runtime = new WorldBehaviorRuntime();
+  const motion = { kind: "orbit" as const, centerMeters: { x: 0, y: 20, z: 0 }, radiusMeters: 10,
+    speedMetersPerSecond: 5, phaseRadians: 0, orientToPath: true };
+  runtime.attach("city-a", "plane", motion);
+  runtime.attach("city-b", "plane", motion);
+  const before = runtime.tick(1, false).get("city-a")!.get("plane");
+  runtime.update("city-a", "plane", { ...motion, speedMetersPerSecond: 10 });
+  assert.deepEqual(runtime.tick(0, false).get("city-a")!.get("plane"), before);
+  const paused = runtime.tick(5, true);
+  assert.deepEqual(paused.get("city-a")!.get("plane"), before);
+  const after = runtime.tick(1, false);
+  assert.notDeepEqual(after.get("city-a")!.get("plane"), after.get("city-b")!.get("plane"));
+  const prior = runtime.tick(0, false);
+  assert.throws(() => runtime.tick(Number.MAX_VALUE, false), /motion_clock_invalid/);
+  assert.deepEqual(runtime.tick(0, false), prior);
+  runtime.disposeScope("city-a");
+  assert.equal(runtime.tick(0, false).has("city-a"), false);
+  assert.ok(runtime.tick(0, false).get("city-b")!.has("plane"));
+  runtime.detach("city-b", "plane");
+  assert.equal(runtime.tick(0, false).size, 0);
+});
