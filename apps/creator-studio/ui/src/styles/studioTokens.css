@@ -10,7 +10,7 @@
   --studio-paper: #fff;
   --studio-sidebar: #f1f3f4;
   --studio-ink: #232b32;
-  --studio-muted: #7b858e;
+  --studio-muted: #59666e;
   --studio-line: #e1e5e8;
   --studio-accent: #28765b;
   --studio-accent-bg: #e4f2e9;
@@ -115,6 +115,15 @@
   color: var(--studio-muted); border-top: 1px solid var(--studio-line); font-size: 11px;
 }
 
+/* Keep supporting text readable at normal desktop scale. */
+.studio-workspace :is(.session-sidebar-heading span, .session-artifact .section-label,
+  .session-project-scope span, .session-project-scope small, .session-project-scope code,
+  .session-search span, .session-row-heading small, .session-row-meta,
+  .session-row-actions button) { font-size: 11px; }
+.studio-workspace .session-row-meta { color: var(--studio-muted); }
+.studio-workspace .session-row { padding: 10px 8px; }
+.studio-workspace .session-row-actions button { min-height: 28px; padding: 4px 7px; }
+
 /* ---- Conversation ---- */
 .studio-workspace.session-centric-workspace > .panel {
   gap: 0; padding: 0;
@@ -177,6 +186,15 @@
 .studio-workspace .agent-compose-tools button { min-height: 30px; }
 .studio-workspace .agent-target-chip { padding: 3px 7px; background: #e6f0e9; border: 1px solid #d4e3d8; border-radius: 5px; color: #2e7055; font-size: 11px; }
 .studio-workspace .agent-workspace .muted { color: var(--studio-muted); font-size: 12px; }
+.studio-workspace .agent-result-state span { font-size: 11px; }
+.studio-workspace .agent-decision-card { padding: 14px; gap: 10px; }
+.studio-workspace .agent-decision-card h3 { font-size: 14px; }
+.studio-workspace .agent-decision-card .preview-summary { font-size: 12px; }
+.studio-workspace .agent-compose textarea::placeholder { color: #69777e; opacity: 1; }
+.studio-workspace :is(button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--studio-accent);
+  outline-offset: 2px;
+}
 
 /* ---- Preview ---- */
 .studio-workspace .workspace-preview {
@@ -282,6 +300,28 @@
   color: #73807e; background: #f9faf9; border-top: 1px solid #e1e5e8; font-size: 11px;
 }
 .studio-status.studio-workspace-status span + span { border-left: 1px solid #e1e5e8; padding-left: 14px; }
+
+/* ---- Draft discard dialog (app-level, not scoped to the workspace) ---- */
+.studio-dialog-backdrop {
+  position: fixed; inset: 0; z-index: 60;
+  display: grid; place-items: center; padding: 24px;
+  background: rgba(20, 35, 31, .38);
+}
+.studio-dialog {
+  width: min(440px, 100%);
+  padding: 20px;
+  color: #232b32; background: #fff;
+  border: 1px solid #e1e5e8; border-radius: 12px;
+  box-shadow: 0 20px 70px rgba(27, 47, 48, .25);
+}
+.studio-dialog h2 { margin: 0 0 8px; font-size: 16px; font-weight: 650; }
+.studio-dialog p { margin: 0; color: #59666e; font-size: 13px; line-height: 1.65; }
+.studio-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
+.studio-dialog-actions button { min-height: 32px; padding: 6px 12px; border-radius: 6px; font-size: 13px; }
+.studio-dialog-actions button.secondary { color: #232b32; background: #fff; border: 1px solid #e1e5e8; }
+.studio-dialog-actions button:not(.secondary) { color: #fff; background: #9c2b2b; border-color: #9c2b2b; }
+.studio-dialog-actions button:not(.secondary):hover { background: #852424; }
+@media (max-width: 600px) { .studio-dialog-backdrop { padding: 12px; } }
 
 @media (max-width: 1100px) {
   .studio-workspace .workspace-preview-tabs { gap: 12px; padding: 0 10px; }

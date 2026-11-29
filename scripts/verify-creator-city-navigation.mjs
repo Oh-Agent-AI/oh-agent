@@ -60,6 +60,8 @@ try {
         "creator.session.list": { sessions: [{ sessionId, label: "回归会话", state: "open", createdAtMs: 1, updatedAtMs: 1, latestTask: null }] },
         "creator.session.open": { sessionId, jobs: window.__testTask ? [window.__testTask] : [] },
         "creator.session.status": { jobs: window.__testTask ? [window.__testTask] : [] },
+        "creator.connection.status": { connections: [] },
+        "creator.capabilities.status": { studioOnline: true, connections: [], capabilities: [] },
         "creator.task.status": window.__testTask,
         "creator.events.subscribe": { events: [], nextAfterEventId: 0, hasMore: false, waitTimedOut: true },
         "creator.city.source.export": { directoryName: "city-source-1234", cityRevision: 0, assetCount: 0 } };

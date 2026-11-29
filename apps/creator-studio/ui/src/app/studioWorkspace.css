@@ -26,7 +26,7 @@
 .studio-workspace .workspace-preview-canvas > .viewport { padding: 0; }
 .studio-workspace .viewport-frame { border: 0; border-radius: 0; }
 .studio-workspace .viewport-frame .city-app { border-radius: 0; }
-.studio-workspace .viewport-head { top: 12px; right: 12px; left: 12px; }
+.studio-workspace .viewport-head { top: 12px; right: 12px; left: 12px; z-index: 7; }
 .studio-workspace .viewport-head .section-title,
 .studio-workspace .viewport-hint { padding: 5px 8px; color: #e3eeee; font-size: 11px; }
 .studio-workspace .viewport-savebar { font-size: 11px; }

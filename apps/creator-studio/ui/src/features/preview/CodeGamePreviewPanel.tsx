@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { boundCodePreviewRequest, canStopCodePreview, clearCodePreviewId, isTerminalCodePreviewStatus, parseCodeBuilds, parseCodePreviewCreated, parseCodePreviewStatus, parseCodeStoryEvidence, rememberCodePreviewId, type CodeBuildRowV1, type CodePreviewStatusV1, type CodeStoryEvidenceV1 } from "../../codeGamePreview";
 import { parseCityListPage, type LibraryCityRow } from "../library/cityGameLibraryModel";
 
@@ -22,6 +22,9 @@ export function CodeGamePreviewPanel(props: Readonly<{
   const [busy, setBusy] = useState(false);
   const [building, setBuilding] = useState(false);
   const [error, setError] = useState("");
+  const statusRequest = useRef(0);
+  const statusApplied = useRef(0);
+  const statusScope = useRef(0);
   const loadBuilds = useCallback(async () => {
     try {
       const rows = parseCodeBuilds(await request("creator.code.builds.list", { limit: 50 }));
@@ -57,23 +60,28 @@ export function CodeGamePreviewPanel(props: Readonly<{
     finally { setBuilding(false); }
   };
   const refreshStatus = useCallback(async () => {
+    const generation = ++statusRequest.current;
+    const scope = statusScope.current;
+    const isCurrent = () => scope === statusScope.current && generation >= statusApplied.current;
     // 身份隔离：只按本 workspace 绑定的 previewId 走宿主权威状态；未绑定时呈现
     // "未在运行"，绝不回退到最后写入者获胜的 legacy 全局投影。
     const bound = boundCodePreviewRequest(buildId);
-    if (!bound) { setStatus(null); return; }
+    if (!bound) { statusApplied.current = generation; setStatus(null); return; }
     try {
       const next = parseCodePreviewStatus(await request("creator.code.preview.status", bound));
+      if (!isCurrent()) return;
+      statusApplied.current = generation;
       if (!next.available) { setStatus(null); return; }
       if (isTerminalCodePreviewStatus(next)) clearCodePreviewId(buildId);
       setStatus(next);
-    } catch { setStatus(null); }
+    } catch { if (isCurrent()) { statusApplied.current = generation; setStatus(null); } }
   }, [request, buildId]);
   useEffect(() => {
     void loadBuilds();
     void loadCities();
     void refreshStatus();
     const timer = window.setInterval(() => void refreshStatus(), 1_000);
-    return () => window.clearInterval(timer);
+    return () => { statusScope.current++; window.clearInterval(timer); };
   }, [loadBuilds, loadCities, refreshStatus]);
   useEffect(() => {
     if (requestedBuildId) setBuildId(requestedBuildId);

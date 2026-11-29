@@ -47,6 +47,7 @@
 .agent-decision-card[data-tone="error"] { background: #fff6f2; border-color: #e8c1b6; border-left-color: #a84937; }
 .agent-decision-card h3 { font-size: 14px; line-height: 1.4; margin: 0; }
 .agent-decision-card ol, .agent-decision-card ul { margin: 0; padding-inline-start: 20px; }
+.agent-decision-card .preview-summary { color: #31594b; }
 .agent-decision-card .actions { padding: 0; flex-wrap: wrap; }
 .agent-decision-card textarea { display: block; min-height: 64px; }
 .agent-decision-card summary { cursor: pointer; }

@@ -19,6 +19,7 @@ import { AgentWorkspace } from "../features/agent/AgentWorkspace";
 import { useStudioTasks, type TaskScope } from "../features/agent/useStudioTasks";
 import { useWorkspaceFocusCycling } from "../features/workspace/workspaceFocus";
 import { taskCommitBlockedReason, taskHasSceneObjectPreview } from "../features/agent/taskCommit";
+import { DraftDiscardDialog, type DraftDiscardRequest } from "./DraftDiscardDialog";
 import { useCreatorHostBridge } from "./useCreatorHostBridge";
 import { CodeGamePreviewPanel } from "../features/preview/CodeGamePreviewPanel";
 import { mountChoices, mountSlotLabel } from "../features/project/mountEditorModel";
@@ -429,24 +430,14 @@ export function CreatorStudioApp() {
   };
   const commitPatchRef = useRef(commitCityPatch);
   commitPatchRef.current = commitCityPatch;
-  // 离开当前项目（切换项目行/新建）前先确认：有未提交草稿时第一次点击只提示，
-  // 第二次点击才真正丢弃——提示先于丢弃，而不是丢弃后补一句。
-  const [switchConfirm, setSwitchConfirm] = useState<string | null>(null);
-  const switchTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(switchTimer.current), []);
   // 打开/切回项目后让视口回到全局视角（CityViewport 收到递增信号即 resetView）。
   const [focusSignal, setFocusSignal] = useState(0);
-  const guardDrafts = (target: string, proceed: () => void) => {
-    if (!hasDrafts(project) || switchConfirm === target) {
-      window.clearTimeout(switchTimer.current);
-      setSwitchConfirm(null);
-      proceed();
-      return;
-    }
-    setSwitchConfirm(target);
-    setMessage("当前项目有未提交草稿；再次点击确认丢弃并继续。");
-    window.clearTimeout(switchTimer.current);
-    switchTimer.current = window.setTimeout(() => setSwitchConfirm(null), 5000);
+  // 草稿确认走应用内对话框，而不是 window.confirm：桌面 WebView 的原生 confirm
+  // 不可靠，且它只有"确定/取消"两个语义，无法说明即将离开到哪个作品。
+  const [draftPrompt, setDraftPrompt] = useState<DraftDiscardRequest | null>(null);
+  const guardDrafts = (action: string, proceed: () => void) => {
+    if (!hasDrafts(project)) { proceed(); return; }
+    setDraftPrompt({ action, proceed });
   };
   const openProjectInWorkspace = (projectId: string, goal?: string, focus?: "mount") => {
     const enter = () => {
@@ -455,11 +446,11 @@ export function CreatorStudioApp() {
       if (focus) setEditorFocus(focus);
       openWorkspacePanel(focus ? "play" : "agent");
     };
-    if (project?.projectId === projectId && !draftCityView && !installedWorldView) {
+    if (project?.projectId === projectId && !draftCityView && !installedWorldView && !codeGameWorkspace) {
       enter();
       return;
     }
-    guardDrafts(projectId, () => {
+    guardDrafts("打开另一个作品", () => {
       void openProject(projectId).then(opened => { if (opened) enter(); });
     });
   };
@@ -470,6 +461,7 @@ export function CreatorStudioApp() {
     const open = () => {
       setBusy(true); setMessage("");
       void openCityView(cityId, revision).then(() => {
+        setCodeGameWorkspace(null);
         setProject(null); setProjectCity(null);
         openWorkspacePanel("agent");
       }).catch(error => {
@@ -478,7 +470,7 @@ export function CreatorStudioApp() {
         void loadCities();
       }).finally(() => setBusy(false));
     };
-    guardDrafts(`city:${cityId}`, open);
+    guardDrafts("打开 City 预览", open);
   };
   const refreshProjectCatalog = () => {
     void refresh().catch(error => setMessage(describeError(error, "creator_refresh_failed")));
@@ -778,6 +770,7 @@ export function CreatorStudioApp() {
     setBusy(true); setMessage(""); setPreviewId(null); setPreviewKind(null);
     try {
       const next = await creatorRequest<Project>("creator.project.read", { projectId });
+      setCodeGameWorkspace(null);
       rememberStudioProject(window.localStorage, next.projectId);
       applyProject(next, mode, project);
       cityOpenRequest.current++; draftCityViewRef.current = null; setDraftCityView(null);
@@ -1535,12 +1528,12 @@ export function CreatorStudioApp() {
           onGoalChange={setGoalDraft} onModeChange={setCatalogStartMode} onOpen={openAgentProjectFromCatalog}
           gameForm={<GameStartForm cities={cities} layouts={layouts} template={template} worldRevision={worldRevision}
             busy={busy || (catalogStartMode === "agent-new" && !normalizeStudioGoal(goalDraft))}
-            submitLabel={switchConfirm === "create" ? "确认丢弃草稿并新建" : catalogStartMode === "agent-new" ? "创建并带目标进入编辑器" : "创建项目"}
+            submitLabel={catalogStartMode === "agent-new" ? "创建并带目标进入编辑器" : "创建项目"}
             onTemplateChange={setTemplate} onLayoutChange={setWorldRevision}
-            onSubmit={() => guardDrafts("create", () => void createProject("agent"))}
+            onSubmit={() => guardDrafts("新建项目", () => void createProject("agent"))}
             codeGameCreating={busy}
             activeCodeTemplateId={codeGameWorkspace?.template ?? null}
-            onCreateCodeTemplate={templateId => void createCodeGame(templateId)} />} />}
+            onCreateCodeTemplate={templateId => guardDrafts("创建 Code Game 工作区", () => void createCodeGame(templateId))} />} />}
         onOpenProject={openProjectInWorkspace} onRefreshProjects={refreshProjectCatalog} onOpenCity={openCityInWorkspace}
         onConfigureGame={id => openProjectInWorkspace(id, undefined, "mount")}
         onOpenGamePreview={openCodeGamePreview}
@@ -1653,5 +1646,8 @@ export function CreatorStudioApp() {
       <span>{draftCityView ? `City revision ${draftCityView.revision}` : project ? `Project revision ${project.revision}` : "未打开作品"}</span>
     </footer>}
     {route.section !== "projects" && route.section !== "workspace" && <footer className="studio-status" role="status"><span>{route.section === "home" ? "从创作目标或真实最近项目开始" : route.section === "evidence" ? "真实 Candidate / Build / Run / Trace / Ground 证据" : route.section === "explore" ? "City 实例与 Game Build 分离管理；Story 可在工作区创作" : route.section === "releases" ? "真实 Build 与 Installation；候选发布后端待接入" : ""}</span><span>{route.section === "home" ? "复制目标不会创建或执行 Agent Task" : route.section === "evidence" ? "信任级与 Host 分歧必须可见；本地 Ground 查询不写 Run" : route.section === "explore" ? "Story Registry 已接入；安装关系需单独确认" : route.section === "releases" ? "安装预检与更新确认门控保持不变" : ""}</span></footer>}
+    {draftPrompt && <DraftDiscardDialog request={draftPrompt}
+      onCancel={() => setDraftPrompt(null)}
+      onDiscard={() => { const proceed = draftPrompt.proceed; setDraftPrompt(null); proceed(); }} />}
   </main>;
 }
