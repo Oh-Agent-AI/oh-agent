@@ -1,4 +1,4 @@
-import type { StudioSessionTask, StudioTask, StudioTaskEvent, StudioTaskPhase } from "../../contracts/studioTask";
+import { parseStudioToolCall, type StudioSessionTask, type StudioTask, type StudioTaskEvent, type StudioTaskPhase, type StudioToolCall, type StudioToolCallKind, type StudioToolCallStatus } from "../../contracts/studioTask";
 
 /**
  * 会话时间线行模型（T3 MessagesTimeline.logic 的领域化简化：discriminated union
@@ -55,6 +55,48 @@ export function foldActiveEvents(events: readonly StudioTaskEvent[]): ActiveEven
   const progress = events.filter(event => event.kind !== "failure");
   const failures = events.filter(event => event.kind === "failure").map(event => event.summary);
   return Object.freeze({ foldCount: Math.max(0, progress.length - 1), latest: progress.at(-1)?.summary ?? null, failures: Object.freeze(failures) });
+}
+
+/**
+ * COMM-01 工具调用投影：每条快照自包含，按 seq 取每个 callId 的最新一条即可还原
+ * 生命周期。重复投递、逆序到达与重连重放不改变结果；事件窗口裁剪掉的只会是更早的
+ * started/running 快照，终态快照仍能独立成立。
+ */
+export function projectToolCalls(events: readonly StudioTaskEvent[]): readonly StudioToolCall[] {
+  const latest = new Map<string, StudioToolCall>();
+  for (const event of [...events].sort((a, b) => a.seq - b.seq || a.eventId - b.eventId)) {
+    const call = parseStudioToolCall(event);
+    if (call) latest.set(call.callId, call);
+  }
+  return Object.freeze([...latest.values()].sort((a, b) => a.startedAtMs - b.startedAtMs || a.seq - b.seq));
+}
+
+const TOOL_CALL_TERMINAL: ReadonlySet<StudioToolCallStatus> = new Set<StudioToolCallStatus>(["succeeded", "failed", "cancelled"]);
+/** `unreported`：执行器流已结束（任务离开 executing）而 agent 没有给这次调用上报终态。 */
+export type ToolCallDisplayStatus = StudioToolCallStatus | "unreported";
+export function toolCallDisplayStatus(call: Pick<StudioToolCall, "status">, taskPhase: StudioTaskPhase): ToolCallDisplayStatus {
+  return TOOL_CALL_TERMINAL.has(call.status) || taskPhase === "executing" ? call.status : "unreported";
+}
+export const toolCallStatusLabel: Record<ToolCallDisplayStatus, string> = Object.freeze({
+  started: "已开始", running: "运行中", succeeded: "调用成功", failed: "调用失败", cancelled: "已取消", unreported: "未上报结果",
+});
+const TOOL_CALL_KIND_LABELS: Record<StudioToolCallKind | "unknown", string> = Object.freeze({
+  read: "读取", edit: "编辑", search: "搜索", think: "思考", execute: "执行", other: "工具", unknown: "工具",
+});
+/** 展示名：宿主只放行标识符形态的工具名；自由文本标题回退为类别，此时按类别称呼。 */
+export function toolCallLabel(call: Pick<StudioToolCall, "tool" | "kind">): string {
+  return call.tool || TOOL_CALL_KIND_LABELS[call.kind];
+}
+
+/** 事件来源的可读标记：Agent 上报（执行器转述）与 Host 观测分开，避免把 Agent 文本读成保存事实。 */
+export type EventTrust = Readonly<{ kind: "agent" | "host" | "studio" | "client" | "other"; label: string }>;
+const EVENT_TRUST: Record<string, EventTrust> = Object.freeze({
+  "agent-reported": Object.freeze({ kind: "agent", label: "Agent" }), "host-observed": Object.freeze({ kind: "host", label: "Host" }),
+  "creator-declared": Object.freeze({ kind: "studio", label: "Studio" }), "city-client-reported": Object.freeze({ kind: "client", label: "客户端" }),
+});
+export function eventTrust(trustLevel: string): EventTrust {
+  // 未知的信任级如实显示原值（截断），不冒充任何已知来源。
+  return EVENT_TRUST[trustLevel] ?? Object.freeze({ kind: "other", label: trustLevel.slice(0, 24) || "未标注" });
 }
 
 export function buildSessionTimelineRows(input: Readonly<{

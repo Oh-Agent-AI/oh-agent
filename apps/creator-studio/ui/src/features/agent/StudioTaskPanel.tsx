@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { canApproveTaskPlan, canCancelTask, canContinueRepairTask, canExecuteTask, canReviewTask, canReviseTaskPlan, isDefaultStudioPlan, normalizeStudioGoal, studioPhaseLabel, type StudioTargetRef, type StudioTaskPhase } from "../../contracts/studioTask";
 import type { StudioTaskController } from "./useStudioTasks";
 import { AgentDecisionCard } from "./AgentDecisionCard";
 import { AgentErrorBanner } from "./AgentErrorBanner";
-import { buildSessionTimelineRows, foldActiveEvents } from "./sessionTimeline";
+import { buildSessionTimelineRows, eventTrust, foldActiveEvents, projectToolCalls } from "./sessionTimeline";
+import { AgentToolCallList } from "./AgentToolCallList";
 import { SessionTimeline } from "./SessionTimelineView";
 import { useStopPhase } from "./useStopPhase";
 import { useLiveRegion } from "./useLiveRegion";
@@ -173,6 +174,8 @@ export function StudioTaskPanel({ controller, goal, onGoalChange, projectReady, 
   }, [task, error, failureCode, announce]);
   useEffect(() => { if (commitResult) announce(commitResult); }, [commitResult, announce]);
   const fold = foldActiveEvents(events);
+  // COMM-01：按 callId 聚合的工具调用（取每个调用的最新快照），对重复/重连重放幂等。
+  const toolCalls = useMemo(() => projectToolCalls(events), [events]);
   const rows = buildSessionTimelineRows({ history: history.tasks, truncated: history.truncated,
     activeTask: task ? { taskId: task.taskId, phase: task.phase, humanRequest: task.humanRequest } : null,
     events, subscriptionStatus });
@@ -210,6 +213,8 @@ export function StudioTaskPanel({ controller, goal, onGoalChange, projectReady, 
       {(task.phase === "executing" || task.phase === "validating") && (fold.latest || fold.foldCount > 0) &&
         <p className="agent-latest-event">已执行 {events.length} 步{fold.latest ? ` · 最近：${fold.latest}` : ""}</p>}
     </>}
+    {/* Agent 工具调用（执行器上报）与下面的 Host 验证状态分开展示：调用成功 ≠ 已保存。 */}
+    {toolCalls.length > 0 && <AgentToolCallList calls={toolCalls} taskPhase={task.phase} />}
     {(connectionError || subscriptionError) && <p className="library-error" role="alert">{connectionError && `心跳：${connectionError} `}{subscriptionError && `订阅：${subscriptionError}；将从最后确认的位置继续。`}</p>}
     {task && (canApproveTaskPlan(task) || canExecuteTask(task)) && <AgentDecisionCard title={canExecuteTask(task) ? "准备执行" : "确认创作计划"}>
       <ol>{task.steps.map(step => <li key={step.stepId}>{step.title}</li>)}</ol>
@@ -256,8 +261,8 @@ export function StudioTaskPanel({ controller, goal, onGoalChange, projectReady, 
       <summary className="section-title">详情（过程与证据）</summary>
       <div className="studio-evidence-list">
         {events.length === 0 ? <p className="muted">尚无事件。</p> : events.map(item => <article key={item.eventId}>
-          {/* R2：默认视图只有「时间 · 摘要」；kind/trustLevel/eventId 收进原始记录。 */}
-          <p>{new Date(item.createdAtMs).toLocaleTimeString()} · {item.summary}</p>
+          {/* R2：默认视图只有「时间 · 摘要」+ 来源标记（COMM-01：Agent 上报与 Host 观测分开可见）；eventId 收进原始记录。 */}
+          <p><span className={`agent-trust is-${eventTrust(item.trustLevel).kind}`} title={`信任级 ${item.trustLevel}`}>{eventTrust(item.trustLevel).label}</span> {new Date(item.createdAtMs).toLocaleTimeString()} · {item.summary}</p>
           <details className="agent-raw-record"><summary>原始记录</summary>
             <code>#{item.seq} · {item.kind} · {item.trustLevel} · {item.source} · eventId {item.eventId}</code>
           </details>

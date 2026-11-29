@@ -238,6 +238,41 @@ export function mergeStudioEvents(current: readonly StudioTaskEvent[], incoming:
   return Object.freeze([...byId.values()].sort((a, b) => a.seq - b.seq).slice(-200));
 }
 
+/**
+ * COMM-01 工具调用快照（执行器事件的 `data.toolCall`）：宿主按 callId 聚合 ACP
+ * `tool_call/tool_call_update` 与 Codex JSONL 条目，只在状态转换时上报一条自包含快照。
+ * 它是 agent-reported 的执行器观察——调用成功不代表 Host 已保存任何东西。
+ */
+export type StudioToolCallStatus = "started" | "running" | "succeeded" | "failed" | "cancelled";
+export type StudioToolCallKind = "read" | "edit" | "search" | "think" | "execute" | "other";
+export type StudioToolCall = Readonly<{
+  callId: string; tool: string; kind: StudioToolCallKind | "unknown"; status: StudioToolCallStatus;
+  /** 相对执行器启动的毫秒数（宿主单调时钟），不是墙钟时间戳。 */
+  startedAtMs: number; durationMs: number | null; updateCount: number;
+  /** 产生该快照的事件定位（稳定排序与排障对账用）。 */
+  eventId: number; seq: number;
+}>;
+const TOOL_CALL_STATUSES: readonly StudioToolCallStatus[] = ["started", "running", "succeeded", "failed", "cancelled"];
+const TOOL_CALL_KINDS: readonly StudioToolCallKind[] = ["read", "edit", "search", "think", "execute", "other"];
+const boundedLabel = (value: unknown, maxLength: number): string | null => typeof value === "string" && value.length <= maxLength ? value : null;
+
+/** 宽容解析：旧宿主/形状不符返回 null，不拖垮事件批次；宿主已脱敏，这里只做形状与范围校验。 */
+export function parseStudioToolCall(event: Pick<StudioTaskEvent, "data" | "eventId" | "seq">): StudioToolCall | null {
+  const call = object(object(event.data)?.toolCall);
+  if (!call) return null;
+  const callId = text(call.callId, 128);
+  const tool = boundedLabel(call.tool, 128);
+  const status = TOOL_CALL_STATUSES.find(item => item === call.status) ?? null;
+  const startedAtMs = count(call.startedAtMs);
+  // durationMs 仅终态调用有值，非终态合法为 null；字段缺失或非数字则整体拒绝（undefined 作哨兵）。
+  const durationField: unknown = "durationMs" in call ? call.durationMs : undefined;
+  const durationMs = durationField === undefined ? undefined : durationField === null ? null : count(durationField) ?? undefined;
+  const updateCount = count(call.updateCount);
+  if (!callId || tool === null || !status || startedAtMs === null || durationMs === undefined || updateCount === null) return null;
+  return Object.freeze({ callId, tool, kind: TOOL_CALL_KINDS.find(item => item === call.kind) ?? "unknown", status,
+    startedAtMs, durationMs, updateCount, eventId: event.eventId, seq: event.seq });
+}
+
 export function parseStudioCapabilityStatus(value: unknown): StudioCapabilityStatus {
   const row = object(value); const capabilities = row?.capabilities;
   if (!row || typeof row.studioOnline !== "boolean" || !Array.isArray(capabilities)) throw new Error("creator_capability_invalid");

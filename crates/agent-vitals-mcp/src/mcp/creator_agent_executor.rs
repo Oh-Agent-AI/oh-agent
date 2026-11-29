@@ -685,6 +685,139 @@ impl AcpAgentExecutor {
 const ACP_PROTOCOL_VERSION: u64 = 1;
 const ACP_LINE_BYTES: usize = 4 * 1024 * 1024;
 
+/// COMM-01 工具调用投影：把 ACP `tool_call/tool_call_update` 与 Codex JSONL 的
+/// `mcp_tool_call/command_execution` 条目按 callId 聚合成脱敏快照，每次状态转换
+/// 上报一条自包含事件（UI 取最新即可还原生命周期，重复/重连不重复计数）。只保留
+/// 标识符形态的 callId/工具名与状态/时长；rawInput/rawOutput/content/arguments/
+/// command 等 agent 可控自由文本一律不进事件账本——那是未脱敏的 MCP 参数与本地路径。
+/// 快照是 agent-reported 的执行器观察：tool_call 成功不代表 Host 已保存任何东西。
+const MAX_TRACKED_TOOL_CALLS: usize = 256;
+const MAX_TOOL_LABEL_CHARS: usize = 128;
+
+#[derive(Clone, Debug)]
+struct ToolCallSnapshot {
+    call_id: String,
+    tool: String,
+    kind: &'static str,
+    status: &'static str,
+    started_at_ms: u64,
+    duration_ms: Option<u64>,
+    update_count: u64,
+}
+
+impl ToolCallSnapshot {
+    fn to_json(&self) -> Value {
+        json!({"callId":self.call_id,"tool":self.tool,"kind":self.kind,"status":self.status,
+            "startedAtMs":self.started_at_ms,"durationMs":self.duration_ms,"updateCount":self.update_count})
+    }
+    fn summary(&self) -> String {
+        let label = if self.tool.is_empty() { self.kind } else { self.tool.as_str() };
+        format!("Agent 工具调用 {label}：{}", tool_status_label(self.status))
+    }
+}
+
+fn tool_status_label(status: &str) -> &'static str {
+    match status {
+        "started" => "已开始", "running" => "运行中", "succeeded" => "调用成功",
+        "failed" => "调用失败", _ => "已取消",
+    }
+}
+
+fn tool_terminal(status: &str) -> bool { matches!(status, "succeeded" | "failed" | "cancelled") }
+
+/// 只放行标识符形态的标签（ASCII 字母数字与 `_ . : -`，不以 `.` 开头）：ACP 的
+/// title 是 agent 可控的自由文本，路径、命令或提示词片段不能借道进账本。
+fn tool_identifier(value: &Value) -> Option<String> {
+    let text = value.as_str()?;
+    if text.is_empty() || text.starts_with('.') || text.chars().count() > MAX_TOOL_LABEL_CHARS { return None; }
+    text.chars().all(|character| character.is_ascii_alphanumeric() || matches!(character, '_' | '.' | ':' | '-'))
+        .then(|| text.to_owned())
+}
+
+fn elapsed_ms(started: Instant) -> u64 { started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64 }
+
+fn emit_tool_call(callback: &AgentProgressCallback, call: &ToolCallSnapshot) {
+    let summary = call.summary();
+    progress(callback, "executor-output", &summary, json!({"toolCall":call.to_json()}));
+}
+
+/// 一次执行内的工具调用账本：callId → 最新快照；只在首次出现或状态转换时出事件。
+struct ToolCallLedger { started: Instant, calls: std::collections::HashMap<String, ToolCallSnapshot>, overflow_reported: bool }
+
+impl ToolCallLedger {
+    fn new() -> Self { Self { started: Instant::now(), calls: std::collections::HashMap::new(), overflow_reported: false } }
+
+    /// ACP `tool_call`（首报）与 `tool_call_update`（后续）共用：缺省字段沿用已记录值。
+    fn observe_acp(&mut self, update: &Value, callback: &AgentProgressCallback) {
+        // 没有 callId 的更新无法聚合（空串同理，否则会把所有无 ID 更新并成一条）。
+        let Some(key) = update["toolCallId"].as_str().filter(|key| !key.is_empty()) else { return };
+        // 归一到 'static 字面量（不能把借自 update 的 &str 直接传出方法体）。
+        let kind = match update["kind"].as_str() {
+            Some("read") => Some("read"), Some("edit") => Some("edit"), Some("search") => Some("search"),
+            Some("think") => Some("think"), Some("execute") => Some("execute"), Some(_) => Some("other"), None => None,
+        };
+        let status = match update["status"].as_str() {
+            Some("pending") => Some("started"), Some("in_progress") => Some("running"),
+            Some("completed") => Some("succeeded"), Some("failed") => Some("failed"), _ => None,
+        };
+        self.transition(key, tool_identifier(&update["title"]), kind, status, callback);
+    }
+
+    /// Codex JSONL：`item.started/completed/failed` 的 `mcp_tool_call`（取工具名）与
+    /// `command_execution`（不带命令文本，只按类别记录）。
+    fn observe_codex(&mut self, item: &Value, event_type: &str, callback: &AgentProgressCallback) {
+        let Some(key) = item["id"].as_str().filter(|key| !key.is_empty()) else { return };
+        let mcp = item["type"] == json!("mcp_tool_call");
+        let status = match event_type { "item.started" => "running", "item.completed" => "succeeded", _ => "failed" };
+        self.transition(key, if mcp { tool_identifier(&item["tool"]) } else { None },
+            Some(if mcp { "other" } else { "execute" }), Some(status), callback);
+    }
+
+    fn transition(&mut self, key: &str, tool: Option<String>, kind: Option<&'static str>, status: Option<&'static str>,
+        callback: &AgentProgressCallback) {
+        let now = elapsed_ms(self.started);
+        let Some(call) = self.calls.get_mut(key) else { return self.insert(key, tool, kind, status, callback, now) };
+        if let Some(tool) = tool { call.tool = tool; }
+        if let Some(kind) = kind { call.kind = kind; }
+        call.update_count += 1;
+        let Some(status) = status.filter(|status| *status != call.status) else { return };
+        call.status = status;
+        if tool_terminal(status) { call.duration_ms = Some(now.saturating_sub(call.started_at_ms)); }
+        emit_tool_call(callback, call);
+    }
+
+    fn insert(&mut self, key: &str, tool: Option<String>, kind: Option<&'static str>, status: Option<&'static str>,
+        callback: &AgentProgressCallback, now: u64) {
+        if self.calls.len() >= MAX_TRACKED_TOOL_CALLS {
+            if !self.overflow_reported {
+                self.overflow_reported = true;
+                progress(callback,"progress","工具调用数量超过跟踪上限，后续调用不再逐项记录",json!({"toolCallsTracked":MAX_TRACKED_TOOL_CALLS}));
+            }
+            return;
+        }
+        // 非标识符形态的 callId 用序号替身对外呈现；原始键只留在内存里用于聚合。
+        let call_id = tool_identifier(&Value::String(key.to_owned())).unwrap_or_else(|| format!("call-{}", self.calls.len() + 1));
+        let call = ToolCallSnapshot { call_id, tool: tool.unwrap_or_default(), kind: kind.unwrap_or("other"),
+            status: status.unwrap_or("started"), started_at_ms: now, duration_ms: None, update_count: 1 };
+        self.calls.insert(key.to_owned(), call.clone());
+        emit_tool_call(callback, &call);
+    }
+
+    /// 取消时在途调用不会再有终态更新：如实收尾为 cancelled；已终态的调用不动。
+    fn cancel_in_flight(&mut self, callback: &AgentProgressCallback) {
+        let now = elapsed_ms(self.started);
+        for call in self.calls.values_mut() {
+            if tool_terminal(call.status) { continue; }
+            call.status = "cancelled";
+            call.duration_ms = Some(now.saturating_sub(call.started_at_ms));
+            call.update_count += 1;
+            emit_tool_call(callback, call);
+        }
+    }
+}
+
+impl Default for ToolCallLedger { fn default() -> Self { Self::new() } }
+
 /// Agent Client Protocol (v1, JSON-RPC over stdio, newline-delimited) transport。
 /// 宿主是 ACP client：spawn 任意 ACP agent 子进程，注入 creator MCP（data-mcp
 /// serve），发送 analyze-only 提示，收集最终文本提案。复用与 Codex 路径相同的
@@ -717,8 +850,9 @@ impl AcpAgentExecutor {
     /// 拒绝 fs/terminal/elicitation 客户端方法（Agent 应回退到 MCP 只读工具），
     /// 收集 `agent_message_chunk` 文本作为最终提案。
     fn run_acp_with_progress(&self, request: &AgentExecutionRequest, cancelled: &AtomicBool, callback: &AgentProgressCallback) -> Result<Value, ToolError> {
+        let mut ledger = ToolCallLedger::new();
         self.with_acp_process(|stdin, receiver| {
-            self.drive(stdin, receiver, request, cancelled, Instant::now() + request.timeout, callback)
+            self.drive(stdin, receiver, request, cancelled, Instant::now() + request.timeout, callback, &mut ledger)
         })
     }
 
@@ -794,14 +928,27 @@ impl AcpAgentExecutor {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn drive(&self, stdin: &mut impl std::io::Write, receiver: &std::sync::mpsc::Receiver<String>,
-        request: &AgentExecutionRequest, cancelled: &AtomicBool, deadline: Instant, callback: &AgentProgressCallback) -> Result<Value, ToolError> {
+        request: &AgentExecutionRequest, cancelled: &AtomicBool, deadline: Instant, callback: &AgentProgressCallback,
+        ledger: &mut ToolCallLedger) -> Result<Value, ToolError> {
         let executable = self.creator_binary.to_string_lossy();
         let mcp = json!([{"name":"creator","command":executable,"args":["data-mcp","serve"],
             "env":[{"name":"AGENT_VITALS_HOME","value":request.data_home.to_string_lossy()}]}]);
         let (initialized, session_id, mut next_id) = self.connect(stdin, receiver, mcp, cancelled, deadline, callback)?;
         let prompt = acp_prompt(request, &initialized)?;
-        let response = Self::prompt(stdin, receiver, &session_id, &mut next_id, prompt, cancelled, deadline, callback)?;
+        let outcome = Self::propose(stdin, receiver, &session_id, &mut next_id, prompt, cancelled, deadline, callback, ledger);
+        // 用户取消或 agent 自行 cancelled 后，在途工具调用不会再有终态更新。
+        if matches!(&outcome, Err(error) if error.code == "acp_cancelled") { ledger.cancel_in_flight(callback); }
+        outcome
+    }
+
+    /// 首轮提案不可用时在同一会话内补一次提示；两轮共用同一工具调用账本。
+    #[allow(clippy::too_many_arguments)]
+    fn propose(stdin: &mut impl std::io::Write, receiver: &std::sync::mpsc::Receiver<String>,
+        session_id: &str, next_id: &mut u64, prompt: Vec<Value>, cancelled: &AtomicBool, deadline: Instant,
+        callback: &AgentProgressCallback, ledger: &mut ToolCallLedger) -> Result<Value, ToolError> {
+        let response = Self::prompt(stdin, receiver, session_id, next_id, prompt, cancelled, deadline, callback, ledger)?;
         if let Ok(proposal) = parse_proposal(&response) {
             if !proposal["operations"].as_array().is_some_and(Vec::is_empty) {
                 return Ok(proposal);
@@ -810,7 +957,7 @@ impl AcpAgentExecutor {
         progress(callback, "progress", "正在请 Agent 补齐可预览的提案", json!({"stage":"proposal-repair"}));
         let correction = vec![json!({"type":"text","text":
             "Your previous reply did not provide a usable proposal. Using the original goal and artifact, return only one JSON object with summary and exactly one of operations (non-empty), game, document, or buildId (code-game), as specified for this artifact. If you called a preview tool, return the proposal content you sent to it, not the preview receipt. A box collider uses scene.object.upsert with kind collider, shape box, sizeMeters and transform. Do not save or publish."})];
-        let response = Self::prompt(stdin, receiver, &session_id, &mut next_id, correction, cancelled, deadline, callback)?;
+        let response = Self::prompt(stdin, receiver, session_id, next_id, correction, cancelled, deadline, callback, ledger)?;
         parse_proposal(&response).map_err(|error| ToolError::new("acp_output_invalid", error.message))
     }
 
@@ -820,11 +967,12 @@ impl AcpAgentExecutor {
     ) -> Result<(), ToolError> {
         let executor = Self { program: entry.program, args: entry.args, restricted: true, creator_binary: Self::default_creator_binary() };
         let callback = noop_progress_callback();
+        let mut ledger = ToolCallLedger::new();
         executor.with_acp_process(|stdin, receiver| {
             let (_, session_id, mut next_id) = executor.connect(stdin, receiver, json!([]), cancelled,
                 Instant::now() + Duration::from_secs(20), &callback)?;
             work(&mut |text| Self::prompt(stdin, receiver, &session_id, &mut next_id,
-                vec![json!({"type":"text","text":text})], cancelled, Instant::now() + Duration::from_secs(30), &callback))
+                vec![json!({"type":"text","text":text})], cancelled, Instant::now() + Duration::from_secs(30), &callback, &mut ledger))
         })
     }
 
@@ -880,7 +1028,7 @@ impl AcpAgentExecutor {
     #[allow(clippy::too_many_arguments)]
     fn prompt(stdin: &mut impl std::io::Write, receiver: &std::sync::mpsc::Receiver<String>,
         session_id: &str, next_id: &mut u64, prompt: Vec<Value>, cancelled: &AtomicBool, deadline: Instant,
-        callback: &AgentProgressCallback,
+        callback: &AgentProgressCallback, ledger: &mut ToolCallLedger,
     ) -> Result<String, ToolError> {
         if cancelled.load(Ordering::Relaxed) {
             return Err(ToolError::new("acp_cancelled", "ACP execution was cancelled."));
@@ -913,12 +1061,14 @@ impl AcpAgentExecutor {
                 let update_kind = update["sessionUpdate"].as_str().unwrap_or("unknown").to_owned();
                 let count = update_counts.entry(update_kind.clone()).or_default();
                 *count += 1;
-                if *count == 1 || *count % 10 == 0 {
+                if update_kind == "tool_call" || update_kind == "tool_call_update" {
+                    // COMM-01：工具调用每次更新都过投影（只有状态转换才出事件），不走下面的节流。
+                    ledger.observe_acp(update, callback);
+                } else if *count == 1 || *count % 10 == 0 {
                     match update_kind.as_str() {
                         "agent_message_chunk" => progress(callback,"executor-output","ACP 已返回 Agent 消息片段",json!({"channel":"agent-message","chunkCount":*count})),
                         "agent_thought_chunk" => progress(callback,"progress","ACP 已返回推理进度片段",json!({"channel":"agent-thought","chunkCount":*count})),
                         "plan" => progress(callback,"plan","ACP 已更新执行计划",json!({"update":"plan","updateCount":*count})),
-                        "tool_call" | "tool_call_update" => progress(callback,"executor-output","ACP 工具调用状态已更新",json!({"update":"tool-call","updateCount":*count})),
                         _ => {}
                     }
                 }
@@ -1016,6 +1166,7 @@ fn read_bounded<R: Read>(mut reader: R) -> Vec<u8> {    let mut bytes = Vec::new
 fn read_codex_output<R: BufRead>(mut reader: R, callback: &AgentProgressCallback) -> Vec<u8> {
     let mut output = Vec::new();
     let mut line = Vec::new();
+    let mut tool_calls = ToolCallLedger::new();
     loop {
         line.clear();
         match reader.read_until(b'\n',&mut line) {
@@ -1033,10 +1184,8 @@ fn read_codex_output<R: BufRead>(mut reader: R, callback: &AgentProgressCallback
                     ("turn.started",_) => progress(callback,"progress","Codex turn 已开始",json!({"eventType":"turn-started"})),
                     ("item.started","reasoning") => progress(callback,"progress","Codex 正在分析任务",json!({"itemType":"reasoning","state":"started"})),
                     ("item.completed","reasoning") => progress(callback,"progress","Codex 分析阶段已更新",json!({"itemType":"reasoning","state":"completed"})),
-                    ("item.started","mcp_tool_call") | ("item.completed","mcp_tool_call") | ("item.started","command_execution") | ("item.completed","command_execution") => {
-                        let state = if event_type == "item.started" { "started" } else { "completed" };
-                        let kind = if item_type == "mcp_tool_call" { "mcp-tool-call" } else { "command-execution" };
-                        progress(callback,"executor-output","Codex 工具调用状态已更新",json!({"itemType":kind,"state":state}));
+                    ("item.started" | "item.completed" | "item.failed","mcp_tool_call" | "command_execution") => {
+                        tool_calls.observe_codex(&value["item"],event_type,callback);
                     }
                     ("agent_message",_) | ("item.completed","agent_message") | ("response.completed",_) => {
                         progress(callback,"executor-output","Codex 已返回最终 Agent 消息",json!({"channel":"agent-message"}));
@@ -1275,7 +1424,9 @@ done
         let callback: AgentProgressCallback = Arc::new(move |update| captured.lock().unwrap().push(update));
         let input = concat!(
             "{\"type\":\"turn.started\"}\n",
-            "{\"type\":\"item.completed\",\"item\":{\"type\":\"mcp_tool_call\",\"arguments\":\"/private/path\"}}\n",
+            "{\"type\":\"item.started\",\"item\":{\"type\":\"mcp_tool_call\",\"id\":\"item-1\",\"server\":\"creator\",\"tool\":\"creator_scene_describe\",\"arguments\":{\"path\":\"/private/path\"}}}\n",
+            "{\"type\":\"item.completed\",\"item\":{\"type\":\"mcp_tool_call\",\"id\":\"item-1\",\"tool\":\"creator_scene_describe\",\"result\":{\"secret\":\"raw\"}}}\n",
+            "{\"type\":\"item.failed\",\"item\":{\"type\":\"command_execution\",\"id\":\"item-2\",\"command\":\"cat /private/path\",\"aggregated_output\":\"raw\"}}\n",
             "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"{\\\"summary\\\":\\\"private\\\",\\\"operations\\\":[]}\"}}\n"
         );
         let output = read_codex_output(std::io::BufReader::new(input.as_bytes()),&callback);
@@ -1283,7 +1434,155 @@ done
         let serialized = serde_json::to_string(&updates.lock().unwrap().iter().map(|update| json!({"kind":update.kind,"summary":update.summary,"data":update.data})).collect::<Vec<_>>()).unwrap();
         assert!(!serialized.contains("private"));
         assert!(!serialized.contains("/private/path"));
-        assert!(serialized.contains("mcp-tool-call"));
+        assert!(!serialized.contains("raw"));
+        let updates = updates.lock().unwrap();
+        let calls: Vec<&Value> = updates.iter().map(|update| &update.data["toolCall"]).filter(|call| call.is_object()).collect();
+        // started → succeeded 的 MCP 调用按 item id 聚合；失败的命令只按类别记录，不带命令文本。
+        assert_eq!(calls.iter().map(|call| format!("{}:{}",call["callId"].as_str().unwrap(),call["status"].as_str().unwrap())).collect::<Vec<_>>(),
+            ["item-1:running","item-1:succeeded","item-2:failed"]);
+        assert_eq!(calls[1]["tool"],"creator_scene_describe");
+        assert_eq!(calls[1]["kind"],"other");
+        assert_eq!(calls[2]["tool"],"");
+        assert_eq!(calls[2]["kind"],"execute");
+    }
+
+    fn tool_call_traces(updates: &[AgentExecutionProgress]) -> Vec<String> {
+        updates.iter().filter(|update| update.data["toolCall"].is_object())
+            .map(|update| format!("{}:{}",update.data["toolCall"]["callId"].as_str().unwrap_or("-"),update.data["toolCall"]["status"].as_str().unwrap_or("-"))).collect()
+    }
+
+    #[test]
+    fn tool_call_ledger_redacts_labels_emits_only_transitions_and_closes_on_cancel() {
+        let updates = Arc::new(Mutex::new(Vec::new()));
+        let captured = updates.clone();
+        let callback: AgentProgressCallback = Arc::new(move |update| captured.lock().unwrap().push(update));
+        let mut ledger = ToolCallLedger::new();
+        // 标题是带路径的自由文本：不进账本，回退为类别标签。
+        ledger.observe_acp(&json!({"sessionUpdate":"tool_call","toolCallId":"call-1","title":"Read /Users/me/secret.env","kind":"read","status":"in_progress","rawInput":{"path":"/Users/me/secret.env"}}),&callback);
+        // 同状态重复更新（含流式 content）不重复出事件。
+        ledger.observe_acp(&json!({"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"in_progress","content":{"type":"content","text":"raw"}}),&callback);
+        ledger.observe_acp(&json!({"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"completed","rawOutput":{"ok":true}}),&callback);
+        // 未知 id 的更新先到：按更新内容建档，不丢。
+        ledger.observe_acp(&json!({"sessionUpdate":"tool_call_update","toolCallId":"call-2","status":"failed"}),&callback);
+        // 非标识符形态的 callId 用序号替身对外呈现，仍按原始键聚合。
+        ledger.observe_acp(&json!({"sessionUpdate":"tool_call","toolCallId":"../evil id","title":"creator_scene_preview","kind":"other","status":"pending"}),&callback);
+        ledger.observe_acp(&json!({"sessionUpdate":"tool_call","toolCallId":"","title":"creator_scene_preview"}),&callback);
+        ledger.cancel_in_flight(&callback);
+        let updates = updates.lock().unwrap();
+        assert_eq!(tool_call_traces(&updates),["call-1:running","call-1:succeeded","call-2:failed","call-3:started","call-3:cancelled"]);
+        assert!(updates.iter().all(|update| update.kind == "executor-output"));
+        let first = &updates[0].data["toolCall"];
+        assert_eq!(first["tool"],""); assert_eq!(first["kind"],"read"); assert!(first["durationMs"].is_null());
+        let done = &updates[1].data["toolCall"];
+        assert_eq!(done["updateCount"],3); assert!(done["durationMs"].as_u64().is_some());
+        assert_eq!(updates[1].summary,"Agent 工具调用 read：调用成功");
+        assert_eq!(updates[3].summary,"Agent 工具调用 creator_scene_preview：已开始");
+        let serialized = serde_json::to_string(&updates.iter().map(|update| json!({"kind":update.kind,"summary":update.summary,"data":update.data})).collect::<Vec<_>>()).unwrap();
+        for secret in ["secret.env","/Users/me","raw","evil"] { assert!(!serialized.contains(secret),"{secret}"); }
+    }
+
+    /// 工具调用桩（POSIX sh）：prompt 后依次报一次成功、一次失败的工具调用；stall 时再报
+    /// 一个在途调用后挂起（用于取消路径），否则给出提案。rawInput/title 夹带本地路径，
+    /// 用于验证脱敏。
+    fn write_tool_call_stub_agent(home: &Path, stall: bool) -> PathBuf {
+        let script = home.join("stub-tool-call-agent.sh");
+        let proposal = serde_json::to_string(r#"{"summary":"Stub proposal","operations":[{"op":"skin.select","skinId":"miami-vice"}]}"#).unwrap();
+        let body = r#"#!/bin/sh
+STALL=__STALL__
+emit() { printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess_stub","update":%s}}\n' "$1"; }
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*)
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{},"authMethods":[]}}\n' "$id"
+      ;;
+    *'"method":"session/new"'*)
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"sess_stub","modes":{"currentModeId":"plan","availableModes":[{"id":"plan"}]}}}\n' "$id"
+      ;;
+    *'"method":"session/prompt"'*)
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      emit '{"sessionUpdate":"tool_call","toolCallId":"call-ok","title":"creator_capabilities_list","kind":"read","status":"pending","rawInput":{"path":"/private/creator-home/secret.env"}}'
+      emit '{"sessionUpdate":"tool_call_update","toolCallId":"call-ok","status":"in_progress"}'
+      emit '{"sessionUpdate":"tool_call_update","toolCallId":"call-ok","status":"completed","rawOutput":{"secret":"hush"}}'
+      emit '{"sessionUpdate":"tool_call","toolCallId":"call-fail","title":"Read /private/creator-home/secret.env","kind":"read","status":"in_progress","rawInput":{"path":"/private/creator-home/secret.env"}}'
+      emit '{"sessionUpdate":"tool_call_update","toolCallId":"call-fail","status":"failed"}'
+      if [ "$STALL" = "1" ]; then
+        emit '{"sessionUpdate":"tool_call","toolCallId":"call-live","title":"creator_scene_preview","kind":"execute","status":"in_progress"}'
+        sleep 30
+      fi
+      emit '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":__PROPOSAL__}}'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+      ;;
+  esac
+done
+"#.replace("__STALL__", if stall { "1" } else { "0" }).replace("__PROPOSAL__", &proposal);
+        std::fs::write(&script, body).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        script
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn acp_transport_projects_tool_calls_without_leaking_paths_or_raw_payloads() {
+        let home = std::env::temp_dir().join(format!("acp-tools-{}-{}",std::process::id(),line!()));
+        std::fs::create_dir_all(&home).unwrap();
+        let stub = write_tool_call_stub_agent(&home,false);
+        let executor = AcpAgentExecutor { program:stub.into_os_string(),args:Vec::new(),restricted:true,creator_binary:AcpAgentExecutor::default_creator_binary() };
+        let updates = Arc::new(Mutex::new(Vec::new()));
+        let captured = updates.clone();
+        let callback: AgentProgressCallback = Arc::new(move |update| captured.lock().unwrap().push(update));
+        let proposal = executor.run_acp_with_progress(&acp_request(&home),&AtomicBool::new(false),&callback).unwrap();
+        assert_eq!(proposal["summary"],"Stub proposal");
+        let updates = updates.lock().unwrap();
+        // 每条快照自包含：UI 取最新即可还原 started → running → succeeded / failed 生命周期。
+        assert_eq!(tool_call_traces(&updates),["call-ok:started","call-ok:running","call-ok:succeeded","call-fail:running","call-fail:failed"]);
+        let calls: Vec<&AgentExecutionProgress> = updates.iter().filter(|update| update.data["toolCall"].is_object()).collect();
+        let ok = &calls[2].data["toolCall"];
+        assert_eq!(ok["tool"],"creator_capabilities_list"); assert_eq!(ok["kind"],"read"); assert_eq!(ok["updateCount"],3);
+        assert!(ok["durationMs"].as_u64().is_some());
+        assert!(calls[0].data["toolCall"]["durationMs"].is_null());
+        // 自由文本标题（含本地路径）回退为类别。
+        assert_eq!(calls[3].data["toolCall"]["tool"],""); assert_eq!(calls[3].data["toolCall"]["kind"],"read");
+        assert_eq!(calls[4].summary,"Agent 工具调用 read：调用失败");
+        let serialized = serde_json::to_string(&updates.iter().map(|update| json!({"kind":update.kind,"summary":update.summary,"data":update.data})).collect::<Vec<_>>()).unwrap();
+        for secret in ["secret.env","/private/creator-home","rawInput","rawOutput","hush"] { assert!(!serialized.contains(secret),"{secret}"); }
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn acp_cancellation_closes_in_flight_tool_calls_as_cancelled() {
+        let home = std::env::temp_dir().join(format!("acp-tools-cancel-{}-{}",std::process::id(),line!()));
+        std::fs::create_dir_all(&home).unwrap();
+        let stub = write_tool_call_stub_agent(&home,true);
+        let executor = AcpAgentExecutor { program:stub.into_os_string(),args:Vec::new(),restricted:true,creator_binary:AcpAgentExecutor::default_creator_binary() };
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let updates = Arc::new(Mutex::new(Vec::new()));
+        let running_seen = Arc::new(AtomicBool::new(false));
+        let worker = { let (executor,cancelled,updates,running_seen,home) = (executor,cancelled.clone(),updates.clone(),running_seen.clone(),home.clone());
+            std::thread::spawn(move || {
+                let captured = updates; let seen = running_seen;
+                let callback: AgentProgressCallback = Arc::new(move |update| {
+                    if update.data["toolCall"]["callId"] == "call-live" { seen.store(true,Ordering::Relaxed); }
+                    captured.lock().unwrap().push(update);
+                });
+                executor.run_acp_with_progress(&acp_request(&home),&cancelled,&callback)
+            })
+        };
+        // 等桩报出在途调用再取消：此后 agent 不再有任何输出，终态只能由宿主如实补齐。
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !running_seen.load(Ordering::Relaxed) && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(20)); }
+        assert!(running_seen.load(Ordering::Relaxed),"stub never reported the in-flight tool call");
+        cancelled.store(true,Ordering::Relaxed);
+        assert_eq!(worker.join().unwrap().unwrap_err().code,"acp_cancelled");
+        let updates = updates.lock().unwrap();
+        assert_eq!(tool_call_traces(&updates).last().map(String::as_str),Some("call-live:cancelled"));
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]

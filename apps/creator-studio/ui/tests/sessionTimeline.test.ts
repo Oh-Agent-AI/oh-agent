@@ -1,10 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseStudioSessionHistory, resolveSessionStatus, sessionStatusLabel, studioSessionTaskFromTask } from "../src/contracts/studioTask.ts";
-import { buildSessionTimelineRows, foldActiveEvents, settleLine, turnOutcome, turnOutcomeLabel } from "../src/features/agent/sessionTimeline.ts";
+import { parseStudioSessionHistory, parseStudioToolCall, resolveSessionStatus, sessionStatusLabel, studioSessionTaskFromTask } from "../src/contracts/studioTask.ts";
+import { buildSessionTimelineRows, eventTrust, foldActiveEvents, projectToolCalls, settleLine, toolCallDisplayStatus, toolCallLabel, toolCallStatusLabel, turnOutcome, turnOutcomeLabel } from "../src/features/agent/sessionTimeline.ts";
 
 const historyTask = (taskId: string, phase: string) => ({ taskId, phase, humanRequest: `需求 ${taskId}`, artifactKind: "creator-project", expectedRevision: 3, updatedAtMs: 100 });
 const event = (eventId: number, kind: string, summary: string) => ({ eventId, taskId: "t-active", seq: eventId, kind, source: "studio", trustLevel: "host-observed", summary, data: null, createdAtMs: eventId });
+/** 执行器上报的工具调用快照事件（宿主已脱敏的 data.toolCall 形状）。 */
+const toolEvent = (eventId: number, callId: string, status: string, extra: Record<string, unknown> = {}) => ({ eventId, taskId: "t-active", seq: eventId, kind: "executor-output", source: "acp:stub", trustLevel: "agent-reported",
+  summary: "Agent 工具调用 creator_scene_preview", createdAtMs: 1000 + eventId,
+  data: { toolCall: { callId, tool: "creator_scene_preview", kind: "execute", status, startedAtMs: eventId * 10, durationMs: status === "succeeded" ? 5 : null, updateCount: 1, ...extra } } });
+const trace = (calls: readonly { callId: string; status: string; durationMs: number | null }[]) => calls.map(call => [call.callId, call.status, call.durationMs]);
 
 test("session history parsing is bounded, typed, and tolerant of old hosts", () => {
   const parsed = parseStudioSessionHistory({ tasks: [historyTask("t-2", "accepted"), historyTask("t-1", "failed")], tasksTruncated: true });
@@ -78,6 +83,68 @@ test("studioSessionTaskFromTask snapshots the active task for the in-session his
   assert.equal(entry.artifactKind, "creator-project");
   assert.equal(entry.expectedRevision, 7);
   assert.equal(typeof entry.updatedAtMs, "number");
+});
+
+test("tool call snapshots are parsed tolerantly: malformed shapes return null and never throw", () => {
+  const snapshot = (toolCall: unknown, eventId = 1) => ({ eventId, seq: eventId, data: { toolCall } });
+  assert.equal(parseStudioToolCall({ eventId: 1, seq: 1, data: null }), null);
+  assert.equal(parseStudioToolCall(snapshot("nope")), null);
+  assert.equal(parseStudioToolCall(snapshot({ callId: "", tool: "t", status: "running", startedAtMs: 0, durationMs: null, updateCount: 1 })), null);
+  // 未知状态、负数、超长标识与缺失时长字段一律拒绝，不拖垮事件批次。
+  assert.equal(parseStudioToolCall(snapshot({ callId: "c", tool: "t", status: "paused", startedAtMs: 0, durationMs: null, updateCount: 1 })), null);
+  assert.equal(parseStudioToolCall(snapshot({ callId: "c", tool: "t", status: "running", startedAtMs: -1, durationMs: null, updateCount: 1 })), null);
+  assert.equal(parseStudioToolCall(snapshot({ callId: "c", tool: "t", status: "running", startedAtMs: 0, durationMs: null })), null);
+  // durationMs 字段本身缺失要拒绝；但非终态调用的 durationMs: null 是合法的（见下方 running 用例）。
+  assert.equal(parseStudioToolCall(snapshot({ callId: "c", tool: "t", status: "running", startedAtMs: 0, updateCount: 1 })), null);
+  assert.equal(parseStudioToolCall(snapshot({ callId: "c", tool: "t", status: "running", startedAtMs: 0, durationMs: "120", updateCount: 1 })), null);
+  assert.equal(parseStudioToolCall(snapshot({ callId: "x".repeat(129), tool: "t", status: "running", startedAtMs: 0, durationMs: null, updateCount: 1 })), null);
+  assert.deepEqual(parseStudioToolCall(toolEvent(3, "call-1", "succeeded")),
+    { callId: "call-1", tool: "creator_scene_preview", kind: "execute", status: "succeeded", startedAtMs: 30, durationMs: 5, updateCount: 1, eventId: 3, seq: 3 });
+  // 未知类别如实降级为 unknown，不冒充已知类别。
+  assert.equal(parseStudioToolCall(toolEvent(1, "c", "running", { kind: "exfiltrate" }))?.kind, "unknown");
+});
+
+test("tool call projection keeps the latest snapshot per call across replay, reordering and window trimming", () => {
+  const started = toolEvent(1, "a", "running");
+  const done = toolEvent(2, "a", "succeeded", { durationMs: 120 });
+  const failed = toolEvent(3, "b", "failed", { durationMs: 40, startedAtMs: 50 });
+  const baseline = projectToolCalls([started, done, failed]);
+  assert.deepEqual(trace(baseline), [["a", "succeeded", 120], ["b", "failed", 40]]);
+  assert.deepEqual(trace(projectToolCalls([failed, done, started])), trace(baseline)); // 逆序到达
+  assert.deepEqual(trace(projectToolCalls([started, done, started, failed, done])), trace(baseline)); // 重复投递
+  assert.deepEqual(trace(projectToolCalls([started, done, failed, ...[started, done, failed]])), trace(baseline)); // 重连重放整批
+  // 事件窗口裁掉早期 started/running 快照：终态快照自包含，生命周期结论不变。
+  assert.deepEqual(trace(projectToolCalls([done, failed])), trace(baseline));
+  // 非工具事件（Host 观察、失败）不参与投影。
+  assert.deepEqual(trace(projectToolCalls([event(9, "failure", "预览校验失败"), started, done, failed])), trace(baseline));
+  assert.deepEqual(projectToolCalls([]), []);
+  assert.ok(Object.isFrozen(baseline));
+});
+
+test("tool call display status reports dangling calls honestly once the executor has stopped", () => {
+  assert.equal(toolCallDisplayStatus({ status: "running" }, "executing"), "running");
+  // 执行器流已结束而 agent 没有上报终态：显示「未上报结果」，不冒充成功或失败。
+  for (const phase of ["awaiting-review", "accepted", "failed", "cancelled", "validating"] as const) {
+    assert.equal(toolCallDisplayStatus({ status: "running" }, phase), "unreported");
+  }
+  // 已终态的调用不受相位影响。
+  assert.equal(toolCallDisplayStatus({ status: "succeeded" }, "accepted"), "succeeded");
+  assert.equal(toolCallDisplayStatus({ status: "cancelled" }, "cancelled"), "cancelled");
+  assert.equal(toolCallStatusLabel.unreported, "未上报结果");
+  assert.equal(toolCallStatusLabel.failed, "调用失败");
+  // 自由文本标题被宿主回退后，按类别称呼。
+  assert.equal(toolCallLabel({ tool: "creator_scene_preview", kind: "execute" }), "creator_scene_preview");
+  assert.equal(toolCallLabel({ tool: "", kind: "read" }), "读取");
+});
+
+test("event trust labels keep agent-reported output apart from host-observed facts", () => {
+  assert.deepEqual(eventTrust("agent-reported"), { kind: "agent", label: "Agent" });
+  assert.deepEqual(eventTrust("host-observed"), { kind: "host", label: "Host" });
+  assert.equal(eventTrust("creator-declared").kind, "studio");
+  assert.equal(eventTrust("city-client-reported").kind, "client");
+  // 未知信任级如实显示原值，不归入任何已知来源。
+  assert.deepEqual(eventTrust("mystery-level"), { kind: "other", label: "mystery-level" });
+  assert.equal(eventTrust("").label, "未标注");
 });
 
 test("session row status follows the T3 priority: awaiting-confirmation > failed > working > settled > idle", () => {
