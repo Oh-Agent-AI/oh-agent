@@ -720,9 +720,12 @@ export function CreatorStudioApp() {
   useCreatorHostBridge({
     projectRef, applyRef, studioEngineRef, isolatedProjectEngineRef, baseViewportStatusRef, draftCityViewRef, draftEngineRef, draftViewStatusRef, draftViewFailureRef, draftDiagnosticsRef,
     approvalGate, openCityView, recordCityDiagnostic, recordAgentActivity, restoreAgentActivity, rememberColliderPreview, setAgentCommit, setMessage, setActivePanel: openWorkspacePanel,
-    onCityScenePreview: (preview, operations) => {
-      void citySceneController.begin(preview, operations).catch(error =>
-        setMessage(error instanceof Error ? error.message : "city_scene_preview_failed"));
+    onCityScenePreview: async (preview, operations) => {
+      try { await citySceneController.begin(preview, operations); }
+      catch (error) {
+        setMessage(error instanceof Error ? error.message : "city_scene_preview_failed");
+        throw error;
+      }
     },
     citySceneReceipt: () => citySceneController.receipt,
   });
