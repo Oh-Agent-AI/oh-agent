@@ -14,6 +14,7 @@ const MAX_SAFE_REVISION: u64 = 9_007_199_254_740_991;
 // review proof. Only tests construct this until the W00 gate is complete.
 #[derive(Clone)]
 struct ReviewedScene {
+    reviewed_actor: String,
     city_id: String,
     candidate_id: String,
     candidate_revision: u64,
@@ -49,6 +50,9 @@ fn commit_reviewed_scene(home: &Path, actor: &str, operation_id: &str, proof: &R
         || proof.base_revision >= MAX_SAFE_REVISION || proof.candidate_revision > MAX_SAFE_REVISION {
         return Err("city_scene_identity_invalid");
     }
+    // The future proof constructor must bind this to the authenticated Host
+    // principal after review. An idempotency key is not an authorization grant.
+    if proof.reviewed_actor != actor { return Err("permission_denied"); }
     let request_hash = digest(&canonical_json(&json!({"kind":"city.scene.commit.v1","cityId":proof.city_id,
         "candidateId":proof.candidate_id,"candidateRevision":proof.candidate_revision,"baseRevision":proof.base_revision,
         "sceneDigest":proof.scene_digest})).map_err(|_| "city_scene_invalid")?);
@@ -131,11 +135,14 @@ mod tests {
         let city_id = city["cityId"].as_str().unwrap().to_owned();
         let scene = scenic_scene();
         let checked = crate::embedded_city_sdk::invoke("scene.v2.validate", &json!({"raw":scene})).unwrap();
-        let mut proof = ReviewedScene { city_id: city_id.clone(), candidate_id: "candidate-1".into(), candidate_revision: 1,
+        let mut proof = ReviewedScene { reviewed_actor: "owner".into(), city_id: city_id.clone(), candidate_id: "candidate-1".into(), candidate_revision: 1,
             base_revision: 0, scene_digest: checked["sceneDigest"].as_str().unwrap().into(), scene };
+        assert_eq!(commit_reviewed_scene(&home, "other", "commit", &proof).unwrap_err(), "permission_denied");
+        assert_eq!(crate::creator_cities::read_city(&home, &city_id).unwrap()["revision"], 0);
         let first = commit_reviewed_scene(&home, "owner", "commit", &proof).unwrap();
         assert_eq!(first["revision"], 1);
         assert_eq!(commit_reviewed_scene(&home, "owner", "commit", &proof).unwrap(), first);
+        assert_eq!(commit_reviewed_scene(&home, "other", "commit", &proof).unwrap_err(), "permission_denied");
         assert_eq!(crate::creator_cities::read_city_revision(&home, &city_id, 0).unwrap().get("sceneOverlay"), None);
         assert_eq!(crate::creator_cities::read_city_revision(&home, &city_id, 1).unwrap()["sceneOverlay"]["sceneDigest"], proof.scene_digest);
         assert_eq!(read_scene_overlay(&home, &city_id, 0).unwrap(), None);
@@ -161,7 +168,7 @@ mod tests {
         let stale = crate::creator_cities::preview_city(&home, "window", &city_id, 0, "Old", 42, &profile).unwrap();
         let scene = scenic_scene();
         let checked = crate::embedded_city_sdk::invoke("scene.v2.validate", &json!({"raw":scene})).unwrap();
-        let proof = ReviewedScene { city_id: city_id.clone(), candidate_id: "candidate-1".into(), candidate_revision: 1,
+        let proof = ReviewedScene { reviewed_actor: "owner".into(), city_id: city_id.clone(), candidate_id: "candidate-1".into(), candidate_revision: 1,
             base_revision: 0, scene_digest: checked["sceneDigest"].as_str().unwrap().into(), scene };
         commit_reviewed_scene(&home, "owner", "scene-commit", &proof).unwrap();
         assert_eq!(crate::creator_cities::commit_city(&home, "owner", "window", &city_id,
@@ -183,7 +190,7 @@ mod tests {
         let city_id = city["cityId"].as_str().unwrap().to_owned();
         let scene = json!({"schemaVersion":2,"objects":[],"paths":[]});
         let checked = crate::embedded_city_sdk::invoke("scene.v2.validate", &json!({"raw":scene})).unwrap();
-        let proof = ReviewedScene { city_id: city_id.clone(), candidate_id: "candidate-1".into(), candidate_revision: 1,
+        let proof = ReviewedScene { reviewed_actor: "owner".into(), city_id: city_id.clone(), candidate_id: "candidate-1".into(), candidate_revision: 1,
             base_revision: 0, scene_digest: checked["sceneDigest"].as_str().unwrap().into(), scene };
         commit_reviewed_scene(&home, "owner", "commit", &proof).unwrap();
         let db = database(&home).unwrap();
@@ -205,7 +212,7 @@ mod tests {
         let city_id = city["cityId"].as_str().unwrap().to_owned();
         let scene = json!({"schemaVersion":2,"objects":[],"paths":[]});
         let checked = crate::embedded_city_sdk::invoke("scene.v2.validate", &json!({"raw":scene})).unwrap();
-        let proof = ReviewedScene { city_id: city_id.clone(), candidate_id: "candidate-1".into(), candidate_revision: 1,
+        let proof = ReviewedScene { reviewed_actor: "owner".into(), city_id: city_id.clone(), candidate_id: "candidate-1".into(), candidate_revision: 1,
             base_revision: 0, scene_digest: checked["sceneDigest"].as_str().unwrap().into(), scene };
         let db = database(&home).unwrap();
         db.execute_batch("CREATE TRIGGER reject_overlay_receipt BEFORE INSERT ON creator_city_operations WHEN NEW.operation_id='blocked' BEGIN SELECT RAISE(ABORT,'test'); END;").unwrap();
@@ -230,7 +237,7 @@ mod tests {
         let city_id = city["cityId"].as_str().unwrap().to_owned();
         let scene = json!({"schemaVersion":2,"objects":[],"paths":[]});
         let checked = crate::embedded_city_sdk::invoke("scene.v2.validate", &json!({"raw":scene})).unwrap();
-        let proof = ReviewedScene { city_id: city_id.clone(), candidate_id: "candidate-1".into(), candidate_revision: 1,
+        let proof = ReviewedScene { reviewed_actor: "owner".into(), city_id: city_id.clone(), candidate_id: "candidate-1".into(), candidate_revision: 1,
             base_revision: 0, scene_digest: checked["sceneDigest"].as_str().unwrap().into(), scene };
         let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
         let workers: Vec<_> = ["race-a", "race-b"].into_iter().map(|operation| {
@@ -251,7 +258,7 @@ mod tests {
         let city_id = city["cityId"].as_str().unwrap().to_owned();
         let scene = scenic_scene();
         let checked = crate::embedded_city_sdk::invoke("scene.v2.validate", &json!({"raw":scene})).unwrap();
-        let mut proof = ReviewedScene { city_id: city_id.clone(), candidate_id: "candidate-1".into(), candidate_revision: 1,
+        let mut proof = ReviewedScene { reviewed_actor: "owner".into(), city_id: city_id.clone(), candidate_id: "candidate-1".into(), candidate_revision: 1,
             base_revision: 0, scene_digest: checked["sceneDigest"].as_str().unwrap().into(), scene };
         let committed = commit_reviewed_scene(&home, "owner", "commit-1", &proof).unwrap();
         let preview = crate::creator_city_lifecycle::archive_preview(&home, "owner",
