@@ -1,0 +1,157 @@
+//! Unwired W03 transaction core. No IPC or MCP route constructs `ReviewedScene`.
+//! A future integration must bind a trusted renderer receipt and authorization
+//! to the exact candidate before it can construct this private proof.
+
+use std::path::Path;
+use rusqlite::{params, OptionalExtension, TransactionBehavior};
+use serde_json::{json, Value};
+use crate::creator_store::{canonical_json, database, digest, now_ms, valid_id};
+
+const MAX_SCENE_BYTES: usize = 1024 * 1024;
+const MAX_SAFE_REVISION: u64 = 9_007_199_254_740_991;
+
+// Deliberately private: arbitrary callers cannot convert client claims into
+// review proof. Only tests construct this until the W00 gate is complete.
+#[derive(Clone)]
+struct ReviewedScene {
+    city_id: String,
+    candidate_id: String,
+    candidate_revision: u64,
+    base_revision: u64,
+    scene_digest: String,
+    scene: Value,
+}
+
+fn commit_reviewed_scene(home: &Path, actor: &str, operation_id: &str, proof: &ReviewedScene) -> Result<Value, &'static str> {
+    if !valid_id(actor) || !valid_id(operation_id) || !valid_id(&proof.city_id) || !valid_id(&proof.candidate_id)
+        || proof.base_revision >= MAX_SAFE_REVISION || proof.candidate_revision > MAX_SAFE_REVISION {
+        return Err("city_scene_identity_invalid");
+    }
+    let request_hash = digest(&canonical_json(&json!({"kind":"city.scene.commit.v1","cityId":proof.city_id,
+        "candidateId":proof.candidate_id,"candidateRevision":proof.candidate_revision,"baseRevision":proof.base_revision,
+        "sceneDigest":proof.scene_digest})).map_err(|_| "city_scene_invalid")?);
+    let mut db = database(home)?;
+    // A replay remains stable even if an asset catalog was updated after the
+    // commit. Recheck under the write lock below to handle racing first calls.
+    let previous: Option<(String, String)> = db.query_row("SELECT operation_hash,result_json FROM creator_city_operations WHERE actor_id=?1 AND operation_id=?2",
+        params![actor,operation_id], |row| Ok((row.get(0)?,row.get(1)?))).optional().map_err(|_| "creator_store_unavailable")?;
+    if let Some((hash, raw)) = previous {
+        if hash != request_hash { return Err("operation_id_conflict"); }
+        return serde_json::from_str(&raw).map_err(|_| "creator_store_corrupt");
+    }
+    let bytes = serde_json::to_vec(&proof.scene).map_err(|_| "city_scene_invalid")?;
+    if bytes.len() > MAX_SCENE_BYTES { return Err("city_scene_budget_exceeded"); }
+    // The embedded SDK checks structure, graph, official factory and animation
+    // pins; the project-scoped GLB grant must be verified before review proof.
+    let checked = crate::embedded_city_sdk::invoke("scene.v2.validate", &json!({"raw":proof.scene}))?;
+    if checked["ok"] != true || checked["sceneDigest"].as_str() != Some(&proof.scene_digest) {
+        return Err("city_scene_invalid");
+    }
+    let scene = checked.get("value").ok_or("city_scene_invalid")?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|_| "creator_store_unavailable")?;
+    let previous: Option<(String, String)> = tx.query_row("SELECT operation_hash,result_json FROM creator_city_operations WHERE actor_id=?1 AND operation_id=?2",
+        params![actor,operation_id], |row| Ok((row.get(0)?,row.get(1)?))).optional().map_err(|_| "creator_store_unavailable")?;
+    if let Some((hash, raw)) = previous {
+        if hash != request_hash { return Err("operation_id_conflict"); }
+        return serde_json::from_str(&raw).map_err(|_| "creator_store_corrupt");
+    }
+    let (current, raw): (u64, String) = tx.query_row("SELECT revision,document_json FROM creator_cities WHERE city_id=?1", [&proof.city_id],
+        |row| Ok((row.get(0)?,row.get(1)?))).optional().map_err(|_| "creator_store_unavailable")?.ok_or("creator_city_not_found")?;
+    if current != proof.base_revision { return Err("revision_conflict"); }
+    let mut document: Value = serde_json::from_str(&raw).map_err(|_| "creator_store_corrupt")?;
+    if document["cityId"].as_str() != Some(&proof.city_id) || document["revision"].as_u64() != Some(current) { return Err("creator_store_corrupt"); }
+    let next = current + 1;
+    document["revision"] = json!(next);
+    document["sceneOverlay"] = json!({"schemaVersion":1,"sceneDigest":proof.scene_digest,"scene":scene});
+    let serialized = canonical_json(&document).map_err(|_| "city_scene_invalid")?;
+    let now = now_ms();
+    tx.execute("INSERT OR IGNORE INTO creator_city_revisions(city_id,revision,document_json,created_at_ms) SELECT city_id,revision,document_json,updated_at_ms FROM creator_cities WHERE city_id=?1 AND revision=?2",
+        params![proof.city_id,current]).map_err(|_| "creator_store_unavailable")?;
+    let retained: String = tx.query_row("SELECT document_json FROM creator_city_revisions WHERE city_id=?1 AND revision=?2",
+        params![proof.city_id,current], |row| row.get(0)).map_err(|_| "creator_store_unavailable")?;
+    if retained != raw { return Err("creator_store_corrupt"); }
+    let count = tx.execute("UPDATE creator_cities SET revision=?2,document_json=?3,updated_at_ms=?4 WHERE city_id=?1 AND revision=?5",
+        params![proof.city_id,next,serialized,now,current]).map_err(|_| "creator_store_unavailable")?;
+    if count != 1 { return Err("revision_conflict"); }
+    tx.execute("INSERT INTO creator_city_revisions(city_id,revision,document_json,created_at_ms) VALUES(?1,?2,?3,?4)",
+        params![proof.city_id,next,serialized,now]).map_err(|_| "creator_store_unavailable")?;
+    let result = json!({"cityId":proof.city_id,"revision":next,"sceneDigest":proof.scene_digest,"runtimeStatus":"not_loaded"});
+    let result_json = canonical_json(&result).map_err(|_| "city_scene_invalid")?;
+    tx.execute("INSERT INTO creator_city_operations(actor_id,operation_id,operation_hash,city_id,result_json,created_at_ms) VALUES(?1,?2,?3,?4,?5,?6)",
+        params![actor,operation_id,request_hash,proof.city_id,result_json,now]).map_err(|_| "creator_store_unavailable")?;
+    tx.commit().map_err(|_| "creator_store_unavailable")?;
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn commits_exact_scene_once_and_recovers_revision_history() {
+        let home = std::env::temp_dir().join(crate::creator_store::new_id("w03-overlay-").unwrap());
+        let city = crate::creator_cities::create_city(&home, "owner", "create", "Test", 42, &json!({"schemaVersion":1})).unwrap();
+        let city_id = city["cityId"].as_str().unwrap().to_owned();
+        let scene = json!({"schemaVersion":2,"objects":[],"paths":[]});
+        let checked = crate::embedded_city_sdk::invoke("scene.v2.validate", &json!({"raw":scene})).unwrap();
+        let mut proof = ReviewedScene { city_id: city_id.clone(), candidate_id: "candidate-1".into(), candidate_revision: 1,
+            base_revision: 0, scene_digest: checked["sceneDigest"].as_str().unwrap().into(), scene };
+        let first = commit_reviewed_scene(&home, "owner", "commit", &proof).unwrap();
+        assert_eq!(first["revision"], 1);
+        assert_eq!(commit_reviewed_scene(&home, "owner", "commit", &proof).unwrap(), first);
+        assert_eq!(crate::creator_cities::read_city_revision(&home, &city_id, 0).unwrap().get("sceneOverlay"), None);
+        assert_eq!(crate::creator_cities::read_city_revision(&home, &city_id, 1).unwrap()["sceneOverlay"]["sceneDigest"], proof.scene_digest);
+        assert_eq!(commit_reviewed_scene(&home, "owner", "new-op", &proof).unwrap_err(), "revision_conflict");
+        proof.candidate_revision = 2;
+        assert_eq!(commit_reviewed_scene(&home, "owner", "commit", &proof).unwrap_err(), "operation_id_conflict");
+        proof.scene_digest = format!("sha256:{}", "0".repeat(64));
+        assert_eq!(commit_reviewed_scene(&home, "owner", "bad", &proof).unwrap_err(), "city_scene_invalid");
+        assert_eq!(crate::creator_cities::read_city(&home, &city_id).unwrap()["revision"], 1);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn database_failure_rolls_back_every_write_and_stale_revision_loses() {
+        let home = std::env::temp_dir().join(crate::creator_store::new_id("w03-rollback-").unwrap());
+        let city = crate::creator_cities::create_city(&home, "owner", "create", "Test", 42, &json!({"schemaVersion":1})).unwrap();
+        let city_id = city["cityId"].as_str().unwrap().to_owned();
+        let scene = json!({"schemaVersion":2,"objects":[],"paths":[]});
+        let checked = crate::embedded_city_sdk::invoke("scene.v2.validate", &json!({"raw":scene})).unwrap();
+        let proof = ReviewedScene { city_id: city_id.clone(), candidate_id: "candidate-1".into(), candidate_revision: 1,
+            base_revision: 0, scene_digest: checked["sceneDigest"].as_str().unwrap().into(), scene };
+        let db = database(&home).unwrap();
+        db.execute_batch("CREATE TRIGGER reject_overlay_receipt BEFORE INSERT ON creator_city_operations WHEN NEW.operation_id='blocked' BEGIN SELECT RAISE(ABORT,'test'); END;").unwrap();
+        drop(db);
+        assert_eq!(commit_reviewed_scene(&home, "owner", "blocked", &proof).unwrap_err(), "creator_store_unavailable");
+        assert_eq!(crate::creator_cities::read_city(&home, &city_id).unwrap()["revision"], 0);
+        assert_eq!(crate::creator_cities::read_city_revision(&home, &city_id, 1).unwrap_err(), "creator_city_revision_unavailable");
+        let winner = commit_reviewed_scene(&home, "owner", "winner", &proof).unwrap();
+        assert_eq!(winner["revision"], 1);
+        assert_eq!(commit_reviewed_scene(&home, "owner", "loser", &proof).unwrap_err(), "revision_conflict");
+        let db = database(&home).unwrap();
+        let count: u64 = db.query_row("SELECT COUNT(*) FROM creator_city_operations WHERE operation_id IN ('blocked','loser')", [], |row| row.get(0)).unwrap();
+        assert_eq!(count, 0);
+        drop(db);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn concurrent_commits_to_one_revision_have_one_winner() {
+        let home = std::env::temp_dir().join(crate::creator_store::new_id("w03-race-").unwrap());
+        let city = crate::creator_cities::create_city(&home, "owner", "create", "Test", 42, &json!({"schemaVersion":1})).unwrap();
+        let city_id = city["cityId"].as_str().unwrap().to_owned();
+        let scene = json!({"schemaVersion":2,"objects":[],"paths":[]});
+        let checked = crate::embedded_city_sdk::invoke("scene.v2.validate", &json!({"raw":scene})).unwrap();
+        let proof = ReviewedScene { city_id: city_id.clone(), candidate_id: "candidate-1".into(), candidate_revision: 1,
+            base_revision: 0, scene_digest: checked["sceneDigest"].as_str().unwrap().into(), scene };
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let workers: Vec<_> = ["race-a", "race-b"].into_iter().map(|operation| {
+            let home = home.clone(); let proof = proof.clone(); let barrier = barrier.clone();
+            std::thread::spawn(move || { barrier.wait(); commit_reviewed_scene(&home, "owner", operation, &proof) })
+        }).collect();
+        let results: Vec<_> = workers.into_iter().map(|worker| worker.join().unwrap()).collect();
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(results.iter().filter(|result| matches!(result, Err("revision_conflict"))).count(), 1);
+        assert_eq!(crate::creator_cities::read_city(&home, &city_id).unwrap()["revision"], 1);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+}

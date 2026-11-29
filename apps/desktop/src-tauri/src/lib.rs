@@ -20,6 +20,8 @@ mod creator_projects;
 pub use creator_projects::dispatch_city_runtime;
 mod embedded_city_sdk;
 mod creator_cities;
+#[allow(dead_code)]
+mod creator_city_scene_overlay;
 mod creator_city_lifecycle;
 mod creator_assets;
 mod creator_city_patch;
