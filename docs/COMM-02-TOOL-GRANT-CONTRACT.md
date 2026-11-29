@@ -1,8 +1,9 @@
 # Oh Agent COMM-02 · Tool Grant Contract（任务作用域工具授权合同）
 
-> 版本：v0.1 · Draft for review  
-> 日期：2026-11-30  
-> 状态：**设计稿。未实现、未合并。** 文中标"拟新增"的类型、函数与工具名都是建议；标"现有"的符号已在 `dev`（`16649309`）或 #67 分支的源码上核对。  
+> 版本：v0.2 · 已提交 dev，设计待批准，代码未实现  
+> 日期：2026-11-30（v0.2 按评审修订）  
+> 状态：**已提交 dev，设计待批准，代码未实现。** 文中标"拟新增"的类型、函数与工具名都是建议；标"现有"的符号已在 `dev` 源码上核对。  
+> 评审记录：2026-11-30 评审通过原则，采纳分级读取、selectedCandidate、同版本复用验证三个决定（已并入 §3/§4/§10）。  
 > 关联：[VerifiedOutcome Contract](COMM-02-VERIFIED-OUTCOME-CONTRACT.md) · [Trusted Confirmation Contract](COMM-02-TRUSTED-CONFIRMATION-CONTRACT.md) · [端到端场景：可驾驶的邮轮](COMM-02-E2E-CRUISE-SHIP-SCENARIO.md)  
 > 上游：《Studio — ACP / MCP Agent 创作执行架构审查与改造 RFC》COMM-02  
 > 贯穿原则：**Studio 负责授权和验证，Agent 负责创作和迭代。**
@@ -88,6 +89,8 @@ export type ToolGrantV1 = Readonly<{
   taskId: string;
   attempt: number;               // 修复轮次：每轮一张，覆盖任务全部作品；预算按任务累计
   artifacts: readonly ArtifactRef[]; // 授权清单：任务声明的全部作品，各带自己的修订号
+  /** 用户在任务里明确指定要参考的其他作品；分级读取的第二层（评审决定 2026-11-30）。 */
+  referenceArtifacts: readonly ArtifactRef[];
   candidateIds: readonly string[]; // 绑定的候选；空数组表示可在该作品下新建候选
   capabilities: readonly ToolCapability[];       // 声明的能力层，用于展示与审计
   allowedTools: readonly string[];               // 实际执行清单：由 capabilities 展开，再经 Host 白名单过滤
@@ -111,6 +114,7 @@ pub struct ToolGrant {
     pub task_id: String,
     pub attempt: u32,
     pub artifacts: Vec<ArtifactRef>,
+    pub reference_artifacts: Vec<ArtifactRef>,
     pub candidate_ids: Vec<String>,
     pub allowed_tools: Vec<String>,
     pub limits: ToolGrantLimits,
@@ -146,6 +150,7 @@ pub fn revoke(db: &rusqlite::Connection, task_id: &str, reason: RevokeReason) ->
 | `taskId` | grant 只属于一个任务。事件、证据、审计都按它归并。 |
 | `attempt` | 每次执行尝试签发一张新 grant（首轮 + 每个修复轮），覆盖任务声明的全部作品；跨轮预算按任务累计。旧的在回合结束时吊销。 |
 | `artifacts` | 任务声明的作品集合（每件：种类 + id + `expectedRevision`），**每轮一张 grant 覆盖全部**，不按作品拆分。候选工具的 `baseRevision` 必须命中清单中某一件的修订号，且工具所属种类与那一件一致。 |
+| `referenceArtifacts` | 用户明确指定要参考的其他私人作品（评审决定：分级读取）。读工具放行范围 = 本清单 + 任务自己的作品；**只读不等于默认可读所有私人作品**。 |
 | `candidateIds` | 起始为空，表示"可以在这件作品下新建候选"。Agent 每建一个候选，Host 在执行点把 `candidateId` 追加进来。之后修改（带 `candidateId` 的调用）只能命中已绑定的候选。 |
 | `studioInstance` | 签发该授权的 Studio 实例。与 Host 路由现有的 owner/instance 身份对齐。 |
 
@@ -157,7 +162,7 @@ pub fn revoke(db: &rusqlite::Connection, task_id: &str, reason: RevokeReason) ->
 
 | 级别 | 操作 | 默认权限 | 现有工具（节选） |
 | --- | --- | --- | --- |
-| **0 · 读取** | 读场景、资产、游戏定义、能力目录 | **自动允许** | `creator_capabilities_list`、`creator_template_list`、`creator_project_read`、`creator_scene_describe` / `_inspect` / `_validate`、`creator_city_read` / `_list` / `_diagnostics` / `_scene_read`、`creator_operation_status`、`creator_story_project_read`、`creator_game_rules_inspect`、`creator_code_workspace_info` / `_file_read` / `_test_record` |
+| **0 · 读取** | 读场景、资产、游戏定义、能力目录。**分级（评审决定）**：公共面（官方模板、公共资产目录、能力清单）与任务自己的作品自动允许；`referenceArtifacts` 里的用户指定参考自动允许；**其他私人作品一律拒绝**，需要用户在任务里追加引用授权 | `creator_capabilities_list`、`creator_template_list`、`creator_project_read`、`creator_scene_describe` / `_inspect` / `_validate`、`creator_city_read` / `_list` / `_diagnostics` / `_scene_read`、`creator_operation_status`、`creator_story_project_read`、`creator_game_rules_inspect`、`creator_code_workspace_info` / `_file_read` / `_test_record` |
 | **1 · 任务授权后自动执行** | 修改 Candidate、生成模型、运行构建与测试、预览 | **任务授权后自动执行**，不逐步请示 | `creator_scene_preview`、`creator_game_preview`、`creator_city_edit_preview` / `_patch_preview` / `_scene_preview`、`creator_story_preview`；Code Game：`creator_code_candidate_create`、`creator_code_file_write`、`creator_code_build`、`creator_code_test`；程序化资产（拟新增，PROC-05）：`creator_asset_recipe_patch`、`creator_asset_source_write`、`creator_asset_build`、`creator_asset_stage_preview`、`creator_asset_validate` |
 | **2 · 需要用户明确授权** | 覆盖正式版本、发布、删除重要内容 | **永不进入 grant**，只能走 Trusted Confirmation | `creator_project_commit`、`creator_project_publish`、`creator_city_edit_commit`、`creator_city_scene_commit`、`creator_story_install_commit`、`creator_experience_install` / `_uninstall`、`creator_code_candidate_commit`、`creator_city_create`、`creator_city_layout_save`、`creator_city_anchor_upsert` / `_remove`、`creator_mount_bind` / `_unbind` |
 
@@ -167,7 +172,7 @@ pub fn revoke(db: &rusqlite::Connection, task_id: &str, reason: RevokeReason) ->
 
 `creator_scene_capture` 与 `creator_city_capture` 把画面交给模型——这与任务文本发给模型是同一件事、同一个目的地、同一个目的：用户在任务创建时勾选「附上当前视口截图」，就已经同意了。不设第二道闸：
 
-- 用户勾选 → grant 自动带 `capture`，默认上限 16 次（Agent 迭代时反复看画面是正常创作行为）。
+- 用户勾选 → grant 自动带 `capture`，默认上限 16 次（Agent 迭代时反复看画面是正常创作行为）。**勾选文案必须如实说明这是「执行期间允许有限次数的视口截图」**（评审指出：「附上当前截图」不等于用户理解的持续截图授权——授权范围要写在用户看到的那句话里）。
 - 用户没勾 → 截图工具不可用，错误信息说明如何开启。
 - 不引入按次确认或额外的审计面；数据脱敏与本地账本的既有规则照旧适用。
 
@@ -214,7 +219,7 @@ stateDiagram-v2
 | 回合结束 | `task_execute_with_executor` 的所有出口：成功、失败、取消 | 在现有收尾事务里 `revoke(task_id, "settled" / "cancelled")` |
 | 用户取消 | `creator.task.cancel` | 现有的协作式取消路径里追加吊销 |
 | 过期 | 签发时 `expiresAt = now + timeoutMs + 余量` | 每次调用取回记录时判断 |
-| 预算用尽 | `consume` 发现本轮或任务累计超限 | **检查点而非墙**：任务转入 `needs-input`，Studio 显示「继续（追加预算）」，用户一键追加后签发新 grant 继续。创作不该被一次硬失败打断 |
+| 预算用尽 | `consume` 发现本轮或任务累计超限 | **检查点而非墙**：任务转入 `needs-input`，Studio 显示「继续（追加预算）」，用户一键追加后签发新 grant 继续。只有用户明确放弃、或任务无法恢复（如执行器失联）时才收尾为 `failed`。三份合同与邮轮验收统一采用此语义 |
 | 作品修订号前进 | 别的会话提交了同一作品 | 每次候选写调用核对 `baseRevision`；不符返回 `revision_conflict` |
 | 执行器失联 | Host 重启后的 `executor_lost` 核对 | 把该任务所有未吊销的 grant 置为 `revoked` |
 
@@ -310,6 +315,8 @@ Schema 变更都是追加的（新表、新可选字段），旧行按默认值�
 | --- | --- | --- | --- |
 | 1 | grant 的粒度 | **每轮一张，授权清单覆盖任务全部作品**；token 泄露的影响面停在当轮 | 每作品一张（多作品任务徒增复杂度，单作品任务无增益） |
 | 2 | `capture` 的同意粒度 | 与今天一致：任务创建时一次勾选覆盖整轮（§4.2） | 按次确认 |
-| 3 | 读取是否也要限定在任务的作品内 | 第一版不限定：读别的作品不改变任何状态，且 Agent 常需要参考 | 限定，隐私更强但会打断"参考旁边那栋楼"这类请求 |
+| 3 | 读取是否也要限定在任务的作品内 | **已决（2026-11-30）：分级读取**——公共面 + 任务作品 + 用户指定参考自动允许，其他私人作品需要引用授权。评审原话：不应因为工具是只读就默认开放所有私人作品 | 全开放（评审否决） |
 | 4 | 是否让邮箱信封携带 `grantId`、由 Host 路由二次核对 | 列为第二阶段加固。第一版先证明 MCP 侧核对足够 | 第一版就做，改动面扩到 `plugin_calls` |
+| 6 | 预算耗尽的相位语义 | **已决（2026-11-30）**：可继续 → `needs-input` 检查点；用户放弃或不可恢复 → `failed`。VerifiedOutcome 与邮轮验收已统一为该语义 | — |
+| 7 | `referenceArtifacts` 的授权入口 | Studio 任务创建 UI 提供「参考作品」选择；任务创建参数可带引用清单，Host 记录后进 grant | 运行中动态追加（第一版不做，追加 = 新 grant） |
 | 5 | `maxToolCalls` 的初始值 | 120（邮轮走查约 20–30 次调用，留足修复余量）；用尽走检查点而不是硬失败，待真实任务校准 | 更小以强制 Agent 节约 |

@@ -1,8 +1,8 @@
 # Oh Agent COMM-02 · VerifiedOutcome Contract（已核验结果合同）
 
-> 版本：v0.1 · Draft for review  
-> 日期：2026-11-30  
-> 状态：**设计稿。未实现、未合并。** 文中标"拟新增"的类型、函数与证据种类都是建议；标"现有"的符号已在 `dev`（`16649309`）或 #67 分支的源码上核对。  
+> 版本：v0.2 · 已提交 dev，设计待批准，代码未实现  
+> 日期：2026-11-30（v0.2 按评审修订）  
+> 状态：**已提交 dev，设计待批准，代码未实现。** 文中标"拟新增"的类型、函数与证据种类都是建议；标"现有"的符号已在 `dev`（`16649309`）或 #67 分支的源码上核对。  
 > 关联：[Tool Grant Contract](COMM-02-TOOL-GRANT-CONTRACT.md) · [Trusted Confirmation Contract](COMM-02-TRUSTED-CONFIRMATION-CONTRACT.md) · [端到端场景：可驾驶的邮轮](COMM-02-E2E-CRUISE-SHIP-SCENARIO.md)  
 > 贯穿原则：**Studio 负责授权和验证，Agent 负责创作和迭代。**
 
@@ -32,6 +32,16 @@ Tool-driven 模式下工具是 Agent 自己调的，这两条判据都不直接�
 | **Committed** | 用户确认后保存为正式版本 | 可信确认产生的提交回执 | `confirm_task_save`、`creator_studio_task_receipts` |
 
 一条总规则：**任何证据都必须绑定同一个 `CandidateRef`——`candidateId`、`candidateRevision`、`contentDigest` 三者齐全。** 缺任一字段、或与当前候选不一致的证据，不能推进状态。
+
+### 1.1 交付候选的选择（评审决定 2026-11-30）
+
+Applied 只表示修改写入成功，**不等于可交付**；也不能按创建时间挑"最新的 Applied"。每件作品维护一个 **`selectedCandidateId`**：
+
+- Host 只允许把**满足该作品验收条件**（必需状态在该候选修订上全部有通过证据）的候选设为选中；不满足的候选设选请求被拒绝。
+- 只有一个合格候选时自动选中；有多个时 Agent 可以推荐默认方案，**用户在确认界面可以切换**（Trusted Confirmation 的确认卡列出全部合格候选）。
+- 未选中的候选**保留用于回退与排障**，任务收尾时不删除；它们随任务账本一起过期。
+
+交付判定（`satisfied`、`Committed`）只对每件作品的**选中候选**进行。
 
 ## 2. 状态机
 
@@ -140,7 +150,11 @@ export type OutcomeReason =
 
 export type CandidateLine = Readonly<{
   artifact: ArtifactRef;
-  candidate: CandidateRef;                                   // 结论针对的当前候选修订
+  /** 该作品的选中候选（评审决定）：Host 只允许选中满足验收条件的候选。 */
+  selectedCandidateId: string | null;
+  /** 全部活跃候选（含未选中的，保留用于回退与排障），按修订号新到旧。 */
+  candidates: readonly CandidateRef[];
+  candidate: CandidateRef | null;                            // 结论针对的选中候选修订（无合格候选时为 null）
   states: Readonly<Record<OutcomeState, string | null>>;     // 每个已达状态由哪条证据支撑
   satisfied: boolean;
   unresolved: readonly OutcomeReason[];
@@ -151,7 +165,7 @@ export type VerifiedOutcomeV1 = Readonly<{
   taskId: string;
   criteriaRevision: string;
   lines: readonly CandidateLine[];       // 多工件任务每个工件一条
-  satisfied: boolean;                     // 所有候选线的合取
+  satisfied: boolean;                     // 所有候选线的合取（每条线按其选中候选判定）
   evaluatedAtMs: number;
 }>;
 ```
@@ -222,10 +236,10 @@ pub fn verified_outcome(
 | --- | --- | --- |
 | Agent 没有产出任何 Applied 证据 | `no-evidence`。失败原因里列出 Agent 实际调过哪些工具（来自 COMM-01 的快照），方便判断是没调工具还是调错了 | `failed` |
 | 有 Applied，渲染失败或回执无效 | `render-failed` | `failed` |
-| 测试或校验不通过 | `validation-failed`，带断言名 | 预算内进 `repairing`，诊断回灌给下一轮；预算耗尽则 `failed` |
+| 测试或校验不通过 | `validation-failed`，带断言名 | 预算内进 `repairing`，诊断回灌给下一轮；修复预算耗尽走检查点（`needs-input`，与 Tool Grant §5 统一），用户放弃才 `failed` |
 | 候选产生新修订，但下游证据没有重做 | `stale-evidence`，指明哪条证据属于哪个旧修订 | 同上 |
 | 证据与当前候选的 id 或摘要对不上 | `evidence-mismatch` | `failed`，并作为安全事件记录 |
-| Agent 预算用尽仍未 Validated | `budget-exhausted` | `failed` |
+| Agent 预算用尽仍未 Validated | 任务进入 `needs-input` 检查点（可一键追加预算继续，与 Tool Grant §5 统一）；**用户放弃后**才以 `budget-exhausted` 收尾为 `failed` |
 | 执行器进程失联 | `executor-lost` | `failed`（现有行为） |
 | 用户取消 | `cancelled`；在途工具调用按 COMM-01 收尾为已取消 | `cancelled` |
 | Agent 在最终文本里说"已完成并保存"，但证据不全 | 按上面对应的条目处理。Agent 文本只作为 agent-reported 的说明保留，不参与判定 | 同对应条目 |
@@ -242,7 +256,7 @@ pub fn verified_outcome(
 | **VO-E04** | 用 agent-reported、creator-declared、city-client-reported 的证据推进状态 | 全部被忽略 | Rust |
 | **VO-E05** | 旧 `generation` 的渲染回执；`sceneDigest` 不符；`errors` 非空 | 都不计入 Rendered | Rust（复用 `validate_scene_receipt`） |
 | **VO-E06** | 执行器返回"已完成"的文本，但没有任何工具证据 | 任务 `failed`，原因 `no-evidence`；文本只以 agent-reported 出现 | Rust |
-| **VO-E07** | 第一轮测试失败，第二轮通过；以及预算耗尽 | 前者 `repairing` → Validated；后者 `failed`，诊断保留 | Rust |
+| **VO-E07** | 第一轮测试失败，第二轮通过；以及预算耗尽 | 前者 `repairing` → Validated；后者进入 `needs-input` 检查点，用户放弃后 `failed`，诊断保留 | Rust |
 | **VO-E08** | 资产、场景、Code Game 三条候选线，其中一条不满足 | 任务 `satisfied = false`，并指出是哪一条 | Rust |
 | **VO-E09** | Proposal 模式与 Code Game 模式的现有用例 | 行为不变（现有测试全绿即回归基线） | Rust |
 | **VO-E10** | 五状态条的投影函数：各状态有无证据、证据属于旧修订 | 渲染出对应的状态与"需要重做"标记 | Studio UI（`node --test`） |
@@ -262,6 +276,6 @@ pub fn verified_outcome(
 | --- | --- | --- | --- |
 | 1 | 客户端回报的试玩能否算 Validated | 不能。它可以作为附加信息展示，但发布声明只认 Host 复核过的证据 | 允许在特定标准下计入 |
 | 2 | City Scene 候选提交前是否强制 Rendered | 强制。与 Host 现有"没有渲染来源证明不提交"一致 | 仅警告 |
-| 3 | 一个工件留下多个候选时，哪个是交付物 | 最新的 Applied 候选线；其余在收尾时丢弃 | 让用户在确认界面上选择 |
+| 3 | 一个工件留下多个候选时，哪个是交付物 | **已决（2026-11-30）**：每件作品维护 `selectedCandidateId`，只允许选中满足验收条件的候选；多合格时 Agent 推荐默认、用户可切换；未选中候选保留用于回退与排障，不随收尾删除 | 按创建时间取最新（评审否决：Applied 只表示写入成功，不代表可交付） |
 | 4 | 提交时是否重新校验 | 重新核对候选修订与摘要（防陈旧）；不重跑完整测试 | 全量重跑，更慢但更强 |
 | 5 | 证据保留多久 | 与任务同生命周期，不额外清理 | 按时间或数量上限裁剪 |
