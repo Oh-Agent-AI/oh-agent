@@ -49,3 +49,25 @@
 使用同一 arm64 诊断包的 MCP 新建独立 Tower Defense 工作区，成功生成密封构建。120 tick 合成场景的运行回执为 `executionOk=true`、`verdict=inconclusive`，真实 City 绑定和 Tower Defense 桌面流程仍待验。包内 MCP 同次返回官方双翼飞机的精确资产 pin，公开目录未返回构建输入路径。上述预检证据 SHA-256 为 `4e0f72ede93b740c5061817f31de189566ab454123afbdc21dc1ac81eff772e4`。
 
 在 `c9bd7e5d` 复跑通过 City SDK 177 项、Desktop 嵌入校验器 9 项（含 27 个锁步向量）、City 和 Studio 类型检查、能力目录与嵌入产物一致性，以及 `scripts/verify-city-game-session.mjs`。后者覆盖官方 Flight 外观和动画对照、独立工厂实例、参数绑定以及资源释放事件。原生 GPU 资源计数和 Studio 窗口验收待补。
+
+## V1 预览快照修复与真机验收（2026-11-29）
+
+W00 真机链路在 V1 Tower Defense 上暴露了一个证据阻塞：Game V1 的 `useCodeGamePreview` 只构造 `createCityEngineWorldSourceV1`，从未物化 `CityWorldSnapshotV4`；真实 City 快照只在 V2 的 `startCodeGamePreviewV2` 上报。于是独立 Preview 可以显示真实 City、也能启动 Tower Defense，但 Host 缓存没有运行时快照，验收驱动只能得到 `creator_city_snapshot_not_cached`。布局快照（`creator_city_layout_save`）与运行时世界快照是两种证据，不能互相顶替。
+
+修复（独立 worktree `fix/living-world-v1-snapshot`，基于 `d7b7aae3`）：
+
+- 新增纯判定 `citySnapshotExport.ts`：`shouldExportCitySnapshot` 只在宿主注入 previewId 且 `boot.source` 非 synthetic 时为真；`previewSnapshotIdentity` 按“启动请求 > boot source > 兜底”取 cityId/revision，非法值不会写进 header。
+- `codeGamePreviewV2.ts` 导出 `canExportCitySnapshot` / `exportCitySnapshotOnce`，V2 行为不变。
+- `useCodeGamePreview.ts` 在 V2 早退之后、V1 world 构造之前，用同一 layout/view 物化并上报一次快照；V1 运行世界复用同一身份，避免 header 与 game run 不一致。合成 fixture 与主 City 窗口仍不上报。
+- 单测 `apps/agent-city/ui/tests/city-snapshot-export.test.ts` 覆盖 synthetic、缺 previewId、缺 boot、非法 revision 与身份优先级。
+
+验证：
+
+- City UI 与 Studio typecheck；新单测 3 项通过；`scripts/verify-city-game-session.mjs` 通过（`verify-city-game-session: ok`）。
+- 真机验收：从本 worktree 构建 arm64 `Oh Agent.app`，可执行文件 SHA-256 为 `ba626f281cfa87e71793ac2cd732da51779eefc3582cbb5a6ac7956ea1d0f6b5`。该环境没有屏幕录制/辅助功能权限，无法点按 UI，因此使用 env-scoped 应用副本（`/tmp/oh-agent-w00.app`，`LSEnvironment` 指定 `AGENT_VITALS_HOME` 与 `HOME`；本机 `open --env` 与 `launchctl setenv` 均未生效），把预览请求写入 Host 队列 `state/creator/code-games/previews/<previewId>/request.json`；应用的 500ms tick 自动打开真实独立预览窗口。
+- 预览：build `a6b44e2b666f037b52c5fd68750b6a26a1c3c5eb2945e6cb4e7e23813732e722`、City `city-02f1b2289e896a7d144a2c1475b7a1e3` revision 0、seed 20261129。窗口实际渲染并运行 Tower Defense V1，终态 `outcome=success`、tick 1311、entities 0。
+- Host 缓存：`state/creator/code-games/city-snapshots/city-02f1b2289e896a7d144a2c1475b7a1e3-0.json`，header `snapshotDigest=sha256:7a663a96aab032e40441c75c5a347a26adbb9cef0d3005376c4b276f51257918`，文件 SHA-256 `024c1daefbe2db746dc3eac649222412e40f648de3b8d702e9f2dd475af5d0b3`。这是运行时快照，不是布局快照。
+- 驱动（应用运行，插件调用消费者 `host-headless` ready）：`cargo test --locked -p agent-vitals-mcp --test acceptance_candidate_chain acceptance_candidate_chain_round1 -- --exact --nocapture`，环境变量指向同一 data home、City revision 0 与上述 digest。结果：candidate `candidate-9671988add6bd5ff`、acceptance build `41bc0e9f3fcecc4ceb41e947a08c6993ea1cd3f8062056de6a0ab4ce339756b6`、`executionOk=true`、`verdict=passed`、3 个断言全 passed、`telemetry.counters.errors=0`；持久化记录与运行回执逐字段一致。
+- 证据 JSON：`/tmp/living-world-w00-native.ydkfks/evidence-v1-fix/candidate-chain-round1.json`，SHA-256 `8099e5803ca9260b8daad0a52d4d4ab5c58793482ad4a0261d02f31aacd0ff8e`。
+
+未覆盖：本修复只关闭 V1 快照上报；W00 的 golden 漂移、B01–B07 其余真机门禁、GPU/帧时间与 Studio 鼠标级操作仍待验。预览请求通过 Host 队列注入而非 UI 点击，窗口/渲染/Host/驱动都是真实的，但“用户在 UI 里点击打开 Preview”这一步仍需在可交互桌面补一次。
