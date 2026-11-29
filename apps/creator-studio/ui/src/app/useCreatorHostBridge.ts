@@ -16,7 +16,7 @@ import { digest } from "../adapters/creatorHostUtils";
 import type { AgentActivityItem } from "../features/agent/useAgentActivity";
 import type { AgentApprovalGate, AgentCommit } from "../features/agent/agentApproval";
 import type { ApplyProject, CityDiagnosticContext, CityViewOpenResult, CityViewStatus, Project, StudioPanel } from "../contracts/creatorStudio";
-import { estimateVehiclePerformanceV1, validateCityInstance, validateCityLayoutScope, validateMiniGamePack, validateMount, validateSceneDraft, validateVehicleProfileV1, validateWorldPlanPatch, type CityInstanceV1, type CityWorldProfileV1 } from "@oh-agent/city-sdk";
+import { estimateVehiclePerformanceV1, validateCityInstance, validateCityInstanceWithSceneOverlay, validateCityLayoutScope, validateMiniGamePack, validateMount, validateSceneDraft, validateVehicleProfileV1, validateWorldPlanPatch, type CityInstanceV1, type CityWorldProfileV1 } from "@oh-agent/city-sdk";
 import { createCreatorLayoutSnapshot, createScopedCreatorLayoutSnapshot } from "../../../../agent-city/ui/src/engine/sdk/cityLayoutAdapter";
 import type { CityEngine } from "../../../../agent-city/ui/src/engine/CityEngine";
 import { CITY_GENERATOR_VERSION } from "../../../../agent-city/ui/src/engine/planPatch";
@@ -141,7 +141,7 @@ export function useCreatorHostBridge(options: CreatorHostBridgeOptions) {
           let fallbackProfile: unknown = {};
           let merged: CityWorldProfileV1 | null = null;
           try {
-            const city = validateCityInstance(await creatorRequest<unknown>("creator.city.read", { cityId: payload.cityId }));
+            const city = validateCityInstanceWithSceneOverlay(await creatorRequest<unknown>("creator.city.read", { cityId: payload.cityId }));
             if (city.ok) {
               fallbackProfile = city.value.profile;
               if (city.value.revision === payload.baseRevision) {
@@ -162,7 +162,7 @@ export function useCreatorHostBridge(options: CreatorHostBridgeOptions) {
         const request = { cityId: payload.cityId, baseRevision: payload.baseRevision, patch: payload.patch };
         let ok = false;
         try {
-          const city = validateCityInstance(await creatorRequest<unknown>("creator.city.read", { cityId: request.cityId }));
+          const city = validateCityInstanceWithSceneOverlay(await creatorRequest<unknown>("creator.city.read", { cityId: request.cityId }));
           ok = city.ok && city.value.revision === request.baseRevision && (request.patch === null || validateWorldPlanPatch(request.patch, city.value.seed, CITY_GENERATOR_VERSION).ok);
         } catch { ok = false; }
         return { ...request, validation: { schemaVersion: 1, requestDigest: await digest(request), ok } };
@@ -291,7 +291,7 @@ export function useCreatorHostBridge(options: CreatorHostBridgeOptions) {
       const engine = draftEngineRef.current;
       if (!current || current.cityId !== payload.cityId || current.revision !== payload.revision || draftViewStatusRef.current !== "ready" || !engine) throw new Error("creator_capture_unavailable");
       const latest = await creatorRequest<unknown>("creator.city.read", { cityId: current.cityId });
-      const validated = validateCityInstance(latest);
+      const validated = validateCityInstanceWithSceneOverlay(latest);
       if (!validated.ok || validated.value.revision !== current.revision) throw new Error("revision_conflict");
       if (draftCityViewRef.current !== current || draftEngineRef.current !== engine || draftViewStatusRef.current !== "ready") throw new Error("creator_capture_unavailable");
       const frame = engine.captureFrame();
@@ -309,7 +309,7 @@ export function useCreatorHostBridge(options: CreatorHostBridgeOptions) {
       const current = draftCityViewRef.current;
       const engine = draftEngineRef.current;
       if (!current || current.cityId !== payload.cityId || current.revision !== payload.revision || draftViewStatusRef.current !== "ready" || !engine) throw new Error("creator_capture_unavailable");
-      const latest = validateCityInstance(await creatorRequest<unknown>("creator.city.read", { cityId: current.cityId }));
+      const latest = validateCityInstanceWithSceneOverlay(await creatorRequest<unknown>("creator.city.read", { cityId: current.cityId }));
       if (!latest.ok || latest.value.revision !== current.revision) throw new Error("revision_conflict");
       if (draftCityViewRef.current !== current || draftEngineRef.current !== engine || draftViewStatusRef.current !== "ready") throw new Error("creator_capture_unavailable");
       const view = engine.getCitySdkLayoutView();

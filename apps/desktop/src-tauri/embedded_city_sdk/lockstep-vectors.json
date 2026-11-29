@@ -373,6 +373,108 @@
       "expected": "{\"ok\":true,\"profile\":{\"schemaVersion\":1,\"id\":\"arid-dunes\",\"version\":1,\"biome\":\"arid\",\"geography\":{\"generator\":\"arid-dunes-v1\",\"parameters\":{\"dunes\":{\"duneScale\":190,\"duneAmplitude\":11,\"orientationDeg\":18},\"diversity\":{\"shape.family\":\"lobed\",\"shape.cores\":3}}},\"visuals\":{\"themeId\":\"desert\"}}}"
     },
     {
+      "id": "world-apply-overlay-ok",
+      "entry": "city.world.apply",
+      "args": {
+        "city": {
+          "schemaVersion": 1,
+          "cityId": "city-lockstep",
+          "revision": 3,
+          "name": "锁步城",
+          "seed": 20261115,
+          "profile": {
+            "schemaVersion": 1,
+            "id": "arid-dunes",
+            "version": 1,
+            "biome": "arid",
+            "geography": {
+              "generator": "arid-dunes-v1",
+              "parameters": {
+                "dunes": {
+                  "duneScale": 190,
+                  "duneAmplitude": 11,
+                  "orientationDeg": 18
+                }
+              }
+            },
+            "visuals": {
+              "themeId": "desert"
+            }
+          },
+          "sceneOverlay": {
+            "schemaVersion": 1,
+            "sceneDigest": "sha256:5627c808c0a8052cef5c683c627e750271fe219089a37add3726cf64c9dc6513",
+            "scene": {
+              "schemaVersion": 2,
+              "objects": [],
+              "paths": []
+            }
+          }
+        },
+        "baseRevision": 3,
+        "operations": [
+          {
+            "op": "world.set",
+            "params": {
+              "shape.family": "lobed"
+            }
+          }
+        ]
+      },
+      "expected": "{\"ok\":true,\"profile\":{\"schemaVersion\":1,\"id\":\"arid-dunes\",\"version\":1,\"biome\":\"arid\",\"geography\":{\"generator\":\"arid-dunes-v1\",\"parameters\":{\"dunes\":{\"duneScale\":190,\"duneAmplitude\":11,\"orientationDeg\":18},\"diversity\":{\"shape.family\":\"lobed\"}}},\"visuals\":{\"themeId\":\"desert\"}}}"
+    },
+    {
+      "id": "world-apply-overlay-corrupt",
+      "entry": "city.world.apply",
+      "args": {
+        "city": {
+          "schemaVersion": 1,
+          "cityId": "city-lockstep",
+          "revision": 3,
+          "name": "锁步城",
+          "seed": 20261115,
+          "profile": {
+            "schemaVersion": 1,
+            "id": "arid-dunes",
+            "version": 1,
+            "biome": "arid",
+            "geography": {
+              "generator": "arid-dunes-v1",
+              "parameters": {
+                "dunes": {
+                  "duneScale": 190,
+                  "duneAmplitude": 11,
+                  "orientationDeg": 18
+                }
+              }
+            },
+            "visuals": {
+              "themeId": "desert"
+            }
+          },
+          "sceneOverlay": {
+            "schemaVersion": 1,
+            "sceneDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            "scene": {
+              "schemaVersion": 2,
+              "objects": [],
+              "paths": []
+            }
+          }
+        },
+        "baseRevision": 3,
+        "operations": [
+          {
+            "op": "world.set",
+            "params": {
+              "shape.family": "lobed"
+            }
+          }
+        ]
+      },
+      "expected": "{\"ok\":false,\"profile\":{},\"diagnostics\":[{\"code\":\"creator_city_invalid\",\"severity\":\"error\",\"path\":\"$\",\"message\":\"City draft failed SDK validation; the world edit is rejected.\"}]}"
+    },
+    {
       "id": "world-apply-revision-mismatch",
       "entry": "city.world.apply",
       "args": {

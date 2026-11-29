@@ -55,7 +55,7 @@ export function gateEstimateVehicle(raw: unknown): GateOutcome {
  * 合并结果（或判负时的 fallback profile）+ ok 一并返回。requestDigest 由宿主按
  * {cityId, baseRevision, profile, operations} 计算——digest 属宿主契约，不是 SDK 语义。 */
 export function gateApplyWorldEdit(city: unknown, baseRevision: number, operations: unknown): GateOutcome {
-  const checked = validateCityInstance(city);
+  const checked = validateCityInstanceWithSceneOverlay(city);
   if (!checked.ok) {
     return { ok: false, profile: {}, diagnostics: [{ code: "creator_city_invalid", severity: "error", path: "$",
       message: "City draft failed SDK validation; the world edit is rejected." }] };

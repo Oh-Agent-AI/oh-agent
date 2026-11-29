@@ -2442,7 +2442,7 @@
     };
   }
   function gateApplyWorldEdit(city, baseRevision, operations) {
-    const checked = validateCityInstance(city);
+    const checked = validateCityInstanceWithSceneOverlay(city);
     if (!checked.ok) {
       return { ok: false, profile: {}, diagnostics: [{
         code: "creator_city_invalid",

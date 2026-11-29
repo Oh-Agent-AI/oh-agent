@@ -2,7 +2,7 @@ import { useColliderViewport } from "../features/preview/useColliderViewport";
 import type { AgentColliderPreview } from "../features/preview/sceneColliderPreview";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { connect, publishToolbar } from "@agent-vitals/app-sdk/ui-host";
-import { canonicalJson, completionThresholdOverrides, validateCityInstance, validateCityLayoutSnapshot, validateMiniGamePack, validateMount, validateWorldPlanPatch, type CityGameMountV1, type CityInstanceV1 } from "@oh-agent/city-sdk";
+import { canonicalJson, completionThresholdOverrides, validateCityInstance, validateCityInstanceWithSceneOverlay, validateCityLayoutSnapshot, validateMiniGamePack, validateMount, validateWorldPlanPatch, type CityGameMountV1, type CityInstanceV1 } from "@oh-agent/city-sdk";
 import { buildGameValidation, buildSceneValidation, describeError } from "../sdkValidation";
 import { loadStudioAtStartup } from "../startupLoad";
 import { forgetStudioProject, projectIdAfterStudioReload, readStoredStudioProject, rememberStudioProject } from "../studioRestore";
@@ -608,7 +608,7 @@ export function CreatorStudioApp() {
     const request = ++cityOpenRequest.current;
     const document = await creatorRequest<unknown>("creator.city.read", { cityId });
     if (request !== cityOpenRequest.current) throw new Error("creator_city_view_superseded");
-    const checked = validateCityInstance(document);
+    const checked = validateCityInstanceWithSceneOverlay(document);
     if (!checked.ok) throw new Error("creator_city_invalid");
     if (checked.value.cityId !== cityId || checked.value.revision !== revision) throw new Error("revision_conflict");
     if (checked.value.planPatch && !validateWorldPlanPatch(checked.value.planPatch, checked.value.seed, CITY_GENERATOR_VERSION).ok) throw new Error("creator_city_patch_incompatible");
