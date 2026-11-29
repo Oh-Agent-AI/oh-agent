@@ -12,7 +12,7 @@
  * JSON.stringify(outcome)）。对象永不跨桥（W1 spike 风险 ③ 的句柄生命周期封装：
  * 每次调用一个全新 Runtime/Context，调用结束整体销毁，无跨调用句柄）。
  */
-import { applySceneOperationsV2, computeSceneDigestV2, estimateVehiclePerformanceV1, validateCityInstance, validateMiniGamePack, validateSceneDraft, validateSceneDraftV2, validateSceneFactoryBindingsV2,
+import { applySceneOperationsV2, computeSceneDigestV2, estimateVehiclePerformanceV1, validateCityInstance, validateCityInstanceWithSceneOverlay, validateMiniGamePack, validateSceneDraft, validateSceneDraftV2, validateSceneFactoryBindingsV2,
   validateVehicleProfileV1, validateWorldParametersV1, type DiagnosticV1, type Result, type SceneDraftV2, type VehicleProfileV1 } from "@oh-agent/city-sdk";
 import { normalizeVehicleProfileInput } from "./sdkValidation";
 import { applyCityWorldOperations } from "./cityWorldOperations";
@@ -123,6 +123,7 @@ const registry: Record<string, GateHandler> = {
     return gateValidateCityCreate(input.name, input.seed, input.profile);
   },
   "scene.draft.validate": args => gateValidateSceneDraft(rawOf(args)),
+  "city.scene.overlay.validate": args => validateCityInstanceWithSceneOverlay(rawOf(args)),
   "scene.v2.validate": args => gateSceneV2(validateSceneDraftV2(rawOf(args))),
   "scene.v2.apply": args => {
     const input = args as { scene: unknown; operations: unknown };

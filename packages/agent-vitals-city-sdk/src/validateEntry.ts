@@ -10,3 +10,4 @@ export {
 } from "./schema";
 
 export * from "./sceneV2";
+export * from "./citySceneOverlay";

@@ -2308,6 +2308,34 @@
     }
     return { ok: true, value: scene, diagnostics: [] };
   }
+  var invalid2 = (message) => ({
+    ok: false,
+    diagnostics: [{ code: "city_scene_overlay_invalid", path: "sceneOverlay", severity: "error", message }]
+  });
+  function plainRecord(value) {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    return (proto === Object.prototype || proto === null) && Reflect.ownKeys(value).every((key) => {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      return typeof key === "string" && !!descriptor?.enumerable && "value" in descriptor && descriptor.value !== void 0;
+    });
+  }
+  function validateCityInstanceWithSceneOverlay(value) {
+    if (!plainRecord(value)) return invalid2("City must be a plain data object.");
+    const { sceneOverlay: raw, ...base } = value;
+    const city = validateCityInstance(base);
+    if (!city.ok) return city;
+    if (!Object.hasOwn(value, "sceneOverlay")) return { ok: true, value: city.value, diagnostics: [] };
+    if (!plainRecord(raw) || Object.keys(raw).length !== 3 || !["schemaVersion", "sceneDigest", "scene"].every((key) => Object.hasOwn(raw, key)) || raw.schemaVersion !== 1 || typeof raw.sceneDigest !== "string" || !/^sha256:[a-f0-9]{64}$/.test(raw.sceneDigest))
+      return invalid2("Overlay requires a supported version, scene and exact digest.");
+    const checked = validateSceneDraftV2(raw.scene);
+    if (!checked.ok) return checked;
+    const bindings = validateSceneFactoryBindingsV2(checked.value);
+    if (!bindings.ok) return bindings;
+    if (computeSceneDigestV2(checked.value) !== raw.sceneDigest) return invalid2("Overlay digest does not match its scene.");
+    const sceneOverlay = Object.freeze({ schemaVersion: 1, sceneDigest: raw.sceneDigest, scene: checked.value });
+    return { ok: true, value: Object.freeze({ ...city.value, sceneOverlay }), diagnostics: [] };
+  }
 
   // apps/creator-studio/ui/src/sdkValidation.ts
   function normalizeVehicleProfileInput(raw) {
@@ -2481,6 +2509,7 @@
       return gateValidateCityCreate(input.name, input.seed, input.profile);
     },
     "scene.draft.validate": (args) => gateValidateSceneDraft(rawOf(args)),
+    "city.scene.overlay.validate": (args) => validateCityInstanceWithSceneOverlay(rawOf(args)),
     "scene.v2.validate": (args) => gateSceneV2(validateSceneDraftV2(rawOf(args))),
     "scene.v2.apply": (args) => {
       const input = args;

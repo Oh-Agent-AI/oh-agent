@@ -47,4 +47,6 @@ export { FIXED_WING_VEHICLE_PRESET_V1, ORNITHOPTER_VEHICLE_PRESET_V1, validateVe
   type VehicleFlightModelV1, type VehiclePerformanceEstimateV1, type VehicleProfileBoundsV1, type VehicleProfileV1 } from "./vehicleProfile";
 
 export * from "./sceneV2";
+export * from "./citySceneCandidate";
+export * from "./citySceneOverlay";
 export { OFFICIAL_ASSET_FACTORIES_V1, resolveSceneAssetFactoryV1, validateSceneFactoryBindingsV2, type CreatorAssetFactoryV1 } from "./creatorAssetFactories";

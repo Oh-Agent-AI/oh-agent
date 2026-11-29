@@ -20,7 +20,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ARID_DUNES_WORLD_V2, FIXED_WING_VEHICLE_PRESET_V1, OFFICIAL_ASSET_FACTORIES_V1, ORNITHOPTER_VEHICLE_PRESET_V1 } from "@oh-agent/city-sdk";
+import { ARID_DUNES_WORLD_V2, computeSceneDigestV2, FIXED_WING_VEHICLE_PRESET_V1, OFFICIAL_ASSET_FACTORIES_V1, ORNITHOPTER_VEHICLE_PRESET_V1 } from "@oh-agent/city-sdk";
 import { citySdkGate } from "../src/embeddedGate.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -107,6 +107,11 @@ const vectors = [
   { id: "scene-draft-invalid", entry: "scene.draft.validate",
     args: { raw: { schemaVersion: 1, objects: [{ id: "obj-1", kind: "not-a-kind" }] } } },
   { id: "scene-v2-valid", entry: "scene.v2.validate", args: { raw: touringV2 } },
+  { id: "city-overlay-legacy", entry: "city.scene.overlay.validate", args: { raw: cityDoc } },
+  { id: "city-overlay-valid", entry: "city.scene.overlay.validate", args: { raw: { ...cityDoc,
+    sceneOverlay: { schemaVersion: 1, sceneDigest: computeSceneDigestV2(emptyV2), scene: emptyV2 } } } },
+  { id: "city-overlay-invalid-digest", entry: "city.scene.overlay.validate", args: { raw: { ...cityDoc,
+    sceneOverlay: { schemaVersion: 1, sceneDigest: "sha256:" + "0".repeat(64), scene: emptyV2 } } } },
   { id: "scene-v2-unknown-field", entry: "scene.v2.validate", args: { raw: { ...touringV2, frame: 1 } } },
   { id: "scene-v2-forward-reference", entry: "scene.v2.apply", args: { scene: emptyV2, operations: [
     { op: "scene.object.upsert", object: airplaneV2 }, { op: "scene.path.upsert", path: pathV2 },
