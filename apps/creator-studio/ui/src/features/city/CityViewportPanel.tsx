@@ -58,6 +58,7 @@ export function CityViewportPanel(props: Readonly<{
   focusSignal: number;
   busy: boolean;
   browserPreview: boolean;
+  citySceneCandidate?: WorldSceneCandidateProps | null;
   agentCityPreview: AgentCityPreview | null;
   agentPreviewId: string | undefined;
   agentRevealSignal: number;
@@ -79,7 +80,7 @@ export function CityViewportPanel(props: Readonly<{
   const {
     installedWorldView, draftCityView, draftCityViewRef, draftEngineRef, draftViewStatusRef, draftViewFailureRef,
     recordCityDiagnostic, projectCityKey, projectCity, project, projectSceneView, viewportSeed, viewportUnavailable, worldProfile, focusSignal, busy, browserPreview,
-    agentCityPreview, agentPreviewId, onResetView, onCloseInstalledWorld, onCloseDraftCity, onOpenProject, onExportCitySource, onMessage,
+    agentCityPreview, citySceneCandidate, agentPreviewId, onResetView, onCloseInstalledWorld, onCloseDraftCity, onOpenProject, onExportCitySource, onMessage,
     setBaseEngine, setAgentEngine, setBaseStatus, commitPatchRef, onAgentViewportStatus,
     onEntitySelect, selectedEntity, selectedEntityStatus, selectedEntityVerification, entityDiagnostic, onFocusEntity, onInspectEntity,
   } = props;
@@ -118,7 +119,7 @@ export function CityViewportPanel(props: Readonly<{
         else if (status === "failed") onMessage(`独立城市世界包预览失败（${code ?? "content_preview_failed"}）。`);
       } else if (status === "ready") onMessage("世界包只读预览已加载；场景碰撞和玩法尚未启用。");
       else if (status === "failed") onMessage(`世界包预览失败（${code ?? "content_preview_failed"}）。`);
-    }} /><div className="viewport-savebar" role="status">{draftCityView ? `独立城市 ${draftCityView.name} · 固定世界包 · 只读预览` : "世界包只读预览"} · 场景碰撞和玩法未启用 <button onClick={onCloseInstalledWorld}>返回项目视图</button></div></div> : draftCityView ? <div className="viewport-frame"><CityViewport key={`${draftCityView.cityId}:${draftCityView.revision}`} seed={draftCityView.seed} worldProfile={draftCityView.profile} isolatedDraft isolatedProjectPatch={(draftCityView.planPatch ?? null) as PlanPatchV1 | null} focusSignal={focusSignal} onEntitySelect={selection => onEntitySelect(selection, "draft")}
+    }} /><div className="viewport-savebar" role="status">{draftCityView ? `独立城市 ${draftCityView.name} · 固定世界包 · 只读预览` : "世界包只读预览"} · 场景碰撞和玩法未启用 <button onClick={onCloseInstalledWorld}>返回项目视图</button></div></div> : draftCityView ? <div className="viewport-frame"><CityViewport key={`${draftCityView.cityId}:${draftCityView.revision}`} seed={draftCityView.seed} worldProfile={draftCityView.profile} isolatedDraft isolatedProjectPatch={(draftCityView.planPatch ?? null) as PlanPatchV1 | null} worldSceneCandidate={citySceneCandidate && citySceneCandidate.scope.cityId === draftCityView.cityId ? citySceneCandidate : undefined} focusSignal={focusSignal} onEntitySelect={selection => onEntitySelect(selection, "draft")}
       onEngineChange={engine => { if (draftCityViewRef.current === draftCityView) draftEngineRef.current = engine; }}
       onViewportStatus={(status, code) => { if (draftCityViewRef.current === draftCityView) {
         draftViewStatusRef.current = status; draftViewFailureRef.current = code;
@@ -132,7 +133,7 @@ export function CityViewportPanel(props: Readonly<{
       : projectCityKey ? (projectCity?.key !== projectCityKey
         ? <div className="empty viewport-empty">正在读取项目绑定的城市…</div>
         : projectCity.city && isolatedPatchResult && !isolatedPatchResult.ok ? <div className="empty viewport-empty">城市编辑补丁无效或与当前生成器不兼容，无法安全预览。</div>
-        : projectCity.city ? <div className="viewport-frame"><CityViewport key={`${projectCityKey}:${projectCity.worldScene?.manifest.contentDigest ?? "generated"}`} seed={projectCity.city.seed} worldProfile={projectCity.city.profile} isolatedDraft isolatedProjectPatch={projectCity.worldScene?.patch as PlanPatchV1 | null ?? (isolatedPatchResult?.ok ? isolatedPatchResult.value as unknown as PlanPatchV1 : null)} worldScene={projectSceneView ?? projectCity.worldScene} worldScenePreview={!!projectSceneView} focusSignal={focusSignal} onEntitySelect={selection => onEntitySelect(selection, "base")} onEngineChange={engine => setBaseEngine(engine, true)} onViewportStatus={setBaseStatus} />
+        : projectCity.city ? <div className="viewport-frame"><CityViewport key={`${projectCityKey}:${projectCity.worldScene?.manifest.contentDigest ?? "generated"}`} seed={projectCity.city.seed} worldProfile={projectCity.city.profile} isolatedDraft isolatedProjectPatch={projectCity.worldScene?.patch as PlanPatchV1 | null ?? (isolatedPatchResult?.ok ? isolatedPatchResult.value as unknown as PlanPatchV1 : null)} worldScene={projectSceneView ?? projectCity.worldScene} worldScenePreview={!!projectSceneView} worldSceneCandidate={citySceneCandidate && citySceneCandidate.scope.cityId === projectCity.city.cityId ? citySceneCandidate : undefined} focusSignal={focusSignal} onEntitySelect={selection => onEntitySelect(selection, "base")} onEngineChange={engine => setBaseEngine(engine, true)} onViewportStatus={setBaseStatus} />
           <div className="viewport-savebar" role="status">独立城市只读预览{projectCity.worldScene ? " · 已恢复固定世界包场景" : ""}{projectCity.error ? ` · 世界包场景不可用（${projectCity.error}）` : ""} · 城市编辑尚不可用</div></div>
         : <div className="empty viewport-empty">{projectCity.error}</div>)
       : viewportSeed !== null

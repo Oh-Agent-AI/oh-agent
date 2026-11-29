@@ -9,6 +9,8 @@ import { buildGameValidation, buildSceneValidation, buildVehicleValidation, norm
 import { colliderPreviewOperations, type AgentColliderPreview } from "../features/preview/sceneColliderPreview";
 import { isSceneObjectPreviewOperations } from "../features/preview/scenePreview";
 import { creatorRequest } from "../adapters/creatorHost";
+import type { CityScenePreviewResultV1 } from "../features/city/citySceneContracts";
+import type { SceneRenderReceipt } from "../../../../agent-city/ui/src/engine/world/worldSceneReconciler";
 import { digest } from "../adapters/creatorHostUtils";
 import type { AgentActivityItem } from "../features/agent/useAgentActivity";
 import type { AgentApprovalGate, AgentCommit } from "../features/agent/agentApproval";
@@ -38,12 +40,17 @@ type CreatorHostBridgeOptions = Readonly<{
   setAgentCommit: Dispatch<SetStateAction<AgentCommit | null>>;
   setMessage: Dispatch<SetStateAction<string>>;
   setActivePanel: (panel: StudioPanel) => void;
+  /** W05.4: hand a Host-validated City scene candidate to the Studio producer. */
+  onCityScenePreview?: (preview: CityScenePreviewResultV1, operations: readonly Readonly<Record<string, unknown>>[]) => void;
+  /** W05.4: the live renderer receipt is owned by Studio, never supplied by the Agent. */
+  citySceneReceipt?: () => SceneRenderReceipt | null;
 }>;
 
 export function useCreatorHostBridge(options: CreatorHostBridgeOptions) {
   const {
     projectRef, applyRef, studioEngineRef, isolatedProjectEngineRef, baseViewportStatusRef, draftCityViewRef, draftEngineRef, draftViewStatusRef, draftViewFailureRef, draftDiagnosticsRef,
     approvalGate, openCityView, recordCityDiagnostic, recordAgentActivity, restoreAgentActivity, rememberColliderPreview, setAgentCommit, setMessage, setActivePanel,
+    onCityScenePreview, citySceneReceipt,
   } = options;
 
   useEffect(() => {
@@ -206,8 +213,20 @@ export function useCreatorHostBridge(options: CreatorHostBridgeOptions) {
           setActivePanel("agent");
           throw new Error("creator_confirmation_required");
         }
-        const checkedPayload = await attachValidation(method, payload);
+        let checkedPayload = await attachValidation(method, payload);
+        if (method === "creator.city.scene.commit") {
+          // The renderer receipt is produced by the live Studio viewport. Do not
+          // trust an Agent-supplied receipt; if this viewport never rendered the
+          // candidate, fail closed instead of writing a City.
+          const receipt = citySceneReceipt?.();
+          if (!receipt) throw new Error("creator_render_receipt_required");
+          checkedPayload = { ...checkedPayload, receipt };
+        }
         result = await creatorRequest(method, checkedPayload);
+        if (method === "creator.city.scene.preview" && onCityScenePreview && result && typeof result === "object") {
+          const operations = Array.isArray(payload.operations) ? payload.operations as Readonly<Record<string, unknown>>[] : [];
+          onCityScenePreview(result as CityScenePreviewResultV1, operations);
+        }
         // 性能投影的归属是 city-sdk：宿主只回事实，Studio 在这里补上 Agent 看的
         // `estimatedPerformance`（与引擎消费的是同一个 pure 函数，不是第三份公式）。
         if (method === "creator.vehicle.preview" && result && typeof result === "object"
