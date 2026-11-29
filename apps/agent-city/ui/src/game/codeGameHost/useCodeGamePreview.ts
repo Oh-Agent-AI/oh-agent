@@ -10,7 +10,9 @@ import type { CityActivityCoordinator } from "../activity/CityActivityCoordinato
 import { createCityEngineWorldSourceV1 } from "./cityEngineWorldSource";
 import { CodeGameRunV1 } from "./codeGameSession";
 import { CodeGameRunV2, type CodeGameTelemetryV2 } from "./codeGameSessionV2";
-import { startCodeGamePreviewV2 } from "./codeGamePreviewV2";
+import { canExportCitySnapshot, exportCitySnapshotOnce, startCodeGamePreviewV2 } from "./codeGamePreviewV2";
+import { createCitySnapshotV4 } from "./citySnapshot";
+import { previewSnapshotIdentity, type SnapshotBootV1 } from "./citySnapshotExport";
 import type { DialogueAPIV1 } from "../../../../../../packages/city-game-sdk/src/api/v2";
 
 export type CodeGameDialogueStateV1 = Parameters<DialogueAPIV1["open"]>[0];
@@ -200,9 +202,21 @@ export function useCodeGamePreview(options: Readonly<{
           return;
         }
 
+        // V1 与 V2 共用同一条真实 City 快照上报规则：独立 Preview 窗口必须让 Host
+        // 缓存运行时快照，验收驱动才能读到 worldSnapshotDigest；合成 fixture 与
+        // 主 City 窗口不上报。V1 的运行世界复用同一身份，避免快照 header 与
+        // game run 的 cityId/revision 不一致。
+        const snapshotIdentity = previewSnapshotIdentity(
+          { cityId: input.cityId, cityRevision: input.cityRevision },
+          window.__AV_CODE_PREVIEW_BOOT__ as SnapshotBootV1 | undefined,
+          layout.derivedNetworkVersion ?? 0,
+        );
+        if (canExportCitySnapshot()) {
+          exportCitySnapshotOnce(createCitySnapshotV4({ ...snapshotIdentity, layout, view }));
+        }
         const world = createCityEngineWorldSourceV1({
-          cityId: input.cityId ?? "city:dev",
-          cityRevision: input.cityRevision ?? 0,
+          cityId: snapshotIdentity.cityId,
+          cityRevision: snapshotIdentity.cityRevision,
           worldRevision: view.worldRevision,
           layoutId: view.layout.id,
           layout,
