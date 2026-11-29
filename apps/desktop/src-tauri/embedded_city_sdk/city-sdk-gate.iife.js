@@ -2044,7 +2044,7 @@
     paths: 128,
     pointsPerPath: 256,
     totalPoints: 4096,
-    operations: 256,
+    operations: CREATOR_LIMITS_V1.maxOperationsPerPreview,
     parameterKeys: 16
   });
   var identifier4 = (value) => typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(value);

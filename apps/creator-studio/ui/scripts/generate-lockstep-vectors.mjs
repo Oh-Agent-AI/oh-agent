@@ -120,6 +120,10 @@ const vectors = [
   { id: "scene-v2-reject-unknown-animation", entry: "scene.v2.validate", args: { raw: { ...touringV2, objects: [
     { ...airplaneV2, components: { ...airplaneV2.components, animation: { ...airplaneV2.components.animation, version: "2" } } },
   ] } } },
+  { id: "scene-v2-max-operations", entry: "scene.v2.apply", args: { scene: emptyV2,
+    operations: Array.from({ length: 128 }, () => ({ op: "scene.object.remove", objectId: "missing" })) } },
+  { id: "scene-v2-over-operations", entry: "scene.v2.apply", args: { scene: emptyV2,
+    operations: Array.from({ length: 129 }, () => ({ op: "scene.object.remove", objectId: "missing" })) } },
   { id: "game-pack-ok", entry: "game.pack.validate", args: { raw: flightPack } },
   { id: "game-pack-invalid", entry: "game.pack.validate", args: { raw: { ...flightPack, slots: {} } } },
   { id: "world-parameters-direct-ok", entry: "world.parameters.validate",

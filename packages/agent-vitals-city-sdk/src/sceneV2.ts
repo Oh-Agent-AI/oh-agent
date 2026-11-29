@@ -1,4 +1,5 @@
 import { canonicalDigest } from "./digest";
+import { CREATOR_LIMITS_V1 } from "./creatorCapabilities";
 import { freezeSceneModelRef, normalizeSceneTransform, validSceneModelRef, validSceneVector } from "./scenePrimitives";
 import type { ModelAssetRefV1, Result, SceneDraftV1, SceneModelObjectV1, SceneObjectV1, SceneTransformV1 } from "./types";
 import { validateSceneDraft } from "./validate";
@@ -59,7 +60,7 @@ export const SCENE_V2_LIMITS = Object.freeze({
   paths: 128,
   pointsPerPath: 256,
   totalPoints: 4_096,
-  operations: 256,
+  operations: CREATOR_LIMITS_V1.maxOperationsPerPreview,
   parameterKeys: 16,
 });
 

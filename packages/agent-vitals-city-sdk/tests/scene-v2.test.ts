@@ -7,6 +7,7 @@ import {
 import type { Result } from "../src/types";
 import { validateSceneDraft } from "../src/validate";
 import { OFFICIAL_ASSET_FACTORIES_V1, resolveSceneAssetFactoryV1, validateSceneFactoryBindingsV2, type CreatorAssetFactoryV1 } from "../src/creatorAssetFactories";
+import { CREATOR_LIMITS_V1 } from "../src/creatorCapabilities";
 
 const transform = {
   positionMeters: { x: 0, y: 50, z: 0 }, rotationRadians: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 },
@@ -147,4 +148,12 @@ test("resolves a non-aircraft factory with its own typed parameter schema", () =
   assert.deepEqual(expectValue(resolveSceneAssetFactoryV1(ref, [lantern])).params, { intensity: 2, lit: true });
   expectCode(resolveSceneAssetFactoryV1({ ...ref, params: { radiusMeters: 1 } }, [lantern]), "scene_v2_factory_params_invalid");
   expectCode(resolveSceneAssetFactoryV1(ref), "scene_v2_factory_unavailable");
+});
+
+test("scene operation batches respect the existing Creator preview limit", () => {
+  assert.equal(SCENE_V2_LIMITS.operations, 128);
+  assert.equal(SCENE_V2_LIMITS.operations, CREATOR_LIMITS_V1.maxOperationsPerPreview);
+  const remove = { op: "scene.object.remove", objectId: "missing" };
+  assert.deepEqual(expectValue(applySceneOperationsV2(empty, Array(128).fill(remove))), empty);
+  expectCode(applySceneOperationsV2(empty, Array(129).fill(remove)), "scene_v2_operations_invalid");
 });
