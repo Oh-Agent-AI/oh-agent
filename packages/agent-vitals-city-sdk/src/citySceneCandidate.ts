@@ -39,6 +39,29 @@ export function createCitySceneCandidate(input: {
     baseRevision: input.baseRevision, candidateRevision: 0, sceneDigest: computeSceneDigestV2(parsed.value), scene: parsed.value }) };
 }
 
+/** Revalidate untrusted serialized candidate data before an authorized host restores it. */
+export function restoreCitySceneCandidate(value: unknown, expected: CitySceneCandidateIdentityV1): Result<CitySceneCandidateV1> {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return failure("city_scene_candidate_invalid", "Stored candidate must be a data object.");
+  const record = value as Record<string, unknown>;
+  const keys = ["cityId", "candidateId", "baseRevision", "candidateRevision", "sceneDigest", "scene"];
+  const proto = Object.getPrototypeOf(value);
+  if ((proto !== Object.prototype && proto !== null) || Reflect.ownKeys(value).length !== keys.length
+    || !keys.every(key => { const property = Object.getOwnPropertyDescriptor(value, key); return !!property?.enumerable && "value" in property; })
+    || !validId(record.cityId) || !validId(record.candidateId) || !revision(record.baseRevision)
+    || !revision(record.candidateRevision) || typeof record.sceneDigest !== "string")
+    return failure("city_scene_candidate_invalid", "Stored candidate fields are malformed.");
+  const parsed = validateSceneDraftV2(record.scene);
+  if (!parsed.ok) return parsed;
+  const bindings = validateSceneFactoryBindingsV2(parsed.value);
+  if (!bindings.ok) return bindings;
+  const restored = Object.freeze({ cityId: record.cityId, candidateId: record.candidateId, baseRevision: record.baseRevision,
+    candidateRevision: record.candidateRevision, sceneDigest: record.sceneDigest, scene: parsed.value });
+  if (computeSceneDigestV2(restored.scene) !== restored.sceneDigest || !citySceneCandidateMatches(restored, expected))
+    return failure("city_scene_candidate_stale", "Stored candidate identity or digest does not match.");
+  return { ok: true, value: restored, diagnostics: [] };
+}
+
 /** Apply one atomic edit only to the exact candidate revision the caller observed. */
 export function reviseCitySceneCandidate(candidate: CitySceneCandidateV1, expected: CitySceneCandidateIdentityV1,
   operations: unknown): Result<CitySceneCandidateV1> {

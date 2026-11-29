@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { citySceneCandidateMatches, createCitySceneCandidate, reviseCitySceneCandidate } from "../src/citySceneCandidate";
+import { citySceneCandidateMatches, createCitySceneCandidate, restoreCitySceneCandidate, reviseCitySceneCandidate } from "../src/citySceneCandidate";
 import { OFFICIAL_ASSET_FACTORIES_V1 } from "../src/creatorAssetFactories";
 
 const empty = { schemaVersion: 2, objects: [], paths: [] };
@@ -34,4 +34,20 @@ test("candidate checks prevent cross-city, forged content and untrusted factory 
   const bad = { ...model, asset: { ...model.asset, digest: `sha256:${"0".repeat(64)}` }, components: {} };
   assert.equal(reviseCitySceneCandidate(start.value, start.value, [{ op: "scene.object.upsert", object: bad }]).ok, false);
   assert.equal(createCitySceneCandidate({ cityId: "city-a", candidateId: "candidate-1", baseRevision: Number.MAX_SAFE_INTEGER + 1, scene: empty }).ok, false);
+});
+
+test("restore validates the exact persisted identity and content before returning a detached snapshot", () => {
+  const initial = createCitySceneCandidate({ cityId: "city-a", candidateId: "candidate-1", baseRevision: 3, scene: empty });
+  assert.ok(initial.ok);
+  const edited = reviseCitySceneCandidate(initial.value, initial.value, [{ op: "scene.object.upsert", object: model }, { op: "scene.path.upsert", path }]);
+  assert.ok(edited.ok);
+  const stored = JSON.parse(JSON.stringify(edited.value));
+  const restored = restoreCitySceneCandidate(stored, edited.value);
+  assert.ok(restored.ok);
+  stored.scene.paths[0].pointsMeters[0].y = 999;
+  assert.equal(restored.value.scene.paths[0]!.pointsMeters[0]!.y, 20);
+  assert.equal(restoreCitySceneCandidate(stored, edited.value).ok, false);
+  assert.equal(restoreCitySceneCandidate(edited.value, { ...edited.value, cityId: "city-b" }).ok, false);
+  assert.equal(restoreCitySceneCandidate({ ...edited.value, extra: true }, edited.value).ok, false);
+  assert.equal(restoreCitySceneCandidate({ ...edited.value, candidateRevision: Number.MAX_SAFE_INTEGER + 1 }, edited.value).ok, false);
 });
