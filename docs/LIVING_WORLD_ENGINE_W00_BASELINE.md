@@ -71,3 +71,16 @@ W00 真机链路在 V1 Tower Defense 上暴露了一个证据阻塞：Game V1 �
 - 证据 JSON：`/tmp/living-world-w00-native.ydkfks/evidence-v1-fix/candidate-chain-round1.json`，SHA-256 `8099e5803ca9260b8daad0a52d4d4ab5c58793482ad4a0261d02f31aacd0ff8e`。
 
 未覆盖：本修复只关闭 V1 快照上报；W00 的 golden 漂移、B01–B07 其余真机门禁、GPU/帧时间与 Studio 鼠标级操作仍待验。预览请求通过 Host 队列注入而非 UI 点击，窗口/渲染/Host/驱动都是真实的，但“用户在 UI 里点击打开 Preview”这一步仍需在可交互桌面补一次。
+
+## 整城 golden 漂移归因（2026-11-29）
+
+结论：漂移由 Creator SDK migration slice 引入，不是 W00/V1 快照修复造成；现有 golden 保留，暂不 `--update`。
+
+- 当前 dev（`6e3e55c8`）复跑 `node scripts/verify-city-scene-baseline.mjs`：4 组场景全部失配。380 组额外包含 `city-road-surface`、`city-road-surface-base`、`city-channel-*`、`city-civic-*`、`city-roof-profile-*`、`city-shafts-*`，以及 `city-vice-context-facades` / `city-vice-context-rooftops` 两个 section 消失；1600 组集中在 roofs / shafts / civic / unnamed mesh。
+- 回退验证：在 `77107fde`（迁移合并前）同一脚本通过：`4 whole-city scene graphs (380/1600 sessions × day/night) match golden/city-scene-baseline.json`。
+- 区间只有两个提交：`ac64abc4 feat(city): add creator sdk migration slice`（149 files / +13,717 −2,295）与 merge `e37ffe3b`。golden 最后更新于 `0bc34b02`，早于该迁移。
+- 迁移新增 world-profile / geography generator、theme-aware `CityParts`、条件 ocean 构建与新的 building system；场景图变化与这些有意变更一致。但 380 档 context 背景楼消失需要视觉确认，不能仅凭哈希认定是“预期”。
+- 决策：暂不更新 golden。若产品/视觉 owner 在可交互桌面复核 380 的建筑密度与背景楼后接受该基线，运行 `node scripts/verify-city-scene-baseline.mjs --update`，并在本记录补上复核人、截图路径与差异说明；若 context 消失是回归，应在迁移侧修复，不得用 golden 掩盖。
+- 复现：`git worktree add ... 77107fde` 后运行同一脚本应通过；当前 `dev` 运行应失败并逐 section 列出差异。
+
+V1 快照修复与真机验收见 PR #58（`7cf96035`），与本归因独立。
