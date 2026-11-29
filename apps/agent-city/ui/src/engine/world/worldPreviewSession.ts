@@ -24,13 +24,29 @@ export class WorldPreviewSession {
   setPaused(paused: boolean): void { this.paused = paused; }
   resetMotion(entityId: string): void { this.behavior.resetMotion(entityId); }
 
-  /** Invoke once from the existing engine loop. A failed draw never confirms a frame. */
-  renderFrame(deltaSeconds: number, draw: () => void): void {
+  /** Advance behavior only; the owning engine calls this from its own frame loop. */
+  tick(deltaSeconds: number): void {
     if (this.disposed) throw new Error("scene_scope_disposed");
     try {
       this.behavior.tick(deltaSeconds, this.paused);
+    } catch (error) {
+      this.frames.suspend("scene_frame_unavailable");
+      throw error;
+    }
+  }
+
+  /** Call only after the owning renderer actually drew the scene this frame. */
+  presented(): void {
+    if (!this.disposed) this.frames.presented();
+  }
+
+  /** Invoke once from the existing engine loop. A failed draw never confirms a frame. */
+  renderFrame(deltaSeconds: number, draw: () => void): void {
+    if (this.disposed) throw new Error("scene_scope_disposed");
+    this.tick(deltaSeconds);
+    try {
       draw();
-      this.frames.presented();
+      this.presented();
     } catch (error) {
       this.frames.suspend("scene_frame_unavailable");
       throw error;

@@ -66,3 +66,28 @@ test("a failed draw rejects the pending observation instead of issuing a receipt
   preview.session.dispose();
   assert.equal(preview.manager.stats().live, 0);
 });
+
+test("engine-owned tick and presented drive the same receipt path without a draw callback", async () => {
+  const scope = { cityId: "city-a", editorSessionId: "edit", viewRole: "candidate" as const, previewId: "frame" };
+  const preview = create(scope);
+  const pending = preview.session.reconcile(request(scope));
+  await flush();
+  preview.session.tick(0);
+  preview.session.presented();
+  await flush();
+  preview.session.tick(0);
+  preview.session.presented();
+  const result = await pending;
+  assert.equal(result.status, "rendered");
+  assert.equal(preview.receipts.length, 1);
+  const before = preview.assets[0]!.getWorldPosition(new THREE.Vector3());
+  preview.session.tick(2);
+  assert.ok(preview.assets[0]!.getWorldPosition(new THREE.Vector3()).distanceTo(before) > 0.1);
+  preview.session.setPaused(true);
+  const paused = preview.assets[0]!.getWorldPosition(new THREE.Vector3());
+  preview.session.tick(2);
+  assert.ok(preview.assets[0]!.getWorldPosition(new THREE.Vector3()).distanceTo(paused) < 1e-8);
+  preview.session.dispose();
+  assert.doesNotThrow(() => preview.session.presented());
+  assert.equal(preview.manager.stats().live, 0);
+});

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { validateWorldPlanPatch, type CityInstanceV1, type CityProjectAssetCatalogV1, type CityWorldProfileV1, type SceneDraftV1 } from "@oh-agent/city-sdk";
 import type { CityViewStatus, CityWorldSnapshot, Project, ProjectCityState } from "../../contracts/creatorStudio";
 // 视口与 City 插件共享同一份引擎与装配管线，保证 Studio 看到的是同一座城市。
-import { CityViewport, type PreparedCityBase } from "../../../../../agent-city/ui/src/viewport/CityViewport";
+import { CityViewport, type PreparedCityBase, type WorldSceneCandidateProps } from "../../../../../agent-city/ui/src/viewport/CityViewport";
 import type { CityEngine, CityEntitySelection } from "../../../../../agent-city/ui/src/engine/CityEngine";
 import type { EntityVerificationLevel, PreviewEntityReference, PreviewEntityReferenceStatus } from "../../contracts/previewContext";
 import { PreviewEntityDiagnosticCard, type PreviewEntityDiagnosticState } from "../preview/PreviewEntityContext";
@@ -19,6 +19,7 @@ export type AgentCityPreview = {
   layoutDrift?: boolean;
   worldScene?: { scene: SceneDraftV1; assets: CityProjectAssetCatalogV1; files: ReadonlyMap<string, Uint8Array> };
   worldScenePreview?: boolean;
+  worldSceneCandidate?: WorldSceneCandidateProps;
   seed: number;
   worldRevision: string;
   baseEngine: CityEngine | null;
@@ -143,7 +144,7 @@ export function CityViewportPanel(props: Readonly<{
         ? "当前项目没有绑定的 City 布局快照，视口无法恢复它编辑的城市。请在 City 中重新生成道路地图后新建项目。"
         : "先打开 City 生成道路地图，这里会显示同一座实时城市。"}</div>}</div>
     {props.agentFeedback && <div className="viewport-agent-feedback" role="status">{props.agentFeedback}</div>}
-    {agentCityPreview && <div aria-hidden={showBase} style={{ visibility: showBase ? "hidden" : "visible" }} className="viewport-frame viewport-agent-preview"><CityViewport key={agentPreviewId} seed={agentCityPreview.seed} preparedBase={agentCityPreview.preparedBase} worldProfile={agentCityPreview.profile} isolatedDraft={agentCityPreview.isolated} previewPatch={agentCityPreview.patch} worldScene={agentCityPreview.worldScene} worldScenePreview={agentCityPreview.worldScenePreview} registerProbe="agent-preview" focusSignal={focusSignal}
+    {agentCityPreview && <div aria-hidden={showBase} style={{ visibility: showBase ? "hidden" : "visible" }} className="viewport-frame viewport-agent-preview"><CityViewport key={agentPreviewId} seed={agentCityPreview.seed} preparedBase={agentCityPreview.preparedBase} worldProfile={agentCityPreview.profile} isolatedDraft={agentCityPreview.isolated} previewPatch={agentCityPreview.patch} worldScene={agentCityPreview.worldScene} worldScenePreview={agentCityPreview.worldScenePreview} worldSceneCandidate={agentCityPreview.worldSceneCandidate} registerProbe="agent-preview" focusSignal={focusSignal}
       onEntitySelect={selection => onEntitySelect(selection, "agent")}
       onEngineChange={engine => { comparisonEngine.current = engine; setAgentEngine(engine); }} onViewportStatus={(status, code) => {
         const engine = comparisonEngine.current;
