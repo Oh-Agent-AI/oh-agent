@@ -16,6 +16,12 @@ export class WorldBehaviorAdapter implements BehaviorAdapter {
   private readonly samplePose = new Object3D();
   constructor(private readonly scope: string) { if (!scope) throw new Error("behavior_identity_invalid"); }
 
+  validate(id: string, object: SceneObjectV2, _root: Object3D, context: BehaviorContext): void {
+    const components = object.kind === "model" ? object.components : undefined;
+    if (components?.motion) new WorldBehaviorRuntime().attach(this.scope, id, components.motion, context.path);
+    if (components?.animation) new WorldAnimationRuntime().attach(this.scope, id, components.animation, context.animations ?? new Map());
+  }
+
   attach(id: string, object: SceneObjectV2, root: Object3D, context: BehaviorContext): void {
     if (this.entities.has(id)) throw new Error("behavior_already_attached");
     const components = object.kind === "model" ? object.components : undefined;

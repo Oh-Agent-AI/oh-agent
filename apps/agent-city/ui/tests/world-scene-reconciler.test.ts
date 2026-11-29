@@ -48,7 +48,7 @@ function request(definition: SceneDraftV2, revision = "rev-1", requestScope = sc
 
 type FakeAsset = AssetInstance & Readonly<{ releases: number; color(): string; content: THREE.Mesh }>;
 
-function fakeAsset(params: SceneAssetParameters): FakeAsset {
+function fakeAsset(params: SceneAssetParameters, animationsAvailable = true): FakeAsset {
   const root = new THREE.Group();
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1),
     new THREE.MeshStandardMaterial({ color: String(params.color) }));
@@ -57,7 +57,7 @@ function fakeAsset(params: SceneAssetParameters): FakeAsset {
   let releases = 0;
   return {
     root,
-    animations: new Map([["propeller/1", (delta: number) => { mesh.rotation.x += delta; }]]),
+    animations: new Map(animationsAvailable ? [["propeller/1", (delta: number) => { mesh.rotation.x += delta; }]] : []),
     get releases() { return releases; },
     color: () => `#${(mesh.material as THREE.MeshStandardMaterial).color.getHexString()}`,
     content: mesh,
@@ -102,11 +102,11 @@ class FrameQueue {
 
 const flush = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
 
-function harness(runtimeScope = scope, delegate?: BehaviorAdapter): Harness {
+function harness(runtimeScope = scope, delegate?: BehaviorAdapter, animationsAvailable = true): Harness {
   const root = new THREE.Group();
   const assets: FakeAsset[] = [];
   const manager = new AssetInstanceManager(async (_ref, params) => {
-    const asset = fakeAsset(params);
+    const asset = fakeAsset(params, animationsAvailable);
     assets.push(asset);
     return asset;
   });
@@ -124,6 +124,7 @@ function harness(runtimeScope = scope, delegate?: BehaviorAdapter): Harness {
   const behaviorContexts: BehaviorContext[] = [];
   const behavior: BehaviorAdapter & Readonly<{ events: string[] }> = {
     events,
+    validate: (id, object, root, context) => delegate?.validate?.(id, object, root, context),
     attach: (id, object, root, context) => { events.push(`attach:${id}`); behaviorContexts.push(context); delegate?.attach(id, object, root, context); },
     update: (id, object, root, previous, context) => { events.push(`update:${id}`); behaviorContexts.push(context); delegate?.update?.(id, object, root, previous, context); },
     detach: (id: string) => { events.push(`detach:${id}`); delegate?.detach(id); },
@@ -195,6 +196,25 @@ test("reconciler drives independent motion in world coordinates and preserves ph
   await apply(h, scene([plane("a", "#c8452c", 1, 10), make("b", 5)]), "rev-3");
   assert.deepEqual(h.assets[0]!.root.position.toArray(), [0, 0, 0]);
   assert.ok(h.assets[1]!.root.getWorldPosition(new THREE.Vector3()).distanceTo(bBefore) < 1e-8);
+  h.reconciler.dispose();
+  runtime.dispose();
+});
+
+test("failed behavior preflight leaves the previously rendered scene and lease unchanged", async () => {
+  const runtime = new WorldBehaviorAdapter("city-1/session-1");
+  const h = harness(scope, runtime, false);
+  const original = plane("a");
+  await apply(h, scene([original]));
+  const previousRoot = h.pick.roots.get("a");
+  const candidate = { ...original, components: { animation: { id: "propeller", version: "1", enabled: true } } };
+  const result = await h.reconciler.stageAndApply(request(scene([candidate, plane("b")]), "rev-2"));
+  assert.equal(result.status, "failed");
+  assert.equal(result.diagnostics[0]?.code, "scene_behavior_stage_failed");
+  assert.equal(h.pick.roots.get("a"), previousRoot);
+  assert.equal(h.pick.roots.has("b"), false);
+  assert.equal(h.assets[0]!.releases, 0);
+  assert.equal(h.assets[1]!.releases, 1);
+  assert.deepEqual(h.behavior.events, ["attach:a"]);
   h.reconciler.dispose();
   runtime.dispose();
 });

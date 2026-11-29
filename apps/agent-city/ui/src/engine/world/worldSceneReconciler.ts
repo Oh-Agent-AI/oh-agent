@@ -87,6 +87,8 @@ export type BehaviorContext = Readonly<{
 }>;
 
 export type BehaviorAdapter = Readonly<{
+  /** Must not mutate runtime state; reject unsupported bindings before the swap frame. */
+  validate?(entityId: string, object: SceneObjectV2, root: THREE.Object3D, context: BehaviorContext): void;
   attach(entityId: string, object: SceneObjectV2, root: THREE.Object3D, context: BehaviorContext): void;
   update?(entityId: string, object: SceneObjectV2, root: THREE.Object3D, previous: SceneObjectV2, context: BehaviorContext): void;
   detach(entityId: string): void;
@@ -196,6 +198,8 @@ class StaleStage extends Error {
   }
 }
 
+class BehaviorStageError extends Error {}
+
 export class WorldSceneReconciler {
   private readonly root: THREE.Object3D;
   private readonly scope: SceneRuntimeScope;
@@ -303,13 +307,28 @@ export class WorldSceneReconciler {
           await this.stageEntity(op.after, stage, generation);
         }
       }
+      if (generation !== this.generation || this.disposed) throw new StaleStage();
+      if (this.behavior?.validate) {
+        const affected = new Set(plan.ops.filter(op => op.kind === "add" || op.kind === "replaceAsset" || op.kind === "behavior"
+          || (op.kind === "appearance" && stage.staged.has(op.id))).map(op => op.id));
+        for (const id of affected) {
+          const definition = next.entities.get(id);
+          const staged = stage.staged.get(id);
+          const current = this.runtime.get(id);
+          if (!definition || (!staged && !current)) throw new BehaviorStageError("behavior_entity_unavailable");
+          const root = staged?.content ?? current!.content;
+          const lease = staged ? staged.lease : current!.lease;
+          try { this.behavior.validate(id, definition.object, root, this.behaviorContext(definition, lease, next)); }
+          catch (error) { throw new BehaviorStageError(error instanceof Error ? error.message : "behavior_invalid"); }
+        }
+      }
     } catch (error) {
       this.releaseStage(stage);
       if (this.pendingStage === stage) this.pendingStage = null;
       if (generation !== this.generation || this.disposed) return this.stale(generation, request, plan);
       return this.failed(generation, request, plan.summary, [{
-        code: error instanceof StaleStage ? "scene_stage_stale" : "scene_asset_stage_failed",
-        path: "asset", message: error instanceof Error ? error.message : "Asset staging failed.", severity: "error",
+        code: error instanceof StaleStage ? "scene_stage_stale" : error instanceof BehaviorStageError ? "scene_behavior_stage_failed" : "scene_asset_stage_failed",
+        path: error instanceof BehaviorStageError ? "behavior" : "asset", message: error instanceof Error ? error.message : "Asset staging failed.", severity: "error",
       }]);
     }
     this.lastStageDurationMs = this.now() - stageStarted;
