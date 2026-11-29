@@ -49,3 +49,16 @@
 使用同一 arm64 诊断包的 MCP 新建独立 Tower Defense 工作区，成功生成密封构建。120 tick 合成场景的运行回执为 `executionOk=true`、`verdict=inconclusive`，真实 City 绑定和 Tower Defense 桌面流程仍待验。包内 MCP 同次返回官方双翼飞机的精确资产 pin，公开目录未返回构建输入路径。上述预检证据 SHA-256 为 `4e0f72ede93b740c5061817f31de189566ab454123afbdc21dc1ac81eff772e4`。
 
 在 `c9bd7e5d` 复跑通过 City SDK 177 项、Desktop 嵌入校验器 9 项（含 27 个锁步向量）、City 和 Studio 类型检查、能力目录与嵌入产物一致性，以及 `scripts/verify-city-game-session.mjs`。后者覆盖官方 Flight 外观和动画对照、独立工厂实例、参数绑定以及资源释放事件。原生 GPU 资源计数和 Studio 窗口验收待补。
+
+## 整城 golden 漂移归因（2026-11-29）
+
+结论：漂移由 Creator SDK migration slice 引入，不是 W00/V1 快照修复造成；现有 golden 保留，暂不 `--update`。
+
+- 当前 dev（`6e3e55c8`）复跑 `node scripts/verify-city-scene-baseline.mjs`：4 组场景全部失配。380 组额外包含 `city-road-surface`、`city-road-surface-base`、`city-channel-*`、`city-civic-*`、`city-roof-profile-*`、`city-shafts-*`，以及 `city-vice-context-facades` / `city-vice-context-rooftops` 两个 section 消失；1600 组集中在 roofs / shafts / civic / unnamed mesh。
+- 回退验证：在 `77107fde`（迁移合并前）同一脚本通过：`4 whole-city scene graphs (380/1600 sessions × day/night) match golden/city-scene-baseline.json`。
+- 区间只有两个提交：`ac64abc4 feat(city): add creator sdk migration slice`（149 files / +13,717 −2,295）与 merge `e37ffe3b`。golden 最后更新于 `0bc34b02`，早于该迁移。
+- 迁移新增 world-profile / geography generator、theme-aware `CityParts`、条件 ocean 构建与新的 building system；场景图变化与这些有意变更一致。但 380 档 context 背景楼消失需要视觉确认，不能仅凭哈希认定是“预期”。
+- 决策：暂不更新 golden。若产品/视觉 owner 在可交互桌面复核 380 的建筑密度与背景楼后接受该基线，运行 `node scripts/verify-city-scene-baseline.mjs --update`，并在本记录补上复核人、截图路径与差异说明；若 context 消失是回归，应在迁移侧修复，不得用 golden 掩盖。
+- 复现：`git worktree add ... 77107fde` 后运行同一脚本应通过；当前 `dev` 运行应失败并逐 section 列出差异。
+
+V1 快照修复与真机验收见 PR #58（`7cf96035`），与本归因独立。
