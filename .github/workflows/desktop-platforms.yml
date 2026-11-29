@@ -36,6 +36,10 @@ jobs:
             platform: linux
             bundles: deb,appimage
     runs-on: ${{ matrix.runner }}
+    env:
+      # 菜单时间戳、预算月边界、小时分布都按北京时间渲染（与 verify.yml 的 Rust
+      # 单元测试 job 同一约定）；ubuntu runner 默认 UTC，8 小时偏移会钉穿已知值。
+      TZ: Asia/Shanghai
     defaults:
       run:
         shell: bash
