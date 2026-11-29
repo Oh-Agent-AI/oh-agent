@@ -571,6 +571,1419 @@
       "expected": "{\"ok\":false,\"diagnostics\":[{\"code\":\"scene_transform_invalid\",\"severity\":\"error\",\"path\":\"objects[0].transform\",\"message\":\"Transform must use bounded meter position, radian rotation and positive scale vectors.\",\"objectId\":\"obj-1\"}]}"
     },
     {
+      "id": "scene-v2-valid",
+      "entry": "scene.v2.validate",
+      "args": {
+        "raw": {
+          "schemaVersion": 2,
+          "objects": [
+            {
+              "id": "scenic-airplane",
+              "kind": "model",
+              "asset": {
+                "kind": "factory",
+                "id": "official.aircraft.biplane",
+                "version": "1.0.0",
+                "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "params": {
+                  "color": "朱红🛩",
+                  "radiusMeters": 1.75
+                }
+              },
+              "transform": {
+                "positionMeters": {
+                  "x": 0,
+                  "y": 50,
+                  "z": 0
+                },
+                "rotationRadians": {
+                  "x": 0,
+                  "y": 0,
+                  "z": 0
+                },
+                "scale": {
+                  "x": 1,
+                  "y": 1,
+                  "z": 1
+                }
+              },
+              "components": {
+                "placement": {
+                  "kind": "air",
+                  "minClearanceMeters": 15
+                },
+                "motion": {
+                  "kind": "path-follow",
+                  "pathId": "coast-tour",
+                  "speedMetersPerSecond": 27.25,
+                  "loop": true,
+                  "orientToPath": true,
+                  "phase01": 0.125
+                },
+                "animation": {
+                  "id": "propeller",
+                  "version": "1",
+                  "enabled": true
+                }
+              }
+            }
+          ],
+          "paths": [
+            {
+              "id": "coast-tour",
+              "interpolation": "polyline",
+              "closed": true,
+              "pointsMeters": [
+                {
+                  "x": -1e-7,
+                  "y": 50,
+                  "z": 0
+                },
+                {
+                  "x": 70.5,
+                  "y": 55,
+                  "z": 0
+                },
+                {
+                  "x": 0,
+                  "y": 50,
+                  "z": 80
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": "{\"ok\":true,\"value\":{\"schemaVersion\":2,\"objects\":[{\"kind\":\"model\",\"id\":\"scenic-airplane\",\"transform\":{\"positionMeters\":{\"x\":0,\"y\":50,\"z\":0},\"rotationRadians\":{\"x\":0,\"y\":0,\"z\":0},\"scale\":{\"x\":1,\"y\":1,\"z\":1}},\"asset\":{\"kind\":\"factory\",\"id\":\"official.aircraft.biplane\",\"version\":\"1.0.0\",\"digest\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"params\":{\"color\":\"朱红🛩\",\"radiusMeters\":1.75}},\"components\":{\"placement\":{\"kind\":\"air\",\"minClearanceMeters\":15},\"motion\":{\"kind\":\"path-follow\",\"pathId\":\"coast-tour\",\"speedMetersPerSecond\":27.25,\"loop\":true,\"orientToPath\":true,\"phase01\":0.125},\"animation\":{\"id\":\"propeller\",\"version\":\"1\",\"enabled\":true}}}],\"paths\":[{\"id\":\"coast-tour\",\"interpolation\":\"polyline\",\"closed\":true,\"pointsMeters\":[{\"x\":-1e-7,\"y\":50,\"z\":0},{\"x\":70.5,\"y\":55,\"z\":0},{\"x\":0,\"y\":50,\"z\":80}]}]},\"diagnostics\":[],\"sceneDigest\":\"sha256:15b3b1edde6666ceebe54c32b1bc92398e8990ed539e57834b170659fd7b547b\"}"
+    },
+    {
+      "id": "scene-v2-unknown-field",
+      "entry": "scene.v2.validate",
+      "args": {
+        "raw": {
+          "schemaVersion": 2,
+          "objects": [
+            {
+              "id": "scenic-airplane",
+              "kind": "model",
+              "asset": {
+                "kind": "factory",
+                "id": "official.aircraft.biplane",
+                "version": "1.0.0",
+                "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "params": {
+                  "color": "朱红🛩",
+                  "radiusMeters": 1.75
+                }
+              },
+              "transform": {
+                "positionMeters": {
+                  "x": 0,
+                  "y": 50,
+                  "z": 0
+                },
+                "rotationRadians": {
+                  "x": 0,
+                  "y": 0,
+                  "z": 0
+                },
+                "scale": {
+                  "x": 1,
+                  "y": 1,
+                  "z": 1
+                }
+              },
+              "components": {
+                "placement": {
+                  "kind": "air",
+                  "minClearanceMeters": 15
+                },
+                "motion": {
+                  "kind": "path-follow",
+                  "pathId": "coast-tour",
+                  "speedMetersPerSecond": 27.25,
+                  "loop": true,
+                  "orientToPath": true,
+                  "phase01": 0.125
+                },
+                "animation": {
+                  "id": "propeller",
+                  "version": "1",
+                  "enabled": true
+                }
+              }
+            }
+          ],
+          "paths": [
+            {
+              "id": "coast-tour",
+              "interpolation": "polyline",
+              "closed": true,
+              "pointsMeters": [
+                {
+                  "x": -1e-7,
+                  "y": 50,
+                  "z": 0
+                },
+                {
+                  "x": 70.5,
+                  "y": 55,
+                  "z": 0
+                },
+                {
+                  "x": 0,
+                  "y": 50,
+                  "z": 80
+                }
+              ]
+            }
+          ],
+          "frame": 1
+        }
+      },
+      "expected": "{\"ok\":false,\"diagnostics\":[{\"code\":\"scene_v2_invalid_shape\",\"path\":\"$\",\"message\":\"An explicit Scene V2 version is required.\",\"severity\":\"error\"}]}"
+    },
+    {
+      "id": "scene-v2-forward-reference",
+      "entry": "scene.v2.apply",
+      "args": {
+        "scene": {
+          "schemaVersion": 2,
+          "objects": [],
+          "paths": []
+        },
+        "operations": [
+          {
+            "op": "scene.object.upsert",
+            "object": {
+              "id": "scenic-airplane",
+              "kind": "model",
+              "asset": {
+                "kind": "factory",
+                "id": "official.aircraft.biplane",
+                "version": "1.0.0",
+                "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "params": {
+                  "color": "朱红🛩",
+                  "radiusMeters": 1.75
+                }
+              },
+              "transform": {
+                "positionMeters": {
+                  "x": 0,
+                  "y": 50,
+                  "z": 0
+                },
+                "rotationRadians": {
+                  "x": 0,
+                  "y": 0,
+                  "z": 0
+                },
+                "scale": {
+                  "x": 1,
+                  "y": 1,
+                  "z": 1
+                }
+              },
+              "components": {
+                "placement": {
+                  "kind": "air",
+                  "minClearanceMeters": 15
+                },
+                "motion": {
+                  "kind": "path-follow",
+                  "pathId": "coast-tour",
+                  "speedMetersPerSecond": 27.25,
+                  "loop": true,
+                  "orientToPath": true,
+                  "phase01": 0.125
+                },
+                "animation": {
+                  "id": "propeller",
+                  "version": "1",
+                  "enabled": true
+                }
+              }
+            }
+          },
+          {
+            "op": "scene.path.upsert",
+            "path": {
+              "id": "coast-tour",
+              "interpolation": "polyline",
+              "closed": true,
+              "pointsMeters": [
+                {
+                  "x": -1e-7,
+                  "y": 50,
+                  "z": 0
+                },
+                {
+                  "x": 70.5,
+                  "y": 55,
+                  "z": 0
+                },
+                {
+                  "x": 0,
+                  "y": 50,
+                  "z": 80
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "expected": "{\"ok\":true,\"value\":{\"schemaVersion\":2,\"objects\":[{\"kind\":\"model\",\"id\":\"scenic-airplane\",\"transform\":{\"positionMeters\":{\"x\":0,\"y\":50,\"z\":0},\"rotationRadians\":{\"x\":0,\"y\":0,\"z\":0},\"scale\":{\"x\":1,\"y\":1,\"z\":1}},\"asset\":{\"kind\":\"factory\",\"id\":\"official.aircraft.biplane\",\"version\":\"1.0.0\",\"digest\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"params\":{\"color\":\"朱红🛩\",\"radiusMeters\":1.75}},\"components\":{\"placement\":{\"kind\":\"air\",\"minClearanceMeters\":15},\"motion\":{\"kind\":\"path-follow\",\"pathId\":\"coast-tour\",\"speedMetersPerSecond\":27.25,\"loop\":true,\"orientToPath\":true,\"phase01\":0.125},\"animation\":{\"id\":\"propeller\",\"version\":\"1\",\"enabled\":true}}}],\"paths\":[{\"id\":\"coast-tour\",\"interpolation\":\"polyline\",\"closed\":true,\"pointsMeters\":[{\"x\":-1e-7,\"y\":50,\"z\":0},{\"x\":70.5,\"y\":55,\"z\":0},{\"x\":0,\"y\":50,\"z\":80}]}]},\"diagnostics\":[],\"sceneDigest\":\"sha256:15b3b1edde6666ceebe54c32b1bc92398e8990ed539e57834b170659fd7b547b\"}"
+    },
+    {
+      "id": "scene-v2-reject-dangling-path",
+      "entry": "scene.v2.apply",
+      "args": {
+        "scene": {
+          "schemaVersion": 2,
+          "objects": [
+            {
+              "id": "scenic-airplane",
+              "kind": "model",
+              "asset": {
+                "kind": "factory",
+                "id": "official.aircraft.biplane",
+                "version": "1.0.0",
+                "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "params": {
+                  "color": "朱红🛩",
+                  "radiusMeters": 1.75
+                }
+              },
+              "transform": {
+                "positionMeters": {
+                  "x": 0,
+                  "y": 50,
+                  "z": 0
+                },
+                "rotationRadians": {
+                  "x": 0,
+                  "y": 0,
+                  "z": 0
+                },
+                "scale": {
+                  "x": 1,
+                  "y": 1,
+                  "z": 1
+                }
+              },
+              "components": {
+                "placement": {
+                  "kind": "air",
+                  "minClearanceMeters": 15
+                },
+                "motion": {
+                  "kind": "path-follow",
+                  "pathId": "coast-tour",
+                  "speedMetersPerSecond": 27.25,
+                  "loop": true,
+                  "orientToPath": true,
+                  "phase01": 0.125
+                },
+                "animation": {
+                  "id": "propeller",
+                  "version": "1",
+                  "enabled": true
+                }
+              }
+            }
+          ],
+          "paths": [
+            {
+              "id": "coast-tour",
+              "interpolation": "polyline",
+              "closed": true,
+              "pointsMeters": [
+                {
+                  "x": -1e-7,
+                  "y": 50,
+                  "z": 0
+                },
+                {
+                  "x": 70.5,
+                  "y": 55,
+                  "z": 0
+                },
+                {
+                  "x": 0,
+                  "y": 50,
+                  "z": 80
+                }
+              ]
+            }
+          ]
+        },
+        "operations": [
+          {
+            "op": "scene.path.remove",
+            "pathId": "coast-tour"
+          }
+        ]
+      },
+      "expected": "{\"ok\":false,\"diagnostics\":[{\"code\":\"scene_v2_motion_path_invalid\",\"path\":\"objects[0].components.motion.pathId\",\"message\":\"Motion requires an existing path and looped motion requires a closed path.\",\"severity\":\"error\"}]}"
+    },
+    {
+      "id": "scene-v2-max-operations",
+      "entry": "scene.v2.apply",
+      "args": {
+        "scene": {
+          "schemaVersion": 2,
+          "objects": [],
+          "paths": []
+        },
+        "operations": [
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          }
+        ]
+      },
+      "expected": "{\"ok\":true,\"value\":{\"schemaVersion\":2,\"objects\":[],\"paths\":[]},\"diagnostics\":[],\"sceneDigest\":\"sha256:5627c808c0a8052cef5c683c627e750271fe219089a37add3726cf64c9dc6513\"}"
+    },
+    {
+      "id": "scene-v2-over-operations",
+      "entry": "scene.v2.apply",
+      "args": {
+        "scene": {
+          "schemaVersion": 2,
+          "objects": [],
+          "paths": []
+        },
+        "operations": [
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          },
+          {
+            "op": "scene.object.remove",
+            "objectId": "missing"
+          }
+        ]
+      },
+      "expected": "{\"ok\":false,\"diagnostics\":[{\"code\":\"scene_v2_operations_invalid\",\"path\":\"operations\",\"message\":\"A batch requires a bounded, nonempty data array.\",\"severity\":\"error\"}]}"
+    },
+    {
       "id": "game-pack-ok",
       "entry": "game.pack.validate",
       "args": {

@@ -245,6 +245,14 @@ type CitySceneRenderReceipt = CitySceneCandidateRef & Readonly<{
 
 这不是 Game `candidate:<id>:<digest>` sealed build 身份；同一个 Task 可以包含观察到的 scene receipt，不能拿 code build 记录为 City 证明。CitySnapshot 测试仍使用已冻结的几何快照。W01 明确 V4 snapshot 是否排除纯视觉景观（MVP 建议排除）；需参与空间/游戏查询的实体在正式 snapshot schema 版本及 digest 规则中显式纳入；不得更改 V4 摘要配方而不升级。预览派生位置不进入 sceneDigest。
 
+### 4.5 W01 实施记录
+
+City SDK 提供显式 V2 校验、V1 无损迁移、四种原子编辑操作以及 `oh-agent.scene.v2` 域的规范摘要。模型与路径可以在同一批次中按任意顺序创建，最终场景必须满足所有路径引用。默认绝对位置沿用 V1 的行为。路径上限为 128 条，每条 256 点，全场景 4096 点；编辑批次复用现有 Creator 预览限制，最多 128 项。工厂和动画参数的通用数据层限于有界标量记录，精确版本解析和参数白名单随官方资产目录接入。
+
+Host 内嵌 QuickJS 通过 `scene.v2.validate` 和 `scene.v2.apply` 执行同一 SDK 合同。该阶段尚未增加 IPC、MCP 写入口或持久化迁移。现有 V1 API 和 V4 Snapshot 摘要配方继续生效，景观实体由后续 City overlay 持有。回退时可撤销 SDK V2 导出与对应嵌入入口，现有数据无需迁移。
+
+验证记录：代码提交 `fb65d17d` 的 City SDK 测试通过 176 项、SDK 类型检查通过；Host 内嵌闸构建检查和 QuickJS 锁步测试通过，锁文件包含 27 个向量，其中覆盖 128/129 项批次边界。真实 Desktop 编辑、资源授权和保存链路按 W00/W03/W06 门禁验证。
+
 ## 5. Asset Registry 与生成式模型
 
 ### 5.1 现有飞机模型的提取
