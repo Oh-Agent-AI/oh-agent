@@ -1586,6 +1586,41 @@ fn run_city_commit(home: &Path, owner: &str, instance: &str, payload: &Value) ->
     crate::creator_cities::commit_city(home, owner, instance, args_valid_id(payload, "cityId")?, args_valid_id(payload, "previewId")?,
         args_u64(payload, "expectedRevision")?, args_valid_id(payload, "operationId")?)
 }
+fn run_city_scene_preview(home: &Path, owner: &str, instance: &str, payload: &Value) -> Result<Value, &'static str> {
+    let candidate_id = match payload.get("candidateId") {
+        Some(value) => Some(value.as_str().filter(|id| valid_id(id)).ok_or("creator_request_invalid")?),
+        None => None,
+    };
+    let candidate_revision = match payload.get("candidateRevision") {
+        Some(value) => Some(value.as_u64().ok_or("creator_request_invalid")?),
+        None => None,
+    };
+    if candidate_id.is_some() != candidate_revision.is_some() { return Err("creator_request_invalid"); }
+    let operations = payload.get("operations").filter(|value| value.is_array()).ok_or("creator_request_invalid")?;
+    crate::creator_city_scene_overlay::preview_city_scene(home, owner, instance, args_valid_id(payload, "cityId")?,
+        args_u64(payload, "baseRevision")?, candidate_id, candidate_revision, operations)
+}
+
+fn run_city_scene_commit(_home: &Path, _owner: &str, _instance: &str, _payload: &Value) -> Result<Value, &'static str> {
+    // Neither a caller-supplied boolean nor a JSON renderer receipt establishes
+    // user intent or rendering provenance. Keep this public route closed until
+    // a trusted Task/Review confirmation can bind both to the exact candidate.
+    Err("city_scene_trusted_confirmation_required")
+}
+
+fn run_city_scene_discard(home: &Path, owner: &str, instance: &str, payload: &Value) -> Result<Value, &'static str> {
+    crate::creator_city_scene_overlay::discard_city_scene(home, owner, instance,
+        args_valid_id(payload, "cityId")?, args_valid_id(payload, "candidateId")?)
+}
+
+fn run_city_scene_read(home: &Path, _owner: &str, _instance: &str, payload: &Value) -> Result<Value, &'static str> {
+    let revision = match payload.get("revision") {
+        Some(value) => Some(value.as_u64().ok_or("creator_request_invalid")?),
+        None => None,
+    };
+    crate::creator_city_scene_overlay::read_city_scene(home, args_valid_id(payload, "cityId")?, revision)
+}
+
 fn run_city_patch_preview(home: &Path, _owner: &str, instance: &str, payload: &Value) -> Result<Value, &'static str> {
     let city_id = args_valid_id(payload, "cityId")?;
     let revision = args_u64(payload, "baseRevision")?;
@@ -2197,6 +2232,10 @@ static DISPATCH_ROWS: &[CreatorMethodRow] = &[
     creator_row!("creator.city.create_from_world", &["name", "operationId", "packageId", "version", "validation"], &[], run_city_create_from_world),
     creator_row!("creator.city.diagnostic.list", &["cityId", "limit"], &[], run_city_diagnostic_list),
     creator_row!("creator.city.diagnostic.record", &["cityId", "revision", "correlationId", "event"], &["code", "elapsedMs"], run_city_diagnostic_record),
+    creator_row!("creator.city.scene.preview", &["cityId", "baseRevision", "operations"], &["candidateId", "candidateRevision"], run_city_scene_preview),
+    creator_row!("creator.city.scene.commit", &["cityId", "candidateId", "candidateRevision", "sceneDigest", "previewId", "expectedRevision", "operationId", "confirmed", "receipt"], &[], run_city_scene_commit),
+    creator_row!("creator.city.scene.discard", &["cityId", "candidateId"], &[], run_city_scene_discard),
+    creator_row!("creator.city.scene.read", &["cityId"], &["revision"], run_city_scene_read),
     creator_row!("creator.city.edit.commit", &["cityId", "previewId", "expectedRevision", "operationId"], &[], run_city_commit),
     creator_row!("creator.city.edit.preview", &["cityId", "baseRevision", "validation"], &["name", "seed", "profile", "operations"], run_city_preview),
     creator_row!("creator.city.patch.preview", &["cityId", "baseRevision", "patch", "validation"], &[], run_city_patch_preview),
@@ -4188,6 +4227,10 @@ for line in sys.stdin:
         assert_eq!(capabilities["capabilityVersion"], descriptor["capabilityVersion"]);
         assert_eq!(capabilities["categories"]["skin"]["skins"], descriptor["content"]["skins"]);
         assert_eq!(capabilities["categories"]["project"]["templates"], descriptor["content"]["templates"]);
+        let assets = creator_capabilities_filtered("assets", 1).unwrap();
+        assert_eq!(assets["capabilities"]["factories"], capabilities["categories"]["assets"]["factories"]);
+        let factories = assets["capabilities"]["factories"].as_array().unwrap();
+        assert!(factories.iter().any(|entry| entry["id"] == "official.aircraft.biplane" && entry["sourceKind"] == "builtin-factory"));
         let skins = descriptor["content"]["skins"].as_array().unwrap();
         assert!(!skins.is_empty(), "need at least one skin: project default comes from the first descriptor skin");
         assert_eq!(default_skin_id(), skins[0].as_str().unwrap());

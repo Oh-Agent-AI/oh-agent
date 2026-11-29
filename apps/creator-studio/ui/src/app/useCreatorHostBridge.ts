@@ -9,11 +9,14 @@ import { buildGameValidation, buildSceneValidation, buildVehicleValidation, norm
 import { colliderPreviewOperations, type AgentColliderPreview } from "../features/preview/sceneColliderPreview";
 import { isSceneObjectPreviewOperations } from "../features/preview/scenePreview";
 import { creatorRequest } from "../adapters/creatorHost";
+import type { CityScenePreviewResultV1 } from "../features/city/citySceneContracts";
+import type { CitySceneRenderReceiptV1 } from "../features/city/citySceneContracts";
+import { deliverCityScenePreview } from "../features/city/cityScenePreviewDelivery";
 import { digest } from "../adapters/creatorHostUtils";
 import type { AgentActivityItem } from "../features/agent/useAgentActivity";
 import type { AgentApprovalGate, AgentCommit } from "../features/agent/agentApproval";
 import type { ApplyProject, CityDiagnosticContext, CityViewOpenResult, CityViewStatus, Project, StudioPanel } from "../contracts/creatorStudio";
-import { estimateVehiclePerformanceV1, validateCityInstance, validateCityLayoutScope, validateMiniGamePack, validateMount, validateSceneDraft, validateVehicleProfileV1, validateWorldPlanPatch, type CityInstanceV1, type CityWorldProfileV1 } from "@oh-agent/city-sdk";
+import { estimateVehiclePerformanceV1, validateCityInstance, validateCityInstanceWithSceneOverlay, validateCityLayoutScope, validateMiniGamePack, validateMount, validateSceneDraft, validateVehicleProfileV1, validateWorldPlanPatch, type CityInstanceV1, type CityWorldProfileV1 } from "@oh-agent/city-sdk";
 import { createCreatorLayoutSnapshot, createScopedCreatorLayoutSnapshot } from "../../../../agent-city/ui/src/engine/sdk/cityLayoutAdapter";
 import type { CityEngine } from "../../../../agent-city/ui/src/engine/CityEngine";
 import { CITY_GENERATOR_VERSION } from "../../../../agent-city/ui/src/engine/planPatch";
@@ -38,17 +41,22 @@ type CreatorHostBridgeOptions = Readonly<{
   setAgentCommit: Dispatch<SetStateAction<AgentCommit | null>>;
   setMessage: Dispatch<SetStateAction<string>>;
   setActivePanel: (panel: StudioPanel) => void;
+  /** W05.4: hand a Host-validated City scene candidate to the Studio producer. */
+  onCityScenePreview?: (preview: CityScenePreviewResultV1, operations: readonly Readonly<Record<string, unknown>>[]) => Promise<void>;
+  /** W05.4: the live renderer receipt is owned by Studio, never supplied by the Agent. */
+  citySceneReceipt?: () => CitySceneRenderReceiptV1 | null;
 }>;
 
 export function useCreatorHostBridge(options: CreatorHostBridgeOptions) {
   const {
     projectRef, applyRef, studioEngineRef, isolatedProjectEngineRef, baseViewportStatusRef, draftCityViewRef, draftEngineRef, draftViewStatusRef, draftViewFailureRef, draftDiagnosticsRef,
     approvalGate, openCityView, recordCityDiagnostic, recordAgentActivity, restoreAgentActivity, rememberColliderPreview, setAgentCommit, setMessage, setActivePanel,
+    onCityScenePreview, citySceneReceipt,
   } = options;
 
   useEffect(() => {
     const methods = ["creator.city.create", "creator.city.create_from_world", "creator.city.draft.create", "creator.city.draft.read", "creator.city.draft.cancel", "creator.city.draft.commit",
-      "creator.city.archive.preview", "creator.city.archive.commit", "creator.city.archive.list", "creator.city.archive.restore", "creator.city.diagnostic.list", "creator.city.edit.preview", "creator.city.patch.preview", "creator.city.edit.commit", "creator.city.list", "creator.city.read", "creator.layout.list", "creator.project.list", "creator.project.read", "creator.project.read_chunk", "creator.operation.status", "creator.project.create",
+      "creator.city.archive.preview", "creator.city.archive.commit", "creator.city.archive.list", "creator.city.archive.restore", "creator.city.diagnostic.list", "creator.city.edit.preview", "creator.city.patch.preview", "creator.city.edit.commit", "creator.city.scene.preview", "creator.city.scene.commit", "creator.city.scene.discard", "creator.city.scene.read", "creator.city.list", "creator.city.read", "creator.layout.list", "creator.project.list", "creator.project.read", "creator.project.read_chunk", "creator.operation.status", "creator.project.create",
       "creator.game.preview", "creator.asset.import", "creator.game.commit", "creator.scene.preview", "creator.scene.commit", "creator.project.commit", "creator.project.publish", "creator.project.publication",
       "creator.project.candidate.create", "creator.project.candidate.read", "creator.project.candidate.accept",
       "creator.project.playtest.start", "creator.project.playtest.result", "creator.project.playtest.cancel", "creator.project.playtest.return_context", "creator.project.playtest.history",
@@ -133,7 +141,7 @@ export function useCreatorHostBridge(options: CreatorHostBridgeOptions) {
           let fallbackProfile: unknown = {};
           let merged: CityWorldProfileV1 | null = null;
           try {
-            const city = validateCityInstance(await creatorRequest<unknown>("creator.city.read", { cityId: payload.cityId }));
+            const city = validateCityInstanceWithSceneOverlay(await creatorRequest<unknown>("creator.city.read", { cityId: payload.cityId }));
             if (city.ok) {
               fallbackProfile = city.value.profile;
               if (city.value.revision === payload.baseRevision) {
@@ -154,7 +162,7 @@ export function useCreatorHostBridge(options: CreatorHostBridgeOptions) {
         const request = { cityId: payload.cityId, baseRevision: payload.baseRevision, patch: payload.patch };
         let ok = false;
         try {
-          const city = validateCityInstance(await creatorRequest<unknown>("creator.city.read", { cityId: request.cityId }));
+          const city = validateCityInstanceWithSceneOverlay(await creatorRequest<unknown>("creator.city.read", { cityId: request.cityId }));
           ok = city.ok && city.value.revision === request.baseRevision && (request.patch === null || validateWorldPlanPatch(request.patch, city.value.seed, CITY_GENERATOR_VERSION).ok);
         } catch { ok = false; }
         return { ...request, validation: { schemaVersion: 1, requestDigest: await digest(request), ok } };
@@ -206,8 +214,22 @@ export function useCreatorHostBridge(options: CreatorHostBridgeOptions) {
           setActivePanel("agent");
           throw new Error("creator_confirmation_required");
         }
-        const checkedPayload = await attachValidation(method, payload);
+        let checkedPayload = await attachValidation(method, payload);
+        if (method === "creator.city.scene.commit") {
+          // The renderer receipt is produced by the live Studio viewport. Do not
+          // trust an Agent-supplied receipt; if this viewport never rendered the
+          // candidate, fail closed instead of writing a City.
+          const receipt = citySceneReceipt?.();
+          if (!receipt) throw new Error("creator_render_receipt_required");
+          checkedPayload = { ...checkedPayload, receipt };
+        }
         result = await creatorRequest(method, checkedPayload);
+        if (method === "creator.city.scene.preview" && onCityScenePreview && result && typeof result === "object") {
+          const operations = Array.isArray(payload.operations) ? payload.operations as Readonly<Record<string, unknown>>[] : [];
+          // Preserve the candidate order: the next Agent edit must not arrive
+          // before this Host revision has been reconstructed in Studio.
+          result = await deliverCityScenePreview(result as CityScenePreviewResultV1, operations, onCityScenePreview);
+        }
         // 性能投影的归属是 city-sdk：宿主只回事实，Studio 在这里补上 Agent 看的
         // `estimatedPerformance`（与引擎消费的是同一个 pure 函数，不是第三份公式）。
         if (method === "creator.vehicle.preview" && result && typeof result === "object"
@@ -269,7 +291,7 @@ export function useCreatorHostBridge(options: CreatorHostBridgeOptions) {
       const engine = draftEngineRef.current;
       if (!current || current.cityId !== payload.cityId || current.revision !== payload.revision || draftViewStatusRef.current !== "ready" || !engine) throw new Error("creator_capture_unavailable");
       const latest = await creatorRequest<unknown>("creator.city.read", { cityId: current.cityId });
-      const validated = validateCityInstance(latest);
+      const validated = validateCityInstanceWithSceneOverlay(latest);
       if (!validated.ok || validated.value.revision !== current.revision) throw new Error("revision_conflict");
       if (draftCityViewRef.current !== current || draftEngineRef.current !== engine || draftViewStatusRef.current !== "ready") throw new Error("creator_capture_unavailable");
       const frame = engine.captureFrame();
@@ -287,7 +309,7 @@ export function useCreatorHostBridge(options: CreatorHostBridgeOptions) {
       const current = draftCityViewRef.current;
       const engine = draftEngineRef.current;
       if (!current || current.cityId !== payload.cityId || current.revision !== payload.revision || draftViewStatusRef.current !== "ready" || !engine) throw new Error("creator_capture_unavailable");
-      const latest = validateCityInstance(await creatorRequest<unknown>("creator.city.read", { cityId: current.cityId }));
+      const latest = validateCityInstanceWithSceneOverlay(await creatorRequest<unknown>("creator.city.read", { cityId: current.cityId }));
       if (!latest.ok || latest.value.revision !== current.revision) throw new Error("revision_conflict");
       if (draftCityViewRef.current !== current || draftEngineRef.current !== engine || draftViewStatusRef.current !== "ready") throw new Error("creator_capture_unavailable");
       const view = engine.getCitySdkLayoutView();

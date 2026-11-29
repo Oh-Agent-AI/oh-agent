@@ -834,6 +834,18 @@
     return Object.freeze({ compile: compileWorld });
   }
   var WORLD_COMPILER_V1 = createWorldCompiler();
+  var isObject2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+  var exactKeys2 = (value, keys2) => Object.keys(value).every((key) => keys2.includes(key));
+  var identifier = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
+  var validSceneVector = (raw, bounds) => isObject2(raw) && exactKeys2(raw, ["x", "y", "z"]) && [raw.x, raw.y, raw.z].every((number2) => typeof number2 === "number" && Number.isFinite(number2) && number2 >= bounds[0] && number2 <= bounds[1]);
+  var validSceneModelRef = (raw) => isObject2(raw) && exactKeys2(raw, ["package", "assetId", "digest"]) && isObject2(raw.package) && exactKeys2(raw.package, ["kind", "id", "version", "digest"]) && typeof raw.package.kind === "string" && ["city-layout", "city-skin", "city-minigame", "city-world"].includes(raw.package.kind) && typeof raw.package.id === "string" && identifier.test(raw.package.id) && typeof raw.package.version === "string" && raw.package.version.length > 0 && raw.package.version.length <= 64 && typeof raw.package.digest === "string" && raw.package.digest.length > 0 && raw.package.digest.length <= 256 && typeof raw.assetId === "string" && identifier.test(raw.assetId) && typeof raw.digest === "string" && /^sha256:[a-f0-9]{64}$/.test(raw.digest);
+  function normalizeSceneTransform(raw) {
+    if (!isObject2(raw) || !exactKeys2(raw, ["positionMeters", "rotationRadians", "scale"]) || !validSceneVector(raw.positionMeters, [-1e5, 1e5]) || !validSceneVector(raw.rotationRadians, [-6283, 6283]) || !validSceneVector(raw.scale, [1e-3, 100])) return void 0;
+    return Object.freeze({ positionMeters: Object.freeze({ ...raw.positionMeters }), rotationRadians: Object.freeze({ ...raw.rotationRadians }), scale: Object.freeze({ ...raw.scale }) });
+  }
+  function freezeSceneModelRef(ref2) {
+    return Object.freeze({ package: Object.freeze({ ...ref2.package }), assetId: ref2.assetId, digest: ref2.digest });
+  }
   var IDENTIFIER = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
   var ANCHOR_KINDS = /* @__PURE__ */ new Set(["spawn", "route", "zone", "object"]);
   var CAPABILITIES = /* @__PURE__ */ new Set(["drive", "walk", "fly"]);
@@ -874,13 +886,13 @@
       if (!integer(raw.min, 0, 64) || !integer(raw.max, 0, 64) || integer(raw.min, 0, 64) && integer(raw.max, 0, 64) && raw.min > raw.max) diagnostics.push(diagnostic2("content_invalid_slot", path, "Slot min/max must be integers from 0 to 64, with min no greater than max."));
       if (raw.requires !== void 0 && (!Array.isArray(raw.requires) || raw.requires.some((capability) => typeof capability !== "string" || !CAPABILITIES.has(capability)))) diagnostics.push(diagnostic2("content_invalid_slot", `${path}.requires`, "Slot capabilities must be drive, walk or fly."));
     }
-    let parameters = {};
+    let parameters2 = {};
     if (value.integerParameters !== void 0) {
       if (!object3(value.integerParameters)) diagnostics.push(diagnostic2("content_invalid_parameter", "integerParameters", "Integer parameters must be an object."));
-      else parameters = value.integerParameters;
+      else parameters2 = value.integerParameters;
     }
-    if (Object.keys(parameters).length > 32) diagnostics.push(diagnostic2("content_budget_exceeded", "integerParameters", "A pack may declare at most 32 integer parameters."));
-    for (const [name, raw] of Object.entries(parameters)) {
+    if (Object.keys(parameters2).length > 32) diagnostics.push(diagnostic2("content_budget_exceeded", "integerParameters", "A pack may declare at most 32 integer parameters."));
+    for (const [name, raw] of Object.entries(parameters2)) {
       if (!id(name) || !object3(raw) || !hasOnlyKeys(raw, ["min", "max", "default"]) || !integer(raw.min, 0, 1e6) || !integer(raw.max, 0, 1e6) || !integer(raw.default, 0, 1e6) || raw.min > raw.max || raw.default < raw.min || raw.default > raw.max) {
         diagnostics.push(diagnostic2("content_invalid_parameter", `integerParameters.${name}`, "Parameter bounds/default must be ordered integers between 0 and 1,000,000."));
       }
@@ -896,7 +908,7 @@
         diagnostics.push(diagnostic2("rule_invalid_counter", `rules.counters.${name}`, "Counter bounds must be non-negative integers; initial must not exceed max."));
         continue;
       }
-      const maxIsParameter = object3(raw.max) && hasOnlyKeys(raw.max, ["parameter"]) && id(raw.max.parameter) && hasOwn(parameters, raw.max.parameter);
+      const maxIsParameter = object3(raw.max) && hasOnlyKeys(raw.max, ["parameter"]) && id(raw.max.parameter) && hasOwn(parameters2, raw.max.parameter);
       const maxLiteral = typeof raw.max === "number" ? raw.max : null;
       if (!maxIsParameter && (maxLiteral === null || maxLiteral < 0 || maxLiteral > 1e9 || raw.initial > maxLiteral)) diagnostics.push(diagnostic2("rule_invalid_counter", `rules.counters.${name}`, "Counter max must be a bounded integer (initial not exceeding it) or a declared parameter reference."));
     }
@@ -932,7 +944,7 @@
       if (!eventValid) diagnostics.push(diagnostic2("rule_invalid_event", `${path}.on`, "Rule event type or required event fields are invalid.", raw.id));
       if (raw.when !== void 0 && (!Array.isArray(raw.when) || raw.when.length > 8)) diagnostics.push(diagnostic2("rule_budget_exceeded", `${path}.when`, "A rule may contain at most 8 guards.", raw.id));
       if (Array.isArray(raw.when)) for (const [guardIndex, guard] of raw.when.entries()) {
-        if (!object3(guard) || !id(guard.counter) || !hasOwn(counters, guard.counter) || guard.op === "counter.eq" && !(integer(guard.value, 0, 1e9) || object3(guard.value) && hasOnlyKeys(guard.value, ["parameter"]) && id(guard.value.parameter) && hasOwn(parameters, guard.value.parameter)) || guard.op !== "counter.eq" && guard.op !== "counter.eqEventIndex") diagnostics.push(diagnostic2("rule_invalid_guard", `${path}.when[${guardIndex}]`, "Guard operation or counter reference is invalid.", raw.id));
+        if (!object3(guard) || !id(guard.counter) || !hasOwn(counters, guard.counter) || guard.op === "counter.eq" && !(integer(guard.value, 0, 1e9) || object3(guard.value) && hasOnlyKeys(guard.value, ["parameter"]) && id(guard.value.parameter) && hasOwn(parameters2, guard.value.parameter)) || guard.op !== "counter.eq" && guard.op !== "counter.eqEventIndex") diagnostics.push(diagnostic2("rule_invalid_guard", `${path}.when[${guardIndex}]`, "Guard operation or counter reference is invalid.", raw.id));
         if (object3(guard) && guard.op === "counter.eqEventIndex" && object3(event) && event.type !== "zone.entered" && event.type !== "item.collected") diagnostics.push(diagnostic2("rule_invalid_guard", `${path}.when[${guardIndex}]`, "counter.eqEventIndex requires a player input event.", raw.id));
       }
       if (!Array.isArray(raw.actions) || raw.actions.length > 16) diagnostics.push(diagnostic2("rule_budget_exceeded", `${path}.actions`, "A rule must contain at most 16 actions.", raw.id));
@@ -947,7 +959,7 @@
           if (!id(action.counter) || !hasOwn(counters, action.counter) || !integer(action.amount, -1e6, 1e6)) diagnostics.push(diagnostic2("rule_invalid_action", actionPath, "counter.add requires a declared counter and bounded integer amount.", raw.id));
         } else if (action.op === "timer.start") {
           if (!hasOnlyKeys(action, ["op", "timerId", "durationTicks"])) diagnostics.push(diagnostic2("rule_invalid_action", actionPath, "timer.start contains unsupported fields.", raw.id));
-          const durationValid = typeof action.durationTicks === "number" ? integer(action.durationTicks, 1, 1e6) : object3(action.durationTicks) && hasOnlyKeys(action.durationTicks, ["parameter"]) && id(action.durationTicks.parameter) && hasOwn(parameters, action.durationTicks.parameter);
+          const durationValid = typeof action.durationTicks === "number" ? integer(action.durationTicks, 1, 1e6) : object3(action.durationTicks) && hasOnlyKeys(action.durationTicks, ["parameter"]) && id(action.durationTicks.parameter) && hasOwn(parameters2, action.durationTicks.parameter);
           if (!id(action.timerId) || !durationValid) diagnostics.push(diagnostic2("rule_invalid_action", actionPath, "timer.start requires a stable timer ID and bounded duration.", raw.id));
         } else if (action.op === "hud.hint") {
           if (!hasOnlyKeys(action, ["op", "text"])) diagnostics.push(diagnostic2("rule_invalid_action", actionPath, "hud.hint contains unsupported fields.", raw.id));
@@ -972,7 +984,7 @@
           ...Array.isArray(slot.requires) ? { requires: [...slot.requires] } : {}
         }];
       })),
-      ...Object.keys(parameters).length ? { integerParameters: Object.fromEntries(Object.entries(parameters).map(([name, raw]) => {
+      ...Object.keys(parameters2).length ? { integerParameters: Object.fromEntries(Object.entries(parameters2).map(([name, raw]) => {
         const parameter = raw;
         return [name, { min: parameter.min, max: parameter.max, default: parameter.default }];
       })) } : {},
@@ -1186,27 +1198,27 @@
   });
   var ARID_DUNES_LEGACY_KEYS = Object.freeze(["landform.duneScale", "landform.duneAmplitude", "landform.orientationDeg"]);
   var error3 = (code, path, message, objectId) => ({ code, severity: "error", path, message, ...objectId ? { objectId } : {} });
-  var isObject2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-  var identifier2 = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
-  var exactKeys2 = (value, keys2) => Object.keys(value).every((key) => keys2.includes(key));
+  var isObject3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+  var identifier3 = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
+  var exactKeys3 = (value, keys2) => Object.keys(value).every((key) => keys2.includes(key));
   var hasOwn2 = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
   var ANCHOR_KINDS2 = /* @__PURE__ */ new Set(["spawn", "route", "zone", "object"]);
   var CAPABILITIES2 = /* @__PURE__ */ new Set(["drive", "walk", "fly"]);
   var MAX_LAYOUT_ANCHORS = 2e4;
   var MAX_LAYOUT_LINKS = 1e5;
   function validateCityInstance(value) {
-    if (!isObject2(value) || !exactKeys2(value, ["schemaVersion", "cityId", "revision", "name", "seed", "profile", "planPatch"])) {
+    if (!isObject3(value) || !exactKeys3(value, ["schemaVersion", "cityId", "revision", "name", "seed", "profile", "planPatch"])) {
       return { ok: false, diagnostics: [error3("city_instance_invalid_shape", "$", "City must contain only the version 1 instance fields.")] };
     }
-    if (value.schemaVersion !== 1 || typeof value.cityId !== "string" || !identifier2.test(value.cityId) || !Number.isSafeInteger(value.revision) || value.revision < 0 || typeof value.name !== "string" || value.name.trim() !== value.name || [...value.name].length < 1 || [...value.name].length > 120 || /\p{Cc}/u.test(value.name) || !Number.isSafeInteger(value.seed) || value.seed < 0 || value.seed > 4294967295) {
+    if (value.schemaVersion !== 1 || typeof value.cityId !== "string" || !identifier3.test(value.cityId) || !Number.isSafeInteger(value.revision) || value.revision < 0 || typeof value.name !== "string" || value.name.trim() !== value.name || [...value.name].length < 1 || [...value.name].length > 120 || /\p{Cc}/u.test(value.name) || !Number.isSafeInteger(value.seed) || value.seed < 0 || value.seed > 4294967295) {
       return { ok: false, diagnostics: [error3("city_instance_invalid_identity", "$", "City identity, name, revision or seed is invalid.")] };
     }
     const profile = validateCityWorldProfile(value.profile);
     if (!profile.ok) return { ok: false, diagnostics: profile.diagnostics.map((item) => ({ ...item, path: `profile.${item.path}` })) };
     let planPatch;
     if (value.planPatch !== void 0) {
-      const version = isObject2(value.planPatch) ? value.planPatch.generatorVersion ?? 1 : 0;
-      const checked = validateWorldPlanPatch(value.planPatch, value.seed, version);
+      const version2 = isObject3(value.planPatch) ? value.planPatch.generatorVersion ?? 1 : 0;
+      const checked = validateWorldPlanPatch(value.planPatch, value.seed, version2);
       if (!checked.ok) return checked;
       planPatch = checked.value;
     }
@@ -1221,25 +1233,25 @@
     }), diagnostics: [] };
   }
   function validateCityWorldProfile(value) {
-    if (!isObject2(value) || !exactKeys2(value, ["schemaVersion", "id", "version", "biome", "geography", "visuals"])) {
+    if (!isObject3(value) || !exactKeys3(value, ["schemaVersion", "id", "version", "biome", "geography", "visuals"])) {
       return { ok: false, diagnostics: [error3("world_profile_invalid_shape", "$", "World profile must contain only the version 1 world fields.")] };
     }
-    if (value.schemaVersion !== 1 || typeof value.id !== "string" || !identifier2.test(value.id) || !Number.isSafeInteger(value.version) || value.version < 1) {
+    if (value.schemaVersion !== 1 || typeof value.id !== "string" || !identifier3.test(value.id) || !Number.isSafeInteger(value.version) || value.version < 1) {
       return { ok: false, diagnostics: [error3("world_profile_invalid_identity", "$", "World profile requires a stable ID and positive integer version.")] };
     }
-    if (!isObject2(value.geography) || !exactKeys2(value.geography, ["generator", "parameters"]) || !isObject2(value.geography.parameters)) {
+    if (!isObject3(value.geography) || !exactKeys3(value.geography, ["generator", "parameters"]) || !isObject3(value.geography.parameters)) {
       return { ok: false, diagnostics: [error3("world_profile_invalid_geography", "geography", "Geography must declare a supported generator and its parameters.")] };
     }
-    if (!isObject2(value.visuals) || !exactKeys2(value.visuals, ["themeId"]) || !isCityThemeIdV1(value.visuals.themeId)) {
+    if (!isObject3(value.visuals) || !exactKeys3(value.visuals, ["themeId"]) || !isCityThemeIdV1(value.visuals.themeId)) {
       return { ok: false, diagnostics: [error3("world_profile_invalid_visuals", "visuals", "World profile must reference a registered City visual theme.")] };
     }
     let profile;
     if (value.geography.generator === "arid-dunes-v1") {
-      const parameters = value.geography.parameters;
-      if (value.biome !== "arid" || !isObject2(parameters) || !hasOwn2(parameters, "dunes") || Object.keys(parameters).some((key) => key !== "dunes" && key !== "diversity") || !isObject2(parameters.dunes) || !exactKeys2(parameters.dunes, ["duneScale", "duneAmplitude", "orientationDeg"])) {
+      const parameters2 = value.geography.parameters;
+      if (value.biome !== "arid" || !isObject3(parameters2) || !hasOwn2(parameters2, "dunes") || Object.keys(parameters2).some((key) => key !== "dunes" && key !== "diversity") || !isObject3(parameters2.dunes) || !exactKeys3(parameters2.dunes, ["duneScale", "duneAmplitude", "orientationDeg"])) {
         return { ok: false, diagnostics: [error3("world_profile_invalid_parameters", "geography.parameters", "Arid dune profiles require the version 1 dune parameters and an optional diversity record.")] };
       }
-      const dunes = parameters.dunes;
+      const dunes = parameters2.dunes;
       for (const key of ["landform.duneScale", "landform.duneAmplitude", "landform.orientationDeg"]) {
         const range = worldParameterNumericRangeV1(ARID_DUNES_WORLD_V2, key);
         const field = key.split(".")[1];
@@ -1248,18 +1260,18 @@
         }
       }
       let diversity;
-      if (parameters.diversity !== void 0) {
-        if (!isObject2(parameters.diversity)) {
+      if (parameters2.diversity !== void 0) {
+        if (!isObject3(parameters2.diversity)) {
           return { ok: false, diagnostics: [error3("world_profile_invalid_parameters", "geography.parameters.diversity", "Diversity parameters must be an object of capability-keyed values.")] };
         }
-        if (Object.keys(parameters.diversity).some((key) => ARID_DUNES_LEGACY_KEYS.includes(key))) {
+        if (Object.keys(parameters2.diversity).some((key) => ARID_DUNES_LEGACY_KEYS.includes(key))) {
           return { ok: false, diagnostics: [error3("world_profile_invalid_parameters", "geography.parameters.diversity", "Diversity must not restate the version 1 dune parameters.")] };
         }
-        const checked = validateWorldParametersV1(ARID_DUNES_WORLD_V2, parameters.diversity);
+        const checked = validateWorldParametersV1(ARID_DUNES_WORLD_V2, parameters2.diversity);
         if (!checked.ok) {
           return { ok: false, diagnostics: checked.diagnostics.map((item) => error3(item.code, `geography.parameters.diversity.${item.path}`, item.message)) };
         }
-        diversity = Object.freeze(Object.fromEntries(Object.entries(parameters.diversity).map(([key, val]) => [key, val])));
+        diversity = Object.freeze(Object.fromEntries(Object.entries(parameters2.diversity).map(([key, val]) => [key, val])));
       }
       const duneScale = dunes.duneScale, duneAmplitude = dunes.duneAmplitude, orientationDeg = dunes.orientationDeg;
       profile = {
@@ -1271,13 +1283,13 @@
         visuals: { themeId: value.visuals.themeId }
       };
     } else if (value.geography.generator === "coastal-islands-v1") {
-      const parameters = value.geography.parameters;
-      if (value.biome !== "tropical" || !exactKeys2(parameters, ["coastal"]) || !isObject2(parameters.coastal)) {
+      const parameters2 = value.geography.parameters;
+      if (value.biome !== "tropical" || !exactKeys3(parameters2, ["coastal"]) || !isObject3(parameters2.coastal)) {
         return { ok: false, diagnostics: [error3("world_profile_invalid_parameters", "geography.parameters", "Coastal island profiles require a coastal parameter object and tropical biome.")] };
       }
-      const coastal = parameters.coastal;
+      const coastal = parameters2.coastal;
       const coastalKeys = ["profile", "version", "biome", "preferredAzimuth", "azimuthTolerance", "segmentArc", "wetSandWidth", "drySandWidth", "promenadeOffset", "boulevardOffset", "hotelOffset", "bandOuter", "maxCoastalSlope", "maxCoastalHeight", "riverMargin", "siteMargin", "minValidRatio", "bayHalfWidth", "bayShift"];
-      if (!exactKeys2(coastal, coastalKeys) || coastal.profile !== COASTAL_PROFILE_ID_V1 || coastal.biome !== "tropical" || !Number.isSafeInteger(coastal.version) || coastal.version < 1) {
+      if (!exactKeys3(coastal, coastalKeys) || coastal.profile !== COASTAL_PROFILE_ID_V1 || coastal.biome !== "tropical" || !Number.isSafeInteger(coastal.version) || coastal.version < 1) {
         return { ok: false, diagnostics: [error3("world_profile_invalid_parameters", "geography.parameters.coastal", "Coastal profile identity or fields are invalid.")] };
       }
       const bounds = {
@@ -1330,11 +1342,11 @@
     return { ok: true, value: Object.freeze(profile), diagnostics: [] };
   }
   function validateCityLayout(value) {
-    if (!isObject2(value) || !exactKeys2(value, ["schemaVersion", "id", "coordinateSystem", "anchors", "links"])) {
+    if (!isObject3(value) || !exactKeys3(value, ["schemaVersion", "id", "coordinateSystem", "anchors", "links"])) {
       return { ok: false, diagnostics: [error3("layout_invalid_shape", "$", "Layout must contain only version 1 layout fields.")] };
     }
     if (value.schemaVersion !== 1) return { ok: false, diagnostics: [error3("schema_unsupported", "schemaVersion", "Only City layout schema version 1 is supported.")] };
-    if (typeof value.id !== "string" || !identifier2.test(value.id)) return { ok: false, diagnostics: [error3("layout_invalid_id", "id", "Layout ID must be a stable identifier.")] };
+    if (typeof value.id !== "string" || !identifier3.test(value.id)) return { ok: false, diagnostics: [error3("layout_invalid_id", "id", "Layout ID must be a stable identifier.")] };
     if (value.coordinateSystem !== "city-local-m-v1") return { ok: false, diagnostics: [error3("layout_coordinate_system_unsupported", "coordinateSystem", "Only city-local-m-v1 coordinates are supported.")] };
     if (!Array.isArray(value.anchors)) return { ok: false, diagnostics: [error3("layout_invalid_anchors", "anchors", "Layout anchors must be an array.")] };
     if (value.anchors.length > MAX_LAYOUT_ANCHORS) return { ok: false, diagnostics: [error3("layout_budget_exceeded", "anchors", `A layout may expose at most ${MAX_LAYOUT_ANCHORS} anchors.`)] };
@@ -1343,19 +1355,19 @@
     const anchors = [];
     for (const [index, raw] of value.anchors.entries()) {
       const path = `anchors[${index}]`;
-      if (!isObject2(raw) || !exactKeys2(raw, ["id", "kind", "capabilities", "geometryRef"])) {
+      if (!isObject3(raw) || !exactKeys3(raw, ["id", "kind", "capabilities", "geometryRef"])) {
         diagnostics.push(error3("layout_invalid_anchor", path, "Anchor must contain only id, kind, capabilities and geometryRef."));
         continue;
       }
-      if (typeof raw.id !== "string" || !identifier2.test(raw.id)) diagnostics.push(error3("layout_invalid_anchor_id", `${path}.id`, "Anchor ID must be a stable identifier."));
+      if (typeof raw.id !== "string" || !identifier3.test(raw.id)) diagnostics.push(error3("layout_invalid_anchor_id", `${path}.id`, "Anchor ID must be a stable identifier."));
       else if (seen.has(raw.id)) diagnostics.push(error3("layout_duplicate_anchor_id", `${path}.id`, "Anchor IDs must be unique within a layout.", raw.id));
       else seen.add(raw.id);
       if (typeof raw.kind !== "string" || !ANCHOR_KINDS2.has(raw.kind)) diagnostics.push(error3("layout_invalid_anchor_kind", `${path}.kind`, "Anchor kind is unsupported."));
       if (!Array.isArray(raw.capabilities) || raw.capabilities.length > CAPABILITIES2.size || raw.capabilities.some((item) => typeof item !== "string" || !CAPABILITIES2.has(item)) || Array.isArray(raw.capabilities) && new Set(raw.capabilities).size !== raw.capabilities.length) {
         diagnostics.push(error3("layout_invalid_anchor_capabilities", `${path}.capabilities`, "Capabilities must be unique drive/walk/fly values."));
       }
-      if (typeof raw.geometryRef !== "string" || !identifier2.test(raw.geometryRef)) diagnostics.push(error3("layout_invalid_geometry_ref", `${path}.geometryRef`, "Geometry reference must be a stable identifier."));
-      if (typeof raw.id === "string" && identifier2.test(raw.id) && typeof raw.kind === "string" && ANCHOR_KINDS2.has(raw.kind) && Array.isArray(raw.capabilities) && raw.capabilities.every((item) => typeof item === "string" && CAPABILITIES2.has(item)) && typeof raw.geometryRef === "string" && identifier2.test(raw.geometryRef)) {
+      if (typeof raw.geometryRef !== "string" || !identifier3.test(raw.geometryRef)) diagnostics.push(error3("layout_invalid_geometry_ref", `${path}.geometryRef`, "Geometry reference must be a stable identifier."));
+      if (typeof raw.id === "string" && identifier3.test(raw.id) && typeof raw.kind === "string" && ANCHOR_KINDS2.has(raw.kind) && Array.isArray(raw.capabilities) && raw.capabilities.every((item) => typeof item === "string" && CAPABILITIES2.has(item)) && typeof raw.geometryRef === "string" && identifier3.test(raw.geometryRef)) {
         anchors.push({ id: raw.id, kind: raw.kind, capabilities: [...raw.capabilities], geometryRef: raw.geometryRef });
       }
     }
@@ -1368,16 +1380,16 @@
         const anchorsById = new Map(anchors.map((anchor) => [anchor.id, anchor]));
         for (const [index, raw] of value.links.entries()) {
           const path = `links[${index}]`;
-          if (!isObject2(raw) || !exactKeys2(raw, ["id", "fromAnchorId", "toAnchorId", "capabilities"])) {
+          if (!isObject3(raw) || !exactKeys3(raw, ["id", "fromAnchorId", "toAnchorId", "capabilities"])) {
             diagnostics.push(error3("layout_invalid_link", path, "Link must contain only id, endpoint IDs and capabilities."));
             continue;
           }
-          const idOk = typeof raw.id === "string" && identifier2.test(raw.id);
+          const idOk = typeof raw.id === "string" && identifier3.test(raw.id);
           if (!idOk) diagnostics.push(error3("layout_invalid_link_id", `${path}.id`, "Link ID must be a stable identifier."));
           else if (linkIds.has(raw.id)) diagnostics.push(error3("layout_duplicate_link_id", `${path}.id`, "Link IDs must be unique within a layout.", raw.id));
           else linkIds.add(raw.id);
-          const fromOk = typeof raw.fromAnchorId === "string" && identifier2.test(raw.fromAnchorId);
-          const toOk = typeof raw.toAnchorId === "string" && identifier2.test(raw.toAnchorId);
+          const fromOk = typeof raw.fromAnchorId === "string" && identifier3.test(raw.fromAnchorId);
+          const toOk = typeof raw.toAnchorId === "string" && identifier3.test(raw.toAnchorId);
           if (!fromOk || !toOk || raw.fromAnchorId === raw.toAnchorId) diagnostics.push(error3("layout_invalid_link_endpoint", path, "Link endpoints must be distinct stable anchor IDs."));
           const from = fromOk ? anchorsById.get(raw.fromAnchorId) : void 0;
           const to = toOk ? anchorsById.get(raw.toAnchorId) : void 0;
@@ -1401,7 +1413,7 @@
     return { ok: true, value: Object.freeze({ schemaVersion: 1, id: value.id, coordinateSystem: "city-local-m-v1", anchors: Object.freeze(anchors.map((anchor) => Object.freeze({ ...anchor, capabilities: Object.freeze([...anchor.capabilities]) }))), ...value.links === void 0 ? {} : { links: Object.freeze(links.map((link) => Object.freeze({ ...link, capabilities: Object.freeze([...link.capabilities]) }))) } }), diagnostics: [] };
   }
   function validateSceneDraft(value) {
-    if (!isObject2(value) || !exactKeys2(value, ["schemaVersion", "objects"]) || value.schemaVersion !== 1 || !Array.isArray(value.objects)) {
+    if (!isObject3(value) || !exactKeys3(value, ["schemaVersion", "objects"]) || value.schemaVersion !== 1 || !Array.isArray(value.objects)) {
       return { ok: false, diagnostics: [error3("scene_invalid_shape", "$", "Scene draft must be a version 1 object with an objects array.")] };
     }
     if (value.objects.length > 1e4) return { ok: false, diagnostics: [error3("scene_budget_exceeded", "objects", "Scene draft may contain at most 10000 objects.")] };
@@ -1409,28 +1421,26 @@
     const objects = [];
     const ids = /* @__PURE__ */ new Set();
     let colliderCount = 0;
-    const validVector = (raw, bounds) => isObject2(raw) && exactKeys2(raw, ["x", "y", "z"]) && [raw.x, raw.y, raw.z].every((number2) => typeof number2 === "number" && Number.isFinite(number2) && number2 >= bounds[0] && number2 <= bounds[1]);
-    const validRef = (raw) => isObject2(raw) && exactKeys2(raw, ["package", "assetId", "digest"]) && isObject2(raw.package) && exactKeys2(raw.package, ["kind", "id", "version", "digest"]) && typeof raw.package.kind === "string" && ["city-layout", "city-skin", "city-minigame", "city-world"].includes(raw.package.kind) && typeof raw.package.id === "string" && identifier2.test(raw.package.id) && typeof raw.package.version === "string" && raw.package.version.length > 0 && raw.package.version.length <= 64 && typeof raw.package.digest === "string" && raw.package.digest.length > 0 && raw.package.digest.length <= 256 && typeof raw.assetId === "string" && identifier2.test(raw.assetId) && typeof raw.digest === "string" && /^sha256:[a-f0-9]{64}$/.test(raw.digest);
     for (const [index, raw] of value.objects.entries()) {
       const path = `objects[${index}]`;
-      if (!isObject2(raw) || typeof raw.id !== "string" || !identifier2.test(raw.id)) {
+      if (!isObject3(raw) || typeof raw.id !== "string" || !identifier3.test(raw.id)) {
         diagnostics.push(error3("scene_object_invalid", path, "Scene object must have a stable ID."));
         continue;
       }
       if (ids.has(raw.id)) diagnostics.push(error3("scene_object_duplicate_id", `${path}.id`, "Scene object IDs must be unique.", raw.id));
       ids.add(raw.id);
-      if (!isObject2(raw.transform) || !exactKeys2(raw.transform, ["positionMeters", "rotationRadians", "scale"]) || !validVector(raw.transform.positionMeters, [-1e5, 1e5]) || !validVector(raw.transform.rotationRadians, [-6283, 6283]) || !validVector(raw.transform.scale, [1e-3, 100])) {
+      const transform = normalizeSceneTransform(raw.transform);
+      if (!transform) {
         diagnostics.push(error3("scene_transform_invalid", `${path}.transform`, "Transform must use bounded meter position, radian rotation and positive scale vectors.", raw.id));
         continue;
       }
-      const transform = Object.freeze({ positionMeters: Object.freeze({ ...raw.transform.positionMeters }), rotationRadians: Object.freeze({ ...raw.transform.rotationRadians }), scale: Object.freeze({ ...raw.transform.scale }) });
-      if (raw.kind === "model" && exactKeys2(raw, ["id", "kind", "asset", "transform"])) {
-        if (!validRef(raw.asset)) diagnostics.push(error3("scene_asset_ref_invalid", `${path}.asset`, "Model asset reference is invalid.", raw.id));
-        else objects.push(Object.freeze({ id: raw.id, kind: "model", asset: Object.freeze({ package: Object.freeze({ ...raw.asset.package }), assetId: raw.asset.assetId, digest: raw.asset.digest }), transform }));
-      } else if (raw.kind === "collider" && exactKeys2(raw, ["id", "kind", "shape", "sizeMeters", "transform"])) {
+      if (raw.kind === "model" && exactKeys3(raw, ["id", "kind", "asset", "transform"])) {
+        if (!validSceneModelRef(raw.asset)) diagnostics.push(error3("scene_asset_ref_invalid", `${path}.asset`, "Model asset reference is invalid.", raw.id));
+        else objects.push(Object.freeze({ id: raw.id, kind: "model", asset: freezeSceneModelRef(raw.asset), transform }));
+      } else if (raw.kind === "collider" && exactKeys3(raw, ["id", "kind", "shape", "sizeMeters", "transform"])) {
         colliderCount += 1;
         if (colliderCount > 256) diagnostics.push(error3("scene_collider_budget_exceeded", "objects", "A scene draft may contain at most 256 static box colliders.", raw.id));
-        if (raw.shape !== "box" || !validVector(raw.sizeMeters, [0.1, 100])) {
+        if (raw.shape !== "box" || !validSceneVector(raw.sizeMeters, [0.1, 100])) {
           diagnostics.push(error3("scene_collider_invalid", `${path}.shape`, "Static collider must be a bounded box with meter dimensions between 0.1 and 100.", raw.id));
         } else if (colliderCount <= 256) objects.push(Object.freeze({
           id: raw.id,
@@ -1439,8 +1449,8 @@
           sizeMeters: Object.freeze({ ...raw.sizeMeters }),
           transform
         }));
-      } else if (raw.kind === "anchor" && exactKeys2(raw, ["id", "kind", "anchor", "transform"])) {
-        if (!isObject2(raw.anchor) || raw.anchor.id !== raw.id) {
+      } else if (raw.kind === "anchor" && exactKeys3(raw, ["id", "kind", "anchor", "transform"])) {
+        if (!isObject3(raw.anchor) || raw.anchor.id !== raw.id) {
           diagnostics.push(error3("scene_anchor_id_mismatch", `${path}.anchor.id`, "Scene anchor and object IDs must match.", raw.id));
           continue;
         }
@@ -1452,6 +1462,56 @@
     if (diagnostics.length) return { ok: false, diagnostics };
     return { ok: true, value: Object.freeze({ schemaVersion: 1, objects: Object.freeze(objects) }), diagnostics: [] };
   }
+  var OFFICIAL_ASSET_FACTORIES_V1 = [
+    {
+      "animations": [
+        {
+          "id": "propeller",
+          "version": "1"
+        }
+      ],
+      "attribution": "Oh Agent procedural model. Shape and rim-light techniques reference tinyskies with permission.",
+      "boundsMeters": {
+        "x": 4.5,
+        "y": 2.3,
+        "z": 4.3
+      },
+      "description": "A procedural scenic biplane with an animated propeller. Can be used in either a City or a Game.",
+      "digest": "sha256:8ea07e4ab470da8cc5be6527e8b2737fe96f5b7490f8572ea2fe1d39b8715404",
+      "forwardAxis": "+X",
+      "id": "official.aircraft.biplane",
+      "license": "MIT",
+      "name": "Classic biplane",
+      "parameterSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "color": {
+            "default": "#c8452c",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "type": "string"
+          },
+          "radiusMeters": {
+            "default": 1,
+            "maximum": 8,
+            "minimum": 0.25,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "sourceKind": "builtin-factory",
+      "tags": [
+        "aircraft",
+        "airplane",
+        "biplane",
+        "flight",
+        "\u98DE\u673A",
+        "\u53CC\u7FFC\u98DE\u673A",
+        "\u666F\u89C2"
+      ],
+      "version": "1.0.0"
+    }
+  ];
   var CREATOR_CAPABILITY_SCHEMA_VERSION = 1;
   var CREATOR_CAPABILITY_VERSION = "2026-11-17.1";
   var CREATOR_OPERATIONS_V1 = Object.freeze([
@@ -1579,7 +1639,8 @@
       assets: {
         import: "creator.asset.import\uFF08\u684C\u9762\u539F\u751F\u9009\u62E9\u5668\uFF0CMCP \u4E0D\u63A5\u6536\u8DEF\u5F84\uFF09",
         maxImportedModelBytes: CREATOR_LIMITS_V1.maxImportedModelBytes,
-        maxAssets: CREATOR_LIMITS_V1.maxProjectAssets
+        maxAssets: CREATOR_LIMITS_V1.maxProjectAssets,
+        factories: OFFICIAL_ASSET_FACTORIES_V1
       },
       playtest: {
         start: "creator.project.playtest.start",
@@ -1781,7 +1842,7 @@
   function validateVehicleProfileV1(input) {
     const diagnostics = [];
     if (!object7(input)) return { ok: false, diagnostics: [error5("vehicle_profile_invalid", "$", "Vehicle profile must be an object.")] };
-    if (!exactKeys4(input, ["schemaVersion", "id", "label", "modelAssetId", "flightModel", "physics", "bounds", "camera"])) {
+    if (!exactKeys5(input, ["schemaVersion", "id", "label", "modelAssetId", "flightModel", "physics", "bounds", "camera"])) {
       diagnostics.push(error5("vehicle_profile_invalid", "$", "Vehicle profile contains missing or unsupported fields."));
     }
     if (input.schemaVersion !== 1) diagnostics.push(error5("vehicle_profile_unsupported", "schemaVersion", "Only vehicle profile schema version 1 is supported."));
@@ -1799,7 +1860,7 @@
     const physics = validateNumberRecord(input.physics, physicsKeys, VEHICLE_PHYSICS_BOUNDS_V1, "physics", diagnostics);
     const camera = validateNumberRecord(input.camera, VEHICLE_CAMERA_KEYS_V1, VEHICLE_CAMERA_BOUNDS_V1, "camera", diagnostics);
     let bounds = null;
-    if (!object7(input.bounds) || !exactKeys4(input.bounds, BOUND_KEYS_V1)) {
+    if (!object7(input.bounds) || !exactKeys5(input.bounds, BOUND_KEYS_V1)) {
       diagnostics.push(error5("vehicle_profile_invalid", "bounds", "Bounds must declare exactly halfLengthM, halfWidthM, halfHeightM."));
     } else {
       const half = {};
@@ -1854,7 +1915,7 @@
       diagnostics.push(error5("vehicle_profile_invalid", path, `${path} must be an object of finite numbers.`));
       return null;
     }
-    if (allowed.length === 0 || !exactKeys4(raw, allowed)) {
+    if (allowed.length === 0 || !exactKeys5(raw, allowed)) {
       diagnostics.push(error5(
         "vehicle_profile_invalid",
         path,
@@ -1879,7 +1940,7 @@
     if (Object.keys(output).length !== allowed.length) return null;
     return Object.freeze(output);
   }
-  function exactKeys4(value, allowed) {
+  function exactKeys5(value, allowed) {
     const keys2 = Object.keys(value);
     return keys2.length === allowed.length && keys2.every((key) => allowed.includes(key));
   }
@@ -1977,6 +2038,304 @@
       estimate: estimateVehiclePerformanceV1(preset)
     })))
   });
+  var SCENE_V2_LIMITS = Object.freeze({
+    objects: 1e4,
+    colliders: 256,
+    paths: 128,
+    pointsPerPath: 256,
+    totalPoints: 4096,
+    operations: CREATOR_LIMITS_V1.maxOperationsPerPreview,
+    parameterKeys: 16
+  });
+  var identifier4 = (value) => typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(value);
+  var version = (value) => identifier4(value) && value.length <= 64;
+  var inRange = (value, min, max) => typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
+  var fail3 = (code, path, message) => ({
+    ok: false,
+    diagnostics: [{ code, path, message, severity: "error" }]
+  });
+  var ok = (value) => ({ ok: true, value, diagnostics: [] });
+  function record2(value, allowed) {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    return (proto === Object.prototype || proto === null) && Reflect.ownKeys(value).every((key) => {
+      const property = Object.getOwnPropertyDescriptor(value, key);
+      return typeof key === "string" && (allowed ? allowed.includes(key) : identifier4(key)) && !!property?.enumerable && "value" in property && property.value !== void 0;
+    });
+  }
+  function dataArray(value, max) {
+    if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype || value.length > max || Reflect.ownKeys(value).length !== value.length + 1) return false;
+    for (let index = 0; index < value.length; index += 1) {
+      const property = Object.getOwnPropertyDescriptor(value, String(index));
+      if (!property?.enumerable || !("value" in property)) return false;
+    }
+    return true;
+  }
+  function vector2(value) {
+    if (!record2(value, ["x", "y", "z"]) || !validSceneVector(value, [-1e5, 1e5])) return void 0;
+    return Object.freeze({ x: value.x, y: value.y, z: value.z });
+  }
+  function parameters(value) {
+    if (!record2(value) || Object.keys(value).length > SCENE_V2_LIMITS.parameterKeys) return void 0;
+    const entries = Object.entries(value);
+    if (!entries.every(([, item]) => typeof item === "boolean" || typeof item === "number" && Number.isFinite(item) || typeof item === "string" && item.length <= 128 && !/\p{Cc}/u.test(item))) return void 0;
+    return Object.freeze(Object.fromEntries(entries));
+  }
+  function assetRef(value) {
+    if (record2(value, ["kind", "ref"]) && value.kind === "model" && record2(value.ref, ["package", "assetId", "digest"]) && record2(value.ref.package, ["kind", "id", "version", "digest"]) && validSceneModelRef(value.ref)) {
+      return Object.freeze({ kind: "model", ref: freezeSceneModelRef(value.ref) });
+    }
+    if (!record2(value, ["kind", "id", "version", "digest", "params"]) || value.kind !== "factory" || !identifier4(value.id) || !version(value.version) || typeof value.digest !== "string" || !/^sha256:[a-f0-9]{64}$/.test(value.digest)) return void 0;
+    const params = parameters(value.params);
+    if (params) return Object.freeze({ kind: "factory", id: value.id, version: value.version, digest: value.digest, params });
+  }
+  function placement(value) {
+    if (record2(value, ["kind"]) && value.kind === "absolute") return Object.freeze({ kind: "absolute" });
+    if (record2(value, ["kind", "minClearanceMeters"]) && value.kind === "air" && inRange(value.minClearanceMeters, 0, 1e5)) {
+      return Object.freeze({ kind: "air", minClearanceMeters: value.minClearanceMeters });
+    }
+    if (record2(value, ["kind", "offsetMeters"]) && value.kind === "water" && inRange(value.offsetMeters, -1e5, 1e5)) {
+      return Object.freeze({ kind: "water", offsetMeters: value.offsetMeters });
+    }
+    if (record2(value, ["kind", "offsetMeters", "allowedSurfaceKinds"]) && value.kind === "surface" && inRange(value.offsetMeters, -1e5, 1e5) && dataArray(value.allowedSurfaceKinds, 16) && value.allowedSurfaceKinds.length > 0 && value.allowedSurfaceKinds.every(identifier4) && new Set(value.allowedSurfaceKinds).size === value.allowedSurfaceKinds.length) {
+      return Object.freeze({ kind: "surface", offsetMeters: value.offsetMeters, allowedSurfaceKinds: Object.freeze([...value.allowedSurfaceKinds]) });
+    }
+  }
+  function motion(value) {
+    if (!record2(value) || !inRange(value.speedMetersPerSecond, 1e-3, 1e3) || typeof value.orientToPath !== "boolean") return void 0;
+    const { speedMetersPerSecond, orientToPath } = value;
+    if (value.kind === "orbit" && record2(value, ["kind", "centerMeters", "radiusMeters", "speedMetersPerSecond", "phaseRadians", "orientToPath"])) {
+      const centerMeters = vector2(value.centerMeters);
+      if (centerMeters && inRange(value.radiusMeters, 1e-3, 1e5) && inRange(value.phaseRadians, -6283, 6283)) {
+        return Object.freeze({ kind: "orbit", centerMeters, radiusMeters: value.radiusMeters, speedMetersPerSecond, phaseRadians: value.phaseRadians, orientToPath });
+      }
+    }
+    if (value.kind === "path-follow" && record2(value, ["kind", "pathId", "speedMetersPerSecond", "loop", "orientToPath", "phase01"]) && identifier4(value.pathId) && typeof value.loop === "boolean" && inRange(value.phase01, 0, 1)) {
+      return Object.freeze({ kind: "path-follow", pathId: value.pathId, speedMetersPerSecond, loop: value.loop, orientToPath, phase01: value.phase01 });
+    }
+  }
+  function animation(value) {
+    if (!record2(value, ["id", "version", "enabled", "params"]) || !identifier4(value.id) || !version(value.version) || typeof value.enabled !== "boolean") return void 0;
+    const params = value.params === void 0 ? void 0 : parameters(value.params);
+    if (value.params !== void 0 && !params) return void 0;
+    return Object.freeze({ id: value.id, version: value.version, enabled: value.enabled, ...params && { params } });
+  }
+  function scenePath(value, path) {
+    if (!record2(value, ["id", "interpolation", "closed", "pointsMeters"]) || !identifier4(value.id) || value.interpolation !== "polyline" && value.interpolation !== "spline" || typeof value.closed !== "boolean" || !dataArray(value.pointsMeters, SCENE_V2_LIMITS.pointsPerPath)) {
+      return fail3("scene_v2_path_invalid", path, "Path requires an ID, interpolation, closure and a bounded point list.");
+    }
+    const minimum = value.closed || value.interpolation === "spline" ? 3 : 2;
+    const points = [];
+    const samePoint = (a, b) => a.x === b.x && a.y === b.y && a.z === b.z;
+    for (const [index, raw] of value.pointsMeters.entries()) {
+      const point2 = vector2(raw);
+      const previous = points.at(-1);
+      if (!point2 || previous && samePoint(point2, previous)) {
+        return fail3("scene_v2_path_invalid", `${path}.pointsMeters[${index}]`, "Path points must be finite with no zero-length segment.");
+      }
+      points.push(point2);
+    }
+    if (points.length < minimum || value.closed && samePoint(points[0], points.at(-1))) {
+      return fail3("scene_v2_path_invalid", `${path}.pointsMeters`, "Path needs enough points and closed paths close implicitly.");
+    }
+    return ok(Object.freeze({ id: value.id, interpolation: value.interpolation, closed: value.closed, pointsMeters: Object.freeze(points) }));
+  }
+  function sceneObject(value, path) {
+    if (!record2(value) || !identifier4(value.id)) return fail3("scene_object_invalid", path, "Scene object requires a stable ID.");
+    if (!record2(value.transform, ["positionMeters", "rotationRadians", "scale"]) || !record2(value.transform.positionMeters, ["x", "y", "z"]) || !record2(value.transform.rotationRadians, ["x", "y", "z"]) || !record2(value.transform.scale, ["x", "y", "z"])) {
+      return fail3("scene_transform_invalid", `${path}.transform`, "Transform must use plain data vectors.");
+    }
+    if (value.kind !== "model") {
+      if (value.kind === "anchor" && (!record2(value.anchor, ["id", "kind", "capabilities", "geometryRef"]) || !dataArray(value.anchor.capabilities, 3))) {
+        return fail3("scene_object_invalid", `${path}.anchor`, "Anchor requires plain data fields and a bounded capability list.");
+      }
+      if (value.kind === "collider" && !record2(value.sizeMeters, ["x", "y", "z"])) {
+        return fail3("scene_collider_invalid", `${path}.sizeMeters`, "Collider size must use a plain data vector.");
+      }
+      const legacy = validateSceneDraft({ schemaVersion: 1, objects: [value] });
+      if (!legacy.ok) return { ok: false, diagnostics: legacy.diagnostics.map((item) => ({ ...item, path: item.path.replace(/^objects\[0\]/, path) })) };
+      return ok(legacy.value.objects[0]);
+    }
+    if (!record2(value, ["id", "kind", "asset", "transform", "components"])) {
+      return fail3("scene_object_invalid", path, "Model contains unsupported fields.");
+    }
+    const transform = normalizeSceneTransform(value.transform);
+    if (!transform) return fail3("scene_transform_invalid", `${path}.transform`, "Model transform is outside the scene bounds.");
+    const asset = assetRef(value.asset);
+    if (!asset) return fail3("scene_asset_ref_invalid", `${path}.asset`, "Model must reference a pinned asset or factory.");
+    const model = { kind: "model", id: value.id, transform, asset };
+    if (value.components === void 0) return ok(Object.freeze(model));
+    if (!record2(value.components, ["placement", "motion", "animation"])) {
+      return fail3("scene_v2_components_invalid", `${path}.components`, "Model contains unsupported components.");
+    }
+    const raw = value.components;
+    const checkedPlacement = raw.placement === void 0 ? void 0 : placement(raw.placement);
+    const checkedMotion = raw.motion === void 0 ? void 0 : motion(raw.motion);
+    const checkedAnimation = raw.animation === void 0 ? void 0 : animation(raw.animation);
+    if (raw.placement !== void 0 && !checkedPlacement) return fail3("scene_v2_placement_invalid", `${path}.components.placement`, "Placement kind or parameters are invalid.");
+    if (raw.motion !== void 0 && !checkedMotion) return fail3("scene_v2_motion_invalid", `${path}.components.motion`, "Motion kind or parameters are invalid.");
+    if (raw.animation !== void 0 && !checkedAnimation) return fail3("scene_v2_animation_invalid", `${path}.components.animation`, "Animation requires a named and versioned binding.");
+    return ok(Object.freeze({ ...model, components: Object.freeze({
+      ...checkedPlacement && { placement: checkedPlacement },
+      ...checkedMotion && { motion: checkedMotion },
+      ...checkedAnimation && { animation: checkedAnimation }
+    }) }));
+  }
+  function validateSceneDraftV2(value) {
+    if (!record2(value, ["schemaVersion", "objects", "paths"]) || value.schemaVersion !== 2) {
+      return fail3("scene_v2_invalid_shape", "$", "An explicit Scene V2 version is required.");
+    }
+    if (!dataArray(value.objects, SCENE_V2_LIMITS.objects) || !dataArray(value.paths, SCENE_V2_LIMITS.paths)) {
+      return fail3("scene_v2_collection_invalid", "$", "Scene objects and paths must be bounded data arrays.");
+    }
+    const paths = /* @__PURE__ */ new Map();
+    let totalPoints = 0;
+    for (const [index, valuePath] of value.paths.entries()) {
+      const key = `paths[${index}]`;
+      const parsed = scenePath(valuePath, key);
+      if (!parsed.ok) return parsed;
+      if (paths.has(parsed.value.id)) return fail3("scene_v2_path_duplicate_id", `${key}.id`, "Path IDs must be unique.");
+      totalPoints += parsed.value.pointsMeters.length;
+      if (totalPoints > SCENE_V2_LIMITS.totalPoints) return fail3("scene_v2_path_budget_exceeded", "paths", "Scene exceeds its total path point budget.");
+      paths.set(parsed.value.id, parsed.value);
+    }
+    const objects = [];
+    const ids = /* @__PURE__ */ new Set();
+    let colliders = 0;
+    for (const [index, valueObject] of value.objects.entries()) {
+      const key = `objects[${index}]`;
+      const parsed = sceneObject(valueObject, key);
+      if (!parsed.ok) return parsed;
+      const object8 = parsed.value;
+      if (ids.has(object8.id)) return fail3("scene_object_duplicate_id", `${key}.id`, "Scene object IDs must be unique.");
+      ids.add(object8.id);
+      if (object8.kind === "collider" && ++colliders > SCENE_V2_LIMITS.colliders) {
+        return fail3("scene_collider_budget_exceeded", "objects", "Scene exceeds its static collider budget.");
+      }
+      const motion2 = object8.kind === "model" ? object8.components?.motion : void 0;
+      if (motion2?.kind === "path-follow") {
+        const path = paths.get(motion2.pathId);
+        if (!path || motion2.loop && !path.closed) {
+          return fail3("scene_v2_motion_path_invalid", `${key}.components.motion.pathId`, "Motion requires an existing path and looped motion requires a closed path.");
+        }
+      }
+      objects.push(object8);
+    }
+    return ok(Object.freeze({ schemaVersion: 2, objects: Object.freeze(objects), paths: Object.freeze([...paths.values()]) }));
+  }
+  function applySceneOperationsV2(base, operations) {
+    const scene = validateSceneDraftV2(base);
+    if (!scene.ok) return scene;
+    if (!dataArray(operations, SCENE_V2_LIMITS.operations) || operations.length === 0) {
+      return fail3("scene_v2_operations_invalid", "operations", "A batch requires a bounded, nonempty data array.");
+    }
+    const objects = new Map(scene.value.objects.map((object8) => [object8.id, object8]));
+    const paths = new Map(scene.value.paths.map((path) => [path.id, path]));
+    for (const [index, operation] of operations.entries()) {
+      const key = `operations[${index}]`;
+      if (!record2(operation)) return fail3("scene_v2_operation_invalid", key, "Operation must be a data object.");
+      if (operation.op === "scene.object.upsert" && record2(operation, ["op", "object"])) {
+        const result = sceneObject(operation.object, `${key}.object`);
+        if (!result.ok) return result;
+        objects.set(result.value.id, result.value);
+      } else if (operation.op === "scene.path.upsert" && record2(operation, ["op", "path"])) {
+        const result = scenePath(operation.path, `${key}.path`);
+        if (!result.ok) return result;
+        paths.set(result.value.id, result.value);
+      } else if (operation.op === "scene.object.remove" && record2(operation, ["op", "objectId"]) && identifier4(operation.objectId)) {
+        objects.delete(operation.objectId);
+      } else if (operation.op === "scene.path.remove" && record2(operation, ["op", "pathId"]) && identifier4(operation.pathId)) {
+        paths.delete(operation.pathId);
+      } else {
+        return fail3("scene_v2_operation_invalid", key, "Unsupported scene operation or fields.");
+      }
+    }
+    return validateSceneDraftV2({ schemaVersion: 2, objects: [...objects.values()], paths: [...paths.values()] });
+  }
+  function computeSceneDigestV2(scene) {
+    return canonicalDigest({ domain: "oh-agent.scene.v2", scene });
+  }
+  var fail4 = (code, path, message) => ({
+    ok: false,
+    diagnostics: [{ code, path, message, severity: "error" }]
+  });
+  function validParameter(value, rule) {
+    switch (rule.type) {
+      case "number":
+        return typeof value === "number" && Number.isFinite(value) && value >= (rule.minimum ?? -Infinity) && value <= (rule.maximum ?? Infinity);
+      case "string":
+        return typeof value === "string" && value.length <= (rule.maxLength ?? 128) && (rule.pattern === void 0 || new RegExp(rule.pattern).test(value));
+      case "boolean":
+        return typeof value === "boolean";
+    }
+  }
+  function resolveParameters(params, schema) {
+    if (Object.keys(params).some((key) => !Object.hasOwn(schema.properties, key))) return void 0;
+    const resolved = [];
+    for (const [key, rule] of Object.entries(schema.properties)) {
+      const value = (Object.hasOwn(params, key) ? params[key] : void 0) ?? rule.default;
+      if (value === void 0) {
+        if (schema.required?.includes(key)) return void 0;
+      } else {
+        if (!validParameter(value, rule)) return void 0;
+        resolved.push([key, value]);
+      }
+    }
+    return Object.freeze(Object.fromEntries(resolved));
+  }
+  function resolveSceneAssetFactoryV1(ref2, catalog = OFFICIAL_ASSET_FACTORIES_V1) {
+    const descriptor = catalog.find((entry) => entry.id === ref2.id && entry.version === ref2.version && entry.digest === ref2.digest);
+    if (!descriptor) return fail4("scene_v2_factory_unavailable", "asset", "Factory ID, version and digest must match the official catalog.");
+    const params = resolveParameters(ref2.params, descriptor.parameterSchema);
+    if (!params) return fail4("scene_v2_factory_params_invalid", "asset.params", "Factory parameters do not match the catalog schema.");
+    return { ok: true, value: Object.freeze({ descriptor, params }), diagnostics: [] };
+  }
+  function validateSceneFactoryBindingsV2(scene) {
+    for (const [index, object8] of scene.objects.entries()) {
+      if (object8.kind !== "model") continue;
+      const animation2 = object8.components?.animation;
+      const path = `objects[${index}]`;
+      let binding;
+      if (object8.asset.kind === "factory") {
+        const resolved = resolveSceneAssetFactoryV1(object8.asset);
+        if (!resolved.ok) return { ok: false, diagnostics: resolved.diagnostics.map((item) => ({ ...item, path: `${path}.${item.path}` })) };
+        binding = animation2 && resolved.value.descriptor.animations.find((item) => item.id === animation2.id && item.version === animation2.version);
+      }
+      const parameters2 = animation2?.params ?? {};
+      if (animation2 && (!binding || (binding.parameterSchema ? !resolveParameters(parameters2, binding.parameterSchema) : Object.keys(parameters2).length > 0))) {
+        return fail4("scene_v2_animation_unavailable", `${path}.components.animation`, "The pinned asset does not support the requested animation version or parameters.");
+      }
+    }
+    return { ok: true, value: scene, diagnostics: [] };
+  }
+  var invalid2 = (message) => ({
+    ok: false,
+    diagnostics: [{ code: "city_scene_overlay_invalid", path: "sceneOverlay", severity: "error", message }]
+  });
+  function plainRecord(value) {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    return (proto === Object.prototype || proto === null) && Reflect.ownKeys(value).every((key) => {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      return typeof key === "string" && !!descriptor?.enumerable && "value" in descriptor && descriptor.value !== void 0;
+    });
+  }
+  function validateCityInstanceWithSceneOverlay(value) {
+    if (!plainRecord(value)) return invalid2("City must be a plain data object.");
+    const { sceneOverlay: raw, ...base } = value;
+    const city = validateCityInstance(base);
+    if (!city.ok) return city;
+    if (!Object.hasOwn(value, "sceneOverlay")) return { ok: true, value: city.value, diagnostics: [] };
+    if (!plainRecord(raw) || Object.keys(raw).length !== 3 || !["schemaVersion", "sceneDigest", "scene"].every((key) => Object.hasOwn(raw, key)) || raw.schemaVersion !== 1 || typeof raw.sceneDigest !== "string" || !/^sha256:[a-f0-9]{64}$/.test(raw.sceneDigest))
+      return invalid2("Overlay requires a supported version, scene and exact digest.");
+    const checked = validateSceneDraftV2(raw.scene);
+    if (!checked.ok) return checked;
+    const bindings = validateSceneFactoryBindingsV2(checked.value);
+    if (!bindings.ok) return bindings;
+    if (computeSceneDigestV2(checked.value) !== raw.sceneDigest) return invalid2("Overlay digest does not match its scene.");
+    const sceneOverlay = Object.freeze({ schemaVersion: 1, sceneDigest: raw.sceneDigest, scene: checked.value });
+    return { ok: true, value: Object.freeze({ ...city.value, sceneOverlay }), diagnostics: [] };
+  }
 
   // apps/creator-studio/ui/src/sdkValidation.ts
   function normalizeVehicleProfileInput(raw) {
@@ -1998,14 +2357,14 @@
   }
 
   // apps/creator-studio/ui/src/cityWorldOperations.ts
-  var isObject3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+  var isObject4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
   var capabilityFor = (generator) => generator === "arid-dunes-v1" ? ARID_DUNES_WORLD_V2 : generator === "coastal-islands-v1" ? COASTAL_ISLANDS_WORLD_V1 : null;
   function applyCityWorldOperations(profile, operations) {
     const capability = capabilityFor(profile.geography.generator);
     if (!capability || !Array.isArray(operations) || operations.length === 0 || operations.length > 16) return null;
     const requested = {};
     for (const operation of operations) {
-      if (!isObject3(operation)) return null;
+      if (!isObject4(operation)) return null;
       if (Object.keys(operation).some((key) => key !== "op" && key !== "preset" && key !== "params")) return null;
       if (operation.op !== "world.set") return null;
       const params = {};
@@ -2015,7 +2374,7 @@
         Object.assign(params, preset.parameters);
       }
       if (operation.params !== void 0) {
-        if (!isObject3(operation.params)) return null;
+        if (!isObject4(operation.params)) return null;
         Object.assign(params, operation.params);
       }
       if (Object.keys(params).length === 0) return null;
@@ -2030,10 +2389,10 @@
     return final.ok ? final.value : null;
   }
   function mergeIntoProfile(profile, explicit) {
-    const parameters = profile.geography.parameters;
+    const parameters2 = profile.geography.parameters;
     if (profile.geography.generator === "arid-dunes-v1") {
-      const dunes = { ...parameters.dunes };
-      const diversity = { ...parameters.diversity ?? {} };
+      const dunes = { ...parameters2.dunes };
+      const diversity = { ...parameters2.diversity ?? {} };
       for (const [key, value] of Object.entries(explicit)) {
         if (ARID_DUNES_LEGACY_KEYS.includes(key)) dunes[key.slice("landform.".length)] = value;
         else diversity[key] = value;
@@ -2042,7 +2401,7 @@
       return merged;
     }
     if (profile.geography.generator === "coastal-islands-v1") {
-      const coastal = { ...parameters.coastal };
+      const coastal = { ...parameters2.coastal };
       for (const [key, value] of Object.entries(explicit)) {
         const field = key.slice("shape.".length);
         if (!(field in coastal)) return null;
@@ -2083,7 +2442,7 @@
     };
   }
   function gateApplyWorldEdit(city, baseRevision, operations) {
-    const checked = validateCityInstance(city);
+    const checked = validateCityInstanceWithSceneOverlay(city);
     if (!checked.ok) {
       return { ok: false, profile: {}, diagnostics: [{
         code: "creator_city_invalid",
@@ -2131,6 +2490,11 @@
     const checked = validateWorldParametersV1(capability, input);
     return { ok: checked.ok, value: checked.ok ? checked.value : null, diagnostics: checked.ok ? [] : checked.diagnostics };
   }
+  function gateSceneV2(checked) {
+    if (!checked.ok) return checked;
+    const bound = validateSceneFactoryBindingsV2(checked.value);
+    return bound.ok ? { ...bound, sceneDigest: computeSceneDigestV2(bound.value) } : bound;
+  }
   var rawOf = (args) => args.raw;
   var registry = {
     "vehicle.validate": (args) => gateValidateVehicle(rawOf(args)),
@@ -2145,6 +2509,12 @@
       return gateValidateCityCreate(input.name, input.seed, input.profile);
     },
     "scene.draft.validate": (args) => gateValidateSceneDraft(rawOf(args)),
+    "city.scene.overlay.validate": (args) => validateCityInstanceWithSceneOverlay(rawOf(args)),
+    "scene.v2.validate": (args) => gateSceneV2(validateSceneDraftV2(rawOf(args))),
+    "scene.v2.apply": (args) => {
+      const input = args;
+      return gateSceneV2(applySceneOperationsV2(input.scene, input.operations));
+    },
     "game.pack.validate": (args) => gateValidateMiniGamePack(rawOf(args)),
     "world.parameters.validate": (args) => {
       const input = args;

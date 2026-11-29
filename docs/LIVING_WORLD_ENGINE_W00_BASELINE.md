@@ -1,0 +1,86 @@
+# Living World Engine W00 验收记录
+
+基线为 `origin/dev@2d80be0b1fad9a955cb162d1115a2b2c5d161b9e`。W00 已启动，基线待冻结。W01、W02 可以准备独立合同和工厂代码。共享链路验收通过后进入 W03–W06 集成。实施范围和验收编号沿用 [RFC v1.1](OH_AGENT_LIVING_WORLD_ENGINE_REFACTOR_RFC_V1.1_2026-11-28.md)。
+
+## 当前调用路径
+
+| 环节 | 当前入口与限制 |
+| --- | --- |
+| Studio Task 确认 | `useStudioTasks.ts` 调用 `creator.task.confirm_save`。Host 在 `creator_projects.rs` 调用 `creator_session::confirm_task_save`，按工件种类提交，并校验数值 revision、Preview 和操作回执。Code Game 通过独立候选提交使用内容摘要作为 CAS。 |
+| 独立 City 编辑 | `creator_city_edit_preview` 支持 name/seed/profile 或 `world.set`。独立路网补丁通过 `creator_city_patch_preview`。MCP 和已注册的 Studio descriptor 经 Host 路由到 `creator_cities.rs`，共享 `creator.city.edit.commit`。这里还没有持久化动态实体的操作。 |
+| Scene V1 | City SDK 的 `types.ts` 与 `validate.ts` 定义并验证现有场景合同。Host 的可信校验继续由 `creator_projects.rs` 和嵌入 City SDK 守门。W01 要保留 V1 读取和 V4 City Snapshot 摘要合同。 |
+| 渲染与 Flight | Studio 临时预览通过 `useAgentScenePreview.ts` 和 City viewport。现有模型适配器是 `game/activity/creatorSceneModels.ts`。Flight 飞机资产的基线来自 `game/FlightVisuals.ts`，City 环境动画由 `engine/cityAmbient.ts` 持有。 |
+
+## 开放门禁
+
+| RFC 项 | 核对结果 |
+| --- | --- |
+| B01 | Code Game 候选提交已有数据面记录。真机仍需验证 Studio Task 的确认、重试、终态回执及工作区 revision 刷新。 |
+| B02 | 驱动要求 City ID、revision 和预先取得的 Host 快照 digest。裁决、运行器回显与落盘记录须关联同一候选构建，错误计数须等于零。真实 City 重跑待完成。 |
+| B03 | Tower Defense 为 Code Game，按 capability-based 协议核验真实 City 选择、快照及安装。声明式 Game 的 Mount 验收单独保留。 |
+| B04 | 同一构建的真实 Desktop Task、Preview、Host 确认、持久化与恢复待跑。还需验证双 Preview 隔离，以及关闭重开、无活动会话时的基础世界。 |
+| B05 | 已有 holdMs 与跨进程写锁修复。真机的 0/500/5000 ms、切换 Run、并发停止和回执仍待验证。 |
+| B06–B07 | 自动修复与成本统计、Code Game scope 跨重启、Gallery Remix 等仍按 [Studio 台账](CREATOR_STUDIO_REFACTOR_EXECUTION_PLAN_2026-11-27.md) 和 RFC 跟踪。 |
+
+## 回归证据
+
+- `2d80be0b` 的启动前预检通过 Studio UI 141 项、City SDK 171 项、Game SDK 87 项、Studio/City 类型检查及合成浏览器导航、补丁确认和草稿切换。测试的 Host 回执来自合成 fixture。
+- `node scripts/verify-city-migration.mjs` 通过。整城 `node scripts/verify-city-scene-baseline.mjs` 在 W02 改动前已出现 380/1600 会话 × 日夜四组哈希差异。在同一台 macOS 机器用 Node 22 复跑，写入 golden 的 `0bc34b02` 和 City SDK 迁移合并前的 `77107fde` 均通过四组检查。合并 `e37ffe3b` 起首次出现当前逐分区差异，`4f60665f`、`d25baaec`、`2d80be0b` 与 W02 worktree 也复现同一输出。四组差异行的 SHA-256 为 `0f2a9b129f48865ee39c31c43d972d177478e8d0468417352e08faad88acd151`。冻结前需审核该迁移引入的道路、屋顶及网格变化。现有 golden 保留。
+- Flight 基线取 `flightParamsFor(600)`。静态场景哈希为 `cee4abf8b1628871`，指定姿态和 0.1 秒动画步进后的哈希为 `aba5fe89bf9a8fcd`，两者均为 11 个网格。每架飞机有 11 个几何体、7 个材质、2 张纹理。W02 在 `scripts/verify-city-game-session.mjs` 固定这些基线，并验证独立实例和释放事件。哈希覆盖网格几何、变换和材质属性，贴图像素和真实 GPU 资源计数待验。
+- W02 提取后通过 City 和 Studio 类型检查、Studio UI 141 项、City SDK 171 项、嵌入 City SDK 产物一致性，以及 Flight 运动、竞速和 Game Session 守卫。
+- City planner 次数、真机帧时间、纹理和 GPU 资源回落、真实工作区驱动重跑均待记录。
+
+本批次无持久化 schema 变更。W02 的工厂先由原 Flight 入口调用，目录注册、精确资产版本、Host/MCP 发现和 City 接入属于后续工作。回退工厂提取可恢复原 Flight 模型构造，无数据迁移。
+
+## B02 验收驱动
+
+为验收工作区设置 `AGENT_VITALS_ACCEPTANCE_HOME`、`AGENT_VITALS_ACCEPTANCE_WORKSPACE`、`AGENT_VITALS_ACCEPTANCE_CITY_ID`、`AGENT_VITALS_ACCEPTANCE_CITY_REVISION` 与 `AGENT_VITALS_ACCEPTANCE_SNAPSHOT_DIGEST`。快照摘要预先从同一 Host 对应 City 版本的冻结回执取得。运行 `cargo test --locked -p agent-vitals-mcp --test acceptance_candidate_chain acceptance_candidate_chain_round1 -- --exact --nocapture`。驱动读回该 build 的已持久化裁决，记入本地验收证据后停在 awaiting-review。旧的接受步骤改为显式使用人工确认的候选 ID，普通候选验证不写入工作区基线。
+
+未设置真实验收环境时，测试验证证据规则，并跳过两个工作区用例。本轮已验证会拒绝合成来源、错误快照、缺少运行器回显、错误候选、空断言和非零错误计数。本次变更只涉及验收驱动，无产品 schema 迁移。
+
+## macOS 原生包验证
+
+`scripts/build-macos-app.sh` 从 Living World worktree 构建了 arm64 诊断包，内置 CLI 为 1.4.0，authority schema 为 v33。应用可执行文件 SHA-256 为 `25d645e3b8424535a1f8c51b37b63613c0b3cfb517ce7d9a9f57f4b919f49785`。
+
+通过 `open` 在独立数据目录启动应用，并用包内 CLI 的 MCP 连接真实 Headless Host。City 创建、相同 operationId 重放、不同输入复用 operationId 的拒绝，以及按 revision 0 回读均通过。结构化证据的 SHA-256 为 `515b90131680ff0e9874a9098c61b726602ec5600e3a7b0cbb3938413ffaf0f0`。Mac 锁屏阻止原生窗口操作，Studio WebView 流程与真实 City 快照场景尚未运行。
+
+## W00 补验与 W01/W02 代码复核
+
+使用同一 arm64 诊断包的 MCP 新建独立 Tower Defense 工作区，成功生成密封构建。120 tick 合成场景的运行回执为 `executionOk=true`、`verdict=inconclusive`，真实 City 绑定和 Tower Defense 桌面流程仍待验。包内 MCP 同次返回官方双翼飞机的精确资产 pin，公开目录未返回构建输入路径。上述预检证据 SHA-256 为 `4e0f72ede93b740c5061817f31de189566ab454123afbdc21dc1ac81eff772e4`。
+
+在 `c9bd7e5d` 复跑通过 City SDK 177 项、Desktop 嵌入校验器 9 项（含 27 个锁步向量）、City 和 Studio 类型检查、能力目录与嵌入产物一致性，以及 `scripts/verify-city-game-session.mjs`。后者覆盖官方 Flight 外观和动画对照、独立工厂实例、参数绑定以及资源释放事件。原生 GPU 资源计数和 Studio 窗口验收待补。
+
+## V1 预览快照修复与真机验收（2026-11-29）
+
+W00 真机链路在 V1 Tower Defense 上暴露了一个证据阻塞：Game V1 的 `useCodeGamePreview` 只构造 `createCityEngineWorldSourceV1`，从未物化 `CityWorldSnapshotV4`；真实 City 快照只在 V2 的 `startCodeGamePreviewV2` 上报。于是独立 Preview 可以显示真实 City、也能启动 Tower Defense，但 Host 缓存没有运行时快照，验收驱动只能得到 `creator_city_snapshot_not_cached`。布局快照（`creator_city_layout_save`）与运行时世界快照是两种证据，不能互相顶替。
+
+修复（独立 worktree `fix/living-world-v1-snapshot`，基于 `d7b7aae3`）：
+
+- 新增纯判定 `citySnapshotExport.ts`：`shouldExportCitySnapshot` 只在宿主注入 previewId 且 `boot.source` 非 synthetic 时为真；`previewSnapshotIdentity` 按“启动请求 > boot source > 兜底”取 cityId/revision，非法值不会写进 header。
+- `codeGamePreviewV2.ts` 导出 `canExportCitySnapshot` / `exportCitySnapshotOnce`，V2 行为不变。
+- `useCodeGamePreview.ts` 在 V2 早退之后、V1 world 构造之前，用同一 layout/view 物化并上报一次快照；V1 运行世界复用同一身份，避免 header 与 game run 不一致。合成 fixture 与主 City 窗口仍不上报。
+- 单测 `apps/agent-city/ui/tests/city-snapshot-export.test.ts` 覆盖 synthetic、缺 previewId、缺 boot、非法 revision 与身份优先级。
+
+验证：
+
+- City UI 与 Studio typecheck；新单测 3 项通过；`scripts/verify-city-game-session.mjs` 通过（`verify-city-game-session: ok`）。
+- 真机验收：从本 worktree 构建 arm64 `Oh Agent.app`，可执行文件 SHA-256 为 `ba626f281cfa87e71793ac2cd732da51779eefc3582cbb5a6ac7956ea1d0f6b5`。该环境没有屏幕录制/辅助功能权限，无法点按 UI，因此使用 env-scoped 应用副本（`/tmp/oh-agent-w00.app`，`LSEnvironment` 指定 `AGENT_VITALS_HOME` 与 `HOME`；本机 `open --env` 与 `launchctl setenv` 均未生效），把预览请求写入 Host 队列 `state/creator/code-games/previews/<previewId>/request.json`；应用的 500ms tick 自动打开真实独立预览窗口。
+- 预览：build `a6b44e2b666f037b52c5fd68750b6a26a1c3c5eb2945e6cb4e7e23813732e722`、City `city-02f1b2289e896a7d144a2c1475b7a1e3` revision 0、seed 20261129。窗口实际渲染并运行 Tower Defense V1，终态 `outcome=success`、tick 1311、entities 0。
+- Host 缓存：`state/creator/code-games/city-snapshots/city-02f1b2289e896a7d144a2c1475b7a1e3-0.json`，header `snapshotDigest=sha256:7a663a96aab032e40441c75c5a347a26adbb9cef0d3005376c4b276f51257918`，文件 SHA-256 `024c1daefbe2db746dc3eac649222412e40f648de3b8d702e9f2dd475af5d0b3`。这是运行时快照，不是布局快照。
+- 驱动（应用运行，插件调用消费者 `host-headless` ready）：`cargo test --locked -p agent-vitals-mcp --test acceptance_candidate_chain acceptance_candidate_chain_round1 -- --exact --nocapture`，环境变量指向同一 data home、City revision 0 与上述 digest。结果：candidate `candidate-9671988add6bd5ff`、acceptance build `41bc0e9f3fcecc4ceb41e947a08c6993ea1cd3f8062056de6a0ab4ce339756b6`、`executionOk=true`、`verdict=passed`、3 个断言全 passed、`telemetry.counters.errors=0`；持久化记录与运行回执逐字段一致。
+- 证据 JSON：`/tmp/living-world-w00-native.ydkfks/evidence-v1-fix/candidate-chain-round1.json`，SHA-256 `8099e5803ca9260b8daad0a52d4d4ab5c58793482ad4a0261d02f31aacd0ff8e`。
+
+未覆盖：本修复只关闭 V1 快照上报；W00 的 golden 漂移、B01–B07 其余真机门禁、GPU/帧时间与 Studio 鼠标级操作仍待验。预览请求通过 Host 队列注入而非 UI 点击，窗口/渲染/Host/驱动都是真实的，但“用户在 UI 里点击打开 Preview”这一步仍需在可交互桌面补一次。
+
+## 整城 golden 漂移归因（2026-11-29）
+
+结论：漂移由 Creator SDK migration slice 引入，不是 W00/V1 快照修复造成；现有 golden 保留，暂不 `--update`。
+
+- 当前 dev（`6e3e55c8`）复跑 `node scripts/verify-city-scene-baseline.mjs`：4 组场景全部失配。380 组额外包含 `city-road-surface`、`city-road-surface-base`、`city-channel-*`、`city-civic-*`、`city-roof-profile-*`、`city-shafts-*`，以及 `city-vice-context-facades` / `city-vice-context-rooftops` 两个 section 消失；1600 组集中在 roofs / shafts / civic / unnamed mesh。
+- 回退验证：在 `77107fde`（迁移合并前）同一脚本通过：`4 whole-city scene graphs (380/1600 sessions × day/night) match golden/city-scene-baseline.json`。
+- 区间只有两个提交：`ac64abc4 feat(city): add creator sdk migration slice`（149 files / +13,717 −2,295）与 merge `e37ffe3b`。golden 最后更新于 `0bc34b02`，早于该迁移。
+- 迁移新增 world-profile / geography generator、theme-aware `CityParts`、条件 ocean 构建与新的 building system；场景图变化与这些有意变更一致。但 380 档 context 背景楼消失需要视觉确认，不能仅凭哈希认定是“预期”。
+- 决策：暂不更新 golden。若产品/视觉 owner 在可交互桌面复核 380 的建筑密度与背景楼后接受该基线，运行 `node scripts/verify-city-scene-baseline.mjs --update`，并在本记录补上复核人、截图路径与差异说明；若 context 消失是回归，应在迁移侧修复，不得用 golden 掩盖。
+- 复现：`git worktree add ... 77107fde` 后运行同一脚本应通过；当前 `dev` 运行应失败并逐 section 列出差异。
+
+V1 快照修复与真机验收见 PR #58（`7cf96035`），与本归因独立。

@@ -7,6 +7,7 @@ import type { CodeGameTelemetryV2 } from "./codeGameSessionV2";
 import { CodeGameRunV2 } from "./codeGameSessionV2";
 import { InstalledGameRegistryV1, InteractionRouter, type GameLaunchRequestV1 } from "../../../../../../packages/agent-vitals-city-game-runtime/src/interaction";
 import { createCitySnapshotV4 } from "./citySnapshot";
+import { citySnapshotExportPayload, shouldExportCitySnapshot, type SnapshotBootV1 } from "./citySnapshotExport";
 import { createThreeCodeGameRender } from "./threeRenderPort";
 import { publish } from "../../host";
 import type { CityEngine } from "../../engine/CityEngine";
@@ -168,10 +169,11 @@ export async function startCodeGamePreviewV2(input: CodeGamePreviewStartV2): Pro
 /// 才发；重复 start 会在新快照物化时重新上报（宿主按 (cityId, revision) 覆盖
 /// 同身份缓存，天然幂等）。上报失败静默——宿主侧缓存缺席是显式的
 /// `creator_city_snapshot_not_cached`，绝不回退合成世界。
-function exportCitySnapshotOnce(snapshot: ReturnType<typeof createCitySnapshotV4>): void {
-  const boot = window.__AV_CODE_PREVIEW_BOOT__ as
-    | { previewId?: unknown; source?: { synthetic?: unknown } | undefined }
-    | undefined;
-  if (!window.__AV_CODE_PREVIEW_ID__ || !boot || boot.source?.synthetic === true) return;
-  void publish("city.snapshot.export", { snapshotJson: JSON.stringify(snapshot) }).catch(() => {});
+export function canExportCitySnapshot(): boolean {
+  return shouldExportCitySnapshot(window.__AV_CODE_PREVIEW_ID__, window.__AV_CODE_PREVIEW_BOOT__ as SnapshotBootV1 | undefined);
+}
+
+export function exportCitySnapshotOnce(snapshot: ReturnType<typeof createCitySnapshotV4>): void {
+  if (!canExportCitySnapshot()) return;
+  void publish("city.snapshot.export", citySnapshotExportPayload(snapshot)).catch(() => {});
 }

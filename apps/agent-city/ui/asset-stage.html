@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Asset Stage · Oh Agent</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; min-width: 320px; background: #f5f7fa; color: #182330; font: 15px system-ui, sans-serif }
+    main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; min-height: 100vh }
+    #stage { position: relative; min-height: min(70vh, 720px); overflow: hidden; background: #e9edf1 }
+    canvas { display: block; width: 100%; height: 100% }
+    aside { padding: 22px; background: #fff; border-left: 1px solid #dbe2eb }
+    h1 { font-size: 23px; margin: 0 0 20px }
+    fieldset { display: grid; gap: 12px; padding: 12px 0; border: 0; border-bottom: 1px solid #dbe2eb; margin: 0 0 12px }
+    label { display: flex; justify-content: space-between; align-items: center; gap: 8px }
+    button, select, input { font: inherit; accent-color: #235abe }
+    button, select { padding: 7px 10px; min-height: 34px; background: #fff; border: 1px solid #c3ccd8; border-radius: 6px; color: inherit }
+    button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #235abe; outline-offset: 3px }
+    .row { display: flex; gap: 8px; flex-wrap: wrap }
+    .timeline { width: 100% }
+    .stats, #status { line-height: 1.45; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere }
+    #status { min-height: 1.5em; color: #344a64 }
+    @media (max-width: 720px) { main { grid-template-columns: 1fr } aside { border-left: 0; border-top: 1px solid #dbe2eb } }
+  </style>
+</head>
+<body>
+  <main>
+    <div id="stage" aria-label="三维资产预览"></div>
+    <aside aria-label="资产舞台控制">
+      <h1>Asset Stage</h1>
+      <fieldset>
+        <label>资产 <select id="asset"></select></label>
+        <label>视角 <select id="view"><option value="hero">3/4</option><option value="front">正视</option><option value="side">侧视</option><option value="rear">后视</option><option value="top">顶视</option></select></label>
+        <label>网格、原点与包络 <input id="guides" type="checkbox" checked></label>
+      </fieldset>
+      <fieldset>
+        <div id="parameters"></div>
+        <div class="row"><button id="apply">更新候选</button><button id="unload">卸载</button></div>
+      </fieldset>
+      <fieldset>
+        <div class="row"><button id="play" aria-pressed="false">播放</button><button id="step">逐帧 +1/60 s</button></div>
+        <label>速度 <select id="speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+        <label for="time">时间 <output id="time-value">0.00 s</output></label>
+        <input class="timeline" id="time" type="range" min="0" max="60" step="0.0166666667" value="0">
+      </fieldset>
+      <button id="capture">保存 PNG</button>
+      <p id="status" role="status"></p>
+      <pre id="stats" class="stats" aria-label="尺寸及资源统计"></pre>
+    </aside>
+  </main>
+  <script type="module" src="/src/dev/assetStagePreview.ts"></script>
+</body>
+</html>

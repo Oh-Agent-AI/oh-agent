@@ -13,6 +13,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { ModeLeaseBook } from "./modeLease";
+import type { WorldPreviewSession } from "./world/worldPreviewSession";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
@@ -335,6 +336,8 @@ export class CityEngine {
   // tween/拾取，唯一的相机更新来自 gameFrame 回调（由 GameModeController 侧注册）。
   private cameraOwner: CameraOwner = "orbit";
   private gameFrame: ((dt: number) => void) | null = null;
+  /** W05.4：世界 Scene 候选的帧观察者。每帧 tick 行为，draw 成功后才 presented。 */
+  private readonly worldPreviewSessions = new Set<WorldPreviewSession>();
   /** 相机 / 帧钩子 / 叠加对象的独占租约。ID 单调递增，过期 token 不能操作新租约。 */
   private readonly modeLeases = new ModeLeaseBook();
   private modeBattleClarity = false;
@@ -592,12 +595,14 @@ export class CityEngine {
     const onContextLost = (event: Event) => {
       event.preventDefault();
       this.contextLost = true;
+      for (const session of this.worldPreviewSessions) session.suspend();
       this.stopLoop();
     };
     const onContextRestored = () => {
       this.contextLost = false;
       this.surfaceWidth = 0;
       this.surfaceDirty = this.qualityDirty = true;
+      for (const session of this.worldPreviewSessions) session.resume();
       if (!this.documentHidden) this.startLoop();
     };
     canvas.addEventListener("webglcontextlost", onContextLost);
@@ -1724,6 +1729,20 @@ export class CityEngine {
   }
 
   /** 叠加层（候选地块高亮等）：直接挂在场景根上，不随 CityParts 重建而销毁。 */
+  /** Attach one W05 preview session to the engine frame loop. The caller owns
+   *  session disposal; this only returns a detach function. */
+  attachWorldPreviewSession(session: WorldPreviewSession): () => void {
+    if (this.disposed) { session.dispose(); return () => {}; }
+    this.worldPreviewSessions.add(session);
+    this.noteActivity();
+    let detached = false;
+    return () => {
+      if (detached) return;
+      detached = true;
+      this.worldPreviewSessions.delete(session);
+    };
+  }
+
   addOverlay(object: THREE.Object3D, options?: Readonly<{ previewEntities?: boolean }>): void {
     if (options?.previewEntities) this.previewEntities.register(object);
     this.scene.add(object);
@@ -2246,13 +2265,15 @@ export class CityEngine {
     this.noteActivityIfNeeded();
 
     // 游戏持有相机时不进入空闲降帧：飞行是持续活动，20fps 环境帧率会打断手感与物理步进节奏。
-    const idle = !this.drivingWorldFrame && this.cameraOwner !== "game" && now - this.lastActivityAt > IDLE_AFTER_MS && !this.tween && !this.playing;
+    const idle = this.worldPreviewSessions.size === 0 && !this.drivingWorldFrame
+      && this.cameraOwner !== "game" && now - this.lastActivityAt > IDLE_AFTER_MS && !this.tween && !this.playing;
     if (idle && !this.surfaceDirty && !this.qualityDirty && now - this.lastRenderAt < IDLE_FRAME_INTERVAL_MS) return;
 
     // 这一帧的主要嫌疑：先于 updateScene 记录，pick 会把 pointerMoved 清掉。
     this.framePhase = this.surfaceDirty ? "surface" : this.pointerMoved ? "pick" : this.playing ? "replay" : "render";
     this.updateScene(dt);
     this.renderFrame();
+    for (const session of this.worldPreviewSessions) session.presented();
     this.lastRenderAt = now;
     this.accountFrame(now, idle);
 
@@ -2671,6 +2692,12 @@ export class CityEngine {
   }
 
   private updateScene(dt: number): void {
+    // W05 preview satisfies its own motion clock; it must tick even while a game
+    // owns the camera or a driving frame is active.
+    for (const session of this.worldPreviewSessions) {
+      try { session.tick(dt); }
+      catch { session.suspend(); }
+    }
     // A frozen driving consumer uses the existing host frame, never a second rAF.
     this.updateDaylight();
     this.drivingWorldFrame?.run(dt);
@@ -2899,6 +2926,8 @@ export class CityEngine {
     this.surfacePort.invalidate();
     this.drivingWorldPort.invalidate();
     this.drivingWorldFrame = null;
+    for (const session of this.worldPreviewSessions) session.suspend();
+    this.worldPreviewSessions.clear();
     this.drivingControls?.detach(); this.drivingControls = null;
     this.drivingCamera?.dispose(); this.drivingCamera = null;
     this.drivingCameraInitialized = false;

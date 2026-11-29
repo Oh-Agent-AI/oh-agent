@@ -245,6 +245,14 @@ type CitySceneRenderReceipt = CitySceneCandidateRef & Readonly<{
 
 这不是 Game `candidate:<id>:<digest>` sealed build 身份；同一个 Task 可以包含观察到的 scene receipt，不能拿 code build 记录为 City 证明。CitySnapshot 测试仍使用已冻结的几何快照。W01 明确 V4 snapshot 是否排除纯视觉景观（MVP 建议排除）；需参与空间/游戏查询的实体在正式 snapshot schema 版本及 digest 规则中显式纳入；不得更改 V4 摘要配方而不升级。预览派生位置不进入 sceneDigest。
 
+### 4.5 W01 实施记录
+
+City SDK 提供显式 V2 校验、V1 无损迁移、四种原子编辑操作以及 `oh-agent.scene.v2` 域的规范摘要。模型与路径可以在同一批次中按任意顺序创建，最终场景必须满足所有路径引用。默认绝对位置沿用 V1 的行为。路径上限为 128 条，每条 256 点，全场景 4096 点；编辑批次复用现有 Creator 预览限制，最多 128 项。工厂和动画参数的通用数据层限于有界标量记录，精确版本解析和参数白名单随官方资产目录接入。
+
+Host 内嵌 QuickJS 通过 `scene.v2.validate` 和 `scene.v2.apply` 执行同一 SDK 合同。该阶段尚未增加 IPC、MCP 写入口或持久化迁移。现有 V1 API 和 V4 Snapshot 摘要配方继续生效，景观实体由后续 City overlay 持有。回退时可撤销 SDK V2 导出与对应嵌入入口，现有数据无需迁移。
+
+验证记录：代码提交 `fb65d17d` 的 City SDK 测试通过 176 项、SDK 类型检查通过；Host 内嵌闸构建检查和 QuickJS 锁步测试通过，锁文件包含 27 个向量，其中覆盖 128/129 项批次边界。真实 Desktop 编辑、资源授权和保存链路按 W00/W03/W06 门禁验证。
+
 ## 5. Asset Registry 与生成式模型
 
 ### 5.1 现有飞机模型的提取
@@ -277,6 +285,12 @@ interface TrustedAssetFactory<P> {
 ### 5.2.1 与 PR12 Template Registry 的复用边界
 
 复用 `scripts/generate-creator-capabilities.mjs` 生成目录和 `--check` 锁步模式、`assets/creator/code-templates-index.json` 的来源摘要思路；不把飞机注册成 tower-defense/hello-city 这种 Game 模板。新增受信资产元数据源（建议官方资产目录 descriptor + 生成索引 JSON/TS），`assetId/version/digest/sourceKind/parameterSchema/animationIds/bounds/forwardAxis/license` 为必需。Rust 的读取与权限判定以同一生成数据和实际包注册为准；版本精确匹配，禁止仅凭 tag 或名称加载。每条 asset ref 应验证真实字节或可信编译版本，生成目录的来源 digest 不是动态载入任意 JS 的授权。缓存按资产内容 + params digest + render profile，资源从实例创建到销毁必须有唯一 owner/lease。
+
+### 5.2.2 W02 实施记录
+
+Agent 可调用 `creator_capabilities_list` 并传入 `category: "assets"`，从 `capabilities.factories` 取得官方工厂的 ID、版本、digest、参数和动画。Studio Host 返回同一份生成目录。生成器扫描审查过的 `*.asset.json`，对描述符、声明的引擎源码和锁定依赖计算摘要，公开投影只含资产元数据。SDK 通用解析器校验精确 pin 和资产自己的参数 schema，City 工厂注册表按 ID 和版本返回统一模型、动画绑定及释放方法。双翼飞机是首个登记的资产，支持 0.25–8 米的模型缩放半径、六位十六进制机身颜色及 `propeller@1`，每个实例独立持有网格、材质、贴图和动画状态。
+
+验证采用 27 个 Host/SDK 锁步向量，并覆盖 MCP 离线目录、Host 资产分类、过期 pin 拒绝、颜色传递、模型边界和 Flight 外观/动画回归。SDK 测试使用一个灯具目录条目验证同一解析器支持独立的参数 schema。此批次未增加数据库字段或公开写入口。撤销本批次可恢复原 Flight 工厂及 V1 资产目录。City 场景挂载、动态行为和真实 Preview 集成继续受 W00 门禁约束。
 
 ### 5.3 编程建模通路（里程碑 C / W08）
 

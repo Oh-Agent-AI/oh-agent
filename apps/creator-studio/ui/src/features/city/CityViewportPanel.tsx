@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { validateWorldPlanPatch, type CityInstanceV1, type CityProjectAssetCatalogV1, type CityWorldProfileV1, type SceneDraftV1 } from "@oh-agent/city-sdk";
 import type { CityViewStatus, CityWorldSnapshot, Project, ProjectCityState } from "../../contracts/creatorStudio";
 // 视口与 City 插件共享同一份引擎与装配管线，保证 Studio 看到的是同一座城市。
-import { CityViewport, type PreparedCityBase } from "../../../../../agent-city/ui/src/viewport/CityViewport";
+import { CityViewport, type PreparedCityBase, type WorldSceneCandidateProps } from "../../../../../agent-city/ui/src/viewport/CityViewport";
 import type { CityEngine, CityEntitySelection } from "../../../../../agent-city/ui/src/engine/CityEngine";
 import type { EntityVerificationLevel, PreviewEntityReference, PreviewEntityReferenceStatus } from "../../contracts/previewContext";
 import { PreviewEntityDiagnosticCard, type PreviewEntityDiagnosticState } from "../preview/PreviewEntityContext";
@@ -19,6 +19,7 @@ export type AgentCityPreview = {
   layoutDrift?: boolean;
   worldScene?: { scene: SceneDraftV1; assets: CityProjectAssetCatalogV1; files: ReadonlyMap<string, Uint8Array> };
   worldScenePreview?: boolean;
+  worldSceneCandidate?: WorldSceneCandidateProps;
   seed: number;
   worldRevision: string;
   baseEngine: CityEngine | null;
@@ -57,6 +58,7 @@ export function CityViewportPanel(props: Readonly<{
   focusSignal: number;
   busy: boolean;
   browserPreview: boolean;
+  citySceneCandidate?: WorldSceneCandidateProps | null;
   agentCityPreview: AgentCityPreview | null;
   agentPreviewId: string | undefined;
   agentRevealSignal: number;
@@ -78,7 +80,7 @@ export function CityViewportPanel(props: Readonly<{
   const {
     installedWorldView, draftCityView, draftCityViewRef, draftEngineRef, draftViewStatusRef, draftViewFailureRef,
     recordCityDiagnostic, projectCityKey, projectCity, project, projectSceneView, viewportSeed, viewportUnavailable, worldProfile, focusSignal, busy, browserPreview,
-    agentCityPreview, agentPreviewId, onResetView, onCloseInstalledWorld, onCloseDraftCity, onOpenProject, onExportCitySource, onMessage,
+    agentCityPreview, citySceneCandidate, agentPreviewId, onResetView, onCloseInstalledWorld, onCloseDraftCity, onOpenProject, onExportCitySource, onMessage,
     setBaseEngine, setAgentEngine, setBaseStatus, commitPatchRef, onAgentViewportStatus,
     onEntitySelect, selectedEntity, selectedEntityStatus, selectedEntityVerification, entityDiagnostic, onFocusEntity, onInspectEntity,
   } = props;
@@ -117,7 +119,7 @@ export function CityViewportPanel(props: Readonly<{
         else if (status === "failed") onMessage(`独立城市世界包预览失败（${code ?? "content_preview_failed"}）。`);
       } else if (status === "ready") onMessage("世界包只读预览已加载；场景碰撞和玩法尚未启用。");
       else if (status === "failed") onMessage(`世界包预览失败（${code ?? "content_preview_failed"}）。`);
-    }} /><div className="viewport-savebar" role="status">{draftCityView ? `独立城市 ${draftCityView.name} · 固定世界包 · 只读预览` : "世界包只读预览"} · 场景碰撞和玩法未启用 <button onClick={onCloseInstalledWorld}>返回项目视图</button></div></div> : draftCityView ? <div className="viewport-frame"><CityViewport key={`${draftCityView.cityId}:${draftCityView.revision}`} seed={draftCityView.seed} worldProfile={draftCityView.profile} isolatedDraft isolatedProjectPatch={(draftCityView.planPatch ?? null) as PlanPatchV1 | null} focusSignal={focusSignal} onEntitySelect={selection => onEntitySelect(selection, "draft")}
+    }} /><div className="viewport-savebar" role="status">{draftCityView ? `独立城市 ${draftCityView.name} · 固定世界包 · 只读预览` : "世界包只读预览"} · 场景碰撞和玩法未启用 <button onClick={onCloseInstalledWorld}>返回项目视图</button></div></div> : draftCityView ? <div className="viewport-frame"><CityViewport key={`${draftCityView.cityId}:${draftCityView.revision}`} seed={draftCityView.seed} worldProfile={draftCityView.profile} isolatedDraft isolatedProjectPatch={(draftCityView.planPatch ?? null) as PlanPatchV1 | null} worldSceneCandidate={citySceneCandidate && citySceneCandidate.scope.cityId === draftCityView.cityId ? citySceneCandidate : undefined} focusSignal={focusSignal} onEntitySelect={selection => onEntitySelect(selection, "draft")}
       onEngineChange={engine => { if (draftCityViewRef.current === draftCityView) draftEngineRef.current = engine; }}
       onViewportStatus={(status, code) => { if (draftCityViewRef.current === draftCityView) {
         draftViewStatusRef.current = status; draftViewFailureRef.current = code;
@@ -131,7 +133,7 @@ export function CityViewportPanel(props: Readonly<{
       : projectCityKey ? (projectCity?.key !== projectCityKey
         ? <div className="empty viewport-empty">正在读取项目绑定的城市…</div>
         : projectCity.city && isolatedPatchResult && !isolatedPatchResult.ok ? <div className="empty viewport-empty">城市编辑补丁无效或与当前生成器不兼容，无法安全预览。</div>
-        : projectCity.city ? <div className="viewport-frame"><CityViewport key={`${projectCityKey}:${projectCity.worldScene?.manifest.contentDigest ?? "generated"}`} seed={projectCity.city.seed} worldProfile={projectCity.city.profile} isolatedDraft isolatedProjectPatch={projectCity.worldScene?.patch as PlanPatchV1 | null ?? (isolatedPatchResult?.ok ? isolatedPatchResult.value as unknown as PlanPatchV1 : null)} worldScene={projectSceneView ?? projectCity.worldScene} worldScenePreview={!!projectSceneView} focusSignal={focusSignal} onEntitySelect={selection => onEntitySelect(selection, "base")} onEngineChange={engine => setBaseEngine(engine, true)} onViewportStatus={setBaseStatus} />
+        : projectCity.city ? <div className="viewport-frame"><CityViewport key={`${projectCityKey}:${projectCity.worldScene?.manifest.contentDigest ?? "generated"}`} seed={projectCity.city.seed} worldProfile={projectCity.city.profile} isolatedDraft isolatedProjectPatch={projectCity.worldScene?.patch as PlanPatchV1 | null ?? (isolatedPatchResult?.ok ? isolatedPatchResult.value as unknown as PlanPatchV1 : null)} worldScene={projectSceneView ?? projectCity.worldScene} worldScenePreview={!!projectSceneView} worldSceneCandidate={citySceneCandidate && citySceneCandidate.scope.cityId === projectCity.city.cityId ? citySceneCandidate : undefined} focusSignal={focusSignal} onEntitySelect={selection => onEntitySelect(selection, "base")} onEngineChange={engine => setBaseEngine(engine, true)} onViewportStatus={setBaseStatus} />
           <div className="viewport-savebar" role="status">独立城市只读预览{projectCity.worldScene ? " · 已恢复固定世界包场景" : ""}{projectCity.error ? ` · 世界包场景不可用（${projectCity.error}）` : ""} · 城市编辑尚不可用</div></div>
         : <div className="empty viewport-empty">{projectCity.error}</div>)
       : viewportSeed !== null
@@ -143,7 +145,7 @@ export function CityViewportPanel(props: Readonly<{
         ? "当前项目没有绑定的 City 布局快照，视口无法恢复它编辑的城市。请在 City 中重新生成道路地图后新建项目。"
         : "先打开 City 生成道路地图，这里会显示同一座实时城市。"}</div>}</div>
     {props.agentFeedback && <div className="viewport-agent-feedback" role="status">{props.agentFeedback}</div>}
-    {agentCityPreview && <div aria-hidden={showBase} style={{ visibility: showBase ? "hidden" : "visible" }} className="viewport-frame viewport-agent-preview"><CityViewport key={agentPreviewId} seed={agentCityPreview.seed} preparedBase={agentCityPreview.preparedBase} worldProfile={agentCityPreview.profile} isolatedDraft={agentCityPreview.isolated} previewPatch={agentCityPreview.patch} worldScene={agentCityPreview.worldScene} worldScenePreview={agentCityPreview.worldScenePreview} registerProbe="agent-preview" focusSignal={focusSignal}
+    {agentCityPreview && <div aria-hidden={showBase} style={{ visibility: showBase ? "hidden" : "visible" }} className="viewport-frame viewport-agent-preview"><CityViewport key={agentPreviewId} seed={agentCityPreview.seed} preparedBase={agentCityPreview.preparedBase} worldProfile={agentCityPreview.profile} isolatedDraft={agentCityPreview.isolated} previewPatch={agentCityPreview.patch} worldScene={agentCityPreview.worldScene} worldScenePreview={agentCityPreview.worldScenePreview} worldSceneCandidate={agentCityPreview.worldSceneCandidate} registerProbe="agent-preview" focusSignal={focusSignal}
       onEntitySelect={selection => onEntitySelect(selection, "agent")}
       onEngineChange={engine => { comparisonEngine.current = engine; setAgentEngine(engine); }} onViewportStatus={(status, code) => {
         const engine = comparisonEngine.current;

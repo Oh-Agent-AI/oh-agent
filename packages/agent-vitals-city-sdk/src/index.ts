@@ -45,3 +45,8 @@ export { FIXED_WING_VEHICLE_PRESET_V1, ORNITHOPTER_VEHICLE_PRESET_V1, validateVe
   VEHICLE_CAMERA_DEFAULTS_V1, VEHICLE_PERFORMANCE_DERIVATION_V1, VEHICLE_PHYSICS_BOUNDS_V1, VEHICLE_PHYSICS_KEYS_V1, VEHICLE_PHYSICS_RATIOS_V1, VEHICLE_PROFILE_LIMITS_V1,
   CREATOR_VEHICLE_CATALOG_V1, defaultVehicleCameraV1, estimateVehiclePerformanceV1,
   type VehicleFlightModelV1, type VehiclePerformanceEstimateV1, type VehicleProfileBoundsV1, type VehicleProfileV1 } from "./vehicleProfile";
+
+export * from "./sceneV2";
+export * from "./citySceneCandidate";
+export * from "./citySceneOverlay";
+export { OFFICIAL_ASSET_FACTORIES_V1, resolveSceneAssetFactoryV1, validateSceneFactoryBindingsV2, type CreatorAssetFactoryV1 } from "./creatorAssetFactories";

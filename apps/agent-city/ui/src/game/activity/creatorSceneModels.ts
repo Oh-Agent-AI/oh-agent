@@ -4,6 +4,7 @@ import type { CreatorPublishedMiniGameV1 } from "./creatorMiniGame";
 import { inspectGlbBytes, type CityProjectAssetCatalogV1, type SceneDraftV1 } from "@oh-agent/city-sdk";
 import { m, METER_MODEL_SCALE } from "../../engine/worldScale";
 import { markPreviewEntityObject } from "../../engine/previewEntityRegistry";
+import { GltfAssetPool } from "../../engine/world/gltfAssetPool";
 
 const MAX_RUNTIME_MODELS = 512;
 const MAX_RUNTIME_ASSETS = 32;
@@ -47,20 +48,16 @@ export async function loadWorldSceneModels(scene: SceneDraftV1, catalog: CityPro
     needed.set(entry.sha256, bytes);
   }
   if (needed.size > MAX_RUNTIME_ASSETS || [...needed.values()].reduce((sum, bytes) => sum + bytes.length, 0) > MAX_RUNTIME_ASSET_BYTES) throw new Error("creator_scene_asset_budget_exceeded");
-  const cache = new Map<string, LoadedGltf>();
+  // V1 与 W05 的 Scene V2 共用同一个内容寻址池：字节校验、GLB parse、共享
+  // geometry/texture 与实例材质隔离只有一份实现。V1 的 Public API 保持不变。
+  const pool = new GltfAssetPool(catalog, files);
+  const leases: Array<Awaited<ReturnType<GltfAssetPool["acquire"]>>> = [];
   const group = new THREE.Group();
   group.name = "creator-world-scene-models";
   try {
-    const loader = new GLTFLoader();
-    for (const [digest, bytes] of needed) {
-      const buffer = Uint8Array.from(bytes).buffer;
-      const actual = `sha256:${Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", buffer)), byte => byte.toString(16).padStart(2, "0")).join("")}`;
-      if (actual !== digest) throw new Error("creator_scene_asset_ref_invalid");
-      cache.set(digest, await loader.parseAsync(buffer, ""));
-    }
     for (const model of models) {
-      const gltf = cache.get(model.asset.digest);
-      if (!gltf) throw new Error("creator_scene_asset_ref_invalid");
+      const lease = await pool.acquire(model.asset);
+      leases.push(lease);
       const instance = new THREE.Group();
       instance.name = `creator-model-${model.id}`;
       markPreviewEntityObject(instance, { entityId: model.id, label: model.id, kind: "scene-model" });
@@ -68,11 +65,20 @@ export async function loadWorldSceneModels(scene: SceneDraftV1, catalog: CityPro
       instance.position.set(m(positionMeters.x), m(positionMeters.y), m(positionMeters.z));
       instance.rotation.set(rotationRadians.x, rotationRadians.y, rotationRadians.z);
       instance.scale.set(scale.x * METER_MODEL_SCALE, scale.y * METER_MODEL_SCALE, scale.z * METER_MODEL_SCALE);
-      instance.add(gltf.scene.clone(true));
+      instance.add(lease.root);
       group.add(instance);
     }
-  } catch (error) { disposeGltfCache(cache); group.clear(); throw error; }
-  return { group, dispose() { disposeGltfCache(cache); group.clear(); } };
+  } catch (error) {
+    for (const lease of leases) lease.release();
+    pool.dispose();
+    group.clear();
+    throw error;
+  }
+  return { group, dispose() {
+    for (const lease of leases) lease.release();
+    pool.dispose();
+    group.clear();
+  } };
 }
 
 /** Materialize the complete editable scene, including non-model authoring objects. */

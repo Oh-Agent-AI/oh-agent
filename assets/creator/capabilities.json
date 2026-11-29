@@ -10,6 +10,56 @@
     "capabilityVersion": "2026-11-17.1",
     "categories": {
       "assets": {
+        "factories": [
+          {
+            "animations": [
+              {
+                "id": "propeller",
+                "version": "1"
+              }
+            ],
+            "attribution": "Oh Agent procedural model. Shape and rim-light techniques reference tinyskies with permission.",
+            "boundsMeters": {
+              "x": 4.5,
+              "y": 2.3,
+              "z": 4.3
+            },
+            "description": "A procedural scenic biplane with an animated propeller. Can be used in either a City or a Game.",
+            "digest": "sha256:8ea07e4ab470da8cc5be6527e8b2737fe96f5b7490f8572ea2fe1d39b8715404",
+            "forwardAxis": "+X",
+            "id": "official.aircraft.biplane",
+            "license": "MIT",
+            "name": "Classic biplane",
+            "parameterSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "color": {
+                  "default": "#c8452c",
+                  "pattern": "^#[0-9A-Fa-f]{6}$",
+                  "type": "string"
+                },
+                "radiusMeters": {
+                  "default": 1,
+                  "maximum": 8,
+                  "minimum": 0.25,
+                  "type": "number"
+                }
+              },
+              "type": "object"
+            },
+            "sourceKind": "builtin-factory",
+            "tags": [
+              "aircraft",
+              "airplane",
+              "biplane",
+              "flight",
+              "飞机",
+              "双翼飞机",
+              "景观"
+            ],
+            "version": "1.0.0"
+          }
+        ],
         "import": "creator.asset.import（桌面原生选择器，MCP 不接收路径）",
         "maxAssets": 4096,
         "maxImportedModelBytes": 67108864

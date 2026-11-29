@@ -2,7 +2,7 @@ import { useColliderViewport } from "../features/preview/useColliderViewport";
 import type { AgentColliderPreview } from "../features/preview/sceneColliderPreview";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { connect, publishToolbar } from "@agent-vitals/app-sdk/ui-host";
-import { canonicalJson, completionThresholdOverrides, validateCityInstance, validateCityLayoutSnapshot, validateMiniGamePack, validateMount, validateWorldPlanPatch, type CityGameMountV1, type CityInstanceV1 } from "@oh-agent/city-sdk";
+import { canonicalJson, completionThresholdOverrides, validateCityInstance, validateCityInstanceWithSceneOverlay, validateCityLayoutSnapshot, validateMiniGamePack, validateMount, validateWorldPlanPatch, type CityGameMountV1, type CityInstanceV1 } from "@oh-agent/city-sdk";
 import { buildGameValidation, buildSceneValidation, describeError } from "../sdkValidation";
 import { loadStudioAtStartup } from "../startupLoad";
 import { forgetStudioProject, projectIdAfterStudioReload, readStoredStudioProject, rememberStudioProject } from "../studioRestore";
@@ -33,6 +33,8 @@ import { digest, errorCode } from "../adapters/creatorHostUtils";
 import { CityGameLibraryPanel } from "../features/library/CityGameLibraryPanel";
 import { CityViewportPanel, type PreviewViewportSource } from "../features/city/CityViewportPanel";
 import { CityDraftPanel } from "../features/city/CityDraftPanel";
+import { CitySceneCandidateController } from "../features/city/citySceneCandidateController";
+import type { WorldSceneCandidateProps } from "../../../../agent-city/ui/src/viewport/worldSceneCandidateLayer";
 import { CityArchivePanel } from "../features/city/CityArchivePanel";
 import { canCommitArchive, cityDraftValidation, DRAFT_CITY_PROFILE, parseArchivePreview, parseArchivedCities, parseCityDraft, type ArchivedCity, type CityArchivePreview, type CityDraft } from "../contracts/cityLifecycle";
 import { GameEditorPanel, type EditorFocusTarget } from "../features/project/GameEditorPanel";
@@ -87,6 +89,12 @@ export function CreatorStudioApp() {
   const [project, setProject] = useState<Project | null>(null);
   const [projectCity, setProjectCity] = useState<ProjectCityState | null>(null);
   const [draftCityView, setDraftCityView] = useState<CityInstanceV1 | null>(null);
+  const [citySceneCandidate, setCitySceneCandidate] = useState<WorldSceneCandidateProps | null>(null);
+  const citySceneController = useMemo(() => new CitySceneCandidateController({
+    request: creatorRequest,
+    editorSessionId: "creator-studio",
+    onChange: candidate => setCitySceneCandidate(candidate),
+  }), []);
   const [installedWorldView, setInstalledWorldView] = useState<CityWorldSnapshot | null>(null);
   const draftCityViewRef = useRef<CityInstanceV1 | null>(null);
   const cityOpenRequest = useRef(0);
@@ -600,7 +608,7 @@ export function CreatorStudioApp() {
     const request = ++cityOpenRequest.current;
     const document = await creatorRequest<unknown>("creator.city.read", { cityId });
     if (request !== cityOpenRequest.current) throw new Error("creator_city_view_superseded");
-    const checked = validateCityInstance(document);
+    const checked = validateCityInstanceWithSceneOverlay(document);
     if (!checked.ok) throw new Error("creator_city_invalid");
     if (checked.value.cityId !== cityId || checked.value.revision !== revision) throw new Error("revision_conflict");
     if (checked.value.planPatch && !validateWorldPlanPatch(checked.value.planPatch, checked.value.seed, CITY_GENERATOR_VERSION).ok) throw new Error("creator_city_patch_incompatible");
@@ -712,6 +720,14 @@ export function CreatorStudioApp() {
   useCreatorHostBridge({
     projectRef, applyRef, studioEngineRef, isolatedProjectEngineRef, baseViewportStatusRef, draftCityViewRef, draftEngineRef, draftViewStatusRef, draftViewFailureRef, draftDiagnosticsRef,
     approvalGate, openCityView, recordCityDiagnostic, recordAgentActivity, restoreAgentActivity, rememberColliderPreview, setAgentCommit, setMessage, setActivePanel: openWorkspacePanel,
+    onCityScenePreview: async (preview, operations) => {
+      try { await citySceneController.begin(preview, operations); }
+      catch (error) {
+        setMessage(error instanceof Error ? error.message : "city_scene_preview_failed");
+        throw error;
+      }
+    },
+    citySceneReceipt: () => citySceneController.receipt,
   });
 
   useEffect(() => {
@@ -1506,6 +1522,7 @@ export function CreatorStudioApp() {
     draftViewStatusRef={draftViewStatusRef} draftViewFailureRef={draftViewFailureRef} recordCityDiagnostic={recordCityDiagnostic}
     projectCityKey={projectCityKey} projectCity={projectCity} project={project} viewportSeed={viewportSeed} viewportUnavailable={viewportUnavailable}
     worldProfile={worldProfile} focusSignal={focusSignal} busy={busy} browserPreview={browserPreview}
+    citySceneCandidate={citySceneCandidate}
     agentCityPreview={agentCityPreview} agentPreviewId={agentViewportPreviewId} agentRevealSignal={agentRevealSignal}
     onResetView={() => setFocusSignal(value => value + 1)} previewLocked={previewLocked} canLockPreview={!!taskPreview} onTogglePreviewLock={togglePreviewLock} onCloseInstalledWorld={() => setInstalledWorldView(null)}
     onCloseDraftCity={() => { cityOpenRequest.current++; draftCityViewRef.current = null; setDraftCityView(null); }}

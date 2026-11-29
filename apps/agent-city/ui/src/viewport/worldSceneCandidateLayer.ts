@@ -1,0 +1,110 @@
+/**
+ * W05.4 — one City viewport's World Scene candidate layer.
+ *
+ * The layer owns the stable Three root, the asset lease manager and the W05
+ * preview session. It never remounts CityParts/Canvas: a new candidate revision
+ * is reconciled into the same root, and only scope disposal tears the layer down.
+ */
+import * as THREE from "three";
+import type { CityProjectAssetCatalogV1, SceneDraftV2 } from "@oh-agent/city-sdk";
+import { AssetInstanceManager } from "../engine/world/assetInstanceManager";
+import { createAssetResolver, createProjectAssetSources } from "../engine/world/assetSources";
+import { WorldPreviewSession } from "../engine/world/worldPreviewSession";
+import type { ReconcileRequest, ReconcileResult, SceneRenderReceipt, SceneRuntimeScope } from "../engine/world/worldSceneReconciler";
+
+export interface WorldSceneFrameHost {
+  addOverlay(object: THREE.Object3D, options?: Readonly<{ previewEntities?: boolean }>): void;
+  removeOverlay(object: THREE.Object3D): void;
+  attachWorldPreviewSession(session: WorldPreviewSession): () => void;
+}
+
+export type WorldSceneCandidateProps = Readonly<{
+  scope: SceneRuntimeScope;
+  definition: SceneDraftV2;
+  sceneDigest: string;
+  baseRevision: number;
+  candidateRevision: number;
+  assets: CityProjectAssetCatalogV1;
+  files: ReadonlyMap<string, Uint8Array>;
+  onReceipt?: (receipt: SceneRenderReceipt) => void;
+  onStatus?: (status: ReconcileResult["status"]) => void;
+}>;
+
+export type WorldSceneCandidateLayerOptions = Readonly<{
+  scope: SceneRuntimeScope;
+  onReceipt?: (receipt: SceneRenderReceipt) => void;
+  onStatus?: (status: ReconcileResult["status"]) => void;
+  /** Test seam; production uses the shared project asset sources. */
+  createManager?: (assets: CityProjectAssetCatalogV1, files: ReadonlyMap<string, Uint8Array>) => AssetInstanceManager;
+}>;
+
+export class WorldSceneCandidateLayer {
+  readonly group = new THREE.Group();
+  private readonly host: WorldSceneFrameHost;
+  private readonly manager: AssetInstanceManager;
+  private readonly session: WorldPreviewSession;
+  private readonly detachFrame: () => void;
+  private readonly scope: SceneRuntimeScope;
+  private sources: ReturnType<typeof createProjectAssetSources> | null = null;
+  private disposed = false;
+  private reconcileSequence = 0;
+
+  constructor(host: WorldSceneFrameHost, assets: CityProjectAssetCatalogV1,
+    files: ReadonlyMap<string, Uint8Array>, options: WorldSceneCandidateLayerOptions) {
+    this.host = host;
+    this.scope = options.scope;
+    this.group.name = "world-scene-candidate";
+    if (options.createManager) {
+      this.manager = options.createManager(assets, files);
+    } else {
+      this.sources = createProjectAssetSources(assets, files);
+      this.manager = new AssetInstanceManager(createAssetResolver(this.sources));
+    }
+    this.session = new WorldPreviewSession({
+      root: this.group,
+      scope: options.scope,
+      assets: this.manager,
+      onReceipt: options.onReceipt,
+      onUnavailable: () => options.onStatus?.("failed"),
+    });
+    this.host.addOverlay(this.group, { previewEntities: true });
+    this.detachFrame = this.host.attachWorldPreviewSession(this.session);
+    this.status = options.onStatus;
+  }
+
+  private readonly status: ((status: ReconcileResult["status"]) => void) | undefined;
+
+  async reconcile(input: Readonly<{
+    baseRevision: number;
+    candidateRevision: number;
+    sceneDigest: string;
+    definition: SceneDraftV2;
+  }>): Promise<ReconcileResult> {
+    if (this.disposed) throw new Error("scene_scope_disposed");
+    const sequence = ++this.reconcileSequence;
+    const request: ReconcileRequest = {
+      scope: this.scope,
+      baseRevision: String(input.baseRevision),
+      candidateRevision: String(input.candidateRevision),
+      sceneDigest: input.sceneDigest,
+      definition: input.definition,
+    };
+    const result = await this.session.reconcile(request);
+    if (!this.disposed && sequence === this.reconcileSequence) this.status?.(result.status);
+    return result;
+  }
+
+  get isDisposed(): boolean { return this.disposed; }
+
+  stats(): ReturnType<WorldPreviewSession["stats"]> { return this.session.stats(); }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.detachFrame();
+    this.host.removeOverlay(this.group);
+    this.session.dispose();
+    this.manager.dispose();
+    this.sources?.gltf.dispose();
+  }
+}

@@ -1,20 +1,13 @@
 /** Synthetic model review only; no host bridge or real city data. Not a production entry. */
 import * as THREE from "three";
-import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { createModelStageView } from "./modelStageView";
 import { CarVisuals } from "../game/CarVisuals";
 
 const stage = document.querySelector<HTMLElement>("#stage")!;
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-stage.append(renderer.domElement);
-const scene = new THREE.Scene();
+const viewPort = createModelStageView(stage, 35, 0.05, 100);
+const { renderer, scene, camera, controls } = viewPort;
 scene.background = new THREE.Color("#e9e6de");
-const camera = new THREE.PerspectiveCamera(35, 1, 0.05, 100);
-const controls = new OrbitControls(camera, renderer.domElement);
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 controls.target.set(0, 0.52, 0); controls.minDistance = 3; controls.maxDistance = 12;
 controls.maxPolarAngle = Math.PI / 2 - 0.02;
 const fill = new THREE.HemisphereLight("#eef6ff", "#777963", 2.6); scene.add(fill);
@@ -68,6 +61,6 @@ const tick = (now: number) => {
 resize(); view(); frame = requestAnimationFrame(tick);
 window.addEventListener("pagehide", () => {
   cancelAnimationFrame(frame); motion.removeEventListener("change", stopMotion);
-  window.removeEventListener("resize", resize); controls.dispose(); car.dispose();
-  floorGeometry.dispose(); floorMaterial.dispose(); renderer.dispose();
+  window.removeEventListener("resize", resize); car.dispose();
+  floorGeometry.dispose(); floorMaterial.dispose(); viewPort.dispose();
 }, { once: true });

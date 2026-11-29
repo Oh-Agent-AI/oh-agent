@@ -152,6 +152,10 @@ pub fn specs() -> Vec<ToolSpec> {
         spec("creator_city_edit_preview", "Validate a City draft edit without writing or rendering it. Two mutually exclusive forms: (A) recipe replacement with name/seed/profile, or (B) an operations array of world.set steps ({op:\"world.set\", preset?, params?}) whose capability keys/ranges/presets come from creator_capabilities_list category `worlds`. world.set always invalidates the layout (new world revision); style.set is not cataloged and is rejected. Returns a short-lived instance- and revision-bound preview; commit with creator_city_edit_commit.", json!({"cityId":project_id_prop(),"baseRevision":revision_prop(),"name":{"type":"string","minLength":1,"maxLength":120},"seed":{"type":"integer","minimum":0,"maximum":u32::MAX},"profile":{"type":"object"},"operations":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"object","properties":{"op":{"type":"string","enum":["world.set"]},"preset":{"type":"string","minLength":1,"maxLength":64},"params":{"type":"object","description":"Capability-keyed world parameters, e.g. {\"shape.family\":\"lobed\"}; keys and ranges come from creator_capabilities_list category `worlds`."}},"required":["op"]}}}), &["cityId","baseRevision"]),
         spec("creator_city_patch_preview", "Preview an independent City's portable road/site/terrain patch, or null to clear it. Runtime geometry is unchecked; commit using creator_city_edit_commit.", json!({"cityId":project_id_prop(),"baseRevision":revision_prop(),"patch":{"type":["object","null"]}}), &["cityId","baseRevision","patch"]),
         spec("creator_city_edit_commit", "Save a previously validated City draft preview. Does not load or render the City. Requires --allow-local-writes.", json!({"cityId":project_id_prop(),"previewId":project_id_prop(),"expectedRevision":revision_prop(),"operationId":operation_id_prop()}), &["cityId","previewId","expectedRevision","operationId"]),
+        spec("creator_city_scene_preview", "Preview one atomic Scene V2 candidate revision against an independent City's committed scene overlay. `operations` accepts scene.object.upsert/remove and scene.path.upsert/remove. The Host applies the batch with the embedded city-sdk, validates every factory pin and world-package GLB grant, and returns a short-lived owner/instance/city-scoped candidateRef + exact sceneDigest. It does not write the City or prove rendering. Pass candidateId + candidateRevision to revise the same candidate; omitting both starts a new candidate. Requires Studio and --enable-city-tools.", json!({"cityId":project_id_prop(),"baseRevision":revision_prop(),"operations":{"type":"array","minItems":1,"maxItems":256,"items":{"type":"object"}},"candidateId":project_id_prop(),"candidateRevision":revision_prop()}), &["cityId","baseRevision","operations"]),
+        spec("creator_city_scene_commit", "Temporarily unavailable: the Host rejects City scene commits until trusted user confirmation and renderer provenance are enforced.", json!({"cityId":project_id_prop(),"candidateId":project_id_prop(),"candidateRevision":revision_prop(),"sceneDigest":{"type":"string","minLength":71,"maxLength":71},"previewId":project_id_prop(),"expectedRevision":revision_prop(),"operationId":operation_id_prop(),"confirmed":{"type":"boolean","enum":[true]},"receipt":{"type":"object","properties":{"cityId":project_id_prop(),"previewId":project_id_prop(),"candidateId":project_id_prop(),"baseRevision":revision_prop(),"candidateRevision":revision_prop(),"sceneDigest":{"type":"string","minLength":71,"maxLength":71},"generation":{"type":"integer","minimum":1},"frameId":{"type":"integer","minimum":1},"status":{"type":"string","enum":["rendered"]},"renderedEntityIds":{"type":"array","maxItems":10000,"items":{"type":"string"}},"errors":{"type":"array","maxItems":0,"items":{"type":"string"}}},"required":["cityId","previewId","candidateId","baseRevision","candidateRevision","sceneDigest","generation","frameId","status","errors"],"additionalProperties":false}}), &["cityId","candidateId","candidateRevision","sceneDigest","previewId","expectedRevision","operationId","confirmed"]),
+        spec("creator_city_scene_discard", "Discard an uncommitted City scene candidate. Never changes the City revision or committed overlay; safe to retry (unknown/expired candidates return discarded=false).", json!({"cityId":project_id_prop(),"candidateId":project_id_prop()}), &["cityId","candidateId"]),
+        spec("creator_city_scene_read", "Read one committed City revision's Scene V2 overlay (schemaVersion 1 wrapper + exact sceneDigest), or null for a legacy City without an overlay. Read-only; a missing revision returns not_found. Use this to recover committed scene entities after restart; uncommitted candidates expire and are never auto-committed.", json!({"cityId":project_id_prop(),"revision":revision_prop()}), &["cityId"]),
         spec("creator_city_list", "List independent saved City drafts; legacy City is not migrated or included.", json!({"limit":{"type":"integer","minimum":1,"maximum":50},"cursor":{"type":"string","minLength":1,"maxLength":128}}), &["limit"]),
         spec("creator_city_read", "Read an independent City draft, optionally at a retained revision. This does not load the City runtime; older revisions may be unavailable for pre-history drafts.", json!({"cityId":{"type":"string","minLength":1,"maxLength":128},"revision":revision_prop()}), &["cityId"]),
         spec("creator_city_diagnostics", "Read bounded, local, redacted City preview diagnostics retained across restarts; no raw errors, paths or session content.", json!({"cityId":project_id_prop(),"limit":{"type":"integer","minimum":1,"maximum":100}}), &["cityId","limit"]),
@@ -170,7 +174,7 @@ pub fn specs() -> Vec<ToolSpec> {
         spec("creator_playtest_history", "Read bounded local visual-playtest summaries for one project. Evidence is client-reported gameplay state, not anti-cheat or leaderboard proof; no input traces, raw logs or analytics are returned.", json!({"projectId":project_id_prop(),"limit":{"type":"integer","minimum":1,"maximum":32}}), &["projectId","limit"]),
         spec("creator_scene_describe", "Compact Agent-facing summary of one project/revision: revision, object counts by kind, optional selected-object whitelist summary, mounts/skin overview, city patch size and editable categories. Bounded; does not return the full project document. Provide `revision` to fail with revision_conflict when the project has moved on. Requires the official Creator Studio plugin to be open.", json!({"projectId":project_id_prop(),"revision":revision_prop(),"selectedObjectId":{"type":"string","minLength":1,"maxLength":128}}), &["projectId"]),
         spec("creator_scene_capture", "Capture a bounded JPEG preview frame of the live 3D viewport from the active official Studio renderer. The image is returned as an MCP image content block (≤256 KiB encoded, bound to the capture-time project revision with camera info in structuredContent); the calling client receives it in its own context — cloud-connected agents will see the image outside this machine. Local only: no file paths, URLs or remote reads. Rejected when the viewport is not ready or the encoded frame exceeds the budget; use creator_scene_describe for a readable summary instead.", json!({"projectId":project_id_prop(),"revision":revision_prop()}), &["projectId"]),
-        spec("creator_capabilities_list", "List the registered Creator operation categories, object kinds, budgets and capability versions (schemaVersion 1). Provide `category` to get just that category's capabilities (unknown categories return creator_capability_unknown); `schemaVersion` only supports 1. Stable contract discovery; returns no executable code, and generated operations still go through preview/commit validation.", json!({"category":{"type":"string","minLength":1,"maxLength":64},"schemaVersion":{"type":"integer","enum":[1]}}), &[]),
+        spec("creator_capabilities_list", "List the registered Creator operation categories, object kinds, budgets and capability versions (schemaVersion 1). Provide `category` to get just that category's capabilities (unknown categories return creator_capability_unknown); `schemaVersion` only supports 1. Use category `assets` to discover official factory IDs, version/digest pins, parameters and animations. Returns no executable code, and generated operations still go through preview/commit validation.", json!({"category":{"type":"string","minLength":1,"maxLength":64},"schemaVersion":{"type":"integer","enum":[1]}}), &[]),
         spec("creator_template_list", "List the unified creation template catalog (schemaVersion 1): declarative mini-game templates and Code Game templates side by side, each with runtime, genre/tags, compatibility (required world capabilities) and source identity. Catalog entries are creation-entry metadata, not executable authorization: creating from a template still goes through creator_project_create (declarative) or creator_code_project_create (Code Game), where the host validates template provenance, digest, compatibility and user grants. Read-only and offline.", json!({"runtime":{"type":"string","enum":["declarative","code"]}}), &[]),
         spec("creator_scene_inspect", "Inspect one stable objectId (scene object, mount id, or pinned City layout anchor) at an explicit revision: whitelist fields, references and edit constraints only. Never returns source paths, GLB bytes or unrelated analytics. revision_conflict means the project moved on; creator_object_not_found means the id is not an object, mount or layout anchor of this project.", json!({"projectId":project_id_prop(),"revision":revision_prop(),"objectId":{"type":"string","minLength":1,"maxLength":128}}), &["projectId","revision","objectId"]),
         spec("creator_scene_validate", "Validate one project revision and return merged per-item diagnostics with stable codes, severity, objectId and source: structure/budget/asset-store facts from the host plus city-sdk semantic diagnostics (game/scene/mount) merged by the official Studio adapter, plus explicitly unchecked items that require the City runtime (drive reachability, collision, visual review). Deterministic for the same input/revision; consumes nothing. `validationProfile` only supports \"static\". Requires the official Creator Studio plugin to be open.", json!({"projectId":project_id_prop(),"revision":revision_prop(),"validationProfile":{"type":"string","enum":["static"]}}), &["projectId"]),
@@ -260,6 +264,15 @@ fn call_error(code: &str) -> ToolError {
         "creator_playtest_not_found" => ToolError::new("not_found", "Playtest run was not found; list history to find valid runIds."),
         "creator_playtest_active" => ToolError::new("busy", "Another playtest run is active; cancel it via creator_playtest_cancel or wait for it to finish."),
         "creator_city_revision_unavailable" => ToolError::new("not_found", "The requested City revision was not retained; it cannot be reconstructed safely."),
+        "city_scene_candidate_expired" => ToolError::new("preview_expired", "City scene candidate expired or was already committed; preview the edit again."),
+        "city_scene_candidate_stale" | "city_scene_candidate_scope_mismatch" | "city_scene_revision_exhausted" => ToolError::new("invalid_argument", "City scene candidate no longer matches the requested revision or scope; re-preview from the current City revision."),
+        "city_scene_receipt_required" | "city_scene_receipt_invalid" | "city_scene_receipt_mismatch" | "city_scene_receipt_errors" | "creator_render_receipt_required" => ToolError::new("invalid_argument", "The live Studio renderer receipt is missing, malformed, or bound to a different candidate; keep the candidate viewport open and render the exact candidate again."),
+        "city_scene_confirmation_required" => ToolError::new("invalid_argument", "The commit requires explicit user confirmation for this exact candidate."),
+        "city_scene_asset_grant_required" | "city_scene_asset_grant_unavailable" => ToolError::new("permission_denied", "A Scene V2 model asset is not granted by the City's pinned world package; use an official factory asset or re-pin the City world package."),
+        "city_scene_validation_unavailable" => ToolError::new("data_unavailable", "The embedded city-sdk semantic gate is unavailable; no scene was committed."),
+        "city_scene_operations_budget_exceeded" | "city_scene_budget_exceeded" => ToolError::new("invalid_argument", "The Scene V2 candidate exceeds its operation or byte budget."),
+        "city_scene_candidate_budget_exceeded" => ToolError::new("busy", "Too many live City scene candidates; discard one or retry after they expire."),
+        "city_scene_operations_invalid" | "city_scene_invalid" => ToolError::new("invalid_argument", "The Scene V2 batch or resulting scene failed embedded validation."),
         "creator_city_patch_seed_mismatch" => ToolError::new("invalid_argument", "The patch seed differs from the City; clear or replace the patch before changing its seed."),
         "creator_city_patch_invalid" | "creator_city_patch_incompatible" => ToolError::new("invalid_argument", "The City patch is invalid, contains disallowed session-building data, or is incompatible with the active generator."),
         "creator_independent_city_runtime_unavailable" => ToolError::new("data_unavailable", "Independent City runtime selection is not available yet; this release cannot be played in the active legacy City."),
@@ -587,6 +600,63 @@ pub fn run(name: &str, args: &Value, data_home: &Path, allow_local_writes: bool)
             if !allow_local_writes { return Err(ToolError::new("permission_denied", "City edits require `data-mcp serve --allow-local-writes`.")); }
             let revision = args.get("expectedRevision").and_then(Value::as_u64).ok_or_else(|| ToolError::new("invalid_argument", "`expectedRevision` must be a non-negative integer"))?;
             call(data_home, "creator.city.edit.commit", &json!({"cityId":required_string(args,"cityId")?,"previewId":required_string(args,"previewId")?,"expectedRevision":revision,"operationId":required_string(args,"operationId")?}), 15_000)
+        }
+        "creator_city_scene_preview" => {
+            let city_id = required_string(args, "cityId")?;
+            let base_revision = args.get("baseRevision").and_then(Value::as_u64)
+                .ok_or_else(|| ToolError::new("invalid_argument", "`baseRevision` must be a non-negative integer"))?;
+            let operations = args.get("operations").and_then(Value::as_array)
+                .filter(|items| !items.is_empty() && items.len() <= 256)
+                .ok_or_else(|| ToolError::new("invalid_argument", "`operations` must contain 1..=256 Scene V2 operations"))?;
+            if Value::Array(operations.clone()).to_string().len() > 256 * 1024 {
+                return Err(ToolError::new("invalid_argument", "Scene operations exceed the 256 KiB budget."));
+            }
+            let mut payload = json!({"cityId":city_id,"baseRevision":base_revision,"operations":operations});
+            match (optional_nonempty_string(args, "candidateId")?, optional_u64(args, "candidateRevision")?) {
+                (Some(candidate_id), Some(candidate_revision)) => {
+                    payload["candidateId"] = json!(candidate_id);
+                    payload["candidateRevision"] = json!(candidate_revision);
+                }
+                (None, None) => {}
+                _ => return Err(ToolError::new("invalid_argument", "`candidateId` and `candidateRevision` must be supplied together.")),
+            }
+            call(data_home, "creator.city.scene.preview", &payload, 30_000)
+        }
+        "creator_city_scene_commit" => {
+            if !allow_local_writes { return Err(ToolError::new("permission_denied", "City scene commits require `data-mcp serve --allow-local-writes`.")); }
+            if args.get("confirmed").and_then(Value::as_bool) != Some(true) {
+                return Err(ToolError::new("invalid_argument", "`confirmed` must be true; the caller must have an explicit user confirmation for this exact candidate."));
+            }
+            let candidate_revision = args.get("candidateRevision").and_then(Value::as_u64)
+                .ok_or_else(|| ToolError::new("invalid_argument", "`candidateRevision` must be a positive integer"))?;
+            let expected_revision = args.get("expectedRevision").and_then(Value::as_u64)
+                .ok_or_else(|| ToolError::new("invalid_argument", "`expectedRevision` must be a non-negative integer"))?;
+            // The receipt is optional on the Agent face: the live Studio bridge
+            // injects the renderer-owned receipt. A direct Host call without Studio
+            // still fails closed with city_scene_receipt_required.
+            let mut payload = json!({
+                "cityId": required_string(args, "cityId")?,
+                "candidateId": required_string(args, "candidateId")?,
+                "candidateRevision": candidate_revision,
+                "sceneDigest": required_string(args, "sceneDigest")?,
+                "previewId": required_string(args, "previewId")?,
+                "expectedRevision": expected_revision,
+                "operationId": required_string(args, "operationId")?,
+                "confirmed": true,
+            });
+            if let Some(receipt) = args.get("receipt").filter(|value| value.is_object()) {
+                payload["receipt"] = receipt.clone();
+            }
+            call(data_home, "creator.city.scene.commit", &payload, 30_000)
+        }
+        "creator_city_scene_discard" => call(data_home, "creator.city.scene.discard", &json!({
+            "cityId": required_string(args, "cityId")?,
+            "candidateId": required_string(args, "candidateId")?,
+        }), 15_000),
+        "creator_city_scene_read" => {
+            let mut payload = json!({"cityId": required_string(args, "cityId")?});
+            if let Some(revision) = optional_u64(args, "revision")? { payload["revision"] = json!(revision); }
+            call(data_home, "creator.city.scene.read", &payload, 15_000)
         }
         "creator_city_list" => {
             let limit = args.get("limit").and_then(Value::as_u64).filter(|n| (1..=50).contains(n)).ok_or_else(|| ToolError::new("invalid_argument", "`limit` must be in 1..=50"))?;
@@ -1045,6 +1115,17 @@ pub fn run(name: &str, args: &Value, data_home: &Path, allow_local_writes: bool)
 #[cfg(test)]
 mod capture_tests {
     use super::*;
+
+    #[test]
+    fn official_asset_factory_is_discoverable_without_studio() {
+        let response = run("creator_capabilities_list", &json!({"category":"assets"}), Path::new("."), false).unwrap();
+        let factories = response["data"]["capabilities"]["factories"].as_array().unwrap();
+        let factory = factories.iter().find(|entry| entry["id"] == "official.aircraft.biplane").unwrap();
+        assert!(factory["digest"].as_str().is_some_and(|digest| digest.starts_with("sha256:") && digest.len() == 71));
+        assert_eq!(factory["parameterSchema"]["additionalProperties"], false);
+        assert_eq!(factory["animations"][0]["id"], "propeller");
+        assert!(factory.get("sourcePath").is_none());
+    }
 
     /// world.set 错误码（spec S4/§5.2）映射为可执行的 invalid_argument 提示。
     #[test]

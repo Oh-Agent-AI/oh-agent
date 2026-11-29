@@ -1,9 +1,10 @@
 //! 真机验收驱动（十步清单步骤④⑥的数据面）：对验收工作区跑候选链全流程
 //! fork → 修改 → 构建 → 无头测试 verdict → awaiting-review。
 //!
-//! 门控：仅当 `AGENT_VITALS_ACCEPTANCE_HOME`（真实 data_home）与
-//! `AGENT_VITALS_ACCEPTANCE_WORKSPACE`（gws-…）同时设置时才运行——普通
-//! `cargo test`（无环境变量）直接跳过，绝不触碰用户数据。
+//! 门控：设置 `AGENT_VITALS_ACCEPTANCE_HOME` 与 `AGENT_VITALS_ACCEPTANCE_WORKSPACE` 后，
+//! 候选链还要求 `AGENT_VITALS_ACCEPTANCE_CITY_ID`、`AGENT_VITALS_ACCEPTANCE_CITY_REVISION`
+//! 及从同一 Host 冻结快照取得的 `AGENT_VITALS_ACCEPTANCE_SNAPSHOT_DIGEST`。
+//! 人工接受有单独的候选 ID 门控。普通 `cargo test` 不修改验收数据。
 //! 证据 JSON 落 `AGENT_VITALS_ACCEPTANCE_EVIDENCE`（缺省 /tmp）。
 
 use serde_json::{json, Value};
@@ -20,20 +21,56 @@ fn dispatch(name: &str, args: &Value) -> Result<Value, agent_vitals_mcp::mcp::To
         .map(|value| value["data"].clone())
 }
 
+fn check_city_test_evidence(
+    tested: &Value, expected_source: &Value, candidate_id: &str, build_id: &str, scenario: &Value,
+) -> Result<(), &'static str> {
+    let telemetry = &tested["telemetry"];
+    if &tested["source"] != expected_source
+        || tested["worldSnapshotDigest"] != expected_source["snapshotDigest"]
+        || ["cityId", "cityRevision", "snapshotDigest"].iter().any(|&key| telemetry[key] != expected_source[key])
+    {
+        return Err("test must record and actually run the requested Host-frozen City snapshot");
+    }
+    if tested["candidateId"] != candidate_id || tested["buildId"] != build_id
+        || tested["scenarioId"] != scenario["scenarioId"] || tested["executionOk"] != true || tested["verdict"] != "passed"
+    {
+        return Err("the exact candidate build and scenario must pass");
+    }
+    let expected = scenario["assertions"].as_array().expect("acceptance scenario assertions");
+    let actual = tested["assertions"].as_array().ok_or("test did not return assertions")?;
+    if actual.len() != expected.len() || !expected.iter().all(|entry| actual.iter().any(|result|
+        result["id"] == entry["id"] && result["kind"] == entry["kind"] && result["status"] == "passed"))
+    {
+        return Err("all requested assertions must return passed");
+    }
+    if telemetry["counters"]["errors"].as_u64() != Some(0) {
+        return Err("runner telemetry must report zero errors");
+    }
+    Ok(())
+}
+
 #[test]
 fn acceptance_candidate_chain_round1() {
-    let Some(home) = acceptance_home() else {
+    if acceptance_home().is_none() {
         eprintln!("skip: AGENT_VITALS_ACCEPTANCE_HOME not set");
         return;
-    };
+    }
     let workspace_id = std::env::var("AGENT_VITALS_ACCEPTANCE_WORKSPACE")
         .expect("AGENT_VITALS_ACCEPTANCE_WORKSPACE must name the acceptance workspace");
+    let city_id = std::env::var("AGENT_VITALS_ACCEPTANCE_CITY_ID").expect("a saved City ID is required");
+    let city_revision = std::env::var("AGENT_VITALS_ACCEPTANCE_CITY_REVISION")
+        .expect("the saved City revision is required").parse::<u64>().expect("City revision must be an integer");
+    let snapshot_digest = std::env::var("AGENT_VITALS_ACCEPTANCE_SNAPSHOT_DIGEST")
+        .expect("the Host-frozen City snapshot digest is required");
+    assert!(snapshot_digest.strip_prefix("sha256:").is_some_and(|hex| hex.len() == 64
+        && hex.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))), "invalid snapshot digest");
+    let expected_source = json!({"source":"city","cityId":city_id,"cityRevision":city_revision,"snapshotDigest":snapshot_digest});
     let evidence_dir = std::path::PathBuf::from(
         std::env::var("AGENT_VITALS_ACCEPTANCE_EVIDENCE")
             .unwrap_or_else(|_| "/tmp/acceptance-evidence".into()),
     );
     std::fs::create_dir_all(&evidence_dir).unwrap();
-    let mut evidence = json!({ "workspaceId": workspace_id, "round": 1, "steps": [] });
+    let mut evidence = json!({ "workspaceId": workspace_id, "round": 1, "expectedSource": expected_source, "steps": [] });
     let mut record = |step: &str, payload: Value| {
         evidence["steps"].as_array_mut().unwrap().push(json!({"step": step, "result": payload}));
         std::fs::write(evidence_dir.join("candidate-chain-round1.json"),
@@ -41,10 +78,7 @@ fn acceptance_candidate_chain_round1() {
     };
 
     // ① 现势基线摘要（expectedBaseRevision CAS 的锚）。
-    let info_raw_result = agent_vitals_mcp::mcp::dispatch_with_permissions_options("creator_code_workspace_info", &json!({"workspaceId": workspace_id}), &home, true, false);
-    println!("workspace_info raw: {info_raw_result:?}");
-    let info = info_raw_result.unwrap();
-    let info = if info.get("data").is_some() { info["data"].clone() } else { info };
+    let info = dispatch("creator_code_workspace_info", &json!({"workspaceId": workspace_id})).unwrap();
     let base_revision = info["gameRevision"].as_str().unwrap().to_owned();
     println!("base revision: {base_revision}");
     record("baseline", info.clone());
@@ -106,15 +140,19 @@ fn acceptance_candidate_chain_round1() {
     });
     let tested = dispatch("creator_code_test", &json!({
         "workspaceId": workspace_id, "buildId": build_id, "candidateId": candidate_id,
-        "seed": 7, "ticks": 2400,
+        "seed": 7, "ticks": 2400, "cityId": city_id, "cityRevision": city_revision,
         "scenario": serde_json::to_string(&scenario).unwrap(),
     })).unwrap();
-    assert_eq!(tested["verdict"], "passed", "verdict must be passed: {tested}");
-    assert_eq!(tested["executionOk"], json!(true));
-    let assertions = tested["assertions"].as_array().unwrap();
-    assert!(assertions.iter().all(|a| a["status"] == "passed"), "{assertions:?}");
-    println!("verdict: passed; assertions: {}", assertions.len());
-    record("test", tested.clone());
+    check_city_test_evidence(&tested, &expected_source, &candidate_id, &build_id, &scenario)
+        .expect("City-backed scenario evidence");
+    println!("verdict: passed; all requested assertions verified");
+    let saved_test = dispatch("creator_code_test_record", &json!({"buildId":build_id})).unwrap();
+    for field in ["buildId", "candidateId", "source", "worldSnapshotDigest", "scenarioId", "executionOk", "verdict", "assertions"] {
+        assert_eq!(saved_test[field], tested[field], "persisted evidence differs at {field}");
+    }
+    assert_eq!(saved_test["workspaceRevision"], tested["gameRevision"]);
+    record("test", tested);
+    record("test_record", saved_test);
 
     // ⑦ 提交人工评审（awaiting-review；reviewBasis 诚实标注 tests-passed）。
     let submitted = dispatch("creator_code_candidate_submit", &json!({"candidateId": candidate_id})).unwrap();
@@ -129,14 +167,17 @@ fn acceptance_candidate_chain_round1() {
 /// 步骤⑧（用户决策"接受"）：CAS commit 回基线 + 幂等重放 + 基线前进核验。
 #[test]
 fn acceptance_commit_round1_user_accepted() {
-    let Some(home) = acceptance_home() else { eprintln!("skip"); return; };
+    if acceptance_home().is_none() { eprintln!("skip"); return; }
+    let Ok(candidate_id) = std::env::var("AGENT_VITALS_ACCEPTANCE_ACCEPT_CANDIDATE") else {
+        eprintln!("skip: no explicitly accepted candidate ID");
+        return;
+    };
     let workspace_id = std::env::var("AGENT_VITALS_ACCEPTANCE_WORKSPACE").unwrap();
     let evidence_dir = std::path::PathBuf::from(std::env::var("AGENT_VITALS_ACCEPTANCE_EVIDENCE").unwrap_or_else(|_| "/tmp".into()));
     std::fs::create_dir_all(&evidence_dir).unwrap();
 
-    // 候选记录（awaiting-review + lastBuildId 由 round1 落盘）。
-    let record: Value = serde_json::from_str(&std::fs::read_to_string(home.join(
-        "state/creator/code-games/candidates/candidate-1d4890ef1761f972/candidate.json")).unwrap()).unwrap();
+    let record = dispatch("creator_code_candidate_status", &json!({"candidateId":candidate_id})).unwrap();
+    assert_eq!(record["workspaceId"], workspace_id, "reviewed candidate belongs to another workspace");
     assert_eq!(record["status"], "awaiting-review");
     let base = record["baseRevision"].as_str().unwrap().to_owned();
 
@@ -164,4 +205,29 @@ fn acceptance_commit_round1_user_accepted() {
     let text = source["content"].as_str().unwrap();
     assert!(text.contains("Tower Defense v2") && text.contains("ENEMY_SPEED * 0.8 * dt"));
     println!("baseline now carries the v2 modifications; commit verified idempotent");
+}
+
+#[test]
+fn city_evidence_cannot_use_a_synthetic_run_or_an_inferred_snapshot() {
+    let source = json!({"source":"city","cityId":"city-acceptance","cityRevision":4,"snapshotDigest":"sha256:pinned"});
+    let scenario = json!({"scenarioId":"scenario","assertions":[{"id":"quiet","kind":"counterEquals"}]});
+    let valid = json!({"source":source,"worldSnapshotDigest":source["snapshotDigest"],"candidateId":"candidate","buildId":"build",
+        "executionOk":true,"verdict":"passed","scenarioId":"scenario","assertions":[{"id":"quiet","kind":"counterEquals","status":"passed"}],
+        "telemetry":{"cityId":source["cityId"],"cityRevision":4,"snapshotDigest":source["snapshotDigest"],"counters":{"errors":0}}});
+    let check = |value: &Value| check_city_test_evidence(value, &source, "candidate", "build", &scenario);
+    assert_eq!(check(&valid), Ok(()));
+    for (field, replacement) in [
+        ("source", json!({"source":"synthetic"})), ("worldSnapshotDigest", json!("sha256:wrong")),
+        ("assertions", json!([])), ("candidateId", json!("another-candidate")),
+    ] {
+        let mut invalid = valid.clone();
+        invalid[field] = replacement;
+        assert!(check(&invalid).is_err(), "{field}");
+    }
+    let mut inferred = valid.clone();
+    inferred["telemetry"].as_object_mut().unwrap().remove("snapshotDigest");
+    assert!(check(&inferred).is_err(), "a Host digest fallback cannot prove runner execution");
+    let mut noisy = valid.clone();
+    noisy["telemetry"]["counters"]["errors"] = json!(1);
+    assert!(check(&noisy).is_err(), "passed verdict cannot hide runner errors");
 }
