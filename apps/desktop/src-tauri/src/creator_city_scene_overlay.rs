@@ -332,15 +332,11 @@ fn validate_scene_receipt(receipt: &Value, candidate: &CitySceneCandidate) -> Re
     if receipt.keys().any(|key| !allowed.contains(&key.as_str())) { return Err("city_scene_receipt_invalid"); }
     if receipt.get("cityId").and_then(Value::as_str) != Some(candidate.city_id.as_str())
         || receipt.get("previewId").and_then(Value::as_str) != Some(candidate.preview_id.as_str())
+        || receipt.get("candidateId").and_then(Value::as_str) != Some(candidate.candidate_id.as_str())
+        || receipt.get("baseRevision").and_then(Value::as_u64) != Some(candidate.base_revision)
         || receipt.get("candidateRevision").and_then(Value::as_u64) != Some(candidate.candidate_revision)
         || receipt.get("sceneDigest").and_then(Value::as_str) != Some(candidate.scene_digest.as_str()) {
         return Err("city_scene_receipt_mismatch");
-    }
-    if let Some(candidate_id) = receipt.get("candidateId").and_then(Value::as_str) {
-        if candidate_id != candidate.candidate_id { return Err("city_scene_receipt_mismatch"); }
-    }
-    if let Some(base_revision) = receipt.get("baseRevision").and_then(Value::as_u64) {
-        if base_revision != candidate.base_revision { return Err("city_scene_receipt_mismatch"); }
     }
     if receipt.get("status").and_then(Value::as_str) != Some("rendered") {
         return Err("city_scene_receipt_invalid");
@@ -349,10 +345,8 @@ fn validate_scene_receipt(receipt: &Value, candidate: &CitySceneCandidate) -> Re
         || receipt.get("frameId").and_then(Value::as_u64).filter(|value| *value > 0).is_none() {
         return Err("city_scene_receipt_invalid");
     }
-    if let Some(errors) = receipt.get("errors") {
-        let errors = errors.as_array().ok_or("city_scene_receipt_invalid")?;
-        if !errors.is_empty() { return Err("city_scene_receipt_errors"); }
-    }
+    let errors = receipt.get("errors").and_then(Value::as_array).ok_or("city_scene_receipt_invalid")?;
+    if !errors.is_empty() { return Err("city_scene_receipt_errors"); }
     if let Some(ids) = receipt.get("renderedEntityIds") {
         let ids = ids.as_array().filter(|ids| ids.len() <= MAX_RECEIPT_ENTITY_IDS).ok_or("city_scene_receipt_invalid")?;
         if ids.iter().any(|id| id.as_str().is_none_or(|id| id.is_empty() || id.len() > 256)) {
@@ -707,7 +701,8 @@ mod tests {
 
     fn receipt_for(preview: &Value) -> Value {
         json!({"cityId": preview["cityId"].clone(), "previewId": preview["previewId"].clone(),
-            "candidateId": preview["candidateId"].clone(), "candidateRevision": preview["candidateRevision"].clone(),
+            "candidateId": preview["candidateId"].clone(), "baseRevision": preview["baseRevision"].clone(),
+            "candidateRevision": preview["candidateRevision"].clone(),
             "sceneDigest": preview["sceneDigest"].clone(), "generation": 1, "frameId": 77,
             "status": "rendered", "renderedEntityIds": [], "errors": []})
     }
@@ -787,6 +782,13 @@ mod tests {
         wrong_preview["previewId"] = json!("city-scene-preview-other");
         assert_eq!(commit_city_scene(&home, "owner", "studio-1", &city_id, candidate_id, 1, digest, preview_id, 0,
             "wrong-preview", true, &wrong_preview).unwrap_err(), "city_scene_receipt_mismatch");
+        for (key, code) in [("candidateId", "city_scene_receipt_mismatch"), ("baseRevision", "city_scene_receipt_mismatch"),
+            ("errors", "city_scene_receipt_invalid")] {
+            let mut incomplete = receipt_for(&preview);
+            incomplete.as_object_mut().unwrap().remove(key);
+            assert_eq!(commit_city_scene(&home, "owner", "studio-1", &city_id, candidate_id, 1, digest, preview_id, 0,
+                "incomplete", true, &incomplete).unwrap_err(), code);
+        }
         assert_eq!(crate::creator_cities::read_city(&home, &city_id).unwrap()["revision"], 0);
         assert_eq!(read_scene_overlay(&home, &city_id, 0).unwrap(), None);
         commit_city_scene(&home, "owner", "studio-1", &city_id, candidate_id, 1, digest, preview_id, 0,
