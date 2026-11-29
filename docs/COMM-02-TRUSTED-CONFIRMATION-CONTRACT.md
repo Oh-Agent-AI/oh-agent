@@ -1,8 +1,9 @@
 # Oh Agent COMM-02 · Trusted Confirmation Contract（可信确认合同）
 
-> 版本：v0.2 · 已提交 dev，设计待批准，代码未实现  
-> 日期：2026-11-30（v0.2 按评审修订）  
-> 状态：**已提交 dev，设计待批准，代码未实现。** 文中标"拟新增"的类型、函数与工具行为都是建议；标"现有"的符号已在 `dev`（`16649309`）或 #67 分支的源码上核对。  
+> 版本：v0.3 · 已提交 dev，设计待批准，代码未实现  
+> 日期：2026-11-30（v0.3 修正事务接口：逐项事务）  
+> 状态：**已提交 dev，设计待批准，代码未实现。**  
+> 评审记录：2026-11-30 原则批准；v0.2 采纳三项决定与四处收口；v0.3 修正 §3.2/§4 的整组单事务表述，改为逐项事务（评审指出接口草案与 §6 的部分成功语义矛盾）。 文中标"拟新增"的类型、函数与工具行为都是建议；标"现有"的符号已在 `dev`（`16649309`）或 #67 分支的源码上核对。  
 > 关联：[Tool Grant Contract](COMM-02-TOOL-GRANT-CONTRACT.md) · [VerifiedOutcome Contract](COMM-02-VERIFIED-OUTCOME-CONTRACT.md) · [端到端场景：可驾驶的邮轮](COMM-02-E2E-CRUISE-SHIP-SCENARIO.md)  
 > 贯穿原则：**Studio 负责授权和验证，Agent 负责创作和迭代。**
 
@@ -115,14 +116,20 @@ pub struct ConfirmationAuthorization {
 }
 
 /// 只允许 Studio 桥调用；其它通道在进入这个函数之前就被拒绝。
-pub fn authorize_confirmation(tx: &rusqlite::Transaction<'_>, request: &ConfirmRequest) -> Result<ConfirmationAuthorization, ToolError>;
+/// 读校验（§4 第 1–2、5–6 项）并生成授权记录。
+pub fn authorize_confirmation(db: &rusqlite::Connection, request: &ConfirmRequest) -> Result<ConfirmationAuthorization, ToolError>;
 
-/// 校验 + 提交 + 置 consumed 在同一个事务里完成。返回每项的提交回执。
+/// 逐项提交（v0.3 修正：**每个 CommitItem 一个独立事务**，整组不进同一个事务）：
+/// 单项事务内原子完成「该作品存储里的提交 + 该项回执 + 授权状态推进」；
+/// 第 k 项失败即停止——已成功项不回滚，授权置为 partially-consumed。
+/// 重试只处理 receipts 里仍为 null 的项；整组状态由
+/// pending / partially-consumed / consumed 管理，全部项成功才 consumed。
+/// 跨存储（作品存储 / 任务账本）的崩溃恢复沿用既有三步意图 + operationId 幂等。
 pub fn commit_with_confirmation(
-    tx: &rusqlite::Transaction<'_>,
-    confirmation: &ConfirmationAuthorization,
+    db: &rusqlite::Connection,
+    confirmation: &mut ConfirmationAuthorization,
     commit: &dyn Fn(&CommitItem) -> Result<CommitReceipt, &'static str>,
-) -> Result<Vec<CommitReceipt>, ToolError>;
+) -> Vec<Result<CommitReceipt, ToolError>>;
 ```
 
 ## 4. Host 验证机制
@@ -143,7 +150,7 @@ Commit API 在执行任何写入之前，按顺序核对：
 
 第 3 项是"候选被修改后旧授权立即失效"的落点：不需要主动去作废每一条旧授权，候选的修订号或摘要一变，比较就不成立。
 
-所有检查、实际提交、把授权置为 `consumed`，放在同一个数据库事务里（作品存储支持事务的部分）。这延续现有 `confirm_task_save` 的三步意图模式：先登记意图，再提交，再落定；中途崩溃由同一 `operationId` 的重试收尾。
+事务边界与 §6 一致（v0.3 修正）：**每个提交项一个独立事务**，项内原子完成该作品的提交与其回执/授权状态推进；第 k 项失败即停止，已成功项不回滚，授权置为 `partially-consumed`；全部项成功才 `consumed`。跨存储崩溃恢复延续现有 `confirm_task_save` 的三步意图模式（登记意图 → 提交 → 落定），中途崩溃由同一 `operationId` 的重试收尾——这与"整组放进同一个事务"是两种合同，v0.2 的接口草案曾错误地写成后者，v0.3 已对齐 §6。
 
 ## 5. 防伪造
 
