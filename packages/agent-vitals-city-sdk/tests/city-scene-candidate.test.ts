@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { citySceneCandidateMatches, createCitySceneCandidate, restoreCitySceneCandidate, reviseCitySceneCandidate } from "../src/citySceneCandidate";
+import { citySceneCandidateMatches, createCitySceneCandidate, restoreCitySceneCandidate, reviseCitySceneCandidate, revertCitySceneCandidate } from "../src/citySceneCandidate";
 import { OFFICIAL_ASSET_FACTORIES_V1 } from "../src/creatorAssetFactories";
 
 const empty = { schemaVersion: 2, objects: [], paths: [] };
@@ -50,4 +50,26 @@ test("restore validates the exact persisted identity and content before returnin
   assert.equal(restoreCitySceneCandidate(edited.value, { ...edited.value, cityId: "city-b" }).ok, false);
   assert.equal(restoreCitySceneCandidate({ ...edited.value, extra: true }, edited.value).ok, false);
   assert.equal(restoreCitySceneCandidate({ ...edited.value, candidateRevision: Number.MAX_SAFE_INTEGER + 1 }, edited.value).ok, false);
+});
+
+test("undo and redo create new revisions and reject stale or foreign history", () => {
+  const initial = createCitySceneCandidate({ cityId: "city-a", candidateId: "candidate-1", baseRevision: 3, scene: empty });
+  assert.ok(initial.ok);
+  const edited = reviseCitySceneCandidate(initial.value, initial.value, [{ op: "scene.object.upsert", object: model }, { op: "scene.path.upsert", path }]);
+  assert.ok(edited.ok);
+  const undone = revertCitySceneCandidate(edited.value, edited.value, initial.value, initial.value);
+  assert.ok(undone.ok);
+  assert.equal(undone.value.candidateRevision, 2);
+  assert.equal(undone.value.sceneDigest, initial.value.sceneDigest);
+  const redone = revertCitySceneCandidate(undone.value, undone.value, edited.value, edited.value);
+  assert.ok(redone.ok);
+  assert.equal(redone.value.candidateRevision, 3);
+  assert.equal(redone.value.sceneDigest, edited.value.sceneDigest);
+  assert.equal(revertCitySceneCandidate(undone.value, edited.value, initial.value, initial.value).ok, false);
+  const foreign = createCitySceneCandidate({ cityId: "city-b", candidateId: "candidate-1", baseRevision: 3, scene: empty });
+  assert.ok(foreign.ok);
+  assert.equal(revertCitySceneCandidate(edited.value, edited.value, foreign.value, foreign.value).ok, false);
+  assert.equal(revertCitySceneCandidate(edited.value, edited.value, edited.value, edited.value).ok, false);
+  assert.equal(revertCitySceneCandidate(edited.value, edited.value, { ...initial.value, scene: edited.value.scene }, initial.value).ok, false);
+  assert.equal(edited.value.scene.objects.length, 1);
 });

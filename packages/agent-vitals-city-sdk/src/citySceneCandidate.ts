@@ -80,6 +80,26 @@ export function reviseCitySceneCandidate(candidate: CitySceneCandidateV1, expect
     sceneDigest: computeSceneDigestV2(edited.value), scene: edited.value }) };
 }
 
+/**
+ * Produce a new candidate revision from an authorized historical snapshot.
+ * The caller must obtain `historicalIdentity` and snapshot from the Host's
+ * scoped history; this pure operation does not authenticate either input.
+ */
+export function revertCitySceneCandidate(candidate: CitySceneCandidateV1, expected: CitySceneCandidateIdentityV1,
+  historical: unknown, historicalIdentity: CitySceneCandidateIdentityV1): Result<CitySceneCandidateV1> {
+  const current = restoreCitySceneCandidate(candidate, expected);
+  if (!current.ok) return current;
+  if (current.value.candidateRevision === Number.MAX_SAFE_INTEGER)
+    return failure("city_scene_revision_exhausted", "Candidate revision cannot advance.");
+  const previous = restoreCitySceneCandidate(historical, historicalIdentity);
+  if (!previous.ok) return previous;
+  if (previous.value.cityId !== current.value.cityId || previous.value.candidateId !== current.value.candidateId
+    || previous.value.baseRevision !== current.value.baseRevision || previous.value.candidateRevision >= current.value.candidateRevision)
+    return failure("city_scene_history_mismatch", "Historical snapshot must belong to an earlier revision of this candidate.");
+  return { ok: true, diagnostics: [], value: Object.freeze({ ...current.value,
+    candidateRevision: current.value.candidateRevision + 1, sceneDigest: previous.value.sceneDigest, scene: previous.value.scene }) };
+}
+
 /** Identity comparison alone is not authorization, a renderer receipt or a commit. */
 export function citySceneCandidateMatches(candidate: CitySceneCandidateV1, expected: CitySceneCandidateIdentityV1): boolean {
   return validId(candidate.cityId) && validId(candidate.candidateId) && revision(candidate.baseRevision) && revision(candidate.candidateRevision)
