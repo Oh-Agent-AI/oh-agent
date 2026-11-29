@@ -414,7 +414,9 @@ export class WorldSceneReconciler {
     const entity = this.runtime.get(id);
     const instance = entity?.lease?.instance;
     if (!instance?.applyParameters || after.parameters === null) return false;
-    return instance.canApplyParameters?.(after.parameters) !== false;
+    // An updater alone is not a promise that this particular edit is safe in
+    // place. Without an affirmative preflight, stage a replacement instead.
+    return instance.canApplyParameters?.(after.parameters) === true;
   }
 
   private async stageEntity(entity: SceneEntityDefinition, stage: PendingStage, generation: number): Promise<void> {

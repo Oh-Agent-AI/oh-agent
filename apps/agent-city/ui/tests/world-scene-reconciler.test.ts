@@ -290,6 +290,19 @@ test("a colour change updates the existing instance in place and never re-acquir
   assert.deepEqual(h.behavior.events, ["attach:a"]);
 });
 
+test("an updater without a capability check stages a replacement", async () => {
+  const h = harness(scope, undefined, true, asset => { delete asset.canApplyParameters; });
+  await apply(h, scene([plane("a")]));
+  const original = h.assets[0]!;
+  const result = await apply(h, scene([plane("a", "#0000ff")]), "rev-2");
+  assert.equal(result.status, "rendered");
+  assert.equal(h.assets.length, 2);
+  assert.equal(original.releases, 1);
+  assert.equal(h.assets[1]!.color(), "#0000ff");
+  assert.equal(h.manager.stats().live, 1);
+  h.reconciler.dispose();
+});
+
 test("a structural factory parameter change stages a new instance before swapping the old one", async () => {
   const h = harness();
   await apply(h, scene([plane("a", "#c8452c", 1)]), "rev-1");
