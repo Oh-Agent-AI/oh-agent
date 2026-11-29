@@ -410,6 +410,11 @@ pub(crate) fn preview_city_scene(home: &Path, owner: &str, instance: &str, city_
     };
     let mut store = candidates().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     sweep_candidates(&mut store);
+    // A scene commit may have advanced the City while this candidate was being
+    // prepared outside the lock. Do not publish an already-obsolete preview.
+    if crate::creator_cities::read_city(home, city_id)?.get("revision").and_then(Value::as_u64) != Some(base_revision) {
+        return Err("revision_conflict");
+    }
     if let Some(previous) = store.get(&candidate_id) {
         if previous.candidate_revision + 1 != next_revision { return Err("city_scene_candidate_stale"); }
     } else if existing_candidate {
@@ -468,6 +473,19 @@ pub(crate) fn commit_city_scene(home: &Path, owner: &str, instance: &str, city_i
     // Re-check the grant at commit time: the world package may have been uninstalled or
     // re-pinned between preview and commit, and the receipt only proves the old bytes.
     validate_city_scene_assets(home, city_id, &candidate.scene)?;
+    // Preview preparation is deliberately outside the mutex. Revalidate after
+    // expensive asset checks and serialize the final check with preview/discard
+    // until the City CAS has committed; otherwise an older revision can be
+    // committed after a newer candidate has already been published.
+    let store = candidates().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let current = store.get(candidate_id).ok_or("city_scene_candidate_expired")?;
+    if current.created.elapsed() > SCENE_CANDIDATE_TTL { return Err("city_scene_candidate_expired"); }
+    if current.owner != owner || current.instance != instance { return Err("permission_denied"); }
+    if current.city_id != city_id { return Err("city_scene_candidate_scope_mismatch"); }
+    if current.base_revision != expected_revision { return Err("revision_conflict"); }
+    if current.candidate_revision != candidate_revision || current.scene_digest != scene_digest || current.preview_id != preview_id {
+        return Err("city_scene_candidate_stale");
+    }
     let proof = ReviewedScene {
         reviewed_actor: owner.to_owned(),
         city_id: candidate.city_id.clone(),
@@ -482,6 +500,7 @@ pub(crate) fn commit_city_scene(home: &Path, owner: &str, instance: &str, city_i
     // City revision CAS (baseRevision no longer equals the current revision). Discard
     // or expiry is the only way an uncommitted candidate disappears.
     let result = commit_reviewed_scene_with(home, owner, operation_id, &proof, Some(receipt))?;
+    drop(store);
     Ok(result)
 }
 
@@ -761,6 +780,45 @@ mod tests {
             &receipt_for(&second)).unwrap();
         assert_eq!(committed["revision"], 1);
         assert_eq!(read_scene_overlay(&home, &city_id, 1).unwrap().unwrap()["scene"]["objects"].as_array().unwrap().len(), 2);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn preview_cannot_publish_an_obsolete_revision_during_commit() {
+        use std::time::{Duration, Instant};
+        let home = temp_home("w03-scene-commit-preview-race-");
+        let city_id = new_city(&home);
+        let preview = preview_city_scene(&home, "owner", "studio-1", &city_id, 0, None, None, &scene_ops("plane-1", 0)).unwrap();
+        let candidate_id = preview["candidateId"].as_str().unwrap().to_owned();
+        let receipt = receipt_for(&preview);
+        let db = database(&home).unwrap();
+        db.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let commit_home = home.clone();
+        let commit_city = city_id.clone();
+        let commit_candidate = candidate_id.clone();
+        let commit_preview = preview.clone();
+        let worker = std::thread::spawn(move || commit_city_scene(&commit_home, "owner", "studio-1", &commit_city,
+            &commit_candidate, 1, commit_preview["sceneDigest"].as_str().unwrap(),
+            commit_preview["previewId"].as_str().unwrap(), 0, "race-commit", true, &receipt));
+        // The held database write lock makes the final candidate lock observable.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if candidates().try_lock().is_err() {
+                std::thread::sleep(Duration::from_millis(20));
+                if candidates().try_lock().is_err() { break; }
+            }
+            assert!(Instant::now() < deadline, "commit did not acquire candidate lock");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let edit_home = home.clone();
+        let edit_city = city_id.clone();
+        let edit_candidate = candidate_id.clone();
+        let editor = std::thread::spawn(move || preview_city_scene(&edit_home, "owner", "studio-1", &edit_city,
+            0, Some(&edit_candidate), Some(1), &scene_ops("plane-2", 1)));
+        db.execute_batch("COMMIT").unwrap();
+        assert_eq!(worker.join().unwrap().unwrap()["revision"], 1);
+        assert_eq!(editor.join().unwrap().unwrap_err(), "revision_conflict");
+        assert_eq!(crate::creator_cities::read_city(&home, &city_id).unwrap()["revision"], 1);
         std::fs::remove_dir_all(home).unwrap();
     }
 
