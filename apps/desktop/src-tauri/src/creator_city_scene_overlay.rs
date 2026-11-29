@@ -22,6 +22,28 @@ struct ReviewedScene {
     scene: Value,
 }
 
+/// Resolve one immutable City revision. Missing overlay is the legacy empty
+/// world; malformed or no-longer-resolvable overlays fail closed. This helper
+/// does not grant access to a caller and is not registered as a host route.
+fn read_scene_overlay(home: &Path, city_id: &str, city_revision: u64) -> Result<Option<Value>, &'static str> {
+    if !valid_id(city_id) || city_revision > MAX_SAFE_REVISION { return Err("city_scene_identity_invalid"); }
+    let document = crate::creator_cities::read_city_revision(home, city_id, city_revision)?;
+    let Some(overlay) = document.get("sceneOverlay") else { return Ok(None); };
+    let raw = overlay.as_object().ok_or("city_scene_invalid")?;
+    if raw.len() != 3 || overlay["schemaVersion"] != 1 || !raw.contains_key("scene") || !raw.contains_key("sceneDigest") {
+        return Err("city_scene_invalid");
+    }
+    let scene = &overlay["scene"];
+    if serde_json::to_vec(scene).map_err(|_| "city_scene_invalid")?.len() > MAX_SCENE_BYTES {
+        return Err("city_scene_budget_exceeded");
+    }
+    let checked = crate::embedded_city_sdk::invoke("scene.v2.validate", &json!({"raw":scene}))?;
+    if checked["ok"] != true || checked["sceneDigest"].as_str() != overlay["sceneDigest"].as_str() {
+        return Err("city_scene_invalid");
+    }
+    Ok(Some(json!({"schemaVersion":1,"sceneDigest":checked["sceneDigest"],"scene":checked["value"]})))
+}
+
 fn commit_reviewed_scene(home: &Path, actor: &str, operation_id: &str, proof: &ReviewedScene) -> Result<Value, &'static str> {
     if !valid_id(actor) || !valid_id(operation_id) || !valid_id(&proof.city_id) || !valid_id(&proof.candidate_id)
         || proof.base_revision >= MAX_SAFE_REVISION || proof.candidate_revision > MAX_SAFE_REVISION {
@@ -86,12 +108,25 @@ fn commit_reviewed_scene(home: &Path, actor: &str, operation_id: &str, proof: &R
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn scenic_scene() -> Value {
+        let catalog: Value = serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/creator/capabilities.json"))).unwrap();
+        let factory = &catalog["capabilities"]["categories"]["assets"]["factories"][0];
+        let objects: Vec<Value> = (0..3).map(|index| json!({"id":format!("plane-{index}"),"kind":"model",
+            "asset":{"kind":"factory","id":factory["id"],"version":factory["version"],"digest":factory["digest"],"params":{}},
+            "transform":{"positionMeters":{"x":index * 10,"y":50,"z":0},"rotationRadians":{"x":0,"y":0,"z":0},"scale":{"x":1,"y":1,"z":1}},
+            "components":{"placement":{"kind":"air","minClearanceMeters":10},"motion":{"kind":"path-follow","pathId":format!("route-{index}"),
+                "speedMetersPerSecond":10,"loop":true,"orientToPath":true,"phase01":0},"animation":{"id":"propeller","version":"1","enabled":true}}})).collect();
+        let paths: Vec<Value> = (0..3).map(|index| json!({"id":format!("route-{index}"),"interpolation":"polyline","closed":true,
+            "pointsMeters":[{"x":index * 10,"y":50,"z":0},{"x":index * 10 + 10,"y":50,"z":0},{"x":index * 10,"y":50,"z":10}]})).collect();
+        json!({"schemaVersion":2,"objects":objects,"paths":paths})
+    }
+
     #[test]
     fn commits_exact_scene_once_and_recovers_revision_history() {
         let home = std::env::temp_dir().join(crate::creator_store::new_id("w03-overlay-").unwrap());
         let city = crate::creator_cities::create_city(&home, "owner", "create", "Test", 42, &json!({"schemaVersion":1})).unwrap();
         let city_id = city["cityId"].as_str().unwrap().to_owned();
-        let scene = json!({"schemaVersion":2,"objects":[],"paths":[]});
+        let scene = scenic_scene();
         let checked = crate::embedded_city_sdk::invoke("scene.v2.validate", &json!({"raw":scene})).unwrap();
         let mut proof = ReviewedScene { city_id: city_id.clone(), candidate_id: "candidate-1".into(), candidate_revision: 1,
             base_revision: 0, scene_digest: checked["sceneDigest"].as_str().unwrap().into(), scene };
@@ -100,12 +135,39 @@ mod tests {
         assert_eq!(commit_reviewed_scene(&home, "owner", "commit", &proof).unwrap(), first);
         assert_eq!(crate::creator_cities::read_city_revision(&home, &city_id, 0).unwrap().get("sceneOverlay"), None);
         assert_eq!(crate::creator_cities::read_city_revision(&home, &city_id, 1).unwrap()["sceneOverlay"]["sceneDigest"], proof.scene_digest);
+        assert_eq!(read_scene_overlay(&home, &city_id, 0).unwrap(), None);
+        let restored = read_scene_overlay(&home, &city_id, 1).unwrap().unwrap();
+        assert_eq!(restored["sceneDigest"], proof.scene_digest);
+        assert_eq!(restored["scene"]["objects"].as_array().unwrap().len(), 3);
+        assert_eq!(restored["scene"]["paths"].as_array().unwrap().len(), 3);
         assert_eq!(commit_reviewed_scene(&home, "owner", "new-op", &proof).unwrap_err(), "revision_conflict");
         proof.candidate_revision = 2;
         assert_eq!(commit_reviewed_scene(&home, "owner", "commit", &proof).unwrap_err(), "operation_id_conflict");
         proof.scene_digest = format!("sha256:{}", "0".repeat(64));
         assert_eq!(commit_reviewed_scene(&home, "owner", "bad", &proof).unwrap_err(), "city_scene_invalid");
         assert_eq!(crate::creator_cities::read_city(&home, &city_id).unwrap()["revision"], 1);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn restored_overlay_rejects_corrupt_content_and_wrong_revision() {
+        let home = std::env::temp_dir().join(crate::creator_store::new_id("w03-restore-").unwrap());
+        let city = crate::creator_cities::create_city(&home, "owner", "create", "Test", 42, &json!({"schemaVersion":1})).unwrap();
+        let city_id = city["cityId"].as_str().unwrap().to_owned();
+        let scene = json!({"schemaVersion":2,"objects":[],"paths":[]});
+        let checked = crate::embedded_city_sdk::invoke("scene.v2.validate", &json!({"raw":scene})).unwrap();
+        let proof = ReviewedScene { city_id: city_id.clone(), candidate_id: "candidate-1".into(), candidate_revision: 1,
+            base_revision: 0, scene_digest: checked["sceneDigest"].as_str().unwrap().into(), scene };
+        commit_reviewed_scene(&home, "owner", "commit", &proof).unwrap();
+        let db = database(&home).unwrap();
+        let mut stored = crate::creator_cities::read_city_revision(&home, &city_id, 1).unwrap();
+        stored["sceneOverlay"]["sceneDigest"] = json!(format!("sha256:{}", "0".repeat(64)));
+        db.execute("UPDATE creator_city_revisions SET document_json=?1 WHERE city_id=?2 AND revision=1",
+            params![canonical_json(&stored).unwrap(),city_id]).unwrap();
+        drop(db);
+        assert_eq!(read_scene_overlay(&home, &city_id, 1).unwrap_err(), "city_scene_invalid");
+        assert_eq!(read_scene_overlay(&home, &city_id, 2).unwrap_err(), "creator_city_revision_unavailable");
+        assert_eq!(read_scene_overlay(&home, "city-other", 1).unwrap_err(), "creator_city_revision_unavailable");
         std::fs::remove_dir_all(home).unwrap();
     }
 
