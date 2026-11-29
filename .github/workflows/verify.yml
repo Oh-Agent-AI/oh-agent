@@ -102,6 +102,17 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
+      # tower_defense 端到端测试做真实 esbuild 构建（city-game-sdk）；干净检出没有
+      # 这个 node_modules 时以 Cannot find package 'esbuild' 失败——与差分作业共用
+      # 同一份准备步骤（DEVELOPMENT.md「Build and develop」的同款清单）。
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: 安装 Code Game 构建器依赖
+        run: |
+          npm ci --prefix packages/agent-vitals-city-sdk
+          npm run build --prefix packages/agent-vitals-city-sdk
+          npm ci --prefix packages/city-game-sdk
       - name: cargo test
         run: cargo test --release
       - name: clippy（扫描路径上不得有 unwrap —— ENGINEERING §4.5）
