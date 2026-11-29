@@ -273,6 +273,17 @@ export function parseStudioToolCall(event: Pick<StudioTaskEvent, "data" | "event
     startedAtMs, durationMs, updateCount, eventId: event.eventId, seq: event.seq });
 }
 
+/** 截断标记（执行器事件的 `data.toolCallTruncated`）：超出跟踪上限后宿主不再逐项记录调用。 */
+export type StudioToolCallTruncation = Readonly<{ tracked: number; omitted: number; eventId: number; seq: number }>;
+export function parseStudioToolCallTruncation(event: Pick<StudioTaskEvent, "data" | "eventId" | "seq">): StudioToolCallTruncation | null {
+  const marker = object(object(event.data)?.toolCallTruncated);
+  if (!marker) return null;
+  const tracked = count(marker.tracked);
+  const omitted = count(marker.omitted);
+  if (tracked === null || omitted === null || tracked === 0 || omitted === 0) return null;
+  return Object.freeze({ tracked, omitted, eventId: event.eventId, seq: event.seq });
+}
+
 export function parseStudioCapabilityStatus(value: unknown): StudioCapabilityStatus {
   const row = object(value); const capabilities = row?.capabilities;
   if (!row || typeof row.studioOnline !== "boolean" || !Array.isArray(capabilities)) throw new Error("creator_capability_invalid");

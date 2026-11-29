@@ -1,4 +1,4 @@
-import { parseStudioToolCall, type StudioSessionTask, type StudioTask, type StudioTaskEvent, type StudioTaskPhase, type StudioToolCall, type StudioToolCallKind, type StudioToolCallStatus } from "../../contracts/studioTask";
+import { parseStudioToolCall, parseStudioToolCallTruncation, type StudioSessionTask, type StudioTask, type StudioTaskEvent, type StudioTaskPhase, type StudioToolCall, type StudioToolCallKind, type StudioToolCallStatus, type StudioToolCallTruncation } from "../../contracts/studioTask";
 
 /**
  * 会话时间线行模型（T3 MessagesTimeline.logic 的领域化简化：discriminated union
@@ -66,9 +66,34 @@ export function projectToolCalls(events: readonly StudioTaskEvent[]): readonly S
   const latest = new Map<string, StudioToolCall>();
   for (const event of [...events].sort((a, b) => a.seq - b.seq || a.eventId - b.eventId)) {
     const call = parseStudioToolCall(event);
-    if (call) latest.set(call.callId, call);
+    if (!call) continue;
+    // 终态是吸收态：迟到的非终态快照不覆盖已结束的调用（与宿主状态机同一条规则，也兜住旧宿主已落库的事件）。
+    const previous = latest.get(call.callId);
+    if (previous && TOOL_CALL_TERMINAL.has(previous.status) && !TOOL_CALL_TERMINAL.has(call.status)) continue;
+    latest.set(call.callId, call);
   }
   return Object.freeze([...latest.values()].sort((a, b) => a.startedAtMs - b.startedAtMs || a.seq - b.seq));
+}
+
+/** 截断标记取 seq 最新的一条：节流期间的中间计数之后，宿主在执行结束时会补一条精确计数。 */
+export function projectToolCallTruncation(events: readonly StudioTaskEvent[]): StudioToolCallTruncation | null {
+  let latest: StudioToolCallTruncation | null = null;
+  for (const event of events) {
+    const marker = parseStudioToolCallTruncation(event);
+    if (marker && (!latest || marker.seq > latest.seq || (marker.seq === latest.seq && marker.eventId > latest.eventId))) latest = marker;
+  }
+  return latest;
+}
+
+/**
+ * 列表标题里的截断说明。有两个不同的数字要如实区分：宿主的跟踪上限（tracked /
+ * omitted），以及 Studio 自己的事件窗口（200 条）裁掉了多少更早的快照——不能把
+ * 「当前显示的条数」读成总数。
+ */
+export function toolCallTruncationNote(truncation: StudioToolCallTruncation, visibleCount: number): string {
+  const window = visibleCount === 0 ? "更早的调用已移出当前事件窗口"
+    : visibleCount < truncation.tracked ? `列表只显示最近 ${visibleCount} 次` : "";
+  return `另有 ${truncation.omitted} 次未逐项记录${window ? `，${window}` : ""}`;
 }
 
 const TOOL_CALL_TERMINAL: ReadonlySet<StudioToolCallStatus> = new Set<StudioToolCallStatus>(["succeeded", "failed", "cancelled"]);

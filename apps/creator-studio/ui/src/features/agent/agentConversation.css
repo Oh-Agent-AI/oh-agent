@@ -73,6 +73,7 @@
 /* COMM-01 工具调用列表：执行器上报的生命周期（与 Host 验证状态分开展示）。 */
 .agent-tool-calls { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid #d8e3de; border-radius: 10px; background: #f7faf8; color: #506b61; font-size: 12px; }
 .agent-tool-calls-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.agent-tool-calls-truncated { color: #6b5a2e; }
 .agent-tool-calls ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
 .agent-tool-calls li { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .agent-tool-calls li code { color: #17483b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

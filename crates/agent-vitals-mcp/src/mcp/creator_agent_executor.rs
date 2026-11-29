@@ -693,6 +693,13 @@ const ACP_LINE_BYTES: usize = 4 * 1024 * 1024;
 /// 快照是 agent-reported 的执行器观察：tool_call 成功不代表 Host 已保存任何东西。
 const MAX_TRACKED_TOOL_CALLS: usize = 256;
 const MAX_TOOL_LABEL_CHARS: usize = 128;
+/// 标签里单个字母数字段的上限：更长的不分段串更像哈希或密钥片段，而不是工具名。
+const MAX_TOOL_LABEL_SEGMENT_CHARS: usize = 24;
+/// 超出跟踪上限后，每这么多个未逐项记录的调用发一条截断标记；执行结束再补一条精确计数。
+const TOOL_CALL_TRUNCATION_INTERVAL: u64 = 32;
+/// callId 替身的进程内序号：跨执行单调递增——修复轮会为同一任务再开一个账本，
+/// 按账本内序号编号会让不同轮次的替身在 UI 投影里撞成一条。
+static SURROGATE_CALL_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[derive(Clone, Debug)]
 struct ToolCallSnapshot {
@@ -725,13 +732,40 @@ fn tool_status_label(status: &str) -> &'static str {
 
 fn tool_terminal(status: &str) -> bool { matches!(status, "succeeded" | "failed" | "cancelled") }
 
-/// 只放行标识符形态的标签（ASCII 字母数字与 `_ . : -`，不以 `.` 开头）：ACP 的
-/// title 是 agent 可控的自由文本，路径、命令或提示词片段不能借道进账本。
-fn tool_identifier(value: &Value) -> Option<String> {
-    let text = value.as_str()?;
+/// Codex 的 `item.completed` 不等于调用成功：MCP 工具看自身 `status`，命令看退出码，
+/// 任何条目带上非空 `error` 字段也按失败计。
+fn codex_item_failed(item: &Value, mcp: bool) -> bool {
+    !item["error"].is_null()
+        || if mcp { item["status"] == json!("failed") } else { item["exit_code"].as_i64().is_some_and(|code| code != 0) }
+}
+
+/// 只放行可安全展示的标识符标签，两道检查。其一是字符集：ASCII 字母数字与
+/// `_ . : -`、不以 `.` 开头，挡住路径、命令与自由文本。其二是形态：按分隔符切段，
+/// 任一段过长、字母与数字混杂、大写加数字或纯数字过长，都按 token 形态处理——
+/// ACP 的 title/callId 是 agent 可控文本，不能只靠字符集。
+///
+/// 这是展示标签的保守白名单，不是通用的敏感数据识别：它降低裸 token 借标识符外形
+/// 进账本的可能，不保证识别所有敏感串（例如短的字母数字混合口令）。不放行的标签整体
+/// 回退为类别，一个字符都不进账本；事件账本只留在本机。
+fn tool_identifier(value: &Value) -> Option<String> { value.as_str().and_then(safe_label) }
+
+fn safe_label(text: &str) -> Option<String> {
     if text.is_empty() || text.starts_with('.') || text.chars().count() > MAX_TOOL_LABEL_CHARS { return None; }
-    text.chars().all(|character| character.is_ascii_alphanumeric() || matches!(character, '_' | '.' | ':' | '-'))
-        .then(|| text.to_owned())
+    if !text.chars().all(|character| character.is_ascii_alphanumeric() || matches!(character, '_' | '.' | ':' | '-')) { return None; }
+    let token_shaped = text.split(['_', '.', ':', '-']).any(|segment| {
+        let mut upper = 0;
+        let mut lower = 0;
+        let mut digits = 0;
+        for character in segment.chars() {
+            if character.is_ascii_uppercase() { upper += 1 } else if character.is_ascii_lowercase() { lower += 1 } else { digits += 1 }
+        }
+        // 字母与数字在同一段里深度混杂（≥4 个数字）按 token 形态处理；阈值停在 4 是为了
+        // 放过 H264 / SHA256 / UTF8 这类编解码器与哈希风格的名字。
+        let length = upper + lower + digits;
+        length > MAX_TOOL_LABEL_SEGMENT_CHARS || digits == length && length >= 8
+            || upper + lower >= 3 && digits >= 4 || length >= 12 && digits >= 1 && upper >= 1
+    });
+    (!token_shaped).then(|| text.to_owned())
 }
 
 fn elapsed_ms(started: Instant) -> u64 { started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64 }
@@ -741,11 +775,11 @@ fn emit_tool_call(callback: &AgentProgressCallback, call: &ToolCallSnapshot) {
     progress(callback, "executor-output", &summary, json!({"toolCall":call.to_json()}));
 }
 
-/// 一次执行内的工具调用账本：callId → 最新快照；只在首次出现或状态转换时出事件。
-struct ToolCallLedger { started: Instant, calls: std::collections::HashMap<String, ToolCallSnapshot>, overflow_reported: bool }
+/// 一次执行内的工具调用账本：callId → 最新快照；只在首次出现、状态转换或标题细化时出事件。
+struct ToolCallLedger { started: Instant, calls: std::collections::HashMap<String, ToolCallSnapshot>, omitted: u64 }
 
 impl ToolCallLedger {
-    fn new() -> Self { Self { started: Instant::now(), calls: std::collections::HashMap::new(), overflow_reported: false } }
+    fn new() -> Self { Self { started: Instant::now(), calls: std::collections::HashMap::new(), omitted: 0 } }
 
     /// ACP `tool_call`（首报）与 `tool_call_update`（后续）共用：缺省字段沿用已记录值。
     fn observe_acp(&mut self, update: &Value, callback: &AgentProgressCallback) {
@@ -768,7 +802,13 @@ impl ToolCallLedger {
     fn observe_codex(&mut self, item: &Value, event_type: &str, callback: &AgentProgressCallback) {
         let Some(key) = item["id"].as_str().filter(|key| !key.is_empty()) else { return };
         let mcp = item["type"] == json!("mcp_tool_call");
-        let status = match event_type { "item.started" => "running", "item.completed" => "succeeded", _ => "failed" };
+        // `item.completed` 只说明条目结束：工具自身状态 failed、命令非零退出或带错误字段的仍是失败。
+        let status = match event_type {
+            "item.started" => "running",
+            "item.completed" if codex_item_failed(item, mcp) => "failed",
+            "item.completed" => "succeeded",
+            _ => "failed",
+        };
         self.transition(key, if mcp { tool_identifier(&item["tool"]) } else { None },
             Some(if mcp { "other" } else { "execute" }), Some(status), callback);
     }
@@ -777,30 +817,57 @@ impl ToolCallLedger {
         callback: &AgentProgressCallback) {
         let now = elapsed_ms(self.started);
         let Some(call) = self.calls.get_mut(key) else { return self.insert(key, tool, kind, status, callback, now) };
+        call.update_count += 1;
+        // 标题/类别事后细化（状态不变）也要进账本，否则 UI 一直显示占位标题。
+        let previous_tool = call.tool.clone();
+        let previous_kind = call.kind;
+        let relabelled = tool.as_deref().is_some_and(|tool| tool != previous_tool) || kind.is_some_and(|kind| kind != previous_kind);
         if let Some(tool) = tool { call.tool = tool; }
         if let Some(kind) = kind { call.kind = kind; }
-        call.update_count += 1;
-        let Some(status) = status.filter(|status| *status != call.status) else { return };
-        call.status = status;
-        if tool_terminal(status) { call.duration_ms = Some(now.saturating_sub(call.started_at_ms)); }
+        // 终态是吸收态：迟到的非终态更新（agent 乱序或重复）不能把已结束的调用改回在途。
+        // 终态之间改判（failed → succeeded）是 agent 明确改报最终结果，如实记录。
+        let next = match status {
+            Some(next) if next == call.status => None,
+            Some(next) if tool_terminal(call.status) && !tool_terminal(next) => None,
+            other => other,
+        };
+        let Some(next) = next else {
+            if relabelled { emit_tool_call(callback, call); }
+            return;
+        };
+        call.status = next;
+        if tool_terminal(next) { call.duration_ms = Some(now.saturating_sub(call.started_at_ms)); }
         emit_tool_call(callback, call);
     }
 
     fn insert(&mut self, key: &str, tool: Option<String>, kind: Option<&'static str>, status: Option<&'static str>,
         callback: &AgentProgressCallback, now: u64) {
         if self.calls.len() >= MAX_TRACKED_TOOL_CALLS {
-            if !self.overflow_reported {
-                self.overflow_reported = true;
-                progress(callback,"progress","工具调用数量超过跟踪上限，后续调用不再逐项记录",json!({"toolCallsTracked":MAX_TRACKED_TOOL_CALLS}));
-            }
+            self.omitted += 1;
+            if self.omitted == 1 || self.omitted % TOOL_CALL_TRUNCATION_INTERVAL == 0 { self.emit_truncation(callback); }
             return;
         }
-        // 非标识符形态的 callId 用序号替身对外呈现；原始键只留在内存里用于聚合。
-        let call_id = tool_identifier(&Value::String(key.to_owned())).unwrap_or_else(|| format!("call-{}", self.calls.len() + 1));
+        // 非标识符形态的 callId 用替身对外呈现；原始键只留在内存里用于聚合。替身以 `#` 开头，
+        // 而 `#` 不在放行字符集里，所以不可能与任何放行的原始 callId 撞车。
+        let call_id = tool_identifier(&Value::String(key.to_owned()))
+            .unwrap_or_else(|| format!("#{}", SURROGATE_CALL_SEQ.fetch_add(1, Ordering::Relaxed) + 1));
         let call = ToolCallSnapshot { call_id, tool: tool.unwrap_or_default(), kind: kind.unwrap_or("other"),
             status: status.unwrap_or("started"), started_at_ms: now, duration_ms: None, update_count: 1 };
         self.calls.insert(key.to_owned(), call.clone());
         emit_tool_call(callback, &call);
+    }
+
+    /// 截断标记：节流期间的中间计数只保证"至少"；UI 据此在列表里明示已截断，而不是把上限读成总数。
+    fn emit_truncation(&self, callback: &AgentProgressCallback) {
+        progress(callback,"progress",&format!("工具调用超过跟踪上限：已跟踪 {MAX_TRACKED_TOOL_CALLS} 次，之后至少 {} 次未逐项记录", self.omitted),
+            json!({"toolCallTruncated":{"tracked":MAX_TRACKED_TOOL_CALLS,"omitted":self.omitted}}));
+    }
+
+    /// 执行结束：补一条精确的未记录计数（没有超出上限时不发任何事件）。
+    fn finish(&self, callback: &AgentProgressCallback) {
+        if self.omitted == 0 { return; }
+        progress(callback,"progress",&format!("工具调用超过跟踪上限：已跟踪 {MAX_TRACKED_TOOL_CALLS} 次，另有 {} 次未逐项记录", self.omitted),
+            json!({"toolCallTruncated":{"tracked":MAX_TRACKED_TOOL_CALLS,"omitted":self.omitted}}));
     }
 
     /// 取消时在途调用不会再有终态更新：如实收尾为 cancelled；已终态的调用不动。
@@ -940,6 +1007,7 @@ impl AcpAgentExecutor {
         let outcome = Self::propose(stdin, receiver, &session_id, &mut next_id, prompt, cancelled, deadline, callback, ledger);
         // 用户取消或 agent 自行 cancelled 后，在途工具调用不会再有终态更新。
         if matches!(&outcome, Err(error) if error.code == "acp_cancelled") { ledger.cancel_in_flight(callback); }
+        ledger.finish(callback);
         outcome
     }
 
@@ -1197,6 +1265,7 @@ fn read_codex_output<R: BufRead>(mut reader: R, callback: &AgentProgressCallback
             Err(_) => break,
         }
     }
+    tool_calls.finish(callback);
     output
 }
 
@@ -1451,11 +1520,20 @@ done
             .map(|update| format!("{}:{}",update.data["toolCall"]["callId"].as_str().unwrap_or("-"),update.data["toolCall"]["status"].as_str().unwrap_or("-"))).collect()
     }
 
-    #[test]
-    fn tool_call_ledger_redacts_labels_emits_only_transitions_and_closes_on_cancel() {
+    fn capturing_callback() -> (Arc<Mutex<Vec<AgentExecutionProgress>>>, AgentProgressCallback) {
         let updates = Arc::new(Mutex::new(Vec::new()));
         let captured = updates.clone();
         let callback: AgentProgressCallback = Arc::new(move |update| captured.lock().unwrap().push(update));
+        (updates, callback)
+    }
+
+    fn serialized_updates(updates: &[AgentExecutionProgress]) -> String {
+        serde_json::to_string(&updates.iter().map(|update| json!({"kind":update.kind,"summary":update.summary,"data":update.data})).collect::<Vec<_>>()).unwrap()
+    }
+
+    #[test]
+    fn tool_call_ledger_redacts_labels_emits_only_transitions_and_closes_on_cancel() {
+        let (updates, callback) = capturing_callback();
         let mut ledger = ToolCallLedger::new();
         // 标题是带路径的自由文本：不进账本，回退为类别标签。
         ledger.observe_acp(&json!({"sessionUpdate":"tool_call","toolCallId":"call-1","title":"Read /Users/me/secret.env","kind":"read","status":"in_progress","rawInput":{"path":"/Users/me/secret.env"}}),&callback);
@@ -1464,12 +1542,19 @@ done
         ledger.observe_acp(&json!({"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"completed","rawOutput":{"ok":true}}),&callback);
         // 未知 id 的更新先到：按更新内容建档，不丢。
         ledger.observe_acp(&json!({"sessionUpdate":"tool_call_update","toolCallId":"call-2","status":"failed"}),&callback);
-        // 非标识符形态的 callId 用序号替身对外呈现，仍按原始键聚合。
+        // 非标识符形态的 callId 用 `#` 替身对外呈现，仍按原始键聚合；空 id 忽略。
         ledger.observe_acp(&json!({"sessionUpdate":"tool_call","toolCallId":"../evil id","title":"creator_scene_preview","kind":"other","status":"pending"}),&callback);
+        ledger.observe_acp(&json!({"sessionUpdate":"tool_call_update","toolCallId":"../evil id","status":"in_progress"}),&callback);
         ledger.observe_acp(&json!({"sessionUpdate":"tool_call","toolCallId":"","title":"creator_scene_preview"}),&callback);
         ledger.cancel_in_flight(&callback);
         let updates = updates.lock().unwrap();
-        assert_eq!(tool_call_traces(&updates),["call-1:running","call-1:succeeded","call-2:failed","call-3:started","call-3:cancelled"]);
+        let parts: Vec<(String, String)> = tool_call_traces(&updates).iter()
+            .map(|trace| { let (id, status) = trace.rsplit_once(':').unwrap(); (id.to_owned(), status.to_owned()) }).collect();
+        assert_eq!(parts.len(), 6);
+        assert_eq!(parts[..3].iter().map(|(id, status)| format!("{id}:{status}")).collect::<Vec<_>>(),["call-1:running","call-1:succeeded","call-2:failed"]);
+        // 替身以放行字符集之外的 `#` 开头，不可能与放行的原始 callId 撞车；同一原始键的更新聚合到同一替身。
+        assert!(parts[3].0.starts_with('#')); assert_eq!(parts[3].0, parts[4].0); assert_eq!(parts[4].0, parts[5].0);
+        assert_eq!([parts[3].1.as_str(), parts[4].1.as_str(), parts[5].1.as_str()], ["started", "running", "cancelled"]);
         assert!(updates.iter().all(|update| update.kind == "executor-output"));
         let first = &updates[0].data["toolCall"];
         assert_eq!(first["tool"],""); assert_eq!(first["kind"],"read"); assert!(first["durationMs"].is_null());
@@ -1477,8 +1562,90 @@ done
         assert_eq!(done["updateCount"],3); assert!(done["durationMs"].as_u64().is_some());
         assert_eq!(updates[1].summary,"Agent 工具调用 read：调用成功");
         assert_eq!(updates[3].summary,"Agent 工具调用 creator_scene_preview：已开始");
-        let serialized = serde_json::to_string(&updates.iter().map(|update| json!({"kind":update.kind,"summary":update.summary,"data":update.data})).collect::<Vec<_>>()).unwrap();
+        let serialized = serialized_updates(&updates);
         for secret in ["secret.env","/Users/me","raw","evil"] { assert!(!serialized.contains(secret),"{secret}"); }
+    }
+
+    #[test]
+    fn tool_labels_reject_paths_prose_and_token_shapes_but_keep_real_tool_names() {
+        let accepted = ["creator_capabilities_list","mcp__creator__creator_scene_preview","Read","Bash","WebSearch","TodoWrite","base64","H264Encoder","SHA256","call-ok","item-1"];
+        for label in accepted { assert_eq!(safe_label(label).as_deref(), Some(label), "{label}"); }
+        let rejected = ["", ".env", "/Users/me/secret.env", "Read src/foo.ts", "cat ~/.ssh/id_rsa",
+            // token 形态：密钥、哈希、卡号——字符集合法也不能进账本。
+            "sk-proj-abc123DEF456ghi789", "AKIAIOSFODNN7EXAMPLE", "d41d8cd98f00b204e9800998ecf8427e", "4111111111111111",
+            "ghp_16C7e42F292c6912E7710c838347Ae178B4a"];
+        for label in rejected { assert_eq!(safe_label(label), None, "{label}"); }
+        assert_eq!(tool_identifier(&json!(123)), None);
+        assert_eq!(tool_identifier(&json!("creator_scene_preview")).as_deref(), Some("creator_scene_preview"));
+    }
+
+    #[test]
+    fn tool_call_state_machine_is_terminal_absorbing_and_records_relabels() {
+        let (updates, callback) = capturing_callback();
+        let mut ledger = ToolCallLedger::new();
+        let acp = |ledger: &mut ToolCallLedger, update: Value| ledger.observe_acp(&update, &callback);
+        acp(&mut ledger, json!({"sessionUpdate":"tool_call","toolCallId":"call-1","title":"Bash","kind":"execute","status":"pending"}));
+        acp(&mut ledger, json!({"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"in_progress"}));
+        acp(&mut ledger, json!({"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"completed"}));
+        // 迟到的非终态更新：终态是吸收态，不改回在途，也不出事件。
+        acp(&mut ledger, json!({"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"in_progress"}));
+        acp(&mut ledger, json!({"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"pending"}));
+        // 终态之后的标题细化：元数据更新进账本，状态与时长不变。
+        acp(&mut ledger, json!({"sessionUpdate":"tool_call_update","toolCallId":"call-1","title":"Bash_npm_test"}));
+        // 终态之间改判是 agent 明确改报最终结果：如实记录。
+        acp(&mut ledger, json!({"sessionUpdate":"tool_call","toolCallId":"call-2","title":"creator_scene_preview","status":"failed"}));
+        acp(&mut ledger, json!({"sessionUpdate":"tool_call_update","toolCallId":"call-2","status":"completed"}));
+        let updates = updates.lock().unwrap();
+        assert_eq!(tool_call_traces(&updates),["call-1:started","call-1:running","call-1:succeeded","call-1:succeeded","call-2:failed","call-2:succeeded"]);
+        let done = &updates[2].data["toolCall"];
+        let relabelled = &updates[3].data["toolCall"];
+        assert_eq!(done["tool"],"Bash"); assert_eq!(relabelled["tool"],"Bash_npm_test");
+        assert_eq!(relabelled["durationMs"], done["durationMs"]); assert_eq!(relabelled["updateCount"], 6);
+        assert_eq!(updates[3].summary,"Agent 工具调用 Bash_npm_test：调用成功");
+    }
+
+    #[test]
+    fn codex_completed_items_report_failure_from_tool_status_exit_code_and_error() {
+        let (updates, callback) = capturing_callback();
+        let input = concat!(
+            "{\"type\":\"item.completed\",\"item\":{\"type\":\"mcp_tool_call\",\"id\":\"m1\",\"tool\":\"creator_scene_describe\",\"status\":\"failed\"}}\n",
+            "{\"type\":\"item.started\",\"item\":{\"type\":\"command_execution\",\"id\":\"c1\",\"command\":\"npm test\"}}\n",
+            "{\"type\":\"item.completed\",\"item\":{\"type\":\"command_execution\",\"id\":\"c1\",\"exit_code\":2,\"aggregated_output\":\"raw\"}}\n",
+            "{\"type\":\"item.completed\",\"item\":{\"type\":\"command_execution\",\"id\":\"c2\",\"exit_code\":0}}\n",
+            "{\"type\":\"item.completed\",\"item\":{\"type\":\"command_execution\",\"id\":\"c3\",\"exit_code\":null}}\n",
+            "{\"type\":\"item.completed\",\"item\":{\"type\":\"mcp_tool_call\",\"id\":\"m2\",\"tool\":\"creator_project_read\",\"status\":\"completed\",\"error\":{\"message\":\"hush\"}}}\n"
+        );
+        read_codex_output(std::io::BufReader::new(input.as_bytes()),&callback);
+        let updates = updates.lock().unwrap();
+        // item.completed 只说明条目结束：工具 failed、非零退出码、带 error 字段的都按失败计。
+        assert_eq!(tool_call_traces(&updates),["m1:failed","c1:running","c1:failed","c2:succeeded","c3:succeeded","m2:failed"]);
+        let serialized = serialized_updates(&updates);
+        for secret in ["npm test","raw","hush"] { assert!(!serialized.contains(secret),"{secret}"); }
+    }
+
+    #[test]
+    fn tool_calls_beyond_the_tracking_cap_are_counted_and_reported_as_truncated() {
+        let (updates, callback) = capturing_callback();
+        let mut ledger = ToolCallLedger::new();
+        for index in 0..(MAX_TRACKED_TOOL_CALLS as u64 + 40) {
+            ledger.observe_acp(&json!({"sessionUpdate":"tool_call","toolCallId":format!("call-{index}"),"title":"creator_scene_preview","status":"pending"}),&callback);
+        }
+        ledger.finish(&callback);
+        let updates = updates.lock().unwrap();
+        assert_eq!(updates.iter().filter(|update| update.data["toolCall"].is_object()).count(), MAX_TRACKED_TOOL_CALLS);
+        // 首次超出、之后每 32 个、结束时的精确计数各发一条标记。
+        let markers: Vec<u64> = updates.iter().filter(|update| update.data["toolCallTruncated"].is_object())
+            .map(|update| update.data["toolCallTruncated"]["omitted"].as_u64().unwrap()).collect();
+        assert_eq!(markers,[1,32,40]);
+        let last = updates.last().unwrap();
+        assert_eq!(last.data["toolCallTruncated"]["tracked"], MAX_TRACKED_TOOL_CALLS);
+        assert!(last.summary.contains("另有 40 次未逐项记录"));
+        // 没有超出上限的账本结束时不发截断标记。
+        let (quiet, callback) = capturing_callback();
+        let mut small = ToolCallLedger::new();
+        small.observe_acp(&json!({"sessionUpdate":"tool_call","toolCallId":"call-1","title":"creator_scene_preview","status":"completed"}),&callback);
+        small.finish(&callback);
+        assert_eq!(quiet.lock().unwrap().len(), 1);
     }
 
     /// 工具调用桩（POSIX sh）：prompt 后依次报一次成功、一次失败的工具调用；stall 时再报

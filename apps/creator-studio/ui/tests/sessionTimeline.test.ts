@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseStudioSessionHistory, parseStudioToolCall, resolveSessionStatus, sessionStatusLabel, studioSessionTaskFromTask } from "../src/contracts/studioTask.ts";
-import { buildSessionTimelineRows, eventTrust, foldActiveEvents, projectToolCalls, settleLine, toolCallDisplayStatus, toolCallLabel, toolCallStatusLabel, turnOutcome, turnOutcomeLabel } from "../src/features/agent/sessionTimeline.ts";
+import { parseStudioSessionHistory, parseStudioToolCall, parseStudioToolCallTruncation, resolveSessionStatus, sessionStatusLabel, studioSessionTaskFromTask } from "../src/contracts/studioTask.ts";
+import { buildSessionTimelineRows, eventTrust, foldActiveEvents, projectToolCallTruncation, projectToolCalls, settleLine, toolCallDisplayStatus, toolCallLabel, toolCallStatusLabel, toolCallTruncationNote, turnOutcome, turnOutcomeLabel } from "../src/features/agent/sessionTimeline.ts";
 
 const historyTask = (taskId: string, phase: string) => ({ taskId, phase, humanRequest: `需求 ${taskId}`, artifactKind: "creator-project", expectedRevision: 3, updatedAtMs: 100 });
 const event = (eventId: number, kind: string, summary: string) => ({ eventId, taskId: "t-active", seq: eventId, kind, source: "studio", trustLevel: "host-observed", summary, data: null, createdAtMs: eventId });
@@ -119,6 +119,36 @@ test("tool call projection keeps the latest snapshot per call across replay, reo
   assert.deepEqual(trace(projectToolCalls([event(9, "failure", "预览校验失败"), started, done, failed])), trace(baseline));
   assert.deepEqual(projectToolCalls([]), []);
   assert.ok(Object.isFrozen(baseline));
+});
+
+test("tool call projection never lets a non-terminal snapshot overwrite a finished call", () => {
+  // 与宿主状态机同一条规则（终态是吸收态），兜住旧宿主已落库的乱序事件。
+  const late = projectToolCalls([toolEvent(1, "a", "running"), toolEvent(2, "a", "succeeded", { durationMs: 9 }), toolEvent(3, "a", "running"), toolEvent(4, "a", "started")]);
+  assert.deepEqual(trace(late), [["a", "succeeded", 9]]);
+  // 终态之间改判（宿主允许 agent 明确改报最终结果）与状态不变时的标题细化，都照常取最新。
+  const relabelled = projectToolCalls([
+    toolEvent(1, "a", "running", { tool: "Bash" }), toolEvent(2, "a", "running", { tool: "Bash_npm_test" }),
+    toolEvent(3, "a", "failed", { durationMs: 4, tool: "Bash_npm_test" }), toolEvent(4, "a", "succeeded", { durationMs: 6, tool: "Bash_npm_test" }),
+  ]);
+  assert.deepEqual(trace(relabelled), [["a", "succeeded", 6]]);
+  assert.equal(relabelled[0].tool, "Bash_npm_test");
+});
+
+test("tool call truncation markers are parsed tolerantly and projected to the latest exact count", () => {
+  const marker = (eventId: number, omitted: unknown, tracked: unknown = 256) => ({ eventId, taskId: "t-active", seq: eventId, kind: "progress", source: "acp:stub", trustLevel: "agent-reported",
+    summary: "工具调用超过跟踪上限", createdAtMs: eventId, data: { toolCallTruncated: { tracked, omitted } } });
+  assert.equal(parseStudioToolCallTruncation({ eventId: 1, seq: 1, data: null }), null);
+  assert.equal(parseStudioToolCallTruncation({ eventId: 1, seq: 1, data: { toolCallTruncated: { tracked: 256 } } }), null);
+  assert.equal(parseStudioToolCallTruncation({ eventId: 1, seq: 1, data: { toolCallTruncated: { tracked: 0, omitted: 3 } } }), null);
+  assert.equal(parseStudioToolCallTruncation({ eventId: 1, seq: 1, data: { toolCallTruncated: { tracked: 256, omitted: -1 } } }), null);
+  // 节流期间的中间计数（1、32）之后，执行结束时的精确计数（40）胜出。
+  assert.deepEqual(projectToolCallTruncation([marker(2, 32), marker(1, 1), marker(3, 40)]), { tracked: 256, omitted: 40, eventId: 3, seq: 3 });
+  assert.equal(projectToolCallTruncation([]), null);
+  // 截断说明区分两个数字：宿主的跟踪上限，以及 Studio 事件窗口裁掉了多少更早的快照。
+  const truncation = { tracked: 256, omitted: 40, eventId: 3, seq: 3 };
+  assert.equal(toolCallTruncationNote(truncation, 256), "另有 40 次未逐项记录");
+  assert.equal(toolCallTruncationNote(truncation, 100), "另有 40 次未逐项记录，列表只显示最近 100 次");
+  assert.equal(toolCallTruncationNote(truncation, 0), "另有 40 次未逐项记录，更早的调用已移出当前事件窗口");
 });
 
 test("tool call display status reports dangling calls honestly once the executor has stopped", () => {
