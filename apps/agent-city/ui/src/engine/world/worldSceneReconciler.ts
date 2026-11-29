@@ -437,10 +437,11 @@ export class WorldSceneReconciler {
       throw new StaleStage();
     }
     stage.leases.set(entity.id, lease);
-    const content = lease.instance.root;
-    // Factory / GLB 都按米建模；Scene V2 transform 是米。容器负责 authored transform，
-    // content 单独承担米→世界单位（1 单位 = 2 米），W04 采样只写 content。
-    content.scale.multiplyScalar(METER_MODEL_SCALE);
+    // Keep the asset's authored root transform intact: behavior writes its pose to
+    // this separate container, while the asset remains expressed in metres.
+    const content = new THREE.Group();
+    content.scale.setScalar(METER_MODEL_SCALE);
+    content.add(lease.instance.root);
     stage.staged.set(entity.id, { content, lease });
   }
 

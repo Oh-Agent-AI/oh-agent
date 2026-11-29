@@ -102,11 +102,13 @@ class FrameQueue {
 
 const flush = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
 
-function harness(runtimeScope = scope, delegate?: BehaviorAdapter, animationsAvailable = true): Harness {
+function harness(runtimeScope = scope, delegate?: BehaviorAdapter, animationsAvailable = true,
+  configureAsset?: (asset: FakeAsset) => void): Harness {
   const root = new THREE.Group();
   const assets: FakeAsset[] = [];
   const manager = new AssetInstanceManager(async (_ref, params) => {
     const asset = fakeAsset(params, animationsAvailable);
+    configureAsset?.(asset);
     assets.push(asset);
     return asset;
   });
@@ -137,6 +139,33 @@ function harness(runtimeScope = scope, delegate?: BehaviorAdapter, animationsAva
   });
   return { scope: runtimeScope, reconciler, root, manager, assets, pick, behavior, behaviorContexts, receipts, frames };
 }
+
+test("motion preserves the asset's own root transform and releases it", async () => {
+  const runtime = new WorldBehaviorAdapter("city-1/asset-transform");
+  const h = harness(scope, runtime, true, asset => {
+    asset.root.position.set(2, 3, 4);
+    asset.root.rotation.set(0.1, 0.2, 0.3);
+    asset.root.scale.set(2, 3, 4);
+  });
+  const object = { ...plane("a"), components: { motion: { kind: "orbit" as const,
+    centerMeters: { x: 30, y: 50, z: 0 }, radiusMeters: 10,
+    speedMetersPerSecond: 5, phaseRadians: 0, orientToPath: true } } };
+  await apply(h, scene([object]));
+  const asset = h.assets[0]!;
+  const position = asset.root.position.clone();
+  const rotation = asset.root.quaternion.clone();
+  const scale = asset.root.scale.clone();
+  runtime.tick(1, false);
+  assert.ok(asset.root.position.equals(position));
+  assert.ok(asset.root.quaternion.equals(rotation));
+  assert.ok(asset.root.scale.equals(scale));
+  await apply(h, scene([plane("a")]), "rev-2");
+  assert.ok(asset.root.position.equals(position));
+  assert.ok(asset.root.quaternion.equals(rotation));
+  h.reconciler.dispose();
+  runtime.dispose();
+  assert.equal(asset.releases, 1);
+});
 
 async function apply(h: Harness, definition: SceneDraftV2, revision = "rev-1") {
   const promise = h.reconciler.stageAndApply(request(definition, revision, h.scope));
@@ -251,7 +280,7 @@ test("a colour change updates the existing instance in place and never re-acquir
   assert.equal(h.assets.length, 1);
   assert.equal(h.manager.stats().created, 1);
   assert.equal(h.root.children.length, 1);
-  assert.equal(h.root.children[0]!.children[0], before.root);
+  assert.equal(h.root.children[0]!.children[0]!.children[0], before.root);
   assert.equal(before.color(), "#ffffff");
   assert.equal(h.reconciler.stats().applied.appearancesInPlace, 1);
   assert.equal(h.reconciler.stats().applied.assetReplacements, 0);
@@ -271,7 +300,7 @@ test("a structural factory parameter change stages a new instance before swappin
   assert.equal(h.manager.stats().live, 1);
   assert.equal(old.releases, 1);
   assert.equal(h.root.children.length, 1);
-  assert.equal(h.root.children[0]!.children[0], h.assets[1]!.root);
+  assert.equal(h.root.children[0]!.children[0]!.children[0], h.assets[1]!.root);
   assert.equal(h.pick.roots.size, 1);
   assert.equal(h.pick.registers, 2);
   assert.equal(h.pick.unregisters, 1);
@@ -306,7 +335,7 @@ test("A/B/C submitted before staging completes: only C writes runtime and produc
   assert.equal(root.children.length, 1);
   assert.equal(manager.stats().live, 1);
   assert.equal(manager.stats().released, 2);
-  const material = ((root.children[0]!.children[0] as THREE.Group).children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial;
+  const material = (root.children[0]!.children[0]!.children[0]!.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial;
   assert.equal(material.color.getHexString(), "0000ff");
 });
 
@@ -453,6 +482,6 @@ test("replacing an asset and moving the entity in the same revision applies the 
   assert.equal(result.diff!.replacedAssets, 1);
   assert.equal(h.root.children[0]!.position.x, 10);
   assert.notEqual(h.root.children[0]!.children[0], oldContent);
-  assert.equal(h.root.children[0]!.children[0], h.assets[1]!.root);
+  assert.equal(h.root.children[0]!.children[0]!.children[0], h.assets[1]!.root);
   assert.equal(h.manager.stats().live, 1);
 });
