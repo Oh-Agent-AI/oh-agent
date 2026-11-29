@@ -25,21 +25,28 @@ export function prepareMotionPath(path: ScenePathV1): PreparedPath {
   const points = path.interpolation === "spline"
     ? new CatmullRomCurve3(source, path.closed, "centripetal").getPoints(source.length * 32)
     : [...source, ...(path.closed ? [source[0]!.clone()] : [])];
+  const distinct = [points[0]!];
   const cumulative = [0];
   for (let index = 1; index < points.length; index++) {
-    cumulative.push(cumulative[index - 1]! + points[index]!.distanceTo(points[index - 1]!));
+    const next = points[index]!;
+    const length = next.distanceTo(distinct[distinct.length - 1]!);
+    if (!Number.isFinite(length)) throw new Error("motion_path_invalid");
+    if (length === 0) continue;
+    distinct.push(next);
+    cumulative.push(cumulative[cumulative.length - 1]! + length);
   }
   const lengthMeters = cumulative[cumulative.length - 1]!;
   if (!Number.isFinite(lengthMeters) || lengthMeters <= 0) throw new Error("motion_path_invalid");
   return Object.freeze({
     id: path.id, closed: path.closed,
-    points: Object.freeze(points.map(value => Object.freeze(point(value)))),
+    points: Object.freeze(distinct.map(value => Object.freeze(point(value)))),
     cumulativeMeters: Object.freeze(cumulative), lengthMeters,
   });
 }
 
 function modulo(value: number, period: number): number {
-  return ((value % period) + period) % period;
+  const remainder = value % period;
+  return remainder < 0 ? remainder + period : remainder;
 }
 
 /** Travel is measured in metres since the persisted phase; paused clocks leave it unchanged. */
@@ -54,8 +61,10 @@ export function sampleMotion(motion: SceneMotionV1, travelMeters: number, path?:
     };
   }
   if (!path || path.id !== motion.pathId || (motion.loop && !path.closed)) throw new Error("motion_path_unavailable");
-  const rawDistance = motion.phase01 * path.lengthMeters + travelMeters;
-  const distance = motion.loop ? modulo(rawDistance, path.lengthMeters) : Math.max(0, Math.min(rawDistance, path.lengthMeters));
+  const phaseDistance = motion.phase01 * path.lengthMeters;
+  const distance = motion.loop
+    ? modulo(phaseDistance + modulo(travelMeters, path.lengthMeters), path.lengthMeters)
+    : Math.max(0, Math.min(phaseDistance + travelMeters, path.lengthMeters));
   let low = 1;
   let high = path.cumulativeMeters.length - 1;
   while (low < high) {

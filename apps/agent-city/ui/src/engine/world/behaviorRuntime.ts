@@ -1,4 +1,4 @@
-import type { SceneMotionV1, ScenePathV1 } from "@oh-agent/city-sdk";
+import { canonicalJson, type SceneMotionV1, type ScenePathV1 } from "@oh-agent/city-sdk";
 import { MotionClock, prepareMotionPath, sampleMotion, type MotionSample, type PreparedPath } from "./motion";
 
 interface Entry {
@@ -9,8 +9,8 @@ interface Entry {
 }
 
 function geometryIdentity(motion: SceneMotionV1, path?: ScenePathV1): string {
-  if (motion.kind === "orbit") return JSON.stringify([motion.kind, motion.centerMeters, motion.radiusMeters, motion.phaseRadians]);
-  return JSON.stringify([motion.kind, motion.pathId, motion.loop, motion.phase01, path]);
+  if (motion.kind === "orbit") return canonicalJson([motion.kind, motion.centerMeters, motion.radiusMeters, motion.phaseRadians]);
+  return canonicalJson([motion.kind, motion.pathId, motion.loop, motion.phase01, path]);
 }
 
 /** Runtime state belongs to an explicit City or Game scope and is advanced by the caller's clock. */

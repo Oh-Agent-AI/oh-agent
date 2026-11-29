@@ -66,3 +66,21 @@ test("behavior scopes retain phase on speed edits and release independently", as
   runtime.detach("city-b", "plane");
   assert.equal(runtime.tick(0, false).size, 0);
 });
+
+
+test("equivalent reordered geometry preserves phase on update", async () => {
+  const { WorldBehaviorRuntime } = await import("../src/engine/world/behaviorRuntime");
+  const runtime = new WorldBehaviorRuntime();
+  const motion = { kind: "orbit" as const, centerMeters: { x: 1, y: 2, z: 3 }, radiusMeters: 20,
+    speedMetersPerSecond: 1, phaseRadians: 0, orientToPath: true };
+  runtime.attach("city", "entity", motion);
+  const sample = runtime.tick(3, false).get("city")!.get("entity");
+  runtime.update("city", "entity", { ...motion, centerMeters: { z: 3, x: 1, y: 2 } });
+  assert.deepEqual(runtime.tick(0, false).get("city")!.get("entity"), sample);
+});
+
+test("small forward distances do not disappear in modular arithmetic", () => {
+  const motion = { kind: "orbit" as const, centerMeters: { x: 0, y: 0, z: 0 }, radiusMeters: 100000,
+    speedMetersPerSecond: 1, phaseRadians: 0, orientToPath: true };
+  assert.ok(sampleMotion(motion, 1e-12).positionMeters.z > 0);
+});
