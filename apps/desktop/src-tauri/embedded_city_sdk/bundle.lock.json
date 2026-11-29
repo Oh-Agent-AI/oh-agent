@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
   "bundle": "city-sdk-gate.iife.js",
-  "bundleSha256": "90a7cf9e6290ddcb58328103cf0aebab66e0b24213ba1ee260760d57f7418f23",
-  "bundleBytes": 144104,
+  "bundleSha256": "4ea1d37aabe3f81195d0157e69f3b4ceb0489753dc8d7143d53dd4a95bddfc47",
+  "bundleBytes": 148572,
   "gateVersion": 1,
   "sdkPackage": "@oh-agent/city-sdk",
   "sdkVersion": "0.1.0",
   "engine": "rquickjs (Bellard QuickJS, embedded in agent-vitals-menubar)",
   "entrySources": {
-    "embeddedGate.ts": "571190a429ef2df68d184016e7fd6029edcce0d703fe55937d20b25aec8fd4b5",
+    "embeddedGate.ts": "0dabbba837834646240fcdcbc4802e599033e0d06f084634c11f6d0e833d83a9",
     "sdkValidation.ts": "984d0402ce1b32f3d6a26f294d0075bd3a1fd12b85c0e5e13e659134cac23772",
     "cityWorldOperations.ts": "9e2214efd26c65e30ddeb341ce36c67472b4c0364496a74490e5d7dce7a12240"
   },

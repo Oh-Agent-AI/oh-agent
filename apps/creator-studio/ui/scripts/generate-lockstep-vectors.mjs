@@ -20,7 +20,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ARID_DUNES_WORLD_V2, FIXED_WING_VEHICLE_PRESET_V1, ORNITHOPTER_VEHICLE_PRESET_V1 } from "@oh-agent/city-sdk";
+import { ARID_DUNES_WORLD_V2, FIXED_WING_VEHICLE_PRESET_V1, OFFICIAL_ASSET_FACTORIES_V1, ORNITHOPTER_VEHICLE_PRESET_V1 } from "@oh-agent/city-sdk";
 import { citySdkGate } from "../src/embeddedGate.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -66,10 +66,12 @@ const pathV2 = {
   id: "coast-tour", interpolation: "polyline", closed: true,
   pointsMeters: [{ x: -0.0000001, y: 50, z: 0 }, { x: 70.5, y: 55, z: 0 }, { x: 0, y: 50, z: 80 }],
 };
+const biplane = OFFICIAL_ASSET_FACTORIES_V1.find(asset => asset.id === "official.aircraft.biplane");
+if (!biplane) throw new Error("Official aircraft fixture is missing from the catalog.");
 const airplaneV2 = {
   id: "scenic-airplane", kind: "model",
-  asset: { kind: "factory", id: "official.aircraft.biplane", version: "1.0.0", digest: "sha256:" + "b".repeat(64),
-    params: { color: "朱红🛩", radiusMeters: 1.75 } },
+  asset: { kind: "factory", id: biplane.id, version: biplane.version, digest: biplane.digest,
+    params: { color: "#d84039", radiusMeters: 1.75 } },
   transform: { positionMeters: { x: 0, y: 50, z: 0 }, rotationRadians: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } },
   components: { placement: { kind: "air", minClearanceMeters: 15 },
     motion: { kind: "path-follow", pathId: pathV2.id, speedMetersPerSecond: 27.25, loop: true, orientToPath: true, phase01: 0.125 },
@@ -112,6 +114,12 @@ const vectors = [
   { id: "scene-v2-reject-dangling-path", entry: "scene.v2.apply", args: { scene: touringV2, operations: [
     { op: "scene.path.remove", pathId: pathV2.id },
   ] } },
+  { id: "scene-v2-reject-stale-asset", entry: "scene.v2.validate", args: { raw: { ...touringV2, objects: [
+    { ...airplaneV2, asset: { ...airplaneV2.asset, digest: "sha256:" + "0".repeat(64) } },
+  ] } } },
+  { id: "scene-v2-reject-unknown-animation", entry: "scene.v2.validate", args: { raw: { ...touringV2, objects: [
+    { ...airplaneV2, components: { ...airplaneV2.components, animation: { ...airplaneV2.components.animation, version: "2" } } },
+  ] } } },
   { id: "game-pack-ok", entry: "game.pack.validate", args: { raw: flightPack } },
   { id: "game-pack-invalid", entry: "game.pack.validate", args: { raw: { ...flightPack, slots: {} } } },
   { id: "world-parameters-direct-ok", entry: "world.parameters.validate",

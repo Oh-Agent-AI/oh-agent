@@ -1462,6 +1462,56 @@
     if (diagnostics.length) return { ok: false, diagnostics };
     return { ok: true, value: Object.freeze({ schemaVersion: 1, objects: Object.freeze(objects) }), diagnostics: [] };
   }
+  var OFFICIAL_ASSET_FACTORIES_V1 = [
+    {
+      "animations": [
+        {
+          "id": "propeller",
+          "version": "1"
+        }
+      ],
+      "attribution": "Oh Agent procedural model. Shape and rim-light techniques reference tinyskies with permission.",
+      "boundsMeters": {
+        "x": 4.5,
+        "y": 2.3,
+        "z": 4.3
+      },
+      "description": "A procedural scenic biplane with an animated propeller. Can be used in either a City or a Game.",
+      "digest": "sha256:aae0e23bb056e111e543970e68bbdf24d94c8e246ccb66f9c0766ec8cf5f6342",
+      "forwardAxis": "+X",
+      "id": "official.aircraft.biplane",
+      "license": "MIT",
+      "name": "Classic biplane",
+      "parameterSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "color": {
+            "default": "#c8452c",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "type": "string"
+          },
+          "radiusMeters": {
+            "default": 1,
+            "maximum": 8,
+            "minimum": 0.25,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "sourceKind": "builtin-factory",
+      "tags": [
+        "aircraft",
+        "airplane",
+        "biplane",
+        "flight",
+        "\u98DE\u673A",
+        "\u53CC\u7FFC\u98DE\u673A",
+        "\u666F\u89C2"
+      ],
+      "version": "1.0.0"
+    }
+  ];
   var CREATOR_CAPABILITY_SCHEMA_VERSION = 1;
   var CREATOR_CAPABILITY_VERSION = "2026-11-17.1";
   var CREATOR_OPERATIONS_V1 = Object.freeze([
@@ -1589,7 +1639,8 @@
       assets: {
         import: "creator.asset.import\uFF08\u684C\u9762\u539F\u751F\u9009\u62E9\u5668\uFF0CMCP \u4E0D\u63A5\u6536\u8DEF\u5F84\uFF09",
         maxImportedModelBytes: CREATOR_LIMITS_V1.maxImportedModelBytes,
-        maxAssets: CREATOR_LIMITS_V1.maxProjectAssets
+        maxAssets: CREATOR_LIMITS_V1.maxProjectAssets,
+        factories: OFFICIAL_ASSET_FACTORIES_V1
       },
       playtest: {
         start: "creator.project.playtest.start",
@@ -2204,6 +2255,59 @@
   function computeSceneDigestV2(scene) {
     return canonicalDigest({ domain: "oh-agent.scene.v2", scene });
   }
+  var fail4 = (code, path, message) => ({
+    ok: false,
+    diagnostics: [{ code, path, message, severity: "error" }]
+  });
+  function validParameter(value, rule) {
+    switch (rule.type) {
+      case "number":
+        return typeof value === "number" && Number.isFinite(value) && value >= (rule.minimum ?? -Infinity) && value <= (rule.maximum ?? Infinity);
+      case "string":
+        return typeof value === "string" && value.length <= (rule.maxLength ?? 128) && (rule.pattern === void 0 || new RegExp(rule.pattern).test(value));
+      case "boolean":
+        return typeof value === "boolean";
+    }
+  }
+  function resolveParameters(params, schema) {
+    if (Object.keys(params).some((key) => !Object.hasOwn(schema.properties, key))) return void 0;
+    const resolved = [];
+    for (const [key, rule] of Object.entries(schema.properties)) {
+      const value = (Object.hasOwn(params, key) ? params[key] : void 0) ?? rule.default;
+      if (value === void 0) {
+        if (schema.required?.includes(key)) return void 0;
+      } else {
+        if (!validParameter(value, rule)) return void 0;
+        resolved.push([key, value]);
+      }
+    }
+    return Object.freeze(Object.fromEntries(resolved));
+  }
+  function resolveSceneAssetFactoryV1(ref2, catalog = OFFICIAL_ASSET_FACTORIES_V1) {
+    const descriptor = catalog.find((entry) => entry.id === ref2.id && entry.version === ref2.version && entry.digest === ref2.digest);
+    if (!descriptor) return fail4("scene_v2_factory_unavailable", "asset", "Factory ID, version and digest must match the official catalog.");
+    const params = resolveParameters(ref2.params, descriptor.parameterSchema);
+    if (!params) return fail4("scene_v2_factory_params_invalid", "asset.params", "Factory parameters do not match the catalog schema.");
+    return { ok: true, value: Object.freeze({ descriptor, params }), diagnostics: [] };
+  }
+  function validateSceneFactoryBindingsV2(scene) {
+    for (const [index, object8] of scene.objects.entries()) {
+      if (object8.kind !== "model") continue;
+      const animation2 = object8.components?.animation;
+      const path = `objects[${index}]`;
+      let binding;
+      if (object8.asset.kind === "factory") {
+        const resolved = resolveSceneAssetFactoryV1(object8.asset);
+        if (!resolved.ok) return { ok: false, diagnostics: resolved.diagnostics.map((item) => ({ ...item, path: `${path}.${item.path}` })) };
+        binding = animation2 && resolved.value.descriptor.animations.find((item) => item.id === animation2.id && item.version === animation2.version);
+      }
+      const parameters2 = animation2?.params ?? {};
+      if (animation2 && (!binding || (binding.parameterSchema ? !resolveParameters(parameters2, binding.parameterSchema) : Object.keys(parameters2).length > 0))) {
+        return fail4("scene_v2_animation_unavailable", `${path}.components.animation`, "The pinned asset does not support the requested animation version or parameters.");
+      }
+    }
+    return { ok: true, value: scene, diagnostics: [] };
+  }
 
   // apps/creator-studio/ui/src/sdkValidation.ts
   function normalizeVehicleProfileInput(raw) {
@@ -2358,6 +2462,11 @@
     const checked = validateWorldParametersV1(capability, input);
     return { ok: checked.ok, value: checked.ok ? checked.value : null, diagnostics: checked.ok ? [] : checked.diagnostics };
   }
+  function gateSceneV2(checked) {
+    if (!checked.ok) return checked;
+    const bound = validateSceneFactoryBindingsV2(checked.value);
+    return bound.ok ? { ...bound, sceneDigest: computeSceneDigestV2(bound.value) } : bound;
+  }
   var rawOf = (args) => args.raw;
   var registry = {
     "vehicle.validate": (args) => gateValidateVehicle(rawOf(args)),
@@ -2372,14 +2481,10 @@
       return gateValidateCityCreate(input.name, input.seed, input.profile);
     },
     "scene.draft.validate": (args) => gateValidateSceneDraft(rawOf(args)),
-    "scene.v2.validate": (args) => {
-      const checked = validateSceneDraftV2(rawOf(args));
-      return checked.ok ? { ...checked, sceneDigest: computeSceneDigestV2(checked.value) } : checked;
-    },
+    "scene.v2.validate": (args) => gateSceneV2(validateSceneDraftV2(rawOf(args))),
     "scene.v2.apply": (args) => {
       const input = args;
-      const checked = applySceneOperationsV2(input.scene, input.operations);
-      return checked.ok ? { ...checked, sceneDigest: computeSceneDigestV2(checked.value) } : checked;
+      return gateSceneV2(applySceneOperationsV2(input.scene, input.operations));
     },
     "game.pack.validate": (args) => gateValidateMiniGamePack(rawOf(args)),
     "world.parameters.validate": (args) => {

@@ -584,9 +584,9 @@
                 "kind": "factory",
                 "id": "official.aircraft.biplane",
                 "version": "1.0.0",
-                "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "digest": "sha256:aae0e23bb056e111e543970e68bbdf24d94c8e246ccb66f9c0766ec8cf5f6342",
                 "params": {
-                  "color": "朱红🛩",
+                  "color": "#d84039",
                   "radiusMeters": 1.75
                 }
               },
@@ -654,7 +654,7 @@
           ]
         }
       },
-      "expected": "{\"ok\":true,\"value\":{\"schemaVersion\":2,\"objects\":[{\"kind\":\"model\",\"id\":\"scenic-airplane\",\"transform\":{\"positionMeters\":{\"x\":0,\"y\":50,\"z\":0},\"rotationRadians\":{\"x\":0,\"y\":0,\"z\":0},\"scale\":{\"x\":1,\"y\":1,\"z\":1}},\"asset\":{\"kind\":\"factory\",\"id\":\"official.aircraft.biplane\",\"version\":\"1.0.0\",\"digest\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"params\":{\"color\":\"朱红🛩\",\"radiusMeters\":1.75}},\"components\":{\"placement\":{\"kind\":\"air\",\"minClearanceMeters\":15},\"motion\":{\"kind\":\"path-follow\",\"pathId\":\"coast-tour\",\"speedMetersPerSecond\":27.25,\"loop\":true,\"orientToPath\":true,\"phase01\":0.125},\"animation\":{\"id\":\"propeller\",\"version\":\"1\",\"enabled\":true}}}],\"paths\":[{\"id\":\"coast-tour\",\"interpolation\":\"polyline\",\"closed\":true,\"pointsMeters\":[{\"x\":-1e-7,\"y\":50,\"z\":0},{\"x\":70.5,\"y\":55,\"z\":0},{\"x\":0,\"y\":50,\"z\":80}]}]},\"diagnostics\":[],\"sceneDigest\":\"sha256:15b3b1edde6666ceebe54c32b1bc92398e8990ed539e57834b170659fd7b547b\"}"
+      "expected": "{\"ok\":true,\"value\":{\"schemaVersion\":2,\"objects\":[{\"kind\":\"model\",\"id\":\"scenic-airplane\",\"transform\":{\"positionMeters\":{\"x\":0,\"y\":50,\"z\":0},\"rotationRadians\":{\"x\":0,\"y\":0,\"z\":0},\"scale\":{\"x\":1,\"y\":1,\"z\":1}},\"asset\":{\"kind\":\"factory\",\"id\":\"official.aircraft.biplane\",\"version\":\"1.0.0\",\"digest\":\"sha256:aae0e23bb056e111e543970e68bbdf24d94c8e246ccb66f9c0766ec8cf5f6342\",\"params\":{\"color\":\"#d84039\",\"radiusMeters\":1.75}},\"components\":{\"placement\":{\"kind\":\"air\",\"minClearanceMeters\":15},\"motion\":{\"kind\":\"path-follow\",\"pathId\":\"coast-tour\",\"speedMetersPerSecond\":27.25,\"loop\":true,\"orientToPath\":true,\"phase01\":0.125},\"animation\":{\"id\":\"propeller\",\"version\":\"1\",\"enabled\":true}}}],\"paths\":[{\"id\":\"coast-tour\",\"interpolation\":\"polyline\",\"closed\":true,\"pointsMeters\":[{\"x\":-1e-7,\"y\":50,\"z\":0},{\"x\":70.5,\"y\":55,\"z\":0},{\"x\":0,\"y\":50,\"z\":80}]}]},\"diagnostics\":[],\"sceneDigest\":\"sha256:156d3789f5f9dd0606d393963f838376c71ffe6e42f8f6277ce76f12ce212c2b\"}"
     },
     {
       "id": "scene-v2-unknown-field",
@@ -670,9 +670,9 @@
                 "kind": "factory",
                 "id": "official.aircraft.biplane",
                 "version": "1.0.0",
-                "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "digest": "sha256:aae0e23bb056e111e543970e68bbdf24d94c8e246ccb66f9c0766ec8cf5f6342",
                 "params": {
-                  "color": "朱红🛩",
+                  "color": "#d84039",
                   "radiusMeters": 1.75
                 }
               },
@@ -762,9 +762,9 @@
                 "kind": "factory",
                 "id": "official.aircraft.biplane",
                 "version": "1.0.0",
-                "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "digest": "sha256:aae0e23bb056e111e543970e68bbdf24d94c8e246ccb66f9c0766ec8cf5f6342",
                 "params": {
-                  "color": "朱红🛩",
+                  "color": "#d84039",
                   "radiusMeters": 1.75
                 }
               },
@@ -833,7 +833,7 @@
           }
         ]
       },
-      "expected": "{\"ok\":true,\"value\":{\"schemaVersion\":2,\"objects\":[{\"kind\":\"model\",\"id\":\"scenic-airplane\",\"transform\":{\"positionMeters\":{\"x\":0,\"y\":50,\"z\":0},\"rotationRadians\":{\"x\":0,\"y\":0,\"z\":0},\"scale\":{\"x\":1,\"y\":1,\"z\":1}},\"asset\":{\"kind\":\"factory\",\"id\":\"official.aircraft.biplane\",\"version\":\"1.0.0\",\"digest\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"params\":{\"color\":\"朱红🛩\",\"radiusMeters\":1.75}},\"components\":{\"placement\":{\"kind\":\"air\",\"minClearanceMeters\":15},\"motion\":{\"kind\":\"path-follow\",\"pathId\":\"coast-tour\",\"speedMetersPerSecond\":27.25,\"loop\":true,\"orientToPath\":true,\"phase01\":0.125},\"animation\":{\"id\":\"propeller\",\"version\":\"1\",\"enabled\":true}}}],\"paths\":[{\"id\":\"coast-tour\",\"interpolation\":\"polyline\",\"closed\":true,\"pointsMeters\":[{\"x\":-1e-7,\"y\":50,\"z\":0},{\"x\":70.5,\"y\":55,\"z\":0},{\"x\":0,\"y\":50,\"z\":80}]}]},\"diagnostics\":[],\"sceneDigest\":\"sha256:15b3b1edde6666ceebe54c32b1bc92398e8990ed539e57834b170659fd7b547b\"}"
+      "expected": "{\"ok\":true,\"value\":{\"schemaVersion\":2,\"objects\":[{\"kind\":\"model\",\"id\":\"scenic-airplane\",\"transform\":{\"positionMeters\":{\"x\":0,\"y\":50,\"z\":0},\"rotationRadians\":{\"x\":0,\"y\":0,\"z\":0},\"scale\":{\"x\":1,\"y\":1,\"z\":1}},\"asset\":{\"kind\":\"factory\",\"id\":\"official.aircraft.biplane\",\"version\":\"1.0.0\",\"digest\":\"sha256:aae0e23bb056e111e543970e68bbdf24d94c8e246ccb66f9c0766ec8cf5f6342\",\"params\":{\"color\":\"#d84039\",\"radiusMeters\":1.75}},\"components\":{\"placement\":{\"kind\":\"air\",\"minClearanceMeters\":15},\"motion\":{\"kind\":\"path-follow\",\"pathId\":\"coast-tour\",\"speedMetersPerSecond\":27.25,\"loop\":true,\"orientToPath\":true,\"phase01\":0.125},\"animation\":{\"id\":\"propeller\",\"version\":\"1\",\"enabled\":true}}}],\"paths\":[{\"id\":\"coast-tour\",\"interpolation\":\"polyline\",\"closed\":true,\"pointsMeters\":[{\"x\":-1e-7,\"y\":50,\"z\":0},{\"x\":70.5,\"y\":55,\"z\":0},{\"x\":0,\"y\":50,\"z\":80}]}]},\"diagnostics\":[],\"sceneDigest\":\"sha256:156d3789f5f9dd0606d393963f838376c71ffe6e42f8f6277ce76f12ce212c2b\"}"
     },
     {
       "id": "scene-v2-reject-dangling-path",
@@ -849,9 +849,9 @@
                 "kind": "factory",
                 "id": "official.aircraft.biplane",
                 "version": "1.0.0",
-                "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "digest": "sha256:aae0e23bb056e111e543970e68bbdf24d94c8e246ccb66f9c0766ec8cf5f6342",
                 "params": {
-                  "color": "朱红🛩",
+                  "color": "#d84039",
                   "radiusMeters": 1.75
                 }
               },
@@ -926,6 +926,178 @@
         ]
       },
       "expected": "{\"ok\":false,\"diagnostics\":[{\"code\":\"scene_v2_motion_path_invalid\",\"path\":\"objects[0].components.motion.pathId\",\"message\":\"Motion requires an existing path and looped motion requires a closed path.\",\"severity\":\"error\"}]}"
+    },
+    {
+      "id": "scene-v2-reject-stale-asset",
+      "entry": "scene.v2.validate",
+      "args": {
+        "raw": {
+          "schemaVersion": 2,
+          "objects": [
+            {
+              "id": "scenic-airplane",
+              "kind": "model",
+              "asset": {
+                "kind": "factory",
+                "id": "official.aircraft.biplane",
+                "version": "1.0.0",
+                "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                "params": {
+                  "color": "#d84039",
+                  "radiusMeters": 1.75
+                }
+              },
+              "transform": {
+                "positionMeters": {
+                  "x": 0,
+                  "y": 50,
+                  "z": 0
+                },
+                "rotationRadians": {
+                  "x": 0,
+                  "y": 0,
+                  "z": 0
+                },
+                "scale": {
+                  "x": 1,
+                  "y": 1,
+                  "z": 1
+                }
+              },
+              "components": {
+                "placement": {
+                  "kind": "air",
+                  "minClearanceMeters": 15
+                },
+                "motion": {
+                  "kind": "path-follow",
+                  "pathId": "coast-tour",
+                  "speedMetersPerSecond": 27.25,
+                  "loop": true,
+                  "orientToPath": true,
+                  "phase01": 0.125
+                },
+                "animation": {
+                  "id": "propeller",
+                  "version": "1",
+                  "enabled": true
+                }
+              }
+            }
+          ],
+          "paths": [
+            {
+              "id": "coast-tour",
+              "interpolation": "polyline",
+              "closed": true,
+              "pointsMeters": [
+                {
+                  "x": -1e-7,
+                  "y": 50,
+                  "z": 0
+                },
+                {
+                  "x": 70.5,
+                  "y": 55,
+                  "z": 0
+                },
+                {
+                  "x": 0,
+                  "y": 50,
+                  "z": 80
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": "{\"ok\":false,\"diagnostics\":[{\"code\":\"scene_v2_factory_unavailable\",\"path\":\"objects[0].asset\",\"message\":\"Factory ID, version and digest must match the official catalog.\",\"severity\":\"error\"}]}"
+    },
+    {
+      "id": "scene-v2-reject-unknown-animation",
+      "entry": "scene.v2.validate",
+      "args": {
+        "raw": {
+          "schemaVersion": 2,
+          "objects": [
+            {
+              "id": "scenic-airplane",
+              "kind": "model",
+              "asset": {
+                "kind": "factory",
+                "id": "official.aircraft.biplane",
+                "version": "1.0.0",
+                "digest": "sha256:aae0e23bb056e111e543970e68bbdf24d94c8e246ccb66f9c0766ec8cf5f6342",
+                "params": {
+                  "color": "#d84039",
+                  "radiusMeters": 1.75
+                }
+              },
+              "transform": {
+                "positionMeters": {
+                  "x": 0,
+                  "y": 50,
+                  "z": 0
+                },
+                "rotationRadians": {
+                  "x": 0,
+                  "y": 0,
+                  "z": 0
+                },
+                "scale": {
+                  "x": 1,
+                  "y": 1,
+                  "z": 1
+                }
+              },
+              "components": {
+                "placement": {
+                  "kind": "air",
+                  "minClearanceMeters": 15
+                },
+                "motion": {
+                  "kind": "path-follow",
+                  "pathId": "coast-tour",
+                  "speedMetersPerSecond": 27.25,
+                  "loop": true,
+                  "orientToPath": true,
+                  "phase01": 0.125
+                },
+                "animation": {
+                  "id": "propeller",
+                  "version": "2",
+                  "enabled": true
+                }
+              }
+            }
+          ],
+          "paths": [
+            {
+              "id": "coast-tour",
+              "interpolation": "polyline",
+              "closed": true,
+              "pointsMeters": [
+                {
+                  "x": -1e-7,
+                  "y": 50,
+                  "z": 0
+                },
+                {
+                  "x": 70.5,
+                  "y": 55,
+                  "z": 0
+                },
+                {
+                  "x": 0,
+                  "y": 50,
+                  "z": 80
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": "{\"ok\":false,\"diagnostics\":[{\"code\":\"scene_v2_animation_unavailable\",\"path\":\"objects[0].components.animation\",\"message\":\"The pinned asset does not support the requested animation version or parameters.\",\"severity\":\"error\"}]}"
     },
     {
       "id": "game-pack-ok",

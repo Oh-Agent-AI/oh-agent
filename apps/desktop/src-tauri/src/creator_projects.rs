@@ -4188,6 +4188,10 @@ for line in sys.stdin:
         assert_eq!(capabilities["capabilityVersion"], descriptor["capabilityVersion"]);
         assert_eq!(capabilities["categories"]["skin"]["skins"], descriptor["content"]["skins"]);
         assert_eq!(capabilities["categories"]["project"]["templates"], descriptor["content"]["templates"]);
+        let assets = creator_capabilities_filtered("assets", 1).unwrap();
+        assert_eq!(assets["capabilities"]["factories"], capabilities["categories"]["assets"]["factories"]);
+        let factories = assets["capabilities"]["factories"].as_array().unwrap();
+        assert!(factories.iter().any(|entry| entry["id"] == "official.aircraft.biplane" && entry["sourceKind"] == "builtin-factory"));
         let skins = descriptor["content"]["skins"].as_array().unwrap();
         assert!(!skins.is_empty(), "need at least one skin: project default comes from the first descriptor skin");
         assert_eq!(default_skin_id(), skins[0].as_str().unwrap());
