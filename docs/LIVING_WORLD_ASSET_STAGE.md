@@ -21,6 +21,6 @@ npm run typecheck --prefix apps/agent-city/ui
 CREATOR_ASSET_STAGE_CAPTURE=/tmp/oh-agent-asset-stage.png node scripts/verify-asset-stage.mjs
 ```
 
-浏览器检查覆盖五视角、PNG 重复一致性、动画 seek、改色、错误 pin 保留原候选、连续装卸资源回落、授权 GLB 加载、篡改字节拒绝、异步载入取消，以及 Car / Mecha 原入口。脚本使用 Chromium 软件 WebGL。正式 Studio 的模型视图接线、原生 Desktop 截图与设备 GPU 帧时由后续 Studio 集成验证。
+浏览器检查覆盖五视角、PNG 重复一致性、动画 seek、改色、错误 pin 保留原候选、100 次连续装卸资源回落、授权 GLB 加载、篡改字节拒绝、异步载入取消，以及 Car / Mecha 原入口。脚本使用 Chromium 软件 WebGL。正式 Studio 的模型视图接线、原生 Desktop 截图与设备 GPU 帧时由后续 Studio 集成验证。
 
 本 PR 只改开发预览入口和独立验证，沿用已有 City / Game / Story 合同和官方资产 pin。回滚本 PR 可恢复 Car / Mecha 原有初始化流程，无数据迁移。

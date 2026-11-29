@@ -72,7 +72,7 @@ try {
     const afterFailure = await image();
     stage.unload();
     const cleared = stage.validate();
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 100; i++) {
       await stage.preview(ref);
       stage.validate();
       stage.unload();
