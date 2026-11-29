@@ -53,6 +53,10 @@ const LEGACY_ENGINE_GAME_IMPORTS = new Set([
   "engine/CityEngine.ts -> ../game/runtime/HostGameScenePort",
   "engine/CityEngine.ts -> ../game/runtime/GameScenePort",
   "engine/CityEngine.ts -> ../game/runtime/GameSceneSnapshot",
+  // ST-11 ground diagnostics (fd26342c) added this pure footprint query. It is
+  // pre-existing engine→game debt on dev, not a mecha dependency; extract it to
+  // engine/surface in a dedicated cleanup instead of growing the ratchet.
+  "engine/CityEngine.ts -> ../game/driving/surfaceFootprint",
   "engine/CityEngine.ts -> ../game/VehicleChaseCamera",
   "engine/cityParts.ts -> ../game/driving/CollisionIndex",
   "engine/render/playableVehicles.ts -> ../../game/CarVisuals",
