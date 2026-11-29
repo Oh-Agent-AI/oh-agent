@@ -14,7 +14,7 @@
  * - Base 与 Candidate 是两个 Reconciler 实例，不共享可变 Object3D/Material。
  */
 import * as THREE from "three";
-import type { SceneDraftV2, SceneObjectV2 } from "@oh-agent/city-sdk";
+import type { SceneDraftV2, SceneObjectV2, ScenePathV1 } from "@oh-agent/city-sdk";
 import {
   appliedEntitySignature,
   prepareWorldScene,
@@ -23,7 +23,7 @@ import {
   type SceneEntityDefinition,
 } from "./sceneDefinition";
 import { diffWorldScenes, type DiffSummary, type ReconcilePlan } from "./sceneDiff";
-import type { AssetInstanceLease, AssetInstanceManager } from "./assetInstanceManager";
+import type { AssetInstance, AssetInstanceLease, AssetInstanceManager } from "./assetInstanceManager";
 import { m, METER_MODEL_SCALE } from "../worldScale";
 
 export type ViewRole = "base" | "candidate" | "asset-stage";
@@ -79,9 +79,16 @@ export type PickAdapter = Readonly<{
   unregister(entityId: string): void;
 }>;
 
+export type BehaviorContext = Readonly<{
+  /** Resolved from the exact candidate being swapped, never from a global latest scene. */
+  path?: ScenePathV1;
+  /** Animation callbacks belong to this entity's current asset lease. */
+  animations?: AssetInstance["animations"];
+}>;
+
 export type BehaviorAdapter = Readonly<{
-  attach(entityId: string, object: SceneObjectV2, root: THREE.Object3D): void;
-  update?(entityId: string, object: SceneObjectV2, root: THREE.Object3D, previous: SceneObjectV2): void;
+  attach(entityId: string, object: SceneObjectV2, root: THREE.Object3D, context: BehaviorContext): void;
+  update?(entityId: string, object: SceneObjectV2, root: THREE.Object3D, previous: SceneObjectV2, context: BehaviorContext): void;
   detach(entityId: string): void;
 }>;
 
@@ -330,7 +337,7 @@ export class WorldSceneReconciler {
 
     const swapStarted = this.now();
     const diagnostics: SceneDiagnostic[] = [];
-    if (plan.ops.length > 0) this.applyPlan(plan, stage, diagnostics);
+    if (plan.ops.length > 0) this.applyPlan(plan, stage, diagnostics, next);
     this.rendered = next;
     this.committedGeneration = generation;
     this.pendingStage = null;
@@ -418,7 +425,7 @@ export class WorldSceneReconciler {
     stage.staged.set(entity.id, { content, lease });
   }
 
-  private applyPlan(plan: ReconcilePlan, stage: PendingStage, diagnostics: SceneDiagnostic[]): void {
+  private applyPlan(plan: ReconcilePlan, stage: PendingStage, diagnostics: SceneDiagnostic[], next: NormalizedWorldScene): void {
     const replaced = new Set<string>();
     for (const op of plan.ops) {
       switch (op.kind) {
@@ -432,7 +439,7 @@ export class WorldSceneReconciler {
             diagnostics.push({ code: "scene_stage_missing", path: op.id, message: "Staged entity disappeared.", severity: "error" });
             break;
           }
-          this.attach(op.after, staged);
+          this.attach(op.after, staged, next);
           stage.leases.delete(op.id);
           this.appliedAdds += 1;
           break;
@@ -443,7 +450,7 @@ export class WorldSceneReconciler {
             diagnostics.push({ code: "scene_stage_missing", path: op.id, message: "Staged replacement disappeared.", severity: "error" });
             break;
           }
-          if (this.replace(op.id, op.after, staged)) {
+          if (this.replace(op.id, op.after, staged, next)) {
             replaced.add(op.id);
             stage.leases.delete(op.id);
             this.appliedAssetReplacements += 1;
@@ -462,7 +469,7 @@ export class WorldSceneReconciler {
           if (replaced.has(op.id)) break;
           const staged = stage.staged.get(op.id);
           if (staged) {
-            this.replace(op.id, op.after, staged);
+            this.replace(op.id, op.after, staged, next);
             replaced.add(op.id);
             stage.leases.delete(op.id);
             this.appliedAssetReplacements += 1;
@@ -483,8 +490,9 @@ export class WorldSceneReconciler {
           if (replaced.has(op.id)) break;
           const entity = this.runtime.get(op.id);
           if (!entity) break;
-          if (this.behavior?.update) this.behavior.update(op.id, op.after.object, entity.content, op.before.object);
-          else if (this.behavior) { this.behavior.detach(op.id); this.behavior.attach(op.id, op.after.object, entity.content); }
+          const context = this.behaviorContext(op.after, entity.lease, next);
+          if (this.behavior?.update) this.behavior.update(op.id, op.after.object, entity.content, op.before.object, context);
+          else if (this.behavior) { this.behavior.detach(op.id); this.behavior.attach(op.id, op.after.object, entity.content, context); }
           this.commitEntity(entity, op.after, op.after.object);
           this.appliedBehaviorUpdates += 1;
           break;
@@ -493,14 +501,19 @@ export class WorldSceneReconciler {
     }
   }
 
-  private attach(entity: SceneEntityDefinition, staged: StagedEntity): void {
+  private behaviorContext(entity: SceneEntityDefinition, lease: AssetInstanceLease | null, next: NormalizedWorldScene): BehaviorContext {
+    const path = entity.pathIds.length ? next.paths.get(entity.pathIds[0]!) : undefined;
+    return Object.freeze({ ...(path ? { path } : {}), ...(lease?.instance.animations ? { animations: lease.instance.animations } : {}) });
+  }
+
+  private attach(entity: SceneEntityDefinition, staged: StagedEntity, next: NormalizedWorldScene): void {
     const container = new THREE.Group();
     container.name = `world-entity:${entity.id}`;
     applyAuthoredTransform(container, entity.object.transform);
     container.add(staged.content);
     this.root.add(container);
     this.pick?.register(entity.id, container);
-    this.behavior?.attach(entity.id, entity.object, staged.content);
+    this.behavior?.attach(entity.id, entity.object, staged.content, this.behaviorContext(entity, staged.lease, next));
     this.runtime.set(entity.id, {
       entityId: entity.id,
       root: container,
@@ -512,10 +525,10 @@ export class WorldSceneReconciler {
     });
   }
 
-  private replace(id: string, after: SceneEntityDefinition, staged: StagedEntity): boolean {
+  private replace(id: string, after: SceneEntityDefinition, staged: StagedEntity, next: NormalizedWorldScene): boolean {
     const entity = this.runtime.get(id);
     if (!entity) {
-      this.attach(after, staged);
+      this.attach(after, staged, next);
       return true;
     }
     const previous = entity.content;
@@ -526,7 +539,7 @@ export class WorldSceneReconciler {
     applyAuthoredTransform(entity.root, after.object.transform);
     entity.root.add(staged.content);
     this.pick?.register(id, entity.root);
-    this.behavior?.attach(id, after.object, staged.content);
+    this.behavior?.attach(id, after.object, staged.content, this.behaviorContext(after, staged.lease, next));
     previousLease?.release();
     this.commitEntity(entity, after, after.object);
     entity.content = staged.content;

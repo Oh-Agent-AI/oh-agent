@@ -4,8 +4,10 @@ import * as THREE from "three";
 import type { SceneDraftV2, SceneModelObjectV2, SceneObjectV2 } from "@oh-agent/city-sdk";
 import { normalizeWorldScene } from "../src/engine/world/sceneDefinition";
 import { AssetInstanceManager, type AssetInstance, type SceneAssetParameters } from "../src/engine/world/assetInstanceManager";
+import { WorldBehaviorAdapter } from "../src/engine/world/worldBehaviorAdapter";
+import { m } from "../src/engine/worldScale";
 import {
-  WorldSceneReconciler, type BehaviorAdapter, type PickAdapter, type ReconcileRequest, type SceneRenderReceipt,
+  WorldSceneReconciler, type BehaviorAdapter, type BehaviorContext, type PickAdapter, type ReconcileRequest, type SceneRenderReceipt,
 } from "../src/engine/world/worldSceneReconciler";
 
 const BI_PLANE_DIGEST = "sha256:8ea07e4ab470da8cc5be6527e8b2737fe96f5b7490f8572ea2fe1d39b8715404";
@@ -55,6 +57,7 @@ function fakeAsset(params: SceneAssetParameters): FakeAsset {
   let releases = 0;
   return {
     root,
+    animations: new Map([["propeller/1", (delta: number) => { mesh.rotation.x += delta; }]]),
     get releases() { return releases; },
     color: () => `#${(mesh.material as THREE.MeshStandardMaterial).color.getHexString()}`,
     content: mesh,
@@ -76,6 +79,7 @@ type Harness = Readonly<{
   assets: FakeAsset[];
   pick: PickAdapter & Readonly<{ roots: Map<string, THREE.Object3D>; registers: number; unregisters: number }>;
   behavior: BehaviorAdapter & Readonly<{ events: string[] }>;
+  behaviorContexts: BehaviorContext[];
   receipts: SceneRenderReceipt[];
   frames: FrameQueue;
 }>;
@@ -98,7 +102,7 @@ class FrameQueue {
 
 const flush = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
 
-function harness(runtimeScope = scope): Harness {
+function harness(runtimeScope = scope, delegate?: BehaviorAdapter): Harness {
   const root = new THREE.Group();
   const assets: FakeAsset[] = [];
   const manager = new AssetInstanceManager(async (_ref, params) => {
@@ -117,11 +121,12 @@ function harness(runtimeScope = scope): Harness {
     unregister: (id: string) => { unregisters += 1; roots.delete(id); },
   };
   const events: string[] = [];
+  const behaviorContexts: BehaviorContext[] = [];
   const behavior: BehaviorAdapter & Readonly<{ events: string[] }> = {
     events,
-    attach: (id: string) => { events.push(`attach:${id}`); },
-    update: (id: string) => { events.push(`update:${id}`); },
-    detach: (id: string) => { events.push(`detach:${id}`); },
+    attach: (id, object, root, context) => { events.push(`attach:${id}`); behaviorContexts.push(context); delegate?.attach(id, object, root, context); },
+    update: (id, object, root, previous, context) => { events.push(`update:${id}`); behaviorContexts.push(context); delegate?.update?.(id, object, root, previous, context); },
+    detach: (id: string) => { events.push(`detach:${id}`); delegate?.detach(id); },
   };
   const receipts: SceneRenderReceipt[] = [];
   const frames = new FrameQueue();
@@ -129,7 +134,7 @@ function harness(runtimeScope = scope): Harness {
     root, scope: runtimeScope, assets: manager, pick, behavior, requestFrame: frames.request,
     onReceipt: receipt => { receipts.push(receipt); },
   });
-  return { scope: runtimeScope, reconciler, root, manager, assets, pick, behavior, receipts, frames };
+  return { scope: runtimeScope, reconciler, root, manager, assets, pick, behavior, behaviorContexts, receipts, frames };
 }
 
 async function apply(h: Harness, definition: SceneDraftV2, revision = "rev-1") {
@@ -143,6 +148,56 @@ async function apply(h: Harness, definition: SceneDraftV2, revision = "rev-1") {
   await flush();
   return promise;
 }
+
+test("behavior receives current candidate path and instance-owned animation bindings", async () => {
+  const h = harness();
+  const object = { ...plane("a"), components: { motion: { kind: "path-follow" as const, pathId: "route",
+    speedMetersPerSecond: 5, loop: false, orientToPath: true, phase01: 0 } } };
+  const path = { id: "route", interpolation: "polyline" as const, closed: false,
+    pointsMeters: [{ x: 0, y: 20, z: 0 }, { x: 10, y: 20, z: 0 }] };
+  await apply(h, { schemaVersion: 2, objects: [object], paths: [path] });
+  assert.deepEqual(h.behaviorContexts[0]?.path, path);
+  assert.equal(h.behaviorContexts[0]?.animations, h.assets[0]?.animations);
+  const updated = { ...path, pointsMeters: [{ x: 0, y: 20, z: 0 }, { x: 30, y: 20, z: 0 }] };
+  await apply(h, { schemaVersion: 2, objects: [object], paths: [updated] }, "rev-2");
+  assert.deepEqual(h.behaviorContexts[1]?.path, updated);
+  assert.equal(h.behaviorContexts[1]?.animations, h.assets[0]?.animations);
+  assert.deepEqual(h.behavior.events, ["attach:a", "update:a"]);
+  assert.equal(h.assets.length, 1);
+  h.reconciler.dispose();
+});
+
+test("reconciler drives independent motion in world coordinates and preserves phase on speed edit", async () => {
+  const runtime = new WorldBehaviorAdapter("city-1/session-1");
+  const h = harness(scope, runtime);
+  const orbit = { kind: "orbit" as const, centerMeters: { x: 30, y: 50, z: 0 }, radiusMeters: 10,
+    speedMetersPerSecond: 5, phaseRadians: 0, orientToPath: true };
+  const make = (id: string, speed: number) => ({ ...plane(id, "#c8452c", 1, 10), components: {
+    motion: { ...orbit, speedMetersPerSecond: speed }, animation: { id: "propeller", version: "1", enabled: true } } });
+  await apply(h, scene([make("a", 5), make("b", 5)]));
+  runtime.tick(1, false);
+  const first = h.assets[0]!.root.getWorldPosition(new THREE.Vector3());
+  assert.ok(Math.abs(first.x - m(30 + 10 * Math.cos(0.5))) < 1e-8);
+  assert.ok(Math.abs(first.y - m(50)) < 1e-8);
+  assert.equal(h.assets[0]!.content.rotation.x, 1);
+  const before = first.clone();
+  await apply(h, scene([make("a", 10), make("b", 5)]), "rev-2");
+  runtime.tick(0, false);
+  assert.ok(h.assets[0]!.root.getWorldPosition(new THREE.Vector3()).distanceTo(before) < 1e-8);
+  runtime.tick(1, false);
+  const a = h.assets[0]!.root.getWorldPosition(new THREE.Vector3());
+  const b = h.assets[1]!.root.getWorldPosition(new THREE.Vector3());
+  assert.ok(a.distanceTo(b) > 0.1);
+  const paused = a.clone();
+  runtime.tick(10, true);
+  assert.ok(h.assets[0]!.root.getWorldPosition(new THREE.Vector3()).distanceTo(paused) < 1e-8);
+  const bBefore = h.assets[1]!.root.getWorldPosition(new THREE.Vector3()).clone();
+  await apply(h, scene([plane("a", "#c8452c", 1, 10), make("b", 5)]), "rev-3");
+  assert.deepEqual(h.assets[0]!.root.position.toArray(), [0, 0, 0]);
+  assert.ok(h.assets[1]!.root.getWorldPosition(new THREE.Vector3()).distanceTo(bBefore) < 1e-8);
+  h.reconciler.dispose();
+  runtime.dispose();
+});
 
 test("initial reconcile stages assets, attaches authored transforms and binds pick/behavior once", async () => {
   const h = harness();
