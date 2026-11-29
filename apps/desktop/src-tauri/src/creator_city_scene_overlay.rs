@@ -1,17 +1,29 @@
-//! Unwired W03 transaction core. No IPC or MCP route constructs `ReviewedScene`.
-//! A future integration must bind a trusted renderer receipt and authorization
-//! to the exact candidate before it can construct this private proof.
+//! W03 City scene candidate + atomic commit core.
+//!
+//! `ReviewedScene` stays private: only this module can construct it, and only after a
+//! short-lived candidate, a renderer receipt bound to that candidate's exact digest and
+//! the caller's explicit confirmation have all been checked. The route handlers in
+//! `creator_projects.rs` never accept a raw scene + "commit" claim from a caller.
 
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
-use crate::creator_store::{canonical_json, database, digest, now_ms, valid_id};
+use crate::creator_store::{canonical_json, database, digest, new_id, now_ms, valid_id};
 
 const MAX_SCENE_BYTES: usize = 1024 * 1024;
 const MAX_SAFE_REVISION: u64 = 9_007_199_254_740_991;
+const MAX_SCENE_OPERATIONS: usize = 256;
+const MAX_SCENE_OPERATION_BYTES: usize = 256 * 1024;
+const MAX_SCENE_CANDIDATES: usize = 64;
+const SCENE_CANDIDATE_TTL: Duration = Duration::from_secs(300);
+const MAX_RECEIPT_ENTITY_IDS: usize = 10_000;
 
-// Deliberately private: arbitrary callers cannot convert client claims into
-// review proof. Only tests construct this until the W00 gate is complete.
+// Deliberately private: routes cannot turn a raw client scene + "commit" claim
+// into review proof. `commit_city_scene` constructs it only after candidate,
+// receipt and asset-grant checks; tests construct it directly.
 #[derive(Clone)]
 struct ReviewedScene {
     reviewed_actor: String,
@@ -45,17 +57,29 @@ fn read_scene_overlay(home: &Path, city_id: &str, city_revision: u64) -> Result<
     Ok(Some(json!({"schemaVersion":1,"sceneDigest":checked["sceneDigest"],"scene":checked["value"]})))
 }
 
+#[cfg(test)]
 fn commit_reviewed_scene(home: &Path, actor: &str, operation_id: &str, proof: &ReviewedScene) -> Result<Value, &'static str> {
+    commit_reviewed_scene_with(home, actor, operation_id, proof, None)
+}
+
+fn commit_reviewed_scene_with(home: &Path, actor: &str, operation_id: &str, proof: &ReviewedScene,
+    receipt: Option<&Value>) -> Result<Value, &'static str> {
     if !valid_id(actor) || !valid_id(operation_id) || !valid_id(&proof.city_id) || !valid_id(&proof.candidate_id)
         || proof.base_revision >= MAX_SAFE_REVISION || proof.candidate_revision > MAX_SAFE_REVISION {
         return Err("city_scene_identity_invalid");
     }
-    // The future proof constructor must bind this to the authenticated Host
-    // principal after review. An idempotency key is not an authorization grant.
+    // The proof actor must match the authenticated Host principal. An idempotency
+    // key is not an authorization grant.
     if proof.reviewed_actor != actor { return Err("permission_denied"); }
+    // Receipt evidence is part of the idempotency key: replaying the same operationId
+    // with a different receipt is a conflict, not a free pass to swap evidence.
+    let receipt_digest = match receipt {
+        Some(value) => Some(digest(&canonical_json(value).map_err(|_| "city_scene_receipt_invalid")?)),
+        None => None,
+    };
     let request_hash = digest(&canonical_json(&json!({"kind":"city.scene.commit.v1","cityId":proof.city_id,
         "candidateId":proof.candidate_id,"candidateRevision":proof.candidate_revision,"baseRevision":proof.base_revision,
-        "sceneDigest":proof.scene_digest})).map_err(|_| "city_scene_invalid")?);
+        "sceneDigest":proof.scene_digest,"receiptDigest":receipt_digest})).map_err(|_| "city_scene_invalid")?);
     let mut db = database(home)?;
     // A replay remains stable even if an asset catalog was updated after the
     // commit. Recheck under the write lock below to handle racing first calls.
@@ -104,12 +128,396 @@ fn commit_reviewed_scene(home: &Path, actor: &str, operation_id: &str, proof: &R
     if count != 1 { return Err("revision_conflict"); }
     tx.execute("INSERT INTO creator_city_revisions(city_id,revision,document_json,created_at_ms) VALUES(?1,?2,?3,?4)",
         params![proof.city_id,next,serialized,now]).map_err(|_| "creator_store_unavailable")?;
-    let result = json!({"cityId":proof.city_id,"revision":next,"sceneDigest":proof.scene_digest,"runtimeStatus":"not_loaded"});
+    let mut result = json!({"cityId":proof.city_id,"revision":next,"sceneDigest":proof.scene_digest,
+        "runtimeStatus": if receipt.is_some() { "rendered" } else { "not_loaded" }});
+    if let Some(receipt) = receipt {
+        result["receipt"] = receipt.clone();
+    }
     let result_json = canonical_json(&result).map_err(|_| "city_scene_invalid")?;
     tx.execute("INSERT INTO creator_city_operations(actor_id,operation_id,operation_hash,city_id,result_json,created_at_ms) VALUES(?1,?2,?3,?4,?5,?6)",
         params![actor,operation_id,request_hash,proof.city_id,result_json,now]).map_err(|_| "creator_store_unavailable")?;
     tx.commit().map_err(|_| "creator_store_unavailable")?;
     Ok(result)
+}
+
+
+#[derive(Clone)]
+struct CitySceneCandidate {
+    owner: String,
+    instance: String,
+    city_id: String,
+    candidate_id: String,
+    preview_id: String,
+    base_revision: u64,
+    candidate_revision: u64,
+    scene_digest: String,
+    scene: Value,
+    created: Instant,
+}
+
+fn candidates() -> &'static Mutex<HashMap<String, CitySceneCandidate>> {
+    static CANDIDATES: OnceLock<Mutex<HashMap<String, CitySceneCandidate>>> = OnceLock::new();
+    CANDIDATES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn sweep_candidates(candidates: &mut HashMap<String, CitySceneCandidate>) {
+    candidates.retain(|_, candidate| candidate.created.elapsed() <= SCENE_CANDIDATE_TTL);
+}
+
+fn empty_scene() -> Value {
+    json!({"schemaVersion":2,"objects":[],"paths":[]})
+}
+
+fn valid_scene_digest(value: &str) -> bool {
+    value.len() == 71 && value.starts_with("sha256:") && value["sha256:".len()..].bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+}
+
+fn read_committed_scene(home: &Path, city_id: &str, revision: u64) -> Result<Value, &'static str> {
+    match read_scene_overlay(home, city_id, revision)? {
+        Some(overlay) => overlay.get("scene").cloned().ok_or("city_scene_invalid"),
+        None => Ok(empty_scene()),
+    }
+}
+
+fn apply_scene_operations(base: &Value, operations: &Value) -> Result<(Value, String), &'static str> {
+    let result = crate::embedded_city_sdk::invoke("scene.v2.apply", &json!({"scene": base, "operations": operations}))
+        .map_err(|_| "city_scene_validation_unavailable")?;
+    if result.get("ok") != Some(&Value::Bool(true)) {
+        return Err("city_scene_invalid");
+    }
+    let scene = result.get("value").cloned().ok_or("city_scene_invalid")?;
+    if canonical_json(&scene).map_err(|_| "city_scene_invalid")?.len() > MAX_SCENE_BYTES {
+        return Err("city_scene_budget_exceeded");
+    }
+    let scene_digest = result.get("sceneDigest").and_then(Value::as_str)
+        .filter(|digest| valid_scene_digest(digest)).ok_or("city_scene_invalid")?.to_owned();
+    Ok((scene, scene_digest))
+}
+
+fn scene_object_map(scene: &Value) -> Result<std::collections::BTreeMap<String, Value>, &'static str> {
+    let objects = scene.get("objects").and_then(Value::as_array).ok_or("city_scene_invalid")?;
+    let mut map = std::collections::BTreeMap::new();
+    for object in objects {
+        let id = object.get("id").and_then(Value::as_str).ok_or("city_scene_invalid")?;
+        map.insert(id.to_owned(), object.clone());
+    }
+    Ok(map)
+}
+
+fn scene_path_map(scene: &Value) -> Result<std::collections::BTreeMap<String, Value>, &'static str> {
+    let paths = scene.get("paths").and_then(Value::as_array).ok_or("city_scene_invalid")?;
+    let mut map = std::collections::BTreeMap::new();
+    for path in paths {
+        let id = path.get("id").and_then(Value::as_str).ok_or("city_scene_invalid")?;
+        map.insert(id.to_owned(), path.clone());
+    }
+    Ok(map)
+}
+
+fn scene_diff(before: &Value, after: &Value) -> Result<Value, &'static str> {
+    let before_objects = scene_object_map(before)?;
+    let after_objects = scene_object_map(after)?;
+    let before_paths = scene_path_map(before)?;
+    let after_paths = scene_path_map(after)?;
+    let mut added = 0usize;
+    let mut removed = 0usize;
+    let mut updated = 0usize;
+    let mut changed_objects = Vec::new();
+    for (id, object) in &after_objects {
+        match before_objects.get(id) {
+            None => { added += 1; changed_objects.push(json!({"id":id,"action":"added"})); }
+            Some(previous) => {
+                if canonical_json(previous).map_err(|_| "city_scene_invalid")? != canonical_json(object).map_err(|_| "city_scene_invalid")? {
+                    updated += 1;
+                    changed_objects.push(json!({"id":id,"action":"updated"}));
+                }
+            }
+        }
+    }
+    for id in before_objects.keys() {
+        if !after_objects.contains_key(id) {
+            removed += 1;
+            changed_objects.push(json!({"id":id,"action":"removed"}));
+        }
+    }
+    let mut paths_added = 0usize;
+    let mut paths_removed = 0usize;
+    let mut paths_updated = 0usize;
+    for (id, path) in &after_paths {
+        match before_paths.get(id) {
+            None => paths_added += 1,
+            Some(previous) => if canonical_json(previous).map_err(|_| "city_scene_invalid")? != canonical_json(path).map_err(|_| "city_scene_invalid")? {
+                paths_updated += 1;
+            },
+        }
+    }
+    for id in before_paths.keys() {
+        if !after_paths.contains_key(id) { paths_removed += 1; }
+    }
+    changed_objects.sort_by(|left, right| left["id"].as_str().cmp(&right["id"].as_str()));
+    changed_objects.truncate(256);
+    Ok(json!({
+        "objects": {"added": added, "updated": updated, "removed": removed},
+        "paths": {"added": paths_added, "updated": paths_updated, "removed": paths_removed},
+        "changedObjects": changed_objects,
+    }))
+}
+
+type WorldAssetGrant = (String, String, Value, std::collections::BTreeMap<String, Vec<u8>>);
+
+/// Resolve the City's pinned world package into a trusted asset catalog. Model
+/// refs in the overlay may only point at this package; factory refs are pinned
+/// against the official catalog by the embedded SDK.
+fn world_asset_grant(home: &Path, city_id: &str) -> Result<Option<WorldAssetGrant>, &'static str> {
+    let reference = crate::creator_cities::read_world_package_ref(home, city_id)?;
+    let Some(package) = reference.get("worldPackage").and_then(Value::as_object) else { return Ok(None); };
+    let package_id = package.get("packageId").and_then(Value::as_str).ok_or("creator_store_corrupt")?;
+    let version = package.get("version").and_then(Value::as_str).ok_or("creator_store_corrupt")?;
+    let content_digest = package.get("contentDigest").and_then(Value::as_str).ok_or("creator_store_corrupt")?;
+    let checked = crate::creator_content_install::read_installed_world(home, package_id, version)
+        .map_err(|_| "city_scene_asset_grant_unavailable")?;
+    if checked.manifest.get("contentDigest").and_then(Value::as_str) != Some(content_digest) {
+        return Err("city_scene_asset_grant_unavailable");
+    }
+    let assets_path = checked.manifest.get("entry").and_then(|entry| entry.get("assets"))
+        .and_then(Value::as_str).ok_or("content_store_corrupt")?;
+    let raw = checked.files.get(assets_path).ok_or("content_store_corrupt")?;
+    let catalog: Value = serde_json::from_slice(raw).map_err(|_| "content_store_corrupt")?;
+    Ok(Some((package_id.to_owned(), version.to_owned(), catalog, checked.files)))
+}
+
+fn validate_scene_assets_with_grant(scene: &Value, grant: Option<&WorldAssetGrant>) -> Result<(), &'static str> {
+    for object in scene.get("objects").and_then(Value::as_array).into_iter().flatten() {
+        if object.get("kind").and_then(Value::as_str) != Some("model") { continue; }
+        let asset = object.get("asset").ok_or("city_scene_invalid")?;
+        match asset.get("kind").and_then(Value::as_str) {
+            Some("factory") => {}
+            Some("model") => {
+                let (package_id, version, catalog, files) = grant.ok_or("city_scene_asset_grant_required")?;
+                let reference = asset.get("ref").and_then(Value::as_object).ok_or("city_scene_asset_grant_required")?;
+                let package = reference.get("package").and_then(Value::as_object).ok_or("city_scene_asset_grant_required")?;
+                if package.get("kind").and_then(Value::as_str) != Some("city-world")
+                    || package.get("id").and_then(Value::as_str) != Some(package_id.as_str())
+                    || package.get("version").and_then(Value::as_str) != Some(version.as_str()) {
+                    return Err("city_scene_asset_grant_required");
+                }
+                let asset_id = reference.get("assetId").and_then(Value::as_str).ok_or("city_scene_asset_grant_required")?;
+                let digest = reference.get("digest").and_then(Value::as_str).ok_or("city_scene_asset_grant_required")?;
+                let entries = catalog.get("entries").and_then(Value::as_array).ok_or("content_store_corrupt")?;
+                let entry = entries.iter().find(|entry| entry.get("assetId").and_then(Value::as_str) == Some(asset_id)
+                    && entry.get("sha256").and_then(Value::as_str) == Some(digest)).ok_or("city_scene_asset_grant_required")?;
+                let relative_path = entry.get("relativePath").and_then(Value::as_str).ok_or("content_store_corrupt")?;
+                let expected_length = entry.get("byteLength").and_then(Value::as_u64).ok_or("content_store_corrupt")?;
+                let bytes = files.get(relative_path).ok_or("city_scene_asset_grant_required")?;
+                if bytes.len() as u64 != expected_length { return Err("city_scene_asset_grant_unavailable"); }
+            }
+            _ => return Err("city_scene_asset_grant_required"),
+        }
+    }
+    Ok(())
+}
+
+fn validate_city_scene_assets(home: &Path, city_id: &str, scene: &Value) -> Result<(), &'static str> {
+    let needs_model = scene.get("objects").and_then(Value::as_array).into_iter().flatten().any(|object|
+        object.get("kind").and_then(Value::as_str) == Some("model")
+            && object.get("asset").and_then(|asset| asset.get("kind")).and_then(Value::as_str) == Some("model"));
+    let grant = if needs_model { world_asset_grant(home, city_id)? } else { None };
+    validate_scene_assets_with_grant(scene, grant.as_ref())
+}
+
+fn validate_scene_receipt(receipt: &Value, candidate: &CitySceneCandidate) -> Result<(), &'static str> {
+    let receipt = receipt.as_object().ok_or("city_scene_receipt_invalid")?;
+    let allowed = ["cityId", "previewId", "candidateId", "baseRevision", "candidateRevision", "sceneDigest",
+        "generation", "frameId", "status", "renderedEntityIds", "errors"];
+    if receipt.keys().any(|key| !allowed.contains(&key.as_str())) { return Err("city_scene_receipt_invalid"); }
+    if receipt.get("cityId").and_then(Value::as_str) != Some(candidate.city_id.as_str())
+        || receipt.get("previewId").and_then(Value::as_str) != Some(candidate.preview_id.as_str())
+        || receipt.get("candidateRevision").and_then(Value::as_u64) != Some(candidate.candidate_revision)
+        || receipt.get("sceneDigest").and_then(Value::as_str) != Some(candidate.scene_digest.as_str()) {
+        return Err("city_scene_receipt_mismatch");
+    }
+    if let Some(candidate_id) = receipt.get("candidateId").and_then(Value::as_str) {
+        if candidate_id != candidate.candidate_id { return Err("city_scene_receipt_mismatch"); }
+    }
+    if let Some(base_revision) = receipt.get("baseRevision").and_then(Value::as_u64) {
+        if base_revision != candidate.base_revision { return Err("city_scene_receipt_mismatch"); }
+    }
+    if receipt.get("status").and_then(Value::as_str) != Some("rendered") {
+        return Err("city_scene_receipt_invalid");
+    }
+    if receipt.get("generation").and_then(Value::as_u64).filter(|value| *value > 0).is_none()
+        || receipt.get("frameId").and_then(Value::as_u64).filter(|value| *value > 0).is_none() {
+        return Err("city_scene_receipt_invalid");
+    }
+    if let Some(errors) = receipt.get("errors") {
+        let errors = errors.as_array().ok_or("city_scene_receipt_invalid")?;
+        if !errors.is_empty() { return Err("city_scene_receipt_errors"); }
+    }
+    if let Some(ids) = receipt.get("renderedEntityIds") {
+        let ids = ids.as_array().filter(|ids| ids.len() <= MAX_RECEIPT_ENTITY_IDS).ok_or("city_scene_receipt_invalid")?;
+        if ids.iter().any(|id| id.as_str().is_none_or(|id| id.is_empty() || id.len() > 256)) {
+            return Err("city_scene_receipt_invalid");
+        }
+    }
+    Ok(())
+}
+
+/// Preview one atomic Scene V2 candidate revision against the City's committed
+/// overlay. The returned candidate is in-memory, owner/instance scoped and
+/// short-lived; it is not a committed City write.
+#[allow(clippy::too_many_arguments)] // Route fields are a flat payload by design; a wrapper struct would only duplicate the JSON contract.
+pub(crate) fn preview_city_scene(home: &Path, owner: &str, instance: &str, city_id: &str,
+    base_revision: u64, candidate_id: Option<&str>, candidate_revision: Option<u64>, operations: &Value) -> Result<Value, &'static str> {
+    if !valid_id(owner) || !valid_id(instance) || !valid_id(city_id) || base_revision > MAX_SAFE_REVISION {
+        return Err("city_scene_identity_invalid");
+    }
+    let operations_array = operations.as_array().filter(|items| !items.is_empty() && items.len() <= MAX_SCENE_OPERATIONS)
+        .ok_or("city_scene_operations_invalid")?;
+    if canonical_json(operations).map_err(|_| "city_scene_operations_invalid")?.len() > MAX_SCENE_OPERATION_BYTES {
+        return Err("city_scene_operations_budget_exceeded");
+    }
+    if candidate_id.is_some() != candidate_revision.is_some() { return Err("creator_request_invalid"); }
+    let city = crate::creator_cities::read_city(home, city_id)?;
+    if city.get("revision").and_then(Value::as_u64) != Some(base_revision) { return Err("revision_conflict"); }
+
+    let existing_candidate = candidate_id.is_some();
+    let (candidate_id, base_scene, next_revision) = match candidate_id {
+        Some(id) => {
+            if !valid_id(id) { return Err("creator_request_invalid"); }
+            let expected = candidate_revision.unwrap_or(0);
+            let mut store = candidates().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            sweep_candidates(&mut store);
+            let candidate = store.get(id).ok_or("city_scene_candidate_expired")?.clone();
+            if candidate.created.elapsed() > SCENE_CANDIDATE_TTL { store.remove(id); return Err("city_scene_candidate_expired"); }
+            if candidate.owner != owner || candidate.instance != instance { return Err("permission_denied"); }
+            if candidate.city_id != city_id { return Err("city_scene_candidate_scope_mismatch"); }
+            if candidate.base_revision != base_revision { return Err("revision_conflict"); }
+            if candidate.candidate_revision != expected { return Err("city_scene_candidate_stale"); }
+            (id.to_owned(), candidate.scene, expected + 1)
+        }
+        None => (new_id("city-scene-candidate-")?, read_committed_scene(home, city_id, base_revision)?, 1),
+    };
+    if next_revision > MAX_SAFE_REVISION { return Err("city_scene_revision_exhausted"); }
+    let (next_scene, scene_digest) = apply_scene_operations(&base_scene, &Value::Array(operations_array.clone()))?;
+    validate_city_scene_assets(home, city_id, &next_scene)?;
+    let diff = scene_diff(&base_scene, &next_scene)?;
+    let preview_id = new_id("city-scene-preview-")?;
+    let candidate = CitySceneCandidate {
+        owner: owner.to_owned(),
+        instance: instance.to_owned(),
+        city_id: city_id.to_owned(),
+        candidate_id: candidate_id.clone(),
+        preview_id: preview_id.clone(),
+        base_revision,
+        candidate_revision: next_revision,
+        scene_digest: scene_digest.clone(),
+        scene: next_scene,
+        created: Instant::now(),
+    };
+    let mut store = candidates().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    sweep_candidates(&mut store);
+    if let Some(previous) = store.get(&candidate_id) {
+        if previous.candidate_revision + 1 != next_revision { return Err("city_scene_candidate_stale"); }
+    } else if existing_candidate {
+        return Err("city_scene_candidate_expired");
+    } else if store.len() >= MAX_SCENE_CANDIDATES {
+        return Err("city_scene_candidate_budget_exceeded");
+    }
+    store.insert(candidate_id.clone(), candidate);
+    Ok(json!({
+        "cityId": city_id,
+        "previewId": preview_id,
+        "candidateId": candidate_id,
+        "candidateRef": {
+            "cityId": city_id,
+            "candidateId": candidate_id,
+            "baseRevision": base_revision,
+            "candidateRevision": next_revision,
+            "sceneDigest": scene_digest,
+        },
+        "baseRevision": base_revision,
+        "candidateRevision": next_revision,
+        "sceneDigest": scene_digest,
+        "diff": diff,
+        "expiresInMs": SCENE_CANDIDATE_TTL.as_millis(),
+        "checks": {"static": "passed", "runtime": "unchecked"},
+    }))
+}
+
+/// Commit one exact candidate revision after validating the renderer receipt
+/// bound to it. The durable overlay, revision row and idempotency receipt are
+/// written in one City transaction; a failure leaves the baseline untouched.
+#[allow(clippy::too_many_arguments)] // Commit payload fields are validated individually before the transaction.
+pub(crate) fn commit_city_scene(home: &Path, owner: &str, instance: &str, city_id: &str,
+    candidate_id: &str, candidate_revision: u64, scene_digest: &str, preview_id: &str,
+    expected_revision: u64, operation_id: &str, confirmed: bool, receipt: &Value) -> Result<Value, &'static str> {
+    if !valid_id(owner) || !valid_id(instance) || !valid_id(city_id) || !valid_id(candidate_id)
+        || !valid_id(preview_id) || !valid_id(operation_id) || !valid_scene_digest(scene_digest)
+        || candidate_revision == 0 || expected_revision > MAX_SAFE_REVISION {
+        return Err("city_scene_identity_invalid");
+    }
+    if !confirmed { return Err("city_scene_confirmation_required"); }
+    let candidate = {
+        let mut store = candidates().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        sweep_candidates(&mut store);
+        let candidate = store.get(candidate_id).ok_or("city_scene_candidate_expired")?.clone();
+        if candidate.created.elapsed() > SCENE_CANDIDATE_TTL { store.remove(candidate_id); return Err("city_scene_candidate_expired"); }
+        if candidate.owner != owner || candidate.instance != instance { return Err("permission_denied"); }
+        if candidate.city_id != city_id { return Err("city_scene_candidate_scope_mismatch"); }
+        if candidate.candidate_revision != candidate_revision { return Err("city_scene_candidate_stale"); }
+        if candidate.scene_digest != scene_digest { return Err("city_scene_candidate_stale"); }
+        if candidate.preview_id != preview_id { return Err("city_scene_candidate_stale"); }
+        if candidate.base_revision != expected_revision { return Err("revision_conflict"); }
+        candidate
+    };
+    validate_scene_receipt(receipt, &candidate)?;
+    // Re-check the grant at commit time: the world package may have been uninstalled or
+    // re-pinned between preview and commit, and the receipt only proves the old bytes.
+    validate_city_scene_assets(home, city_id, &candidate.scene)?;
+    let proof = ReviewedScene {
+        reviewed_actor: owner.to_owned(),
+        city_id: candidate.city_id.clone(),
+        candidate_id: candidate.candidate_id.clone(),
+        candidate_revision: candidate.candidate_revision,
+        base_revision: candidate.base_revision,
+        scene_digest: candidate.scene_digest.clone(),
+        scene: candidate.scene.clone(),
+    };
+    // Keep the candidate until TTL so an idempotent replay of the same operationId can
+    // reconstruct the proof; a second commit with a new operationId is stopped by the
+    // City revision CAS (baseRevision no longer equals the current revision). Discard
+    // or expiry is the only way an uncommitted candidate disappears.
+    let result = commit_reviewed_scene_with(home, owner, operation_id, &proof, Some(receipt))?;
+    Ok(result)
+}
+
+/// Discard an uncommitted candidate. Never touches the City document.
+pub(crate) fn discard_city_scene(_home: &Path, owner: &str, instance: &str, city_id: &str,
+    candidate_id: &str) -> Result<Value, &'static str> {
+    if !valid_id(owner) || !valid_id(instance) || !valid_id(city_id) || !valid_id(candidate_id) {
+        return Err("city_scene_identity_invalid");
+    }
+    let mut store = candidates().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    sweep_candidates(&mut store);
+    let Some(candidate) = store.get(candidate_id) else { return Ok(json!({"discarded": false})); };
+    if candidate.owner != owner || candidate.instance != instance { return Err("permission_denied"); }
+    if candidate.city_id != city_id { return Err("city_scene_candidate_scope_mismatch"); }
+    store.remove(candidate_id);
+    Ok(json!({"discarded": true}))
+}
+
+/// Read the committed City scene overlay at one revision. Missing overlay is a
+/// legacy City with an empty Scene V2, not an error.
+pub(crate) fn read_city_scene(home: &Path, city_id: &str, revision: Option<u64>) -> Result<Value, &'static str> {
+    if !valid_id(city_id) { return Err("city_scene_identity_invalid"); }
+    let revision = match revision {
+        Some(revision) => revision,
+        None => crate::creator_cities::read_city(home, city_id)?.get("revision").and_then(Value::as_u64)
+            .ok_or("creator_store_corrupt")?,
+    };
+    if revision > MAX_SAFE_REVISION { return Err("city_scene_identity_invalid"); }
+    let overlay = read_scene_overlay(home, city_id, revision)?;
+    Ok(json!({"cityId": city_id, "revision": revision, "sceneOverlay": overlay, "runtimeStatus": "not_loaded"}))
 }
 
 #[cfg(test)]
@@ -273,4 +681,250 @@ mod tests {
         assert_eq!(commit_reviewed_scene(&home, "owner", "commit-2", &proof).unwrap()["revision"], 2);
         std::fs::remove_dir_all(home).unwrap();
     }
+    fn temp_home(prefix: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(crate::creator_store::new_id(prefix).unwrap())
+    }
+
+    fn factory_asset() -> Value {
+        let catalog: Value = serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/creator/capabilities.json"))).unwrap();
+        catalog["capabilities"]["categories"]["assets"]["factories"][0].clone()
+    }
+
+    fn plane_object(id: &str, x: u64) -> Value {
+        let factory = factory_asset();
+        json!({"id": id, "kind": "model",
+            "asset": {"kind": "factory", "id": factory["id"], "version": factory["version"], "digest": factory["digest"], "params": {}},
+            "transform": {"positionMeters": {"x": x, "y": 50, "z": 0}, "rotationRadians": {"x": 0, "y": 0, "z": 0}, "scale": {"x": 1, "y": 1, "z": 1}},
+            "components": {"placement": {"kind": "air", "minClearanceMeters": 10},
+                "motion": {"kind": "orbit", "centerMeters": {"x": 0, "y": 50, "z": 0}, "radiusMeters": 30,
+                    "speedMetersPerSecond": 5, "phaseRadians": 0, "orientToPath": true},
+                "animation": {"id": "propeller", "version": "1", "enabled": true}}})
+    }
+
+    fn scene_ops(id: &str, x: u64) -> Value {
+        json!([{"op": "scene.object.upsert", "object": plane_object(id, x)}])
+    }
+
+    fn receipt_for(preview: &Value) -> Value {
+        json!({"cityId": preview["cityId"].clone(), "previewId": preview["previewId"].clone(),
+            "candidateId": preview["candidateId"].clone(), "candidateRevision": preview["candidateRevision"].clone(),
+            "sceneDigest": preview["sceneDigest"].clone(), "generation": 1, "frameId": 77,
+            "status": "rendered", "renderedEntityIds": [], "errors": []})
+    }
+
+    fn new_city(home: &std::path::Path) -> String {
+        let operation_id = crate::creator_store::new_id("create-").unwrap();
+        crate::creator_cities::create_city(home, "owner", &operation_id, "Test", 42, &json!({"schemaVersion":1})).unwrap()
+            ["cityId"].as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn preview_commit_and_idempotent_replay_write_one_overlay_revision() {
+        let home = temp_home("w03-scene-commit-");
+        let city_id = new_city(&home);
+        let preview = preview_city_scene(&home, "owner", "studio-1", &city_id, 0, None, None, &scene_ops("plane-1", 0)).unwrap();
+        assert_eq!(preview["candidateRevision"], 1);
+        assert_eq!(preview["diff"]["objects"]["added"], 1);
+        let receipt = receipt_for(&preview);
+        let candidate_id = preview["candidateId"].as_str().unwrap();
+        let candidate_revision = preview["candidateRevision"].as_u64().unwrap();
+        let digest = preview["sceneDigest"].as_str().unwrap();
+        let preview_id = preview["previewId"].as_str().unwrap();
+        let committed = commit_city_scene(&home, "owner", "studio-1", &city_id, candidate_id, candidate_revision,
+            digest, preview_id, 0, "scene-commit", true, &receipt).unwrap();
+        assert_eq!(committed["revision"], 1);
+        assert_eq!(committed["runtimeStatus"], "rendered");
+        assert_eq!(committed["receipt"]["frameId"], 77);
+        let overlay = read_scene_overlay(&home, &city_id, 1).unwrap().unwrap();
+        assert_eq!(overlay["scene"]["objects"].as_array().unwrap().len(), 1);
+        let read = read_city_scene(&home, &city_id, Some(1)).unwrap();
+        assert_eq!(read["sceneOverlay"]["sceneDigest"], preview["sceneDigest"]);
+        let replay = commit_city_scene(&home, "owner", "studio-1", &city_id, candidate_id, candidate_revision,
+            digest, preview_id, 0, "scene-commit", true, &receipt).unwrap();
+        assert_eq!(replay, committed);
+        assert_eq!(commit_city_scene(&home, "owner", "studio-1", &city_id, candidate_id, candidate_revision,
+            digest, preview_id, 0, "scene-commit-2", true, &receipt).unwrap_err(), "revision_conflict");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn candidate_revisions_are_strict_and_commit_the_latest_only() {
+        let home = temp_home("w03-scene-revise-");
+        let city_id = new_city(&home);
+        let first = preview_city_scene(&home, "owner", "studio-1", &city_id, 0, None, None, &scene_ops("plane-1", 0)).unwrap();
+        let candidate_id = first["candidateId"].as_str().unwrap().to_owned();
+        let second = preview_city_scene(&home, "owner", "studio-1", &city_id, 0, Some(&candidate_id), Some(1), &scene_ops("plane-2", 10)).unwrap();
+        assert_eq!(second["candidateRevision"], 2);
+        assert_eq!(second["diff"]["objects"]["added"], 1);
+        assert_eq!(second["sceneDigest"] == first["sceneDigest"], false);
+        let stale_receipt = receipt_for(&first);
+        assert_eq!(commit_city_scene(&home, "owner", "studio-1", &city_id, &candidate_id, 1,
+            first["sceneDigest"].as_str().unwrap(), first["previewId"].as_str().unwrap(), 0, "stale", true, &stale_receipt).unwrap_err(),
+            "city_scene_candidate_stale");
+        let committed = commit_city_scene(&home, "owner", "studio-1", &city_id, &candidate_id, 2,
+            second["sceneDigest"].as_str().unwrap(), second["previewId"].as_str().unwrap(), 0, "commit-2", true,
+            &receipt_for(&second)).unwrap();
+        assert_eq!(committed["revision"], 1);
+        assert_eq!(read_scene_overlay(&home, &city_id, 1).unwrap().unwrap()["scene"]["objects"].as_array().unwrap().len(), 2);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn commit_requires_confirmation_and_a_receipt_bound_to_the_exact_candidate() {
+        let home = temp_home("w03-scene-receipt-");
+        let city_id = new_city(&home);
+        let preview = preview_city_scene(&home, "owner", "studio-1", &city_id, 0, None, None, &scene_ops("plane-1", 0)).unwrap();
+        let candidate_id = preview["candidateId"].as_str().unwrap();
+        let digest = preview["sceneDigest"].as_str().unwrap();
+        let preview_id = preview["previewId"].as_str().unwrap();
+        assert_eq!(commit_city_scene(&home, "owner", "studio-1", &city_id, candidate_id, 1, digest, preview_id, 0,
+            "no-confirm", false, &receipt_for(&preview)).unwrap_err(), "city_scene_confirmation_required");
+        let mut no_generation = receipt_for(&preview);
+        no_generation["generation"] = json!(0);
+        assert_eq!(commit_city_scene(&home, "owner", "studio-1", &city_id, candidate_id, 1, digest, preview_id, 0,
+            "bad-generation", true, &no_generation).unwrap_err(), "city_scene_receipt_invalid");
+        let mut wrong_preview = receipt_for(&preview);
+        wrong_preview["previewId"] = json!("city-scene-preview-other");
+        assert_eq!(commit_city_scene(&home, "owner", "studio-1", &city_id, candidate_id, 1, digest, preview_id, 0,
+            "wrong-preview", true, &wrong_preview).unwrap_err(), "city_scene_receipt_mismatch");
+        assert_eq!(crate::creator_cities::read_city(&home, &city_id).unwrap()["revision"], 0);
+        assert_eq!(read_scene_overlay(&home, &city_id, 0).unwrap(), None);
+        commit_city_scene(&home, "owner", "studio-1", &city_id, candidate_id, 1, digest, preview_id, 0,
+            "valid", true, &receipt_for(&preview)).unwrap();
+        assert_eq!(crate::creator_cities::read_city(&home, &city_id).unwrap()["revision"], 1);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn model_assets_without_a_world_package_grant_are_rejected_before_staging() {
+        let home = temp_home("w03-scene-grant-");
+        let city_id = new_city(&home);
+        let operations = json!([{"op": "scene.object.upsert", "object": {
+            "id": "gate", "kind": "model",
+            "asset": {"kind": "model", "ref": {
+                "package": {"kind": "city-world", "id": "pkg-desert", "version": "1", "digest": "sha256:package"},
+                "assetId": "gate", "digest": format!("sha256:{}", "a".repeat(64))}},
+            "transform": {"positionMeters": {"x": 0, "y": 10, "z": 0}, "rotationRadians": {"x": 0, "y": 0, "z": 0}, "scale": {"x": 1, "y": 1, "z": 1}}}
+        }]);
+        assert_eq!(preview_city_scene(&home, "owner", "studio-1", &city_id, 0, None, None, &operations).unwrap_err(),
+            "city_scene_asset_grant_required");
+        preview_city_scene(&home, "owner", "studio-1", &city_id, 0, None, None, &scene_ops("plane-1", 0)).unwrap();
+        assert_eq!(crate::creator_cities::read_city(&home, &city_id).unwrap()["revision"], 0);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn candidates_are_isolated_by_city_owner_and_instance() {
+        let home = temp_home("w03-scene-scope-");
+        let city_a = new_city(&home);
+        let city_b = new_city(&home);
+        let preview = preview_city_scene(&home, "owner", "studio-1", &city_a, 0, None, None, &scene_ops("plane-1", 0)).unwrap();
+        let candidate_id = preview["candidateId"].as_str().unwrap();
+        assert_eq!(preview_city_scene(&home, "owner", "studio-1", &city_b, 0, Some(candidate_id), Some(1), &scene_ops("plane-2", 0)).unwrap_err(),
+            "city_scene_candidate_scope_mismatch");
+        assert_eq!(preview_city_scene(&home, "other", "studio-1", &city_a, 0, Some(candidate_id), Some(1), &scene_ops("plane-2", 0)).unwrap_err(),
+            "permission_denied");
+        assert_eq!(discard_city_scene(&home, "owner", "studio-1", &city_b, candidate_id).unwrap_err(), "city_scene_candidate_scope_mismatch");
+        assert_eq!(commit_city_scene(&home, "owner", "studio-1", &city_b, candidate_id, 1,
+            preview["sceneDigest"].as_str().unwrap(), preview["previewId"].as_str().unwrap(), 0, "cross-city", true,
+            &receipt_for(&preview)).unwrap_err(), "city_scene_candidate_scope_mismatch");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn discard_only_drops_the_candidate_and_never_touches_the_city() {
+        let home = temp_home("w03-scene-discard-");
+        let city_id = new_city(&home);
+        let preview = preview_city_scene(&home, "owner", "studio-1", &city_id, 0, None, None, &scene_ops("plane-1", 0)).unwrap();
+        let candidate_id = preview["candidateId"].as_str().unwrap();
+        assert_eq!(discard_city_scene(&home, "owner", "studio-1", &city_id, candidate_id).unwrap()["discarded"], true);
+        assert_eq!(discard_city_scene(&home, "owner", "studio-1", &city_id, candidate_id).unwrap()["discarded"], false);
+        assert_eq!(commit_city_scene(&home, "owner", "studio-1", &city_id, candidate_id, 1,
+            preview["sceneDigest"].as_str().unwrap(), preview["previewId"].as_str().unwrap(), 0, "after-discard", true,
+            &receipt_for(&preview)).unwrap_err(), "city_scene_candidate_expired");
+        assert_eq!(crate::creator_cities::read_city(&home, &city_id).unwrap()["revision"], 0);
+        assert_eq!(read_scene_overlay(&home, &city_id, 0).unwrap(), None);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_new_candidate_starts_from_the_committed_overlay() {
+        let home = temp_home("w03-scene-base-");
+        let city_id = new_city(&home);
+        let first = preview_city_scene(&home, "owner", "studio-1", &city_id, 0, None, None, &scene_ops("plane-1", 0)).unwrap();
+        commit_city_scene(&home, "owner", "studio-1", &city_id, first["candidateId"].as_str().unwrap(), 1,
+            first["sceneDigest"].as_str().unwrap(), first["previewId"].as_str().unwrap(), 0, "commit-1", true,
+            &receipt_for(&first)).unwrap();
+        let second = preview_city_scene(&home, "owner", "studio-1", &city_id, 1, None, None, &scene_ops("plane-2", 10)).unwrap();
+        assert_eq!(second["diff"]["objects"]["added"], 1);
+        assert_eq!(second["diff"]["objects"]["removed"], 0);
+        assert_eq!(second["diff"]["objects"]["updated"], 0);
+        commit_city_scene(&home, "owner", "studio-1", &city_id, second["candidateId"].as_str().unwrap(), 1,
+            second["sceneDigest"].as_str().unwrap(), second["previewId"].as_str().unwrap(), 1, "commit-2", true,
+            &receipt_for(&second)).unwrap();
+        assert_eq!(read_scene_overlay(&home, &city_id, 2).unwrap().unwrap()["scene"]["objects"].as_array().unwrap().len(), 2);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_moved_city_revision_rejects_the_candidate_without_writing_it() {
+        let home = temp_home("w03-scene-moved-");
+        let city_id = new_city(&home);
+        let preview = preview_city_scene(&home, "owner", "studio-1", &city_id, 0, None, None, &scene_ops("plane-1", 0)).unwrap();
+        let recipe = crate::creator_cities::preview_city(&home, "studio-1", &city_id, 0, "Renamed", 42, &json!({"schemaVersion":1})).unwrap();
+        crate::creator_cities::commit_city(&home, "owner", "studio-1", &city_id,
+            recipe["previewId"].as_str().unwrap(), 0, "recipe-commit").unwrap();
+        assert_eq!(commit_city_scene(&home, "owner", "studio-1", &city_id, preview["candidateId"].as_str().unwrap(), 1,
+            preview["sceneDigest"].as_str().unwrap(), preview["previewId"].as_str().unwrap(), 0, "moved", true,
+            &receipt_for(&preview)).unwrap_err(), "revision_conflict");
+        assert_eq!(read_scene_overlay(&home, &city_id, 1).unwrap(), None);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn dispatch_rows_expose_the_preview_commit_read_and_discard_face() {
+        let home = temp_home("w03-scene-dispatch-");
+        let city_id = new_city(&home);
+        let operations = scene_ops("plane-1", 0);
+        let preview = crate::creator_projects::dispatch_as(&home, "owner", "studio-1", "creator.city.scene.preview",
+            &json!({"cityId":city_id,"baseRevision":0,"operations":operations})).unwrap();
+        let receipt = receipt_for(&preview);
+        let committed = crate::creator_projects::dispatch_as(&home, "owner", "studio-1", "creator.city.scene.commit",
+            &json!({"cityId":city_id,"candidateId":preview["candidateId"].clone(),
+                "candidateRevision":preview["candidateRevision"].clone(),"sceneDigest":preview["sceneDigest"].clone(),
+                "previewId":preview["previewId"].clone(),"expectedRevision":0,"operationId":"scene-dispatch","confirmed":true,
+                "receipt":receipt})).unwrap();
+        assert_eq!(committed["revision"], 1);
+        let read = crate::creator_projects::dispatch_as(&home, "owner", "studio-1", "creator.city.scene.read",
+            &json!({"cityId":city_id,"revision":1})).unwrap();
+        assert_eq!(read["sceneOverlay"]["sceneDigest"], preview["sceneDigest"]);
+        let discarded = crate::creator_projects::dispatch_as(&home, "owner", "studio-1", "creator.city.scene.discard",
+            &json!({"cityId":city_id,"candidateId":preview["candidateId"].clone()})).unwrap();
+        assert_eq!(discarded["discarded"], true);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn world_package_grant_binds_package_asset_digest_and_bytes() {
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let scene = json!({"schemaVersion":2,"objects":[{"id":"gate","kind":"model",
+            "asset":{"kind":"model","ref":{"package":{"kind":"city-world","id":"pkg-desert","version":"1","digest":"sha256:package"},
+                "assetId":"gate","digest":digest}},
+            "transform":{"positionMeters":{"x":0,"y":10,"z":0},"rotationRadians":{"x":0,"y":0,"z":0},"scale":{"x":1,"y":1,"z":1}}}],"paths":[]});
+        let grant = ("pkg-desert".to_string(), "1".to_string(),
+            json!({"schemaVersion":1,"entries":[{"assetId":"gate","sha256":digest,"relativePath":"assets/gate.glb","byteLength":3}]}),
+            std::collections::BTreeMap::from([("assets/gate.glb".to_string(), vec![1_u8, 2, 3])]));
+        assert_eq!(validate_scene_assets_with_grant(&scene, Some(&grant)), Ok(()));
+        assert_eq!(validate_scene_assets_with_grant(&scene, None).unwrap_err(), "city_scene_asset_grant_required");
+        let mut wrong_asset = scene.clone();
+        wrong_asset["objects"][0]["asset"]["ref"]["digest"] = json!(format!("sha256:{}", "b".repeat(64)));
+        assert_eq!(validate_scene_assets_with_grant(&wrong_asset, Some(&grant)).unwrap_err(), "city_scene_asset_grant_required");
+        let mut wrong_package = scene.clone();
+        wrong_package["objects"][0]["asset"]["ref"]["package"]["version"] = json!("2");
+        assert_eq!(validate_scene_assets_with_grant(&wrong_package, Some(&grant)).unwrap_err(), "city_scene_asset_grant_required");
+        let mut wrong_length = grant.clone();
+        wrong_length.2["entries"][0]["byteLength"] = json!(4);
+        assert_eq!(validate_scene_assets_with_grant(&scene, Some(&wrong_length)).unwrap_err(), "city_scene_asset_grant_unavailable");
+    }
+
 }
