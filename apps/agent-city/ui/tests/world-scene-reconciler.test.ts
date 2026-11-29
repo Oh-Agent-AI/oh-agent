@@ -303,6 +303,48 @@ test("an updater without a capability check stages a replacement", async () => {
   h.reconciler.dispose();
 });
 
+test("a rejected in-place edit restores all prior appearances before any scene changes", async () => {
+  const h = harness();
+  const base = scene([plane("a"), plane("b")]);
+  await apply(h, base);
+  const failing = h.assets[1]!;
+  const applyOriginal = failing.applyParameters!;
+  failing.applyParameters = params => {
+    const result = applyOriginal(params);
+    return params.color === "#0000ff" ? false : result;
+  };
+  const failed = h.reconciler.stageAndApply(request(scene([plane("a", "#00ff00"), plane("b", "#0000ff"), plane("c")]), "rev-2"));
+  await flush();
+  h.frames.present();
+  const result = await failed;
+  assert.equal(result.status, "failed");
+  assert.equal(result.diagnostics[0]!.code, "scene_appearance_not_applied");
+  assert.equal(h.assets[0]!.color(), "#c8452c");
+  assert.equal(h.assets[1]!.color(), "#c8452c");
+  assert.equal(h.assets[2]!.releases, 1);
+  assert.equal(h.root.children.length, 2);
+  assert.equal(h.reconciler.renderedDefinition!.sceneDigest, normalizeWorldScene(base).sceneDigest);
+  assert.equal(h.receipts.length, 1);
+  h.reconciler.dispose();
+});
+
+test("an unrestoreable appearance invalidates the scope rather than certifying a false scene", async () => {
+  const h = harness();
+  await apply(h, scene([plane("a")]));
+  h.assets[0]!.applyParameters = () => false;
+  const failed = h.reconciler.stageAndApply(request(scene([plane("a", "#0000ff")]), "rev-2"));
+  await flush();
+  h.frames.present();
+  const result = await failed;
+  assert.equal(result.status, "failed");
+  assert.equal(result.diagnostics[0]!.code, "scene_appearance_restore_failed");
+  assert.equal(h.reconciler.renderedDefinition, null);
+  assert.equal(h.root.children.length, 0);
+  assert.equal(h.manager.stats().live, 0);
+  assert.equal(h.receipts.length, 1);
+  h.reconciler.dispose();
+});
+
 test("a structural factory parameter change stages a new instance before swapping the old one", async () => {
   const h = harness();
   await apply(h, scene([plane("a", "#c8452c", 1)]), "rev-1");

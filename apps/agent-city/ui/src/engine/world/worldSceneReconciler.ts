@@ -350,6 +350,21 @@ export class WorldSceneReconciler {
 
     const swapStarted = this.now();
     const diagnostics: SceneDiagnostic[] = [];
+    const appearance = this.applyInPlaceAppearances(plan, stage);
+    if (!appearance.ok) {
+      this.releaseStage(stage);
+      if (this.pendingStage === stage) this.pendingStage = null;
+      if (!appearance.restored) {
+        // An adapter that cannot restore its previous parameters is no longer
+        // trustworthy. Do not let a later empty diff certify its state.
+        this.clearRuntime();
+        this.rendered = null;
+      }
+      return this.failed(generation, request, plan.summary, [{
+        code: appearance.restored ? "scene_appearance_not_applied" : "scene_appearance_restore_failed",
+        path: appearance.id, message: "Asset appearance update failed.", severity: "error",
+      }]);
+    }
     if (plan.ops.length > 0) this.applyPlan(plan, stage, diagnostics, next);
     this.rendered = next;
     this.committedGeneration = generation;
@@ -442,6 +457,32 @@ export class WorldSceneReconciler {
     stage.staged.set(entity.id, { content, lease });
   }
 
+  /** Apply only reversible parameter edits before mutating the scene graph. */
+  private applyInPlaceAppearances(plan: ReconcilePlan, stage: PendingStage):
+    { ok: true } | { ok: false; id: string; restored: boolean } {
+    const applied: Array<{ instance: AssetInstance; previous: NonNullable<SceneEntityDefinition["parameters"]> }> = [];
+    for (const op of plan.ops) {
+      if (op.kind !== "appearance" || stage.staged.has(op.id)) continue;
+      const instance = this.runtime.get(op.id)?.lease?.instance;
+      let ok = false;
+      const restorable = !!(instance?.applyParameters && op.before.parameters && op.after.parameters);
+      if (instance?.applyParameters && op.before.parameters && op.after.parameters) {
+        // Include the current instance: a failed adapter may already have mutated it.
+        applied.push({ instance, previous: op.before.parameters });
+        try { ok = instance.applyParameters(op.after.parameters); } catch { /* restore below */ }
+      }
+      if (!ok) {
+        let restored = restorable;
+        for (const entry of applied.reverse()) {
+          try { if (entry.instance.applyParameters?.(entry.previous) !== true) restored = false; }
+          catch { restored = false; }
+        }
+        return { ok: false, id: op.id, restored };
+      }
+    }
+    return { ok: true };
+  }
+
   private applyPlan(plan: ReconcilePlan, stage: PendingStage, diagnostics: SceneDiagnostic[], next: NormalizedWorldScene): void {
     const replaced = new Set<string>();
     for (const op of plan.ops) {
@@ -494,11 +535,6 @@ export class WorldSceneReconciler {
           }
           const entity = this.runtime.get(op.id);
           if (!entity) break;
-          const applied = entity.lease?.instance.applyParameters?.(op.after.parameters ?? {}) ?? false;
-          if (!applied) {
-            diagnostics.push({ code: "scene_appearance_not_applied", path: op.id, message: "Appearance requires asset replacement.", severity: "warning" });
-            break;
-          }
           this.commitEntity(entity, op.after, op.after.object);
           this.appliedAppearancesInPlace += 1;
           break;
