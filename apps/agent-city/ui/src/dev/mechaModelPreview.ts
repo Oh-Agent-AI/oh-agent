@@ -1,6 +1,6 @@
 /** Synthetic mecha model review only; no host bridge or city data. Not a production entry. */
 import * as THREE from "three";
-import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { createModelStageView } from "./modelStageView";
 import {
   MECHA_CELL_METERS, MECHA_METERS_PER_UNIT,
   createAssault, createBoss, createGunner, createRaider, createSupport, disposeMechaModel,
@@ -26,21 +26,12 @@ const MODELS: Record<ModelId, { label: string; cells: number; create: () => THRE
 };
 
 const stage = document.querySelector<HTMLElement>("#stage")!;
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFShadowMap;
-renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
-stage.append(renderer.domElement);
-
-const scene = new THREE.Scene();
+const viewPort = createModelStageView(stage, 34, 0.1, 900);
+const { renderer, scene, camera, controls } = viewPort;
 scene.background = new THREE.Color("#07131e");
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMappingExposure = 1.05;
 scene.fog = new THREE.Fog("#07131e", 140, 360);
-
-const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 900);
-const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.07;
 controls.maxPolarAngle = Math.PI / 2 - 0.015;
@@ -270,7 +261,6 @@ window.addEventListener("pagehide", () => {
   cancelAnimationFrame(frame);
   observer.disconnect();
   window.removeEventListener("resize", resize);
-  controls.dispose();
   if (modelRoot) disposeMechaModel(modelRoot);
   floorGeo.dispose(); floorMat.dispose();
   grid.geometry.dispose();
@@ -278,5 +268,5 @@ window.addEventListener("pagehide", () => {
   cell.geometry.dispose(); cellMat.dispose();
   cellEdgeGeo.dispose();
   (cellEdge.material as THREE.Material).dispose();
-  renderer.dispose();
+  viewPort.dispose();
 }, { once: true });
