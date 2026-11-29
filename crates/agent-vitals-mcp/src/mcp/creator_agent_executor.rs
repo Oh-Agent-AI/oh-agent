@@ -28,7 +28,18 @@ pub struct AgentExecutionRequest {
     /// （预算内修复轮）携带；首轮为 None。诊断不含判据集，也没有任何改标准的
     /// 通道——验收标准由宿主冻结，变更只能走人工审批的 criteria 提案流程。
     pub repair_diagnostics: Option<Value>,
+    /// COMM-02.1 执行模式：proposal（默认，既有路径逐字节不变）或 tool-driven
+    /// （Agent 经 MCP 工具自主创作，结果由宿主从工具证据核验，不解析 JSON 提案）。
+    pub execution_mode: ExecutionMode,
+    /// tool-driven 模式的任务工具授权 token；经 MCP server 进程环境变量下发给
+    /// creator server，宿主侧逐次核对（creator_task_grants）。proposal 恒为 None。
+    pub tool_grant: Option<String>,
 }
+
+/// 执行模式。Proposal 是既有路径；ToolDriven 只支持受限 ACP 会话与
+/// project/city/story 工件（合同 §9.1）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ExecutionMode { Proposal, ToolDriven }
 
 #[derive(Clone, Debug)]
 pub struct AgentExecutionSuccess {
@@ -85,7 +96,12 @@ pub fn execution_prompt(request: &AgentExecutionRequest) -> String {
         Some(digest) => digest.to_owned(),
         None => request.artifact["expectedRevision"].as_u64().map(|value| value.to_string()).unwrap_or_else(|| "unknown".into()),
     };
-    let (tool_contract, proposal_contract, work_contract) = match artifact_kind {
+    let tool_driven = request.execution_mode == ExecutionMode::ToolDriven;
+    let (tool_contract, proposal_contract, work_contract) = if tool_driven {
+        let (tools, work) = tool_driven_contract(artifact_kind);
+        (tools.to_string(), String::new(), work.to_string())
+    } else {
+        let (tools, proposal, work) = match artifact_kind {
         "creator-city" => (
             "creator_project_read, creator_scene_preview, creator_game_preview, creator_scene_describe, creator_scene_validate, creator_city_view, creator_city_view_status, creator_city_read, creator_city_capture, creator_layout_list, creator_capabilities_list, creator_project_list, creator_story_project_read, creator_story_graph_inspect, creator_operation_status",
             "Return exactly one JSON object with this shape: {\"summary\":\"bounded outcome\",\"operations\":[{\"op\":\"world.set\",\"preset\":\"...\",\"params\":{...}}]}.\noperations must contain 1..=16 world.set steps; capability keys, ranges and presets come from creator_capabilities_list category `worlds`.",
@@ -114,9 +130,16 @@ pub fn execution_prompt(request: &AgentExecutionRequest) -> String {
            - remove one object: {\"op\":\"scene.object.remove\",\"objectId\":\"<id>\"}.\n\
            Before proposing, call creator_project_read with the projectId only — that tool accepts no revision argument and rejects unknown ones. Compare the returned document's \"revision\" with the expected revision stated below; if it differs, return no operations and explain that the artifact moved on. Call creator_scene_describe (it accepts an optional revision) to inspect the current scene first. For model objects, reuse EXACT asset entries already registered on the project (assets/assetRefs carry package id/version/digest and assetId) — never invent digests. Adding a new visible object is a justified change: return at least one operation whenever the goal asks for one.",
             "The host will independently create and validate any Preview.\nUse no operations and no document only when no change is justified; a Preview is required for a successful task."),
+        };
+        (tools.to_string(), proposal.to_string(), work.to_string())
+    };
+    let opening = if tool_driven {
+        "You are completing one Creator Studio task by using the Creator tools yourself (tool-driven execution)."
+    } else {
+        "You are assisting with one Creator Studio task. Analyze only and propose content operations."
     };
     format!(
-        "You are assisting with one Creator Studio task. Analyze only and propose content operations.\n\
+        "{opening}\n\
          Do not commit, publish, install, write files, or claim that changes were saved.\n\
          Use only these Creator tools: {tool_contract}. Do not call any other tool.\n\
          {work_contract}\n\
@@ -126,6 +149,28 @@ pub fn execution_prompt(request: &AgentExecutionRequest) -> String {
         expected_revision, request.plan_revision, target_refs_block,
         if repair_block.is_empty() { String::new() } else { format!("\n{repair_block}") },
     )
+}
+
+/// COMM-02.1：ACP 会话注入的 creator MCP server 配置。tool-driven 模式带任务
+/// 授权 token（经环境变量下发，宿主侧逐次核对）；City 工件追加 --enable-city-tools
+/// （creator_city_* 工具在 serve 侧默认关闭，grant 再把范围收窄到本任务）。
+fn mcp_server_config(executable: &str, data_home: &str, tool_grant: Option<&str>, enable_city_tools: bool) -> Value {
+    let mut args = vec![json!("data-mcp"), json!("serve")];
+    if enable_city_tools { args.push(json!("--enable-city-tools")); }
+    let mut env = vec![json!({"name": "AGENT_VITALS_HOME", "value": data_home})];
+    if let Some(token) = tool_grant { env.push(json!({"name": super::creator_task_grants::GRANT_ENV, "value": token})); }
+    json!([{"name": "creator", "command": executable, "args": args, "env": env}])
+}
+
+/// tool-driven 模式的提示词合同：按工件种类给工具清单；不要求 JSON 提案。
+fn tool_driven_contract(artifact_kind: &str) -> (&'static str, &'static str) {
+    let tool_contract = match artifact_kind {
+        "creator-city" => "creator_capabilities_list, creator_city_read, creator_city_scene_read, creator_city_scene_preview, creator_city_edit_preview, creator_city_scene_discard, creator_city_diagnostics, creator_city_anchor_list, creator_city_view_status, creator_layout_list, creator_template_list, creator_project_list, creator_operation_status",
+        "creator-story" => "creator_capabilities_list, creator_story_project_read, creator_story_preview, creator_template_list, creator_project_list, creator_operation_status",
+        _ => "creator_capabilities_list, creator_project_read, creator_scene_preview, creator_scene_describe, creator_scene_validate, creator_game_preview, creator_template_list, creator_project_list, creator_operation_status",
+    };
+    let work_contract = "Work through tool calls and iterate until the goal is met: preview, inspect the result, refine. The Host records every tool result and decides the task outcome from that evidence; your final text summary is never treated as proof of completion.\nDo not commit, publish, install, write files, or claim that changes were saved — the user confirms saving in Studio.\nWhen the work is in place, end your turn with one short summary sentence.";
+    (tool_contract, work_contract)
 }
 
 fn mcp_config_args(creator_binary: &std::path::Path, data_home: &Path) -> Vec<OsString> {
@@ -1003,11 +1048,19 @@ impl AcpAgentExecutor {
         request: &AgentExecutionRequest, cancelled: &AtomicBool, deadline: Instant, callback: &AgentProgressCallback,
         ledger: &mut ToolCallLedger) -> Result<Value, ToolError> {
         let executable = self.creator_binary.to_string_lossy();
-        let mcp = json!([{"name":"creator","command":executable,"args":["data-mcp","serve"],
-            "env":[{"name":"AGENT_VITALS_HOME","value":request.data_home.to_string_lossy()}]}]);
+        let tool_driven = request.execution_mode == ExecutionMode::ToolDriven;
+        let mcp = mcp_server_config(&executable, &request.data_home.to_string_lossy(),
+            request.tool_grant.as_deref(), tool_driven && request.artifact["kind"].as_str() == Some("creator-city"));
         let (initialized, session_id, mut next_id) = self.connect(stdin, receiver, mcp, cancelled, deadline, callback)?;
         let prompt = acp_prompt(request, &initialized)?;
-        let outcome = Self::propose(stdin, receiver, &session_id, &mut next_id, prompt, cancelled, deadline, callback, ledger);
+        let outcome = if tool_driven {
+            // COMM-02.1：tool-driven 单轮直驱——不解析、不修复 JSON 提案；回合
+            // 结论由宿主从本轮 grant 的工具证据核验（creator_session 结果分支）。
+            Self::prompt(stdin, receiver, &session_id, &mut next_id, prompt, cancelled, deadline, callback, ledger)
+                .map(|_text| Value::Null)
+        } else {
+            Self::propose(stdin, receiver, &session_id, &mut next_id, prompt, cancelled, deadline, callback, ledger)
+        };
         // 用户取消或 agent 自行 cancelled 后，在途工具调用不会再有终态更新。
         if matches!(&outcome, Err(error) if error.code == "acp_cancelled") { ledger.cancel_in_flight(callback); }
         ledger.finish(callback);
@@ -1184,6 +1237,12 @@ impl CreatorAgentExecutor for AcpAgentExecutor {
     }
     fn execute_with_progress(&self, request: AgentExecutionRequest, cancelled: &AtomicBool, callback: &AgentProgressCallback) -> Result<AgentExecutionSuccess, ToolError> {
         let proposal = self.run_acp_with_progress(&request, cancelled, callback)?;
+        if request.execution_mode == ExecutionMode::ToolDriven {
+            // COMM-02.1：没有提案要交给 Host 代跑——任务结论来自本轮 grant 的工具证据。
+            return Ok(AgentExecutionSuccess {
+                summary: "tool-driven execution finished; the outcome is the Host-verified tool evidence".into(),
+                preview: Value::Null });
+        }
         progress(callback,"progress","ACP 提案已完成，等待 Host Preview",json!({"stage":"host-preview"}));
         finish_with_host_preview(request, proposal)
     }
@@ -1407,7 +1466,8 @@ done
 
     fn acp_request(home: &Path) -> AgentExecutionRequest {
         AgentExecutionRequest { target_refs: None, data_home: home.to_path_buf(), goal: "Small goal".into(), human_request: "Review only".into(),
-            artifact: json!({"projectId":"project-1","expectedRevision":3}), plan_revision: 1, timeout: Duration::from_secs(15), include_viewport: false, repair_diagnostics: None }
+            artifact: json!({"projectId":"project-1","expectedRevision":3}), plan_revision: 1, timeout: Duration::from_secs(15), include_viewport: false, repair_diagnostics: None,
+            execution_mode: ExecutionMode::Proposal, tool_grant: None }
     }
 
     #[test]
@@ -1759,7 +1819,8 @@ done
     fn prompt_and_config_never_expose_paths_or_write_capabilities() {
         let home = std::env::temp_dir().join("private-creator-home");
         let request = AgentExecutionRequest { target_refs: None, data_home: home.clone(), goal: "Small goal".into(), human_request: "Review only".into(),
-            artifact: json!({"projectId":"project-1","expectedRevision":3}), plan_revision: 1, timeout: Duration::from_secs(1), include_viewport: false, repair_diagnostics: None };
+            artifact: json!({"projectId":"project-1","expectedRevision":3}), plan_revision: 1, timeout: Duration::from_secs(1), include_viewport: false, repair_diagnostics: None,
+            execution_mode: ExecutionMode::Proposal, tool_grant: None };
         let prompt = execution_prompt(&request);
         assert!(!prompt.contains(home.to_string_lossy().as_ref()));
         assert!(prompt.contains("Do not commit, publish, install, write files"));
@@ -1878,7 +1939,8 @@ done
             {"entityId":"barrier-3","entityKind":"collider","previewId":"preview-a","projectRevision":4,"cityRevision":8,"worldRevision":"world-v3"},
         ])), data_home: home, goal: "把路障移上桥".into(), human_request: "把路障移上桥".into(),
             artifact: serde_json::json!({"kind":"creator-project","projectId":"project-1","expectedRevision":4}),
-            plan_revision: 1, timeout: Duration::from_secs(15), include_viewport: false, repair_diagnostics: None };
+            plan_revision: 1, timeout: Duration::from_secs(15), include_viewport: false, repair_diagnostics: None,
+            execution_mode: ExecutionMode::Proposal, tool_grant: None };
         let prompt = execution_prompt(&request);
         assert!(prompt.contains("Target objects (Host-bound identity"), "结构化目标块应出现在简报中");
         assert!(prompt.contains("\"entityId\":\"barrier-3\""), "目标身份应逐字进入简报");
@@ -1894,7 +1956,8 @@ done
         let digest = "a".repeat(64);
         let request = AgentExecutionRequest { target_refs: None, data_home: home.clone(), goal: "给塔防加一个暂停按钮".into(), human_request: "给塔防加一个暂停按钮".into(),
             artifact: serde_json::json!({"kind":"code-game","workspaceId":"gws-0123456789abcdef","expectedRevision":digest}),
-            plan_revision: 1, timeout: Duration::from_secs(15), include_viewport: false, repair_diagnostics: None };
+            plan_revision: 1, timeout: Duration::from_secs(15), include_viewport: false, repair_diagnostics: None,
+            execution_mode: ExecutionMode::Proposal, tool_grant: None };
         let prompt = execution_prompt(&request);
         assert!(prompt.contains("CODE GAME workspace"), "简报应说明这是 CODE GAME 工作区任务");
         assert!(prompt.contains("gws-0123456789abcdef"), "workspaceId 应逐字进入简报");
@@ -1925,7 +1988,8 @@ done
             repair_diagnostics: Some(serde_json::json!({
                 "attempt":2,"maxRepairRounds":3,"criteriaRevision":"sha256:abc",
                 "lastFailure":{"attempt":1,"code":"creator_task_test_not_passed","verdict":"failed",
-                    "assertions":[{"id":"a","status":"failed"}]}})) };
+                    "assertions":[{"id":"a","status":"failed"}]}})) ,
+            execution_mode: ExecutionMode::Proposal, tool_grant: None };
         let prompt = execution_prompt(&request);
         assert!(prompt.contains("REPAIR ROUND"), "修复轮标记应出现在简报");
         assert!(prompt.contains("attempt 2"), "轮次应进入简报");
