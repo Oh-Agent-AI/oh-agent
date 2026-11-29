@@ -25,9 +25,9 @@
 ## 回归证据
 
 - `2d80be0b` 的启动前预检通过 Studio UI 141 项、City SDK 171 项、Game SDK 87 项、Studio/City 类型检查及合成浏览器导航、补丁确认和草稿切换。测试的 Host 回执来自合成 fixture。
-- `node scripts/verify-city-migration.mjs` 通过。整城 `node scripts/verify-city-scene-baseline.mjs` 在 W02 改动前已出现 380/1600 会话 × 日夜四组哈希差异。在新 worktree 中复现了同类差异。冻结前需确认道路、屋顶及网格差异的来源。现有 golden 保留。
+- `node scripts/verify-city-migration.mjs` 通过。整城 `node scripts/verify-city-scene-baseline.mjs` 在 W02 改动前已出现 380/1600 会话 × 日夜四组哈希差异。基线与 W02 worktree 的逐样本差异输出完全一致。冻结前需确认道路、屋顶及网格差异的来源。现有 golden 保留。
 - Flight 基线取 `flightParamsFor(600)`。静态场景哈希为 `cee4abf8b1628871`，指定姿态和 0.1 秒动画步进后的哈希为 `aba5fe89bf9a8fcd`，两者均为 11 个网格。每架飞机有 11 个几何体、7 个材质、2 张纹理。W02 在 `scripts/verify-city-game-session.mjs` 固定这些基线，并验证独立实例和释放事件。哈希覆盖网格几何、变换和材质属性，贴图像素和真实 GPU 资源计数待验。
-- W02 提取后通过 City 类型检查、Flight 运动守卫和 Game Session 守卫。
+- W02 提取后通过 City 和 Studio 类型检查、Studio UI 141 项、City SDK 171 项、嵌入 City SDK 产物一致性，以及 Flight 运动、竞速和 Game Session 守卫。
 - City planner 次数、真机帧时间、纹理和 GPU 资源回落、真实工作区驱动重跑均待记录。
 
 本批次无持久化 schema 变更。W02 的工厂先由原 Flight 入口调用，目录注册、精确资产版本、Host/MCP 发现和 City 接入属于后续工作。回退工厂提取可恢复原 Flight 模型构造，无数据迁移。
