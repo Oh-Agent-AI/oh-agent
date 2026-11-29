@@ -440,6 +440,23 @@ test("a frame that never presents fails the reconcile instead of fabricating ren
   failing.dispose();
 });
 
+test("a renderer observer is mandatory and repeated or invalid frame IDs produce no receipt", async () => {
+  const h = harness();
+  assert.throws(() => new WorldSceneReconciler({ root: new THREE.Group(), scope, assets: h.manager } as never),
+    /scene_frame_observer_required/);
+  for (const frames of [[NaN], [4, 4], [4, 3], [4, Infinity]]) {
+    const receipts: SceneRenderReceipt[] = [];
+    const reconciler = new WorldSceneReconciler({ root: new THREE.Group(), scope, assets: h.manager,
+      requestFrame: async () => frames.shift()!, onReceipt: receipt => receipts.push(receipt) });
+    const result = await reconciler.stageAndApply(request(scene([plane("a")])));
+    assert.equal(result.status, "failed");
+    assert.equal(result.diagnostics[0]!.code, "scene_frame_unavailable");
+    assert.equal(receipts.length, 0);
+    reconciler.dispose();
+  }
+  assert.equal(h.manager.stats().live, 0);
+});
+
 test("a failed structural replacement keeps the old instance visible and releases only the stage", async () => {
   const h = harness();
   await apply(h, scene([plane("a", "#c8452c", 1)]), "rev-1");

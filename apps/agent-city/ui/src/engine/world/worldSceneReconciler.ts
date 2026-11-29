@@ -102,8 +102,8 @@ export type WorldSceneReconcilerOptions = Readonly<{
   pick?: PickAdapter;
   behavior?: BehaviorAdapter;
   createStaticObject?: (object: SceneObjectV2) => THREE.Object3D;
-  /** 一帧真正被 Draft Renderer 呈现后 resolve frameId；测试注入手动调度器。 */
-  requestFrame?: () => Promise<number>;
+  /** Resolve only after the renderer has presented a frame, with an increasing frame ID. */
+  requestFrame: () => Promise<number>;
   now?: () => number;
   onReceipt?: (receipt: SceneRenderReceipt) => void;
 }>;
@@ -150,14 +150,6 @@ export type ReconcilerStats = Readonly<{
   lastSwapDurationMs: number;
   lastPlan: DiffSummary | null;
 }>;
-
-let sharedFrameId = 0;
-
-const defaultRequestFrame = (): Promise<number> => new Promise(resolve => {
-  const raf = (globalThis as { requestAnimationFrame?: (callback: () => void) => number }).requestAnimationFrame;
-  if (raf) raf(() => resolve(++sharedFrameId));
-  else setTimeout(() => resolve(++sharedFrameId), 16);
-});
 
 const boxGeometry = new THREE.BoxGeometry(1, 1, 1);
 const anchorGeometry = new THREE.OctahedronGeometry(m(1));
@@ -235,7 +227,8 @@ export class WorldSceneReconciler {
     this.pick = options.pick;
     this.behavior = options.behavior;
     this.createStaticObject = options.createStaticObject ?? defaultStaticObject;
-    this.requestFrame = options.requestFrame ?? defaultRequestFrame;
+    if (typeof options.requestFrame !== "function") throw new Error("scene_frame_observer_required");
+    this.requestFrame = options.requestFrame;
     this.now = options.now ?? (() => (typeof performance === "undefined" ? Date.now() : performance.now()));
     this.onReceipt = options.onReceipt;
   }
@@ -341,6 +334,7 @@ export class WorldSceneReconciler {
     let frameId: number;
     try {
       frameId = await this.requestFrame();
+      if (!Number.isSafeInteger(frameId) || frameId < 0) throw new Error("scene_frame_invalid");
     } catch {
       this.releaseStage(stage);
       if (this.pendingStage === stage) this.pendingStage = null;
@@ -368,6 +362,7 @@ export class WorldSceneReconciler {
     let observedFrame: number;
     try {
       observedFrame = await this.requestFrame();
+      if (!Number.isSafeInteger(observedFrame) || observedFrame <= frameId) throw new Error("scene_frame_invalid");
     } catch {
       return this.failed(generation, request, plan.summary, [{
         code: "scene_frame_unavailable", path: "$", message: "Frame observation failed after swap.", severity: "error",
