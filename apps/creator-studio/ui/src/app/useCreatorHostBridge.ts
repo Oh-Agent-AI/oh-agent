@@ -11,6 +11,7 @@ import { isSceneObjectPreviewOperations } from "../features/preview/scenePreview
 import { creatorRequest } from "../adapters/creatorHost";
 import type { CityScenePreviewResultV1 } from "../features/city/citySceneContracts";
 import type { CitySceneRenderReceiptV1 } from "../features/city/citySceneContracts";
+import { deliverCityScenePreview } from "../features/city/cityScenePreviewDelivery";
 import { digest } from "../adapters/creatorHostUtils";
 import type { AgentActivityItem } from "../features/agent/useAgentActivity";
 import type { AgentApprovalGate, AgentCommit } from "../features/agent/agentApproval";
@@ -227,16 +228,7 @@ export function useCreatorHostBridge(options: CreatorHostBridgeOptions) {
           const operations = Array.isArray(payload.operations) ? payload.operations as Readonly<Record<string, unknown>>[] : [];
           // Preserve the candidate order: the next Agent edit must not arrive
           // before this Host revision has been reconstructed in Studio.
-          try {
-            await onCityScenePreview(result as CityScenePreviewResultV1, operations);
-            result = { ...(result as Record<string, unknown>), studioPreview: { status: "prepared" } };
-          } catch (error) {
-            // The Host candidate already exists; preserve its identity so the
-            // caller can recover, while explicitly reporting that Studio failed.
-            const code = error instanceof Error && /^city_scene_[a-z0-9_]+$/.test(error.message)
-              ? error.message : "city_scene_preview_failed";
-            result = { ...(result as Record<string, unknown>), studioPreview: { status: "failed", code } };
-          }
+          result = await deliverCityScenePreview(result as CityScenePreviewResultV1, operations, onCityScenePreview);
         }
         // 性能投影的归属是 city-sdk：宿主只回事实，Studio 在这里补上 Agent 看的
         // `estimatedPerformance`（与引擎消费的是同一个 pure 函数，不是第三份公式）。
