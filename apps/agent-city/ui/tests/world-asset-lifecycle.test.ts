@@ -10,7 +10,7 @@ import { createAssetResolver } from "../src/engine/world/assetSources";
 const factoryRef = {
   kind: "factory" as const,
   id: "official.aircraft.biplane", version: "1.0.0",
-  digest: "sha256:aae0e23bb056e111e543970e68bbdf24d94c8e246ccb66f9c0766ec8cf5f6342",
+  digest: "sha256:8ea07e4ab470da8cc5be6527e8b2737fe96f5b7490f8572ea2fe1d39b8715404",
   params: { color: "#c8452c", radiusMeters: 1 },
 };
 

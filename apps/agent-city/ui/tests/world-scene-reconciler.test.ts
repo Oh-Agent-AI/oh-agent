@@ -8,7 +8,7 @@ import {
   WorldSceneReconciler, type BehaviorAdapter, type PickAdapter, type ReconcileRequest, type SceneRenderReceipt,
 } from "../src/engine/world/worldSceneReconciler";
 
-const BI_PLANE_DIGEST = "sha256:aae0e23bb056e111e543970e68bbdf24d94c8e246ccb66f9c0766ec8cf5f6342";
+const BI_PLANE_DIGEST = "sha256:8ea07e4ab470da8cc5be6527e8b2737fe96f5b7490f8572ea2fe1d39b8715404";
 const transform = (x = 0, y = 20, z = 0) => ({
   positionMeters: { x, y, z }, rotationRadians: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 },
 });

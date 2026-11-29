@@ -6,7 +6,7 @@ import { diffWorldScenes } from "../src/engine/world/sceneDiff";
 
 const BI_PLANE = "official.aircraft.biplane";
 const BI_PLANE_VERSION = "1.0.0";
-const BI_PLANE_DIGEST = "sha256:aae0e23bb056e111e543970e68bbdf24d94c8e246ccb66f9c0766ec8cf5f6342";
+const BI_PLANE_DIGEST = "sha256:8ea07e4ab470da8cc5be6527e8b2737fe96f5b7490f8572ea2fe1d39b8715404";
 
 const transform = (x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) => ({
   positionMeters: { x, y, z }, rotationRadians: { x: rx, y: ry, z: rz }, scale: { x: sx, y: sy, z: sz },

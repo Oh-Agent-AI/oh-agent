@@ -584,7 +584,7 @@
                 "kind": "factory",
                 "id": "official.aircraft.biplane",
                 "version": "1.0.0",
-                "digest": "sha256:aae0e23bb056e111e543970e68bbdf24d94c8e246ccb66f9c0766ec8cf5f6342",
+                "digest": "sha256:8ea07e4ab470da8cc5be6527e8b2737fe96f5b7490f8572ea2fe1d39b8715404",
                 "params": {
                   "color": "#d84039",
                   "radiusMeters": 1.75
@@ -654,7 +654,7 @@
           ]
         }
       },
-      "expected": "{\"ok\":true,\"value\":{\"schemaVersion\":2,\"objects\":[{\"kind\":\"model\",\"id\":\"scenic-airplane\",\"transform\":{\"positionMeters\":{\"x\":0,\"y\":50,\"z\":0},\"rotationRadians\":{\"x\":0,\"y\":0,\"z\":0},\"scale\":{\"x\":1,\"y\":1,\"z\":1}},\"asset\":{\"kind\":\"factory\",\"id\":\"official.aircraft.biplane\",\"version\":\"1.0.0\",\"digest\":\"sha256:aae0e23bb056e111e543970e68bbdf24d94c8e246ccb66f9c0766ec8cf5f6342\",\"params\":{\"color\":\"#d84039\",\"radiusMeters\":1.75}},\"components\":{\"placement\":{\"kind\":\"air\",\"minClearanceMeters\":15},\"motion\":{\"kind\":\"path-follow\",\"pathId\":\"coast-tour\",\"speedMetersPerSecond\":27.25,\"loop\":true,\"orientToPath\":true,\"phase01\":0.125},\"animation\":{\"id\":\"propeller\",\"version\":\"1\",\"enabled\":true}}}],\"paths\":[{\"id\":\"coast-tour\",\"interpolation\":\"polyline\",\"closed\":true,\"pointsMeters\":[{\"x\":-1e-7,\"y\":50,\"z\":0},{\"x\":70.5,\"y\":55,\"z\":0},{\"x\":0,\"y\":50,\"z\":80}]}]},\"diagnostics\":[],\"sceneDigest\":\"sha256:156d3789f5f9dd0606d393963f838376c71ffe6e42f8f6277ce76f12ce212c2b\"}"
+      "expected": "{\"ok\":true,\"value\":{\"schemaVersion\":2,\"objects\":[{\"kind\":\"model\",\"id\":\"scenic-airplane\",\"transform\":{\"positionMeters\":{\"x\":0,\"y\":50,\"z\":0},\"rotationRadians\":{\"x\":0,\"y\":0,\"z\":0},\"scale\":{\"x\":1,\"y\":1,\"z\":1}},\"asset\":{\"kind\":\"factory\",\"id\":\"official.aircraft.biplane\",\"version\":\"1.0.0\",\"digest\":\"sha256:8ea07e4ab470da8cc5be6527e8b2737fe96f5b7490f8572ea2fe1d39b8715404\",\"params\":{\"color\":\"#d84039\",\"radiusMeters\":1.75}},\"components\":{\"placement\":{\"kind\":\"air\",\"minClearanceMeters\":15},\"motion\":{\"kind\":\"path-follow\",\"pathId\":\"coast-tour\",\"speedMetersPerSecond\":27.25,\"loop\":true,\"orientToPath\":true,\"phase01\":0.125},\"animation\":{\"id\":\"propeller\",\"version\":\"1\",\"enabled\":true}}}],\"paths\":[{\"id\":\"coast-tour\",\"interpolation\":\"polyline\",\"closed\":true,\"pointsMeters\":[{\"x\":-1e-7,\"y\":50,\"z\":0},{\"x\":70.5,\"y\":55,\"z\":0},{\"x\":0,\"y\":50,\"z\":80}]}]},\"diagnostics\":[],\"sceneDigest\":\"sha256:88569bb0d09d3b23eed4d65f5a7d76a63f70cc12fc18f7aa952f58f5382648d5\"}"
     },
     {
       "id": "scene-v2-unknown-field",
@@ -670,7 +670,7 @@
                 "kind": "factory",
                 "id": "official.aircraft.biplane",
                 "version": "1.0.0",
-                "digest": "sha256:aae0e23bb056e111e543970e68bbdf24d94c8e246ccb66f9c0766ec8cf5f6342",
+                "digest": "sha256:8ea07e4ab470da8cc5be6527e8b2737fe96f5b7490f8572ea2fe1d39b8715404",
                 "params": {
                   "color": "#d84039",
                   "radiusMeters": 1.75
@@ -762,7 +762,7 @@
                 "kind": "factory",
                 "id": "official.aircraft.biplane",
                 "version": "1.0.0",
-                "digest": "sha256:aae0e23bb056e111e543970e68bbdf24d94c8e246ccb66f9c0766ec8cf5f6342",
+                "digest": "sha256:8ea07e4ab470da8cc5be6527e8b2737fe96f5b7490f8572ea2fe1d39b8715404",
                 "params": {
                   "color": "#d84039",
                   "radiusMeters": 1.75
@@ -833,7 +833,7 @@
           }
         ]
       },
-      "expected": "{\"ok\":true,\"value\":{\"schemaVersion\":2,\"objects\":[{\"kind\":\"model\",\"id\":\"scenic-airplane\",\"transform\":{\"positionMeters\":{\"x\":0,\"y\":50,\"z\":0},\"rotationRadians\":{\"x\":0,\"y\":0,\"z\":0},\"scale\":{\"x\":1,\"y\":1,\"z\":1}},\"asset\":{\"kind\":\"factory\",\"id\":\"official.aircraft.biplane\",\"version\":\"1.0.0\",\"digest\":\"sha256:aae0e23bb056e111e543970e68bbdf24d94c8e246ccb66f9c0766ec8cf5f6342\",\"params\":{\"color\":\"#d84039\",\"radiusMeters\":1.75}},\"components\":{\"placement\":{\"kind\":\"air\",\"minClearanceMeters\":15},\"motion\":{\"kind\":\"path-follow\",\"pathId\":\"coast-tour\",\"speedMetersPerSecond\":27.25,\"loop\":true,\"orientToPath\":true,\"phase01\":0.125},\"animation\":{\"id\":\"propeller\",\"version\":\"1\",\"enabled\":true}}}],\"paths\":[{\"id\":\"coast-tour\",\"interpolation\":\"polyline\",\"closed\":true,\"pointsMeters\":[{\"x\":-1e-7,\"y\":50,\"z\":0},{\"x\":70.5,\"y\":55,\"z\":0},{\"x\":0,\"y\":50,\"z\":80}]}]},\"diagnostics\":[],\"sceneDigest\":\"sha256:156d3789f5f9dd0606d393963f838376c71ffe6e42f8f6277ce76f12ce212c2b\"}"
+      "expected": "{\"ok\":true,\"value\":{\"schemaVersion\":2,\"objects\":[{\"kind\":\"model\",\"id\":\"scenic-airplane\",\"transform\":{\"positionMeters\":{\"x\":0,\"y\":50,\"z\":0},\"rotationRadians\":{\"x\":0,\"y\":0,\"z\":0},\"scale\":{\"x\":1,\"y\":1,\"z\":1}},\"asset\":{\"kind\":\"factory\",\"id\":\"official.aircraft.biplane\",\"version\":\"1.0.0\",\"digest\":\"sha256:8ea07e4ab470da8cc5be6527e8b2737fe96f5b7490f8572ea2fe1d39b8715404\",\"params\":{\"color\":\"#d84039\",\"radiusMeters\":1.75}},\"components\":{\"placement\":{\"kind\":\"air\",\"minClearanceMeters\":15},\"motion\":{\"kind\":\"path-follow\",\"pathId\":\"coast-tour\",\"speedMetersPerSecond\":27.25,\"loop\":true,\"orientToPath\":true,\"phase01\":0.125},\"animation\":{\"id\":\"propeller\",\"version\":\"1\",\"enabled\":true}}}],\"paths\":[{\"id\":\"coast-tour\",\"interpolation\":\"polyline\",\"closed\":true,\"pointsMeters\":[{\"x\":-1e-7,\"y\":50,\"z\":0},{\"x\":70.5,\"y\":55,\"z\":0},{\"x\":0,\"y\":50,\"z\":80}]}]},\"diagnostics\":[],\"sceneDigest\":\"sha256:88569bb0d09d3b23eed4d65f5a7d76a63f70cc12fc18f7aa952f58f5382648d5\"}"
     },
     {
       "id": "scene-v2-reject-dangling-path",
@@ -849,7 +849,7 @@
                 "kind": "factory",
                 "id": "official.aircraft.biplane",
                 "version": "1.0.0",
-                "digest": "sha256:aae0e23bb056e111e543970e68bbdf24d94c8e246ccb66f9c0766ec8cf5f6342",
+                "digest": "sha256:8ea07e4ab470da8cc5be6527e8b2737fe96f5b7490f8572ea2fe1d39b8715404",
                 "params": {
                   "color": "#d84039",
                   "radiusMeters": 1.75
@@ -1027,7 +1027,7 @@
                 "kind": "factory",
                 "id": "official.aircraft.biplane",
                 "version": "1.0.0",
-                "digest": "sha256:aae0e23bb056e111e543970e68bbdf24d94c8e246ccb66f9c0766ec8cf5f6342",
+                "digest": "sha256:8ea07e4ab470da8cc5be6527e8b2737fe96f5b7490f8572ea2fe1d39b8715404",
                 "params": {
                   "color": "#d84039",
                   "radiusMeters": 1.75
