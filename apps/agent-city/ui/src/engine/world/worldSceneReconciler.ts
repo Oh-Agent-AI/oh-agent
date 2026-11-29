@@ -365,7 +365,16 @@ export class WorldSceneReconciler {
         path: appearance.id, message: "Asset appearance update failed.", severity: "error",
       }]);
     }
-    if (plan.ops.length > 0) this.applyPlan(plan, stage, diagnostics, next);
+    const childrenBeforeSwap = new Set(this.root.children);
+    try {
+      if (plan.ops.length > 0) this.applyPlan(plan, stage, diagnostics, next);
+      if (diagnostics.some(item => item.severity === "error")) throw new Error("scene_swap_incomplete");
+    } catch {
+      this.invalidateFailedSwap(plan, stage, childrenBeforeSwap);
+      return this.failed(generation, request, plan.summary, [{
+        code: "scene_swap_failed", path: "$", message: "Scene swap failed; the preview must be rebuilt.", severity: "error",
+      }]);
+    }
     this.rendered = next;
     this.committedGeneration = generation;
     this.pendingStage = null;
@@ -618,6 +627,28 @@ export class WorldSceneReconciler {
 
   private clearRuntime(): void {
     for (const id of [...this.runtime.keys()].sort()) this.detach(id);
+  }
+
+  /** Adapter exceptions can leave a partial swap. Clear this scope, not sibling views. */
+  private invalidateFailedSwap(plan: ReconcilePlan, stage: PendingStage, previousChildren: Set<THREE.Object3D>): void {
+    const ids = new Set([...this.runtime.keys(), ...plan.changedEntityIds]);
+    for (const id of ids) {
+      try { this.pick?.unregister(id); } catch { /* continue cleanup */ }
+      try { this.behavior?.detach(id); } catch { /* continue cleanup */ }
+    }
+    for (const entity of this.runtime.values()) {
+      try { entity.lease?.release(); } catch { /* continue cleanup */ }
+      entity.root.removeFromParent();
+    }
+    this.runtime.clear();
+    for (const child of [...this.root.children]) if (!previousChildren.has(child)) child.removeFromParent();
+    for (const lease of stage.leases.values()) {
+      try { lease.release(); } catch { /* continue cleanup */ }
+    }
+    stage.leases.clear();
+    stage.staged.clear();
+    if (this.pendingStage === stage) this.pendingStage = null;
+    this.rendered = null;
   }
 
   private releaseStage(stage: PendingStage): void {

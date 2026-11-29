@@ -345,6 +345,26 @@ test("an unrestoreable appearance invalidates the scope rather than certifying a
   h.reconciler.dispose();
 });
 
+test("an exception during swap clears partial entities and staged leases without a receipt", async () => {
+  const behavior: BehaviorAdapter = { attach: id => { if (id === "b") throw new Error("binding failed"); }, detach: () => {} };
+  const h = harness(scope, behavior);
+  await apply(h, scene([plane("a")]));
+  const foreign = new THREE.Group();
+  h.root.add(foreign);
+  const failed = h.reconciler.stageAndApply(request(scene([plane("a"), plane("b"), plane("c")]), "rev-2"));
+  await flush();
+  h.frames.present();
+  const result = await failed;
+  assert.equal(result.status, "failed");
+  assert.equal(result.diagnostics[0]!.code, "scene_swap_failed");
+  assert.equal(h.reconciler.renderedDefinition, null);
+  assert.deepEqual(h.root.children, [foreign]);
+  assert.equal(h.manager.stats().live, 0);
+  assert.equal(h.pick.roots.size, 0);
+  assert.equal(h.receipts.length, 1);
+  h.reconciler.dispose();
+});
+
 test("a structural factory parameter change stages a new instance before swapping the old one", async () => {
   const h = harness();
   await apply(h, scene([plane("a", "#c8452c", 1)]), "rev-1");
