@@ -1,4 +1,5 @@
 import type { AnchorCapability, AnchorFilterV1, AnchorKind, CityAnchorV1, CityAnchorLinkV1, CityGameMountV1, CityInstanceV1, CityAnchorGeometryV1, CityLayoutSnapshotV1, CityLayoutSnapshotV2, CityLayoutSnapshotScoped, CityLayoutSnapshotV3, CityLayoutV1, CityProjectAssetCatalogV1, CityProjectAssetEntryV1, CitySkinPackV1, CityWorldProfileV1, CoastalWorldParametersV1, ContentRef, DiagnosticV1, MiniGamePackV1, ModelAssetCatalogEntryV1, ModelAssetCatalogV1, ModelAssetFilterV1, ModelAssetRefV1, ResolvedModelAssetRefsV1, Result, SceneDraftV1, SceneObjectFilterV1, SceneObjectV1 } from "./types";
+import { freezeSceneModelRef, normalizeSceneTransform, validSceneModelRef, validSceneVector } from "./scenePrimitives";
 import { validateMiniGamePack } from "./content";
 import { validateWorldPlanPatch } from "./worldPlanPatch";
 import { isCityThemeIdV1 } from "./themes";
@@ -354,16 +355,6 @@ export function validateSceneDraft(value: unknown): Result<SceneDraftV1> {
   const objects: SceneObjectV1[] = [];
   const ids = new Set<string>();
   let colliderCount = 0;
-  const validVector = (raw: unknown, bounds: readonly [number, number]): raw is { x: number; y: number; z: number } =>
-    isObject(raw) && exactKeys(raw, ["x", "y", "z"]) && [raw.x, raw.y, raw.z].every(number => typeof number === "number" && Number.isFinite(number) && number >= bounds[0] && number <= bounds[1]);
-  const validRef = (raw: unknown): raw is ModelAssetRefV1 => isObject(raw) && exactKeys(raw, ["package", "assetId", "digest"])
-    && isObject(raw.package) && exactKeys(raw.package, ["kind", "id", "version", "digest"])
-    && typeof raw.package.kind === "string" && ["city-layout", "city-skin", "city-minigame", "city-world"].includes(raw.package.kind)
-    && typeof raw.package.id === "string" && identifier.test(raw.package.id)
-    && typeof raw.package.version === "string" && raw.package.version.length > 0 && raw.package.version.length <= 64
-    && typeof raw.package.digest === "string" && raw.package.digest.length > 0 && raw.package.digest.length <= 256
-    && typeof raw.assetId === "string" && identifier.test(raw.assetId)
-    && typeof raw.digest === "string" && /^sha256:[a-f0-9]{64}$/.test(raw.digest);
   for (const [index, raw] of value.objects.entries()) {
     const path = `objects[${index}]`;
     if (!isObject(raw) || typeof raw.id !== "string" || !identifier.test(raw.id)) {
@@ -372,21 +363,18 @@ export function validateSceneDraft(value: unknown): Result<SceneDraftV1> {
     }
     if (ids.has(raw.id)) diagnostics.push(error("scene_object_duplicate_id", `${path}.id`, "Scene object IDs must be unique.", raw.id));
     ids.add(raw.id);
-    if (!isObject(raw.transform) || !exactKeys(raw.transform, ["positionMeters", "rotationRadians", "scale"])
-      || !validVector(raw.transform.positionMeters, [-100_000, 100_000])
-      || !validVector(raw.transform.rotationRadians, [-6_283, 6_283])
-      || !validVector(raw.transform.scale, [0.001, 100])) {
+    const transform = normalizeSceneTransform(raw.transform);
+    if (!transform) {
       diagnostics.push(error("scene_transform_invalid", `${path}.transform`, "Transform must use bounded meter position, radian rotation and positive scale vectors.", raw.id));
       continue;
     }
-    const transform = Object.freeze({ positionMeters: Object.freeze({ ...raw.transform.positionMeters }), rotationRadians: Object.freeze({ ...raw.transform.rotationRadians }), scale: Object.freeze({ ...raw.transform.scale }) });
     if (raw.kind === "model" && exactKeys(raw, ["id", "kind", "asset", "transform"])) {
-      if (!validRef(raw.asset)) diagnostics.push(error("scene_asset_ref_invalid", `${path}.asset`, "Model asset reference is invalid.", raw.id));
-      else objects.push(Object.freeze({ id: raw.id, kind: "model", asset: Object.freeze({ package: Object.freeze({ ...raw.asset.package }) as ContentRef, assetId: raw.asset.assetId, digest: raw.asset.digest }), transform }));
+      if (!validSceneModelRef(raw.asset)) diagnostics.push(error("scene_asset_ref_invalid", `${path}.asset`, "Model asset reference is invalid.", raw.id));
+      else objects.push(Object.freeze({ id: raw.id, kind: "model", asset: freezeSceneModelRef(raw.asset), transform }));
     } else if (raw.kind === "collider" && exactKeys(raw, ["id", "kind", "shape", "sizeMeters", "transform"])) {
       colliderCount += 1;
       if (colliderCount > 256) diagnostics.push(error("scene_collider_budget_exceeded", "objects", "A scene draft may contain at most 256 static box colliders.", raw.id));
-      if (raw.shape !== "box" || !validVector(raw.sizeMeters, [0.1, 100])) {
+      if (raw.shape !== "box" || !validSceneVector(raw.sizeMeters, [0.1, 100])) {
         diagnostics.push(error("scene_collider_invalid", `${path}.shape`, "Static collider must be a bounded box with meter dimensions between 0.1 and 100.", raw.id));
       } else if (colliderCount <= 256) objects.push(Object.freeze({ id: raw.id, kind: "collider", shape: "box",
         sizeMeters: Object.freeze({ ...raw.sizeMeters }), transform }));
