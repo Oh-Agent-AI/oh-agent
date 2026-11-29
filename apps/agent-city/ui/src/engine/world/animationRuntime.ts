@@ -29,11 +29,18 @@ export class WorldAnimationRuntime {
   tick(deltaSeconds: number, paused: boolean): void {
     if (!Number.isFinite(deltaSeconds) || deltaSeconds < 0) throw new Error("animation_clock_invalid");
     if (paused || deltaSeconds === 0) return;
-    for (const entries of this.scopes.values()) {
-      for (const entry of entries.values()) {
-        if (entry.definition.enabled) entry.binding(deltaSeconds, entry.definition.params);
-      }
-    }
+    for (const entries of this.scopes.values()) this.advanceEntries(entries, deltaSeconds);
+  }
+
+  tickScope(scope: string, deltaSeconds: number, paused: boolean): void {
+    const entries = this.scopes.get(scope);
+    if (!entries) throw new Error("animation_scope_not_found");
+    if (!Number.isFinite(deltaSeconds) || deltaSeconds < 0) throw new Error("animation_clock_invalid");
+    if (!paused && deltaSeconds !== 0) this.advanceEntries(entries, deltaSeconds);
+  }
+
+  private advanceEntries(entries: Map<string, Entry>, deltaSeconds: number): void {
+    for (const entry of entries.values()) if (entry.definition.enabled) entry.binding(deltaSeconds, entry.definition.params);
   }
 
   detach(scope: string, entityId: string): void {

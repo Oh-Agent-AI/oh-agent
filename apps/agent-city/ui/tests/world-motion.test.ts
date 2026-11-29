@@ -1,6 +1,37 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MotionClock, prepareMotionPath, sampleMotion } from "../src/engine/world/motion";
+import { WorldBehaviorRuntime } from "../src/engine/world/behaviorRuntime";
+import { WorldAnimationRuntime } from "../src/engine/world/animationRuntime";
+
+test("world and game scopes can independently pause motion and animation", () => {
+  const motion = { kind: "orbit" as const, centerMeters: { x: 0, y: 20, z: 0 }, radiusMeters: 10,
+    speedMetersPerSecond: 5, phaseRadians: 0, orientToPath: true };
+  const behavior = new WorldBehaviorRuntime();
+  const animations = new WorldAnimationRuntime();
+  const totals = new Map([["city", 0], ["game", 0]]);
+  for (const scope of ["city", "game"]) {
+    behavior.attach(scope, "entity", motion);
+    animations.attach(scope, "entity", { id: "spin", version: "1", enabled: true },
+      new Map([["spin/1", (delta: number) => totals.set(scope, totals.get(scope)! + delta)]]));
+  }
+  const cityStart = behavior.tickScope("city", 0, false).get("entity");
+  behavior.tickScope("city", 5, true);
+  animations.tickScope("city", 5, true);
+  behavior.tickScope("game", 5, false);
+  animations.tickScope("game", 5, false);
+  assert.deepEqual(behavior.tickScope("city", 0, false).get("entity"), cityStart);
+  assert.notDeepEqual(behavior.tickScope("game", 0, false).get("entity"), cityStart);
+  assert.deepEqual([...totals.values()], [0, 5]);
+  behavior.tickScope("city", 1, false);
+  animations.tickScope("city", 1, false);
+  assert.equal(totals.get("city"), 1);
+  behavior.disposeScope("city");
+  animations.disposeScope("city");
+  assert.throws(() => behavior.tickScope("city", 1, false), /behavior_scope_not_found/);
+  assert.throws(() => animations.tickScope("city", 1, false), /animation_scope_not_found/);
+  assert.equal(behavior.tickScope("game", 0, false).size, 1);
+});
 
 test("orbit follows metres, with pause and speed changes preserving phase", () => {
   const motion = { kind: "orbit" as const, centerMeters: { x: 2, y: 30, z: 4 }, radiusMeters: 10,

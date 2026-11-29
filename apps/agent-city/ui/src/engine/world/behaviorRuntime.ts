@@ -44,9 +44,24 @@ export class WorldBehaviorRuntime {
 
   disposeScope(scope: string): void { this.scopes.delete(scope); }
 
+  /** Advance only the selected owner; callers can pause a preview without stopping its neighbors. */
+  tickScope(scope: string, deltaSeconds: number, paused: boolean): ReadonlyMap<string, MotionSample> {
+    const entities = this.scopes.get(scope);
+    if (!entities) throw new Error("behavior_scope_not_found");
+    this.validateTick([entities], deltaSeconds, paused);
+    return this.advanceEntries(entities, deltaSeconds, paused);
+  }
+
   tick(deltaSeconds: number, paused: boolean): ReadonlyMap<string, ReadonlyMap<string, MotionSample>> {
+    this.validateTick(this.scopes.values(), deltaSeconds, paused);
+    const results = new Map<string, Map<string, MotionSample>>();
+    for (const [scope, entities] of this.scopes) results.set(scope, this.advanceEntries(entities, deltaSeconds, paused));
+    return results;
+  }
+
+  private validateTick(scopes: Iterable<Map<string, Entry>>, deltaSeconds: number, paused: boolean): void {
     if (!Number.isFinite(deltaSeconds) || deltaSeconds < 0) throw new Error("motion_clock_invalid");
-    for (const entities of this.scopes.values()) {
+    for (const entities of scopes) {
       for (const entry of entities.values()) {
         const speed = entry.motion.speedMetersPerSecond;
         if (!Number.isFinite(speed) || speed < 0 || !Number.isFinite(entry.clock.travelMeters + (paused ? 0 : deltaSeconds * speed))) {
@@ -54,16 +69,15 @@ export class WorldBehaviorRuntime {
         }
       }
     }
-    const results = new Map<string, Map<string, MotionSample>>();
-    for (const [scope, entities] of this.scopes) {
-      const samples = new Map<string, MotionSample>();
-      for (const [id, entry] of entities) {
-        const distance = entry.clock.advance(deltaSeconds, entry.motion.speedMetersPerSecond, paused);
-        samples.set(id, sampleMotion(entry.motion, distance, entry.path));
-      }
-      results.set(scope, samples);
+  }
+
+  private advanceEntries(entities: Map<string, Entry>, deltaSeconds: number, paused: boolean): Map<string, MotionSample> {
+    const samples = new Map<string, MotionSample>();
+    for (const [id, entry] of entities) {
+      const distance = entry.clock.advance(deltaSeconds, entry.motion.speedMetersPerSecond, paused);
+      samples.set(id, sampleMotion(entry.motion, distance, entry.path));
     }
-    return results;
+    return samples;
   }
 
   private makeEntry(motion: SceneMotionV1, path?: ScenePathV1): Entry {
