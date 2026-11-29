@@ -268,7 +268,7 @@ pub fn dispatch_with_permissions_options(
         "set_building_model" => city_building::run_set(args, data_home, allow_local_writes),
         "reset_building" => city_building::run_reset(args, data_home, allow_local_writes),
         "im_publish" => city_im::run(args, data_home, allow_local_writes),
-        "creator_city_create" | "creator_city_create_from_world" | "creator_city_edit_preview" | "creator_city_patch_preview" | "creator_city_list" | "creator_city_read" | "creator_city_diagnostics" | "creator_city_view" | "creator_city_view_status" | "creator_city_capture" | "creator_city_layout_read" | "creator_city_layout_save" | "creator_city_anchor_list" | "creator_city_anchor_upsert" | "creator_city_anchor_remove" | "creator_mount_list" | "creator_mount_bind" | "creator_mount_unbind" | "creator_game_bind_preview" | "creator_experience_build" | "creator_experience_list" | "creator_experience_install" | "creator_experience_uninstall" | "creator_layout_list" | "creator_project_list" | "creator_project_read" | "creator_operation_status" | "creator_playtest_history" | "creator_playtest_result" | "creator_playtest_cancel" | "creator_project_create"
+        "creator_city_create" | "creator_city_create_from_world" | "creator_city_edit_preview" | "creator_city_patch_preview" | "creator_city_scene_preview" | "creator_city_scene_commit" | "creator_city_scene_discard" | "creator_city_scene_read" | "creator_city_list" | "creator_city_read" | "creator_city_diagnostics" | "creator_city_view" | "creator_city_view_status" | "creator_city_capture" | "creator_city_layout_read" | "creator_city_layout_save" | "creator_city_anchor_list" | "creator_city_anchor_upsert" | "creator_city_anchor_remove" | "creator_mount_list" | "creator_mount_bind" | "creator_mount_unbind" | "creator_game_bind_preview" | "creator_experience_build" | "creator_experience_list" | "creator_experience_install" | "creator_experience_uninstall" | "creator_layout_list" | "creator_project_list" | "creator_project_read" | "creator_operation_status" | "creator_playtest_history" | "creator_playtest_result" | "creator_playtest_cancel" | "creator_project_create"
         | "creator_game_preview" | "creator_scene_preview" | "creator_project_commit" | "creator_project_publish"
         // PR14 Remix 入口：桥接宿主 creator.project.remix 克隆事务（写权限闸在 run() 内）。
         | "creator_project_remix"
@@ -697,6 +697,10 @@ mod tests {
         assert!(names.contains(&"creator_city_edit_preview"));
         assert!(names.contains(&"creator_city_patch_preview"));
         assert!(names.contains(&"creator_city_edit_commit"));
+        assert!(names.contains(&"creator_city_scene_preview"));
+        assert!(names.contains(&"creator_city_scene_commit"));
+        assert!(names.contains(&"creator_city_scene_discard"));
+        assert!(names.contains(&"creator_city_scene_read"));
         assert!(names.contains(&"creator_city_list"));
         assert!(names.contains(&"creator_city_read"));
         let error = dispatch("creator_city_create", &json!({"name":"Desert","seed":42,"profile":{},"operationId":"op-1"}), Path::new("/unused")).unwrap_err();
@@ -706,6 +710,13 @@ mod tests {
         let error = dispatch("creator_city_edit_commit", &json!({"cityId":"city-1","previewId":"preview-1","expectedRevision":0,"operationId":"op-2"}), Path::new("/unused")).unwrap_err();
         assert_eq!(error.code, "permission_denied");
         let error = dispatch("creator_city_layout_save", &json!({"cityId":"city-1","revision":0}), Path::new("/unused")).unwrap_err();
+        assert_eq!(error.code, "permission_denied");
+        let error = dispatch("creator_city_scene_commit", &json!({"cityId":"city-1","candidateId":"candidate-1",
+            "candidateRevision":1,"sceneDigest":format!("sha256:{}", "a".repeat(64)),"previewId":"preview-1",
+            "expectedRevision":0,"operationId":"scene-commit","confirmed":true,
+            "receipt":{"cityId":"city-1","previewId":"preview-1","candidateRevision":1,
+                "sceneDigest":format!("sha256:{}", "a".repeat(64)),"generation":1,"frameId":1,"status":"rendered"}}),
+            Path::new("/unused")).unwrap_err();
         assert_eq!(error.code, "permission_denied");
     }
 
