@@ -439,6 +439,9 @@ pub fn select_executor(payload: &Value, data_home: &Path, creator_binary: Option
 pub struct AcpRegistryEntry { pub id: String, pub name: String, pub program: OsString, pub args: Vec<OsString> }
 
 fn agent_search_paths() -> Vec<PathBuf> {
+    // Linux 上 macos 追加分支被编译掉，`mut` 未被使用——CI 的 clippy -D warnings 会报
+    // unused_mut（macOS 开发机看不到）。保持两个平台共用一份实现。
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut paths: Vec<_> = std::env::var_os("PATH").iter()
         .flat_map(|value| std::env::split_paths(value))
         .filter(|path| path.is_absolute()).collect();

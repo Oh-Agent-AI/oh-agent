@@ -2145,7 +2145,10 @@ mod tests {
         let child_env: std::collections::HashMap<String, String> = serde_json::from_slice(&output.stdout).unwrap();
         assert!(!child_env.contains_key("AGENT_VITALS_RUNNER_SECRET"), "parent secrets must not leak into the runner env");
         assert_eq!(child_env.get("HOME").map(String::as_str), Some(marker_home.to_string_lossy().as_ref()));
-        assert!(child_env.contains_key("TMPDIR"), "TMPDIR must be whitelisted");
+        // ubuntu runner 不导出 TMPDIR：父进程确实带有这一项时才断言白名单转发。
+        if std::env::var_os("TMPDIR").is_some() {
+            assert!(child_env.contains_key("TMPDIR"), "TMPDIR must be whitelisted");
+        }
         assert!(child_env.contains_key("PATH"), "PATH must be whitelisted");
         assert!(!child_env.contains_key("NODE_OPTIONS"), "NODE_OPTIONS must never be forwarded");
         std::fs::remove_dir_all(marker_home).ok();

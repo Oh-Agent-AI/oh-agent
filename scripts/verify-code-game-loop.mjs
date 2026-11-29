@@ -114,7 +114,7 @@ const firstRun = await call("creator_code_test", { workspaceId, buildId: firstBu
 assert.equal(firstRun.telemetry.outcome, "success");
 assert.equal(firstRun.telemetry.entities, 0);
 assert.equal(firstRun.gameRevision, fixed.gameRevision);
-assert.equal(firstRun.synthetic, true);
+assert.equal(firstRun.source.source, "synthetic"); // 来源声明（ed3eb4b7 起嵌套为 {source:"synthetic"}）
 
 const faster = await call("creator_code_file_write", {
   workspaceId,

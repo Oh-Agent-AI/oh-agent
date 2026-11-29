@@ -6825,6 +6825,7 @@ mod tests {
     /// Token 日历的跨执行环境数据面（真机形状）：本机 2026-09 claude/codex 有
     /// 真实用量（DSH 才全零），日历聚合不得全零；钱的键分币齐全。
     #[test]
+    #[ignore = "真机数据面：断言操作者本机有真实 claude/codex 用量，CI 干净环境必然全零。本机验证：cargo test --lib -- --ignored"]
     fn read_calendar_month_is_cross_harness_not_dsh_only() {
         let v = tauri::async_runtime::block_on(read_calendar_month(overview::current_month_beijing()));
         let days = v["days"].as_object().expect("days map");
@@ -6845,6 +6846,7 @@ mod tests {
     /// 同一天的 codex_tokens 来自同一 fold 的 by_model——小时和 ≤ 日总量
     /// （无时间样本的量只在 by_model，usage.rs 头注释），且来源标注合法。
     #[test]
+    #[ignore = "真机数据面：断言操作者本机有真实 claude/codex 用量，CI 干净环境必然全零。本机验证：cargo test --lib -- --ignored"]
     fn read_hourly_distribution_matches_authority_facts_day() {
         let month = overview::current_month_beijing();
         let cal = tauri::async_runtime::block_on(read_calendar_month(month.clone()));

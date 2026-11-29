@@ -146,6 +146,9 @@ pub(crate) fn run(name: &str, args: &Value, data_home: &Path, allow_local_writes
 
 // ── 候选记录 / 回据 ─────────────────────────────────────────────────
 
+/// 候选创建序号（进程内单调）：见 `CandidateRecord::created_seq`。
+static CANDIDATE_CREATED_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// 一个候选的持久记录；`candidateRevision` 是最近一次已知的整树摘要投影
 /// （每次候选读写/构建都会现场重算，落盘值只服务墓碑与列表投影）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -159,6 +162,11 @@ pub(crate) struct CandidateRecord {
     pub(crate) status: String,
     #[serde(rename = "createdAtMs")]
     pub(crate) created_at_ms: u64,
+    /// 创建序号：同毫秒创建（快机器/CI 常见）时列表的「最新在前」不能退回
+    /// candidateId 字典序——new_id 是 nanos ^ salt 的混合，字典序与创建顺序无关。
+    /// 进程内单调，落盘旧记录缺省 None（排序时排在有序号记录之后）。
+    #[serde(rename = "createdSeq", default, skip_serializing_if = "Option::is_none")]
+    pub(crate) created_seq: Option<u64>,
     #[serde(rename = "candidateRevision")]
     pub(crate) candidate_revision: String,
     #[serde(rename = "operationId", default, skip_serializing_if = "Option::is_none")]
@@ -691,6 +699,7 @@ fn candidate_create(args: &Value, data_home: &Path) -> Result<Value, ToolError> 
         base_revision: meta.revision.clone(),
         status: "draft".to_string(),
         created_at_ms: now_ms(),
+        created_seq: Some(CANDIDATE_CREATED_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)),
         // fork 时刻候选树与基线同内容：摘要先按基线落盘（记录先于树的崩溃恢复
         // 顺序），整树拷贝完成后再由 ensure_forked_tree 复核。
         candidate_revision: meta.revision.clone(),
@@ -1022,7 +1031,7 @@ fn candidate_list(args: &Value, data_home: &Path) -> Result<Value, ToolError> {
             }
         }
     }
-    items.sort_by(|left, right| right.created_at_ms.cmp(&left.created_at_ms).then(left.candidate_id.cmp(&right.candidate_id)));
+    items.sort_by(|left, right| right.created_at_ms.cmp(&left.created_at_ms).then(right.created_seq.cmp(&left.created_seq)).then(left.candidate_id.cmp(&right.candidate_id)));
     let candidates: Vec<Value> = items
         .iter()
         .map(|record| {
