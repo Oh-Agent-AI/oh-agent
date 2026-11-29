@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { createRequire } from "node:module";
+import { sceneHash } from "./city-kit/scene-hash.mjs";
 
 const require = createRequire(new URL("../apps/desktop/ui-dev/package.json", import.meta.url));
 const { buildSync } = require("esbuild");
@@ -490,4 +491,53 @@ function fakeEngine() {
   assert.ok(Math.hypot(session.sim.x - frozen.x, session.sim.y - frozen.y, session.sim.z - frozen.z) > 0, "physics advances after countdown");
   session.exit();
 }
+// W02: keep the existing Flight model while allowing standalone, independently owned aircraft.
+{
+  const { createAircraftModel } = load("engine/assets/createAircraftModel.ts", { document: documentShim });
+  const { FlightVisuals } = load("game/FlightVisuals.ts", { document: documentShim });
+  const { flightParamsFor, initialSimState } = load("game/FlightSimulation.ts");
+  const params = flightParamsFor(600);
+  const flight = new FlightVisuals(params);
+  const first = createAircraftModel(params.planeRadius);
+  const second = createAircraftModel(params.planeRadius);
+  const parent = new THREE.Group();
+  parent.add(first.group, second.group);
+
+  // Captured from FlightVisuals at 2d80be0b before moving model construction.
+  const initial = { hash: "cee4abf8b1628871", meshes: 11 };
+  assert.deepEqual(sceneHash(THREE, flight.group), initial);
+  assert.deepEqual(sceneHash(THREE, first.group), initial);
+  assert.deepEqual(sceneHash(THREE, second.group), initial);
+  assert.equal(first.group.children.every(child => child.isMesh), true);
+
+  const sim = initialSimState({ x: 10, y: 40, z: -4, heading: 0.35 }, params);
+  flight.update({ ...sim, bank: params.bankMax / 2, turnRate: params.turnRate / 3, verticalSpeed: params.climbRate / 4 }, 0.1);
+  assert.deepEqual(sceneHash(THREE, flight.group), { hash: "aba5fe89bf9a8fcd", meshes: 11 });
+
+  first.animate(0.1, { speedRatio: 0.5, bankNorm: 0.5, turnNorm: 0.25, climbNorm: 0.25, propellerRadiansPerSecond: 20 });
+  assert.notDeepEqual(sceneHash(THREE, first.group), initial);
+  assert.deepEqual(sceneHash(THREE, second.group), initial);
+
+  const resources = (group) => new Set(group.children.flatMap(({ geometry, material }) =>
+    material.map ? [geometry, material, material.map] : [geometry, material]));
+  const firstResources = resources(first.group);
+  const secondResources = resources(second.group);
+  assert.equal(firstResources.size, 20, "11 geometries, 7 materials, 2 textures");
+  assert.equal(secondResources.size, 20);
+  const disposed = new Map();
+  for (const resource of [...firstResources, ...secondResources]) {
+    resource.addEventListener("dispose", () => disposed.set(resource, (disposed.get(resource) ?? 0) + 1));
+  }
+  assert.equal([...firstResources].some(resource => secondResources.has(resource)), false);
+  first.dispose();
+  first.dispose();
+  assert.equal(first.group.parent, null);
+  assert.equal(second.group.parent, parent);
+  assert.equal(disposed.size, firstResources.size);
+  assert.equal([...disposed.values()].every(count => count === 1), true);
+  second.dispose();
+  assert.equal(disposed.size, 40);
+  flight.dispose();
+}
+
 console.log("verify-city-game-session: ok");
