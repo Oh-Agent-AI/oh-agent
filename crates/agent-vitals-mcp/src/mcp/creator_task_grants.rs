@@ -239,23 +239,30 @@ pub fn authorize(grant: &TaskToolGrant, tool: &str, args: &Value) -> Result<(), 
         "`{tool}` is not granted to this task. The grant covers read tools and candidate previews only; saving stays with the user's confirmation in Studio.")))
 }
 
-/// 执行工具前原子地占用一次预算（本轮 + 任务累计）；过期、吊销或超预算都拒绝，
-/// 并给出具体原因。
+/// 执行工具前原子地占用一次预算（本轮 + 任务累计）。累计统计**包含已吊销的
+/// 历史 grant**——吊销只关闭未来的调用，不抹掉已发生的用量，否则修复轮等于
+/// 免费重置任务预算（评审 P0）。递增与累计检查在同一个事务里完成；超限时
+/// 回滚递增（被拒的调用不占预算）并给出具体拒绝原因。
 pub fn consume(data_home: &Path, grant: &TaskToolGrant, now: u64) -> Result<(), ToolError> {
-    let db = grants_db(data_home)?;
-    let used = db.execute(
+    let mut db = grants_db(data_home)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(storage_error)?;
+    let used = tx.execute(
         "UPDATE creator_task_tool_grants SET tool_calls=tool_calls+1 WHERE token_hash=?1 AND revoked=0 AND expires_at_ms>?2 AND tool_calls<max_tool_calls",
         rusqlite::params![grant.token_hash, now],
     ).map_err(storage_error)?;
     if used == 1 {
-        let task_total: i64 = db.query_row("SELECT COALESCE(SUM(tool_calls),0) FROM creator_task_tool_grants WHERE task_id=?1 AND revoked=0",
+        let task_total: i64 = tx.query_row(
+            "SELECT COALESCE(SUM(tool_calls),0) FROM creator_task_tool_grants WHERE task_id=?1",
             [&grant.task_id], |row| row.get(0)).map_err(storage_error)?;
-        if task_total > DEFAULT_MAX_TASK_TOOL_CALLS {
-            return Err(ToolError::new("creator_task_tool_budget_exhausted", format!(
-                "This task's total tool-call budget ({DEFAULT_MAX_TASK_TOOL_CALLS} across repair rounds) is used up.")));
+        if task_total <= DEFAULT_MAX_TASK_TOOL_CALLS {
+            tx.commit().map_err(storage_error)?;
+            return Ok(());
         }
-        return Ok(());
+        tx.rollback().map_err(storage_error)?;
+        return Err(ToolError::new("creator_task_tool_budget_exhausted", format!(
+            "This task's total tool-call budget ({DEFAULT_MAX_TASK_TOOL_CALLS} across repair rounds) is used up; the Host will now verify the work produced so far.")));
     }
+    tx.rollback().map_err(storage_error)?;
     let state = db.query_row("SELECT tool_calls,max_tool_calls,revoked FROM creator_task_tool_grants WHERE token_hash=?1", [&grant.token_hash],
         |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?))).optional().map_err(storage_error)?;
     Err(match state {
@@ -498,6 +505,31 @@ mod tests {
         let _ = since;
         let city_outcome = verified_outcome(&tx, "task-6", 1, &city_grant.grant_id, &city).unwrap().expect("city deliverable found");
         assert_eq!(city_outcome.preview_id, "city-scene-preview-1");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn task_total_budget_spans_revoked_rounds() {
+        let home = temp_home();
+        let artifact = json!({"kind":"creator-story","storyId":"story-1","expectedRevision":2});
+        // 第一轮：用满轮预算（120）并吊销——这些用量必须继续计入任务累计。
+        let round1 = issue(&home, "task-budget", 4, std::slice::from_ref(&artifact), &[], 1, 60_000, DEFAULT_MAX_TOOL_CALLS).unwrap();
+        let grant1 = load(&home, &round1, now_ms()).unwrap().unwrap();
+        for _ in 0..DEFAULT_MAX_TOOL_CALLS { consume(&home, &grant1, now_ms()).unwrap(); }
+        revoke(&home, "task-budget").unwrap();
+        assert_eq!(load(&home, &round1, now_ms()).unwrap(), None, "round-1 grant is revoked");
+        // 第二轮：任务累计只允许 200-120=80 次；81 次起按任务级预算拒绝。
+        let round2 = issue(&home, "task-budget", 4, &[artifact], &[], 2, 60_000, DEFAULT_MAX_TOOL_CALLS).unwrap();
+        let grant2 = load(&home, &round2, now_ms()).unwrap().unwrap();
+        for _ in 0..(DEFAULT_MAX_TASK_TOOL_CALLS - DEFAULT_MAX_TOOL_CALLS) { consume(&home, &grant2, now_ms()).unwrap(); }
+        let error = consume(&home, &grant2, now_ms()).unwrap_err();
+        assert_eq!(error.code, "creator_task_tool_budget_exhausted");
+        assert!(error.message.contains("across repair rounds"), "{}", error.message);
+        // 被拒的调用不占预算：账面仍停在任务累计上限。
+        let total: i64 = grants_db(&home).unwrap().query_row(
+            "SELECT COALESCE(SUM(tool_calls),0) FROM creator_task_tool_grants WHERE task_id='task-budget'",
+            rusqlite::params![], |row| row.get(0)).unwrap();
+        assert_eq!(total, DEFAULT_MAX_TASK_TOOL_CALLS);
         std::fs::remove_dir_all(home).unwrap();
     }
 
