@@ -1,0 +1,383 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as THREE from "three";
+import type { SceneDraftV2, SceneModelObjectV2, SceneObjectV2 } from "@oh-agent/city-sdk";
+import { normalizeWorldScene } from "../src/engine/world/sceneDefinition";
+import { AssetInstanceManager, type AssetInstance, type SceneAssetParameters } from "../src/engine/world/assetInstanceManager";
+import {
+  WorldSceneReconciler, type BehaviorAdapter, type PickAdapter, type ReconcileRequest, type SceneRenderReceipt,
+} from "../src/engine/world/worldSceneReconciler";
+
+const BI_PLANE_DIGEST = "sha256:aae0e23bb056e111e543970e68bbdf24d94c8e246ccb66f9c0766ec8cf5f6342";
+const transform = (x = 0, y = 20, z = 0) => ({
+  positionMeters: { x, y, z }, rotationRadians: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 },
+});
+
+function plane(id: string, color = "#c8452c", radiusMeters = 1, x = 0): SceneModelObjectV2 {
+  return {
+    id, kind: "model",
+    asset: { kind: "factory", id: "official.aircraft.biplane", version: "1.0.0", digest: BI_PLANE_DIGEST,
+      params: { color, radiusMeters } },
+    transform: transform(x),
+  };
+}
+
+const scene = (objects: readonly SceneObjectV2[]): SceneDraftV2 => ({ schemaVersion: 2, objects, paths: [] });
+
+function modelGate(id: string, digest: string, x = 0): SceneModelObjectV2 {
+  return {
+    id, kind: "model",
+    asset: { kind: "model", ref: {
+      package: { kind: "city-world", id: "desert", version: "1", digest: "sha256:package" },
+      assetId: "gate", digest,
+    } },
+    transform: transform(x),
+  };
+}
+
+const scope = { cityId: "city-1", editorSessionId: "session-1", viewRole: "candidate" as const, previewId: "preview-1" };
+
+function request(definition: SceneDraftV2, revision = "rev-1", requestScope = scope): ReconcileRequest {
+  return {
+    scope: requestScope, baseRevision: "base-1", candidateRevision: revision,
+    sceneDigest: normalizeWorldScene(definition).sceneDigest, definition,
+  };
+}
+
+type FakeAsset = AssetInstance & Readonly<{ releases: number; color(): string; content: THREE.Mesh }>;
+
+function fakeAsset(params: SceneAssetParameters): FakeAsset {
+  const root = new THREE.Group();
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshStandardMaterial({ color: String(params.color) }));
+  root.add(mesh);
+  const radius = params.radiusMeters;
+  let releases = 0;
+  return {
+    root,
+    get releases() { return releases; },
+    color: () => `#${(mesh.material as THREE.MeshStandardMaterial).color.getHexString()}`,
+    content: mesh,
+    canApplyParameters: next => next.radiusMeters === radius,
+    applyParameters: next => {
+      if (next.radiusMeters !== radius) return false;
+      (mesh.material as THREE.MeshStandardMaterial).color.set(String(next.color));
+      return true;
+    },
+    release: () => { releases += 1; root.removeFromParent(); },
+  };
+}
+
+type Harness = Readonly<{
+  scope: typeof scope;
+  reconciler: WorldSceneReconciler;
+  root: THREE.Group;
+  manager: AssetInstanceManager;
+  assets: FakeAsset[];
+  pick: PickAdapter & Readonly<{ roots: Map<string, THREE.Object3D>; registers: number; unregisters: number }>;
+  behavior: BehaviorAdapter & Readonly<{ events: string[] }>;
+  receipts: SceneRenderReceipt[];
+  frames: FrameQueue;
+}>;
+
+class FrameQueue {
+  private pending: Array<(frameId: number) => void> = [];
+  private id = 0;
+
+  request = (): Promise<number> => new Promise(resolve => { this.pending.push(resolve); });
+
+  get waiting(): number { return this.pending.length; }
+
+  present(): boolean {
+    const resolve = this.pending.shift();
+    if (!resolve) return false;
+    resolve(++this.id);
+    return true;
+  }
+}
+
+const flush = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
+
+function harness(runtimeScope = scope): Harness {
+  const root = new THREE.Group();
+  const assets: FakeAsset[] = [];
+  const manager = new AssetInstanceManager(async (_ref, params) => {
+    const asset = fakeAsset(params);
+    assets.push(asset);
+    return asset;
+  });
+  const roots = new Map<string, THREE.Object3D>();
+  let registers = 0;
+  let unregisters = 0;
+  const pick = {
+    roots,
+    get registers() { return registers; },
+    get unregisters() { return unregisters; },
+    register: (id: string, object: THREE.Object3D) => { registers += 1; roots.set(id, object); },
+    unregister: (id: string) => { unregisters += 1; roots.delete(id); },
+  };
+  const events: string[] = [];
+  const behavior: BehaviorAdapter & Readonly<{ events: string[] }> = {
+    events,
+    attach: (id: string) => { events.push(`attach:${id}`); },
+    update: (id: string) => { events.push(`update:${id}`); },
+    detach: (id: string) => { events.push(`detach:${id}`); },
+  };
+  const receipts: SceneRenderReceipt[] = [];
+  const frames = new FrameQueue();
+  const reconciler = new WorldSceneReconciler({
+    root, scope: runtimeScope, assets: manager, pick, behavior, requestFrame: frames.request,
+    onReceipt: receipt => { receipts.push(receipt); },
+  });
+  return { scope: runtimeScope, reconciler, root, manager, assets, pick, behavior, receipts, frames };
+}
+
+async function apply(h: Harness, definition: SceneDraftV2, revision = "rev-1") {
+  const promise = h.reconciler.stageAndApply(request(definition, revision, h.scope));
+  await flush();
+  assert.equal(h.frames.waiting, 1, "reconciler must wait for a swap frame");
+  h.frames.present();
+  await flush();
+  assert.equal(h.frames.waiting, 1, "reconciler must observe a frame after swap");
+  h.frames.present();
+  await flush();
+  return promise;
+}
+
+test("initial reconcile stages assets, attaches authored transforms and binds pick/behavior once", async () => {
+  const h = harness();
+  const result = await apply(h, scene([plane("a", "#c8452c", 1, 10), plane("b", "#c8452c", 1, 20)]));
+  assert.equal(result.status, "rendered");
+  assert.deepEqual(result.diff, {
+    added: 2, removed: 0, replacedAssets: 0, transforms: 0, appearances: 0, behaviors: 0, unchanged: 0,
+  });
+  assert.deepEqual(result.receipt!.renderedEntityIds, ["a", "b"]);
+  assert.equal(result.receipt!.generation, 1);
+  assert.equal(h.root.children.length, 2);
+  assert.equal(h.pick.roots.size, 2);
+  assert.equal(h.manager.stats().live, 2);
+  const container = h.root.children[0]!;
+  assert.equal(container.position.x, 5); // 10 m / 2
+  assert.equal(container.position.y, 10); // 20 m / 2
+  const content = container.children[0]!;
+  assert.equal(content.scale.x, 0.5);
+  assert.equal(h.behavior.events.filter(event => event === "attach:a").length, 1);
+});
+
+test("a colour change updates the existing instance in place and never re-acquires the asset", async () => {
+  const h = harness();
+  await apply(h, scene([plane("a")]), "rev-1");
+  const before = h.assets[0]!;
+  const result = await apply(h, scene([plane("a", "#ffffff")]), "rev-2");
+  assert.equal(result.status, "rendered");
+  assert.deepEqual(result.diff, {
+    added: 0, removed: 0, replacedAssets: 0, transforms: 0, appearances: 1, behaviors: 0, unchanged: 0,
+  });
+  assert.equal(h.assets.length, 1);
+  assert.equal(h.manager.stats().created, 1);
+  assert.equal(h.root.children.length, 1);
+  assert.equal(h.root.children[0]!.children[0], before.root);
+  assert.equal(before.color(), "#ffffff");
+  assert.equal(h.reconciler.stats().applied.appearancesInPlace, 1);
+  assert.equal(h.reconciler.stats().applied.assetReplacements, 0);
+  assert.equal(h.pick.unregisters, 0);
+  // Appearance-only edits must not detach/rebind behavior; that is what keeps W04 phase.
+  assert.deepEqual(h.behavior.events, ["attach:a"]);
+});
+
+test("a structural factory parameter change stages a new instance before swapping the old one", async () => {
+  const h = harness();
+  await apply(h, scene([plane("a", "#c8452c", 1)]), "rev-1");
+  const old = h.assets[0]!;
+  const result = await apply(h, scene([plane("a", "#c8452c", 2)]), "rev-2");
+  assert.equal(result.status, "rendered");
+  assert.equal(h.assets.length, 2);
+  assert.equal(h.manager.stats().created, 2);
+  assert.equal(h.manager.stats().live, 1);
+  assert.equal(old.releases, 1);
+  assert.equal(h.root.children.length, 1);
+  assert.equal(h.root.children[0]!.children[0], h.assets[1]!.root);
+  assert.equal(h.pick.roots.size, 1);
+  assert.equal(h.pick.registers, 2);
+  assert.equal(h.pick.unregisters, 1);
+  assert.equal(h.reconciler.stats().applied.assetReplacements, 1);
+  assert.equal(h.reconciler.stats().applied.appearancesInPlace, 0);
+  assert.deepEqual(h.behavior.events, ["attach:a", "detach:a", "attach:a"]);
+});
+
+test("A/B/C submitted before staging completes: only C writes runtime and produces a receipt", async () => {
+  const root = new THREE.Group();
+  const manager = new AssetInstanceManager(async (_ref, params) => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+    return fakeAsset(params);
+  });
+  const receipts: SceneRenderReceipt[] = [];
+  const frames = new FrameQueue();
+  // Immediate frames keep the test focused on generation ordering; observation still
+  // waits for a real callback rather than synthesising `rendered`.
+  let immediateFrame = 0;
+  frames.request = () => Promise.resolve(++immediateFrame);
+  const reconciler = new WorldSceneReconciler({
+    root, scope, assets: manager, requestFrame: frames.request,
+    onReceipt: receipt => { receipts.push(receipt); },
+  });
+  const first = reconciler.stageAndApply(request(scene([plane("a", "#ff0000")]), "rev-a"));
+  const second = reconciler.stageAndApply(request(scene([plane("a", "#00ff00")]), "rev-b"));
+  const third = reconciler.stageAndApply(request(scene([plane("a", "#0000ff")]), "rev-c"));
+  const results = await Promise.all([first, second, third]);
+  assert.deepEqual(results.map(result => result.status), ["stale", "stale", "rendered"]);
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0]!.candidateRevision, "rev-c");
+  assert.equal(root.children.length, 1);
+  assert.equal(manager.stats().live, 1);
+  assert.equal(manager.stats().released, 2);
+  const material = ((root.children[0]!.children[0] as THREE.Group).children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial;
+  assert.equal(material.color.getHexString(), "0000ff");
+});
+
+test("an older generation cannot emit a receipt after a newer candidate starts", async () => {
+  const h = harness();
+  await apply(h, scene([plane("a")]), "rev-0");
+  const first = h.reconciler.stageAndApply(request(scene([plane("a", "#ffffff")]), "rev-1"));
+  await flush();
+  h.frames.present(); // first swap
+  await flush();
+  assert.equal(h.frames.waiting, 1, "first candidate is waiting for its observation frame");
+  const second = h.reconciler.stageAndApply(request(scene([plane("a", "#00ff00")]), "rev-2"));
+  await flush();
+  h.frames.present(); // resolves the stale candidate's observation
+  await flush();
+  assert.equal((await first).status, "stale");
+  assert.equal(h.receipts.length, 1, "only the initial apply has a receipt so far");
+  h.frames.present(); // second swap
+  await flush();
+  h.frames.present(); // second observation
+  await flush();
+  const result = await second;
+  assert.equal(result.status, "rendered");
+  assert.equal(result.receipt!.candidateRevision, "rev-2");
+  assert.equal(h.receipts.length, 2);
+  assert.equal(h.receipts[1]!.candidateRevision, "rev-2");
+});
+
+test("a failed stage leaves the previously rendered scene untouched", async () => {
+  const h = harness();
+  await apply(h, scene([plane("a")]), "rev-1");
+  const before = h.root.children[0]!;
+  const manager = h.manager;
+  // Force the next acquire to fail without replacing the manager used by the harness.
+  const original = (manager as unknown as { resolve: (ref: unknown, params: unknown) => Promise<AssetInstance> }).resolve;
+  (manager as unknown as { resolve: (ref: unknown, params: unknown) => Promise<AssetInstance> }).resolve = async () => {
+    throw new Error("creator_scene_asset_ref_invalid");
+  };
+  const result = await h.reconciler.stageAndApply(request(scene([plane("a"), plane("b")]), "rev-2"));
+  assert.equal(result.status, "failed");
+  assert.equal(result.diagnostics[0]!.code, "scene_asset_stage_failed");
+  assert.equal(h.root.children.length, 1);
+  assert.equal(h.root.children[0], before);
+  assert.equal(manager.stats().live, 1);
+  assert.equal(h.receipts.length, 1);
+  (manager as unknown as { resolve: unknown }).resolve = original;
+});
+
+test("scope and digest mismatches fail before any scene mutation", async () => {
+  const h = harness();
+  const foreign = { ...request(scene([plane("a")])), scope: { ...scope, cityId: "other" } };
+  const scopeResult = await h.reconciler.stageAndApply(foreign);
+  assert.equal(scopeResult.status, "failed");
+  assert.equal(scopeResult.diagnostics[0]!.code, "scene_scope_mismatch");
+  assert.equal(h.root.children.length, 0);
+
+  const mismatch = { ...request(scene([plane("a")])), sceneDigest: `sha256:${"0".repeat(64)}` };
+  const digestResult = await h.reconciler.stageAndApply(mismatch);
+  assert.equal(digestResult.status, "failed");
+  assert.equal(digestResult.diagnostics[0]!.code, "scene_digest_mismatch");
+  assert.equal(h.root.children.length, 0);
+  assert.equal(h.manager.stats().created, 0);
+});
+
+test("reconciling the same definition does not reset runtime pose or rebuild the scene", async () => {
+  const h = harness();
+  await apply(h, scene([plane("a")]), "rev-1");
+  const content = h.root.children[0]!.children[0]!;
+  content.position.set(123, 45, 6);
+  const result = await apply(h, scene([plane("a")]), "rev-2");
+  assert.equal(result.status, "rendered");
+  assert.equal(result.diff!.unchanged, 1);
+  assert.deepEqual(result.receipt!.renderedEntityIds, ["a"]);
+  assert.deepEqual([content.position.x, content.position.y, content.position.z], [123, 45, 6]);
+  assert.equal(h.manager.stats().created, 1);
+});
+
+test("dispose releases every entity lease and rejects later requests", async () => {
+  const h = harness();
+  await apply(h, scene([plane("a"), plane("b")]), "rev-1");
+  h.reconciler.dispose();
+  assert.equal(h.root.children.length, 0);
+  assert.equal(h.manager.stats().live, 0);
+  assert.equal(h.manager.stats().released, 2);
+  assert.equal(h.pick.roots.size, 0);
+  assert.deepEqual(h.behavior.events.filter(event => event.startsWith("detach")), ["detach:a", "detach:b"]);
+  const rejected = await h.reconciler.stageAndApply(request(scene([plane("a")]), "rev-2"));
+  assert.equal(rejected.status, "failed");
+  assert.equal(rejected.diagnostics[0]!.code, "scene_scope_disposed");
+});
+
+test("a frame that never presents fails the reconcile instead of fabricating rendered", async () => {
+  const h = harness();
+  const failing = new WorldSceneReconciler({
+    root: new THREE.Group(), scope, assets: h.manager,
+    requestFrame: async () => { throw new Error("context_lost"); },
+  });
+  const result = await failing.stageAndApply(request(scene([plane("a")]), "rev-1"));
+  assert.equal(result.status, "failed");
+  assert.equal(result.diagnostics[0]!.code, "scene_frame_unavailable");
+  assert.equal(result.receipt, undefined);
+  failing.dispose();
+});
+
+test("a failed structural replacement keeps the old instance visible and releases only the stage", async () => {
+  const h = harness();
+  await apply(h, scene([plane("a", "#c8452c", 1)]), "rev-1");
+  const oldContent = h.root.children[0]!.children[0]!;
+  const manager = h.manager;
+  const original = (manager as unknown as { resolve: (ref: unknown, params: unknown) => Promise<AssetInstance> }).resolve;
+  (manager as unknown as { resolve: (ref: unknown, params: unknown) => Promise<AssetInstance> }).resolve = async () => {
+    throw new Error("creator_scene_asset_ref_invalid");
+  };
+  const result = await h.reconciler.stageAndApply(request(scene([plane("a", "#c8452c", 2)]), "rev-2"));
+  assert.equal(result.status, "failed");
+  assert.equal(h.root.children.length, 1);
+  assert.equal(h.root.children[0]!.children[0], oldContent);
+  assert.equal(oldContent.parent, h.root.children[0]);
+  assert.equal(manager.stats().live, 1);
+  assert.equal(h.receipts.length, 1);
+  (manager as unknown as { resolve: unknown }).resolve = original;
+});
+
+test("Base and Candidate reconcilers own separate roots, leases and pick registries", async () => {
+  const base = harness({ ...scope, viewRole: "base", previewId: undefined });
+  const candidate = harness({ ...scope, viewRole: "candidate", previewId: "preview-1" });
+  await apply(base, scene([plane("a", "#ff0000")]), "base-1");
+  await apply(candidate, scene([plane("a", "#0000ff")]), "candidate-1");
+  assert.notEqual(base.root, candidate.root);
+  assert.equal(base.pick.roots.size, 1);
+  assert.equal(candidate.pick.roots.size, 1);
+  assert.notEqual(base.root.children[0]!.children[0], candidate.root.children[0]!.children[0]);
+  candidate.reconciler.dispose();
+  assert.equal(base.root.children.length, 1);
+  assert.equal(base.manager.stats().live, 1);
+});
+
+test("replacing an asset and moving the entity in the same revision applies the new authored transform", async () => {
+  const h = harness();
+  await apply(h, scene([modelGate("gate", `sha256:${"a".repeat(64)}`, 0)]), "rev-1");
+  const oldContent = h.root.children[0]!.children[0]!;
+  const result = await apply(h, scene([modelGate("gate", `sha256:${"b".repeat(64)}`, 20)]), "rev-2");
+  assert.equal(result.status, "rendered");
+  assert.equal(result.diff!.replacedAssets, 1);
+  assert.equal(h.root.children[0]!.position.x, 10);
+  assert.notEqual(h.root.children[0]!.children[0], oldContent);
+  assert.equal(h.root.children[0]!.children[0], h.assets[1]!.root);
+  assert.equal(h.manager.stats().live, 1);
+});

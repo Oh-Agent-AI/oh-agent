@@ -480,6 +480,10 @@ class AircraftModel {
   private readonly scarf: THREE.Mesh;
   private readonly scarfPositions: Float32Array;
   private readonly disposables: Array<{ dispose: () => void }> = [];
+  private readonly bodyMaterial: THREE.MeshStandardMaterial;
+  private bodyTexture: THREE.Texture;
+  private bodyColor: string;
+  private disposed = false;
   private clock = 0;
 
   constructor(r: number, color: string) {
@@ -613,10 +617,13 @@ class AircraftModel {
     this.updateScarf(0, 0, 0);
     scarfGeometry.computeVertexNormals();
 
+    this.bodyMaterial = bodyMaterial;
+    this.bodyTexture = bodyTexture;
+    this.bodyColor = color;
     this.disposables.push(
       bodyGeometry, clothGeometry, darkGeometry, glassGeometry, propellerGeometry, discGeometry, scarfGeometry,
       bodyMaterial, clothMaterial, darkMaterial, glassMaterial, propMaterial, scarfMaterial, discMaterial,
-      bodyTexture, wingTexture,
+      wingTexture,
     );
     this.group.add(
       new THREE.Mesh(bodyGeometry, bodyMaterial),
@@ -663,8 +670,26 @@ class AircraftModel {
     this.propeller.rotation.x += dt * radiansPerSecond;
   }
 
+  /** W05 热更新：只重画机身涂装纹理，几何与其他部件不动。
+   *  半径属于构造参数（几何尺寸），改半径必须重构建模，不能在这里静默缩放。 */
+  setColor(color: string): boolean {
+    if (!/^#[0-9A-Fa-f]{6}$/.test(color)) return false;
+    if (color === this.bodyColor) return true;
+    const next = makeBodyTexture(color);
+    const previous = this.bodyTexture;
+    this.bodyTexture = next;
+    this.bodyColor = color;
+    this.bodyMaterial.map = next;
+    this.bodyMaterial.needsUpdate = true;
+    previous.dispose();
+    return true;
+  }
+
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     this.group.removeFromParent();
+    this.bodyTexture.dispose();
     for (const disposable of this.disposables) disposable.dispose();
     this.disposables.length = 0;
   }

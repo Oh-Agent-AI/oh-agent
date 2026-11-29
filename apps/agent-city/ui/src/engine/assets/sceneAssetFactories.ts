@@ -7,6 +7,10 @@ type FactoryRef = Extract<SceneAssetRefV2, { kind: "factory" }>;
 export interface SceneFactoryModel {
   readonly root: Object3D;
   readonly animations: ReadonlyMap<string, (deltaSeconds: number, params?: FactoryRef["params"]) => void>;
+  /** W05：参数变更能否原位应用。缺省时调用方必须走 REPLACE_ASSET（先 stage 再 swap）。 */
+  canApplyParameters?(params: FactoryRef["params"]): boolean;
+  /** W05：原位应用参数；返回 false 表示必须换实例，调用方应保留旧实例。 */
+  applyParameters?(params: FactoryRef["params"]): boolean;
   dispose(): void;
 }
 
