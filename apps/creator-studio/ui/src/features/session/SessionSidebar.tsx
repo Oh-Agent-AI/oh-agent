@@ -21,6 +21,8 @@ export function SessionSidebar(props: Readonly<{
   previewLocked: boolean;
   query: string;
   onQueryChange: (query: string) => void;
+  /** 窄屏抽屉的关闭入口；宽屏不渲染（CSS 隐藏）。 */
+  onClose?: () => void;
   onSelect: (sessionId: string) => void;
   onCreate: () => void;
   onRename: (sessionId: string, label: string) => Promise<boolean>;
@@ -42,7 +44,10 @@ export function SessionSidebar(props: Readonly<{
   };
   return <aside className="session-sidebar" {...workspaceAreaProps("sessions", 0, "创作 Sessions")}>
     <div className="session-sidebar-heading"><div><span>OH AGENT STUDIO</span><h2>Sessions</h2></div>
-      <button type="button" aria-label="新建 Session" disabled={props.creating} onClick={props.onCreate}>＋</button></div>
+      <div className="session-sidebar-actions">
+        <button type="button" aria-label="新建 Session" disabled={props.creating} onClick={props.onCreate}>＋</button>
+        <button type="button" className="secondary session-sidebar-close" aria-label="关闭 Sessions" onClick={props.onClose}>×</button>
+      </div></div>
     <div className="session-artifact">
       <span className="section-label">当前作品</span>
       <div className="session-project-scope"><strong>{props.scopeTitle}</strong><span>当前作品的创作会话</span>

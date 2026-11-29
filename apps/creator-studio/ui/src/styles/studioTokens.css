@@ -23,20 +23,58 @@
 }
 
 /* 三栏贴边：分隔条就是 6px 的列（与 workspaceLayout 扣掉的宽度一致）。
- * 只在宽屏且非"全屏预览"时生效——否则会盖掉现有的 [data-focus=preview]
- * 与 ≤800px 单列规则（同特异性、本文件后加载）。 */
-@media (min-width: 801px) {
+ * 断点按真实最小宽 220+360+420+12=1012 取；1011 以下先折 Sessions、
+ * 保留"对话 + 预览"双栏，700 以下才收成单栏切换。 */
+.studio-workspace.session-centric-workspace {
+  display: grid;
+  gap: 0; padding: 0;
+  overflow: hidden;
+  background: var(--studio-bg);
+}
+/* 单栏切换入口只在 ≤700px 出现；必须先声明隐藏，后面的媒体查询才能打开。 */
+.studio-workspace .agent-mobile-preview,
+.studio-workspace .workspace-mobile-chat { display: none; min-height: 28px; padding: 3px 9px; font-size: 11px; }
+@media (min-width: 1012px) {
   .studio-workspace.session-centric-workspace:not([data-focus="preview"]) {
     grid-template-columns:
       var(--studio-session-width, 232px) 6px
       var(--studio-agent-width, minmax(350px, 35%)) 6px
       minmax(360px, 1fr);
-    gap: 0;
-    padding: 0;
-    background: var(--studio-bg);
+    grid-template-areas: "sessions split-sessions agent split-agent preview";
   }
 }
-.studio-workspace.session-centric-workspace { gap: 0; padding: 0; background: var(--studio-bg); }
+@media (max-width: 1011px) {
+  .studio-workspace.session-centric-workspace:not([data-focus="preview"]) {
+    grid-template-columns: minmax(320px, 42%) 6px minmax(0, 1fr);
+    grid-template-areas: "agent split-agent preview";
+  }
+  .studio-workspace.session-centric-workspace > .session-sidebar,
+  .studio-workspace.session-centric-workspace > .workspace-splitter { display: none; }
+  .studio-workspace .agent-sessions-toggle { display: inline-flex; }
+  .studio-workspace .session-sidebar-close { display: inline-flex; }
+  .studio-workspace.session-centric-workspace[data-sessions-open] > .session-sidebar {
+    display: flex; position: fixed; z-index: 40; inset: 0 30% 0 0; max-height: none;
+    background: var(--studio-sidebar); box-shadow: 0 8px 32px rgba(9, 42, 34, .24);
+    overflow-y: auto;
+  }
+}
+@media (max-width: 700px) {
+  .studio-workspace.session-centric-workspace,
+  .studio-workspace.session-centric-workspace:not([data-focus="preview"]) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "agent";
+  }
+  .studio-workspace.session-centric-workspace[data-mobile-pane="preview"]:not([data-focus="preview"]) {
+    grid-template-areas: "preview";
+  }
+  .studio-workspace.session-centric-workspace[data-mobile-pane="chat"]:not([data-focus="preview"]) > .workspace-preview { display: none; }
+  .studio-workspace.session-centric-workspace[data-mobile-pane="preview"]:not([data-focus="preview"]) > .panel { display: none; }
+  .studio-workspace.session-centric-workspace > .workspace-preview { min-height: 0; }
+  .studio-workspace .workspace-preview-canvas > .viewport { height: auto; min-height: 0; }
+  .studio-workspace .agent-mobile-preview,
+  .studio-workspace .workspace-mobile-chat { display: inline-flex; }
+}
+
 .studio-workspace .workspace-splitter { border-radius: 0; background: var(--studio-line); }
 .studio-workspace .workspace-splitter::after { inset: 0; left: 2px; right: 2px; border-radius: 0; background: transparent; }
 .studio-workspace .workspace-splitter:hover::after,
@@ -53,6 +91,8 @@
   border-radius: 0;
 }
 .studio-workspace .session-sidebar-heading { padding: 0 6px; }
+.studio-workspace .session-sidebar-actions { display: flex; align-items: center; gap: 4px; }
+.studio-workspace .session-sidebar-close { display: none; }
 .studio-workspace .session-sidebar-heading span { color: var(--studio-muted); font-size: 10px; letter-spacing: .08em; }
 .studio-workspace .session-sidebar-heading h2 { margin: 1px 0 0; color: var(--studio-ink); font-size: 14px; font-weight: 650; }
 .studio-workspace .session-sidebar-heading button {
@@ -194,6 +234,13 @@
 .studio-workspace :is(button, input, select, textarea, summary):focus-visible {
   outline: 2px solid var(--studio-accent);
   outline-offset: 2px;
+}
+
+/* 1024 左右预览栏只剩 432px：状态文字会把标题栏挤成两行，先让位给操作按钮。 */
+@media (max-width: 1200px) {
+  .studio-workspace .workspace-preview-heading > span[role="status"] { display: none; }
+  .studio-workspace .workspace-preview-identity { flex-wrap: nowrap; min-width: 0; }
+  .studio-workspace .workspace-preview-identity strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 
 /* ---- Preview ---- */

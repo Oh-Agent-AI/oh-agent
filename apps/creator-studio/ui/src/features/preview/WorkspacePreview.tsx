@@ -7,7 +7,7 @@ const tabs = { city: "城市", game: "玩法", story: "剧情", tests: "测试" 
 type ContentTab = Exclude<keyof typeof tabs, "tests">;
 export type PreviewBadge = Readonly<{ label: string; tone: "candidate" | "locked" | "saved" }>;
 
-export function WorkspacePreview({ children, title, saveStatus, badge, step, busy, hasProject, browserPreview, playtest, diagnostics, releaseRequest, contentOpen, contentTab, onCloseContent, toolPanel, onAction, onOpenContent, onOpenTests, focus, onToggleFocus }: Readonly<{
+export function WorkspacePreview({ children, title, saveStatus, badge, step, busy, hasProject, browserPreview, playtest, diagnostics, releaseRequest, contentOpen, contentTab, onCloseContent, toolPanel, onAction, onOpenContent, onOpenTests, focus, onToggleFocus, onShowChat }: Readonly<{
   children: ReactNode;
   contentOpen: boolean;
   contentTab: ContentTab;
@@ -29,6 +29,8 @@ export function WorkspacePreview({ children, title, saveStatus, badge, step, bus
   /** 布局模式：preview = 收起 Session 与对话，预览占满（设计基线 §1）。 */
   focus: "balanced" | "preview";
   onToggleFocus: () => void;
+  /** ≤700px 单栏时切回对话；宽屏不渲染入口。 */
+  onShowChat?: () => void;
 }>) {
   const [open, setOpen] = useState<"playtest" | "diagnostics" | null>(null);
   const previewHeading = useRef<HTMLDivElement>(null);
@@ -69,6 +71,7 @@ export function WorkspacePreview({ children, title, saveStatus, badge, step, bus
           setOpen("playtest");
           window.requestAnimationFrame(() => details.current?.focus());
         }}>{step.label}</button>}
+      <button className="workspace-mobile-chat" type="button" onClick={onShowChat}>对话</button>
       <button className="workspace-focus-toggle" type="button" aria-pressed={focus === "preview"}
         onClick={onToggleFocus}>{focus === "preview" ? "返回三栏" : "全屏预览"}</button>
     </div>

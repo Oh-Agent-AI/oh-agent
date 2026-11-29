@@ -11,10 +11,13 @@ export type WorkspaceSplitterKind = "sessions" | "agent";
  * （--studio-session-width / --studio-agent-width），窄屏折叠交给媒体查询——用内联
  * grid-template-columns 的话，媒体查询会被内联样式压过去，窄屏永远回不到单栏。
  */
-export function useWorkspaceLayout(container: RefObject<HTMLDivElement | null>, projectKey: string) {
+export function useWorkspaceLayout(container: RefObject<HTMLDivElement | null>, projectKey: string, active = true) {
   const [widths, setWidths] = useState<WorkspaceWidths | null>(null);
   const [focus, setFocusState] = useState<WorkspaceFocus>("balanced");
   const [dragging, setDragging] = useState<WorkspaceSplitterKind | null>(null);
+  // auto = 还没有用户拖拽/存档：容器尺寸变化时重新按 16/34 取比例，而不是
+  // 把首帧量到的像素宽（可能是 0 或折窄时的最小值）永久锁死。
+  const auto = useRef(true);
   const widthsRef = useRef<WorkspaceWidths | null>(null);
   const focusRef = useRef<WorkspaceFocus>("balanced");
   widthsRef.current = widths;
@@ -28,23 +31,30 @@ export function useWorkspaceLayout(container: RefObject<HTMLDivElement | null>, 
   };
 
   useEffect(() => {
+    if (!active) return;
     const element = container.current;
+    if (!element) return;
     // 首帧也要读存档：只靠 key 变化判断的话，重新打开应用从来不恢复上次的布局。
     const switched = !initialized.current || keyRef.current !== projectKey;
     initialized.current = true;
     keyRef.current = projectKey;
-    if (!element) return;
     const stored = switched ? readWorkspaceLayout(projectKey) : null;
-    const total = element.clientWidth;
+    if (switched) auto.current = !stored;
     if (stored) setFocusState(stored.focus);
-    setWidths(current => clampWorkspaceWidths(stored?.widths ?? (switched || !current ? defaultWorkspaceWidths(total) : current), total));
+    const total = element.clientWidth;
+    if (stored) setWidths(total > 12 ? clampWorkspaceWidths(stored.widths, total) : stored.widths);
+    else if ((switched || !widthsRef.current) && total > 12) setWidths(defaultWorkspaceWidths(total));
     const observer = new ResizeObserver(() => {
       const width = element.clientWidth;
-      setWidths(current => current ? clampWorkspaceWidths(current, width) : defaultWorkspaceWidths(width));
+      if (width <= 12) return;
+      setWidths(current => {
+        if (!current) return defaultWorkspaceWidths(width);
+        return auto.current ? defaultWorkspaceWidths(width) : clampWorkspaceWidths(current, width);
+      });
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [projectKey, container]);
+  }, [projectKey, container, active]);
 
   const startDrag = (kind: WorkspaceSplitterKind) => (event: ReactPointerEvent<HTMLDivElement>) => {
     const element = container.current;
@@ -69,6 +79,7 @@ export function useWorkspaceLayout(container: RefObject<HTMLDivElement | null>, 
     if (!drag.current) return;
     drag.current = null;
     setDragging(null);
+    auto.current = false;
     if (widthsRef.current) persist(widthsRef.current, focusRef.current);
   };
 
@@ -80,6 +91,7 @@ export function useWorkspaceLayout(container: RefObject<HTMLDivElement | null>, 
       ? { sessions: current.sessions + delta, agent: current.agent }
       : { sessions: current.sessions, agent: current.agent + delta }, element.clientWidth);
     if (next.sessions === current.sessions && next.agent === current.agent) return;
+    auto.current = false;
     setWidths(next);
     persist(next, focusRef.current);
   };
@@ -88,6 +100,7 @@ export function useWorkspaceLayout(container: RefObject<HTMLDivElement | null>, 
   const reset = () => {
     const element = container.current;
     if (!element) return;
+    auto.current = true;
     const next = defaultWorkspaceWidths(element.clientWidth);
     setWidths(next);
     persist(next, focusRef.current);

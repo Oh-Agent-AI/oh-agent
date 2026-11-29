@@ -24,6 +24,8 @@ export function AgentWorkspace(props: Readonly<{
   scopeTitle?: string;
   /** 当前会话标题：聊天区头部要能回答"这是哪一段创作"，不能只靠左侧高亮。 */
   sessionTitle?: string;
+  /** ≤700px 单栏时切到预览；宽屏不渲染入口。 */
+  onShowPreview?: () => void;
   target?: string;
   targetReference?: StudioEntityTarget;
   targetReferenceStatus?: PreviewEntityReferenceStatus;
@@ -60,6 +62,7 @@ export function AgentWorkspace(props: Readonly<{
     <header className="conversation-header">
       <div><h2 title={props.sessionTitle}>{props.sessionTitle ?? "创作会话"}</h2><small>{scope}</small></div>
       <span className="agent-connection">{connectionLabel}</span>
+      <button className="agent-mobile-preview" type="button" onClick={props.onShowPreview}>预览</button>
       <button className="agent-sessions-toggle" type="button" onClick={props.onToggleSessions}>Sessions</button>
     </header>
     <AgentSelector controller={taskController} />

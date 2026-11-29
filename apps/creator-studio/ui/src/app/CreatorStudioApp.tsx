@@ -278,7 +278,9 @@ export function CreatorStudioApp() {
   }, [activeSessionId, studioSessions.activeSession?.preferredExecutor, studioTasks.capabilities]);
   // 三栏宽度按 Project/City 记住（设计基线 §1）：布局是本机偏好，不进 Host 会话档案。
   const workspaceRef = useRef<HTMLDivElement | null>(null);
-  const workspaceLayout = useWorkspaceLayout(workspaceRef, draftCityView?.cityId ?? project?.projectId ?? "");
+  const workspaceLayout = useWorkspaceLayout(workspaceRef, draftCityView?.cityId ?? project?.projectId ?? "", route.section === "workspace");
+  // ≤700px 单栏：一次只显示对话或预览，入口在两个面板头部；宽屏忽略此状态。
+  const [mobilePane, setMobilePane] = useState<"chat" | "preview">("chat");
   // F6 / Shift+F6 在 Sessions、Preview、Agent 三个命名区域间循环焦点。
   useWorkspaceFocusCycling();
   useEffect(() => {
@@ -1551,12 +1553,13 @@ export function CreatorStudioApp() {
     {(route.section === "workspace" || route.section === "evidence") && <div ref={workspaceRef} style={route.section === "workspace" ? workspaceLayout.style : undefined}
       data-focus={route.section === "workspace" ? workspaceLayout.focus : undefined}
       data-sessions-open={narrowSessionsOpen ? "true" : undefined}
+      data-mobile-pane={route.section === "workspace" ? mobilePane : undefined}
       className={route.section === "evidence" ? "workspace studio-workspace evidence-workspace-layout" : "workspace studio-workspace session-centric-workspace"}>
       {route.section === "workspace" && <SessionSidebar scopeTitle={draftCityView?.name ?? project?.title ?? "未选择 Project"}
         projectRevision={taskScope?.revision ?? null} worldRevision={baseViewport.engine?.getCitySdkLayoutView()?.worldRevision ?? project?.cityLayout?.worldRevision ?? null}
         sessions={studioSessions.sessions} activeSessionId={activeSessionId} loading={studioSessions.loading} creating={studioSessions.creating}
         saving={studioSessions.saving} query={studioSessions.query} onQueryChange={studioSessions.setQuery}
-        error={studioSessions.error} previewLocked={previewLocked} onSelect={sessionId => { studioSessions.selectSession(sessionId); openWorkspacePanel("agent"); }}
+        error={studioSessions.error} previewLocked={previewLocked} onClose={() => setNarrowSessionsOpen(false)} onSelect={sessionId => { studioSessions.selectSession(sessionId); setNarrowSessionsOpen(false); openWorkspacePanel("agent"); }}
         onCreate={() => { void studioSessions.createSession().then(sessionId => { if (sessionId) openWorkspacePanel("agent"); }); }}
         onRename={(sessionId, label) => studioSessions.renameSession(sessionId, label)}
         onArchive={sessionId => { void studioSessions.archiveSession(sessionId); }}
@@ -1612,7 +1615,11 @@ export function CreatorStudioApp() {
           </div>}
         </WorkspaceContentDrawer>}
         releaseRequest={releaseRequest} onAction={handleWorkspaceAction} playtest={candidatePanel} diagnostics={diagnostics}
-        focus={workspaceLayout.focus} onToggleFocus={workspaceLayout.toggleFocus}>{viewport}</WorkspacePreview> : viewport}
+        focus={workspaceLayout.focus} onToggleFocus={() => {
+          const next = workspaceLayout.focus === "preview" ? "balanced" : "preview";
+          workspaceLayout.setFocus(next);
+          setMobilePane(next === "preview" ? "preview" : "chat");
+        }} onShowChat={() => setMobilePane("chat")}>{viewport}</WorkspacePreview> : viewport}
       {route.section === "workspace" && <WorkspaceSplitter kind="agent" label="调整对话栏宽" dragging={workspaceLayout.dragging === "agent"}
         width={workspaceLayout.widths?.agent ?? 0} min={WORKSPACE_MIN_AGENT} max={4000}
         onPointerDown={workspaceLayout.startDrag("agent")} onPointerMove={workspaceLayout.moveDrag} onPointerUp={workspaceLayout.endDrag}
@@ -1635,6 +1642,7 @@ export function CreatorStudioApp() {
           target={selection?.scope === selectionScope ? selection.target : undefined}
           targetReference={selectedEntity ? { kind: "city", reference: selectedEntity } : undefined} targetReferenceStatus={selectedEntityStatus}
           onClearTarget={() => { setSelection(null); setEntityDiagnostic(idlePreviewEntityDiagnostic); }} onViewChanges={viewAgentChanges}
+          onShowPreview={() => setMobilePane("preview")}
           scopeTitle={draftCityView?.name} scopeReady={!!taskScope && !busy} /></div>
         <div ref={setStoryAgentSlot} hidden={activePanel !== "story"} className="story-agent-slot" />
 
