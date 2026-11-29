@@ -77,6 +77,9 @@ fn commit_reviewed_scene(home: &Path, actor: &str, operation_id: &str, proof: &R
         if hash != request_hash { return Err("operation_id_conflict"); }
         return serde_json::from_str(&raw).map_err(|_| "creator_store_corrupt");
     }
+    let archived: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM creator_city_archives WHERE city_id=?1)",
+        [&proof.city_id], |row| row.get(0)).map_err(|_| "creator_store_unavailable")?;
+    if archived { return Err("creator_city_already_archived"); }
     let (current, raw): (u64, String) = tx.query_row("SELECT revision,document_json FROM creator_cities WHERE city_id=?1", [&proof.city_id],
         |row| Ok((row.get(0)?,row.get(1)?))).optional().map_err(|_| "creator_store_unavailable")?.ok_or("creator_city_not_found")?;
     if current != proof.base_revision { return Err("revision_conflict"); }
@@ -214,6 +217,29 @@ mod tests {
         assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
         assert_eq!(results.iter().filter(|result| matches!(result, Err("revision_conflict"))).count(), 1);
         assert_eq!(crate::creator_cities::read_city(&home, &city_id).unwrap()["revision"], 1);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn archived_city_rejects_new_commits_but_preserves_replay_and_history() {
+        let home = std::env::temp_dir().join(crate::creator_store::new_id("w03-archive-").unwrap());
+        let city = crate::creator_cities::create_city(&home, "owner", "create", "Test", 42, &json!({"schemaVersion":1})).unwrap();
+        let city_id = city["cityId"].as_str().unwrap().to_owned();
+        let scene = scenic_scene();
+        let checked = crate::embedded_city_sdk::invoke("scene.v2.validate", &json!({"raw":scene})).unwrap();
+        let mut proof = ReviewedScene { city_id: city_id.clone(), candidate_id: "candidate-1".into(), candidate_revision: 1,
+            base_revision: 0, scene_digest: checked["sceneDigest"].as_str().unwrap().into(), scene };
+        let committed = commit_reviewed_scene(&home, "owner", "commit-1", &proof).unwrap();
+        let preview = crate::creator_city_lifecycle::archive_preview(&home, "owner",
+            &json!({"cityId":city_id,"expectedCityRevision":1,"operationId":"archive-preview"})).unwrap();
+        crate::creator_city_lifecycle::archive_commit(&home, "owner",
+            &json!({"previewId":preview["previewId"],"operationId":"archive-commit","dependencyDigest":preview["dependencyDigest"]})).unwrap();
+        assert_eq!(commit_reviewed_scene(&home, "owner", "commit-1", &proof).unwrap(), committed);
+        proof.base_revision = 1;
+        assert_eq!(commit_reviewed_scene(&home, "owner", "commit-2", &proof).unwrap_err(), "creator_city_already_archived");
+        assert_eq!(read_scene_overlay(&home, &city_id, 1).unwrap().unwrap()["sceneDigest"], proof.scene_digest);
+        crate::creator_city_lifecycle::archive_restore(&home, "owner", &json!({"cityId":city_id,"operationId":"archive-restore"})).unwrap();
+        assert_eq!(commit_reviewed_scene(&home, "owner", "commit-2", &proof).unwrap()["revision"], 2);
         std::fs::remove_dir_all(home).unwrap();
     }
 }
