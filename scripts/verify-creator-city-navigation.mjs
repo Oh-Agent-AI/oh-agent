@@ -38,6 +38,7 @@ try {
     const city = { schemaVersion: 1, cityId: "city-test", revision: 0, name: "测试沙漠", seed: 42,
       profile: { schemaVersion: 1, id: "arid-dunes", version: 1, biome: "arid", geography: { generator: "arid-dunes-v1", parameters: { dunes: { duneScale: 190, duneAmplitude: 11, orientationDeg: 18 } } }, visuals: { themeId: "desert" } } };
     const project = { projectId: "project-test", revision: 0, title: "测试项目", kind: "city-minigame-project", game: {}, mounts: [], scene: { schemaVersion: 1, objects: [] } };
+    const otherProject = { projectId: "project-other", revision: 0, title: "另一个项目", kind: "city-minigame-project", game: {}, mounts: [], scene: { schemaVersion: 1, objects: [] } };
     window.__testProject = project;
     let latestOperations = [];
     window.__testResponses = []; window.__testCommits = 0;
@@ -55,7 +56,7 @@ try {
         for (const operation of latestOperations) if (operation.op === "city.patch.upsert") project.cityPatch = structuredClone(operation.patch);
       }
       const results = { "creator.city.list": { cities: [{ cityId: city.cityId, revision: 0, name: city.name }], nextCursor: null },
-        "creator.city.read": city, "creator.city.world_package.read": { worldPackage: null }, "creator.city.diagnostic.record": {}, "creator.project.list": { projects: [{ projectId: project.projectId, revision: project.revision, title: project.title }] }, "creator.project.read": structuredClone(project), "creator.layout.list": { layouts: [] },
+        "creator.city.read": city, "creator.city.world_package.read": { worldPackage: null }, "creator.city.diagnostic.record": {}, "creator.project.list": { projects: [{ projectId: project.projectId, revision: project.revision, title: project.title }, { projectId: otherProject.projectId, revision: otherProject.revision, title: otherProject.title }] }, "creator.project.read": structuredClone(request.payload?.projectId === otherProject.projectId ? otherProject : project), "creator.layout.list": { layouts: [] },
         "creator.scene.preview": { previewId: "preview-test", projectId: project.projectId, baseRevision: request.payload.baseRevision, expiresInMs: 600000, changedObjects: [{ id: "skinId", action: "updated" }] },
         "creator.session.list": { sessions: [{ sessionId, label: "回归会话", state: "open", createdAtMs: 1, updatedAtMs: 1, latestTask: null }] },
         "creator.session.open": { sessionId, jobs: window.__testTask ? [window.__testTask] : [] },
@@ -199,6 +200,35 @@ try {
   await page.getByRole("button", { name: "查看修改前", exact: true }).waitFor();
   if (await page.evaluate(() => window.__testCommits) !== 2) throw new Error("Scene preview persisted before confirmation");
   console.log("Creator Studio synthetic browser: one tab row, isolated preview and camera framing passed.");
+
+  // 草稿门：改玩法 JSON 制造草稿，切到另一个项目；取消保留草稿，再丢弃才切换。
+  await page.getByRole("tab", { name: "玩法", exact: true }).click();
+  await page.waitForTimeout(300);
+  const gameSummary = page.getByText("高级：编辑玩法规则 JSON");
+  if (!(await page.getByLabel("Mini-game JSON").isVisible())) await gameSummary.click();
+  await page.getByLabel("Mini-game JSON").fill('{"draft":true}');
+  const backToProjects = requestId => page.evaluate(id => window.dispatchEvent(new CustomEvent("__AV_PLUGIN_COMMAND__", {
+    detail: { version: 1, instanceId: "studio-test", requestId: id, commandId: "creator.project.back" },
+  })), requestId);
+  await backToProjects("draft-back-1");
+  await page.getByRole("button", { name: "继续编辑 另一个项目" }).click();
+  const draftDialog = page.getByRole("dialog", { name: "有未提交的草稿" });
+  await draftDialog.waitFor();
+  await draftDialog.getByRole("button", { name: "取消，留在当前作品" }).click();
+  await draftDialog.waitFor({ state: "detached" });
+  // 回到原项目会重新装配 City 引擎，主线程可能忙十几秒；这里放宽单步超时，
+  // 否则点击本身会在页面忙碌时被判超时（不是按钮不可点）。
+  await page.getByRole("button", { name: "继续编辑 测试项目" }).click({ timeout: 60000 });
+  await page.getByRole("tab", { name: "玩法", exact: true }).click({ timeout: 60000 });
+  await page.waitForTimeout(600);
+  if (!(await page.getByLabel("Mini-game JSON").isVisible())) await gameSummary.click();
+  if (await page.getByLabel("Mini-game JSON").inputValue() !== '{"draft":true}') throw new Error("Cancelling the draft dialog discarded the draft");
+  await backToProjects("draft-back-2");
+  await page.getByRole("button", { name: "继续编辑 另一个项目" }).click();
+  await draftDialog.waitFor();
+  await draftDialog.getByRole("button", { name: "丢弃草稿并继续" }).click();
+  await page.getByText("另一个项目", { exact: true }).first().waitFor();
+  console.log("Creator Studio synthetic browser: draft discard dialog and project switch passed.");
 } catch (error) {
   if (page) console.error(await page.getByRole("status").allTextContents().catch(() => []));
   throw error;
