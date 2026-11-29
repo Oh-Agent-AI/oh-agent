@@ -5,6 +5,7 @@ import type { SceneDraftV2, SceneModelObjectV2, SceneObjectV2 } from "@oh-agent/
 import { normalizeWorldScene } from "../src/engine/world/sceneDefinition";
 import { AssetInstanceManager, type AssetInstance, type SceneAssetParameters } from "../src/engine/world/assetInstanceManager";
 import { WorldBehaviorAdapter } from "../src/engine/world/worldBehaviorAdapter";
+import { RenderFrameObserver } from "../src/engine/world/renderFrameObserver";
 import { m } from "../src/engine/worldScale";
 import {
   WorldSceneReconciler, type BehaviorAdapter, type BehaviorContext, type PickAdapter, type ReconcileRequest, type SceneRenderReceipt,
@@ -455,6 +456,27 @@ test("a renderer observer is mandatory and repeated or invalid frame IDs produce
     reconciler.dispose();
   }
   assert.equal(h.manager.stats().live, 0);
+});
+
+test("a scene receipt waits for a completed frame after the swap", async () => {
+  const frames = new RenderFrameObserver();
+  const manager = new AssetInstanceManager(async (_ref, params) => fakeAsset(params));
+  const root = new THREE.Group();
+  const receipts: SceneRenderReceipt[] = [];
+  const reconciler = new WorldSceneReconciler({ root, scope, assets: manager, requestFrame: frames.requestFrame,
+    onReceipt: receipt => receipts.push(receipt) });
+  const result = reconciler.stageAndApply(request(scene([plane("a")])));
+  await flush();
+  assert.equal(root.children.length, 0);
+  frames.presented();
+  await flush();
+  assert.equal(root.children.length, 1);
+  assert.equal(receipts.length, 0);
+  frames.presented();
+  assert.equal((await result).receipt?.frameId, 2);
+  assert.equal(receipts.length, 1);
+  reconciler.dispose(); frames.dispose();
+  assert.equal(manager.stats().live, 0);
 });
 
 test("a failed structural replacement keeps the old instance visible and releases only the stage", async () => {
