@@ -657,6 +657,123 @@
       "expected": "{\"ok\":true,\"value\":{\"schemaVersion\":2,\"objects\":[{\"kind\":\"model\",\"id\":\"scenic-airplane\",\"transform\":{\"positionMeters\":{\"x\":0,\"y\":50,\"z\":0},\"rotationRadians\":{\"x\":0,\"y\":0,\"z\":0},\"scale\":{\"x\":1,\"y\":1,\"z\":1}},\"asset\":{\"kind\":\"factory\",\"id\":\"official.aircraft.biplane\",\"version\":\"1.0.0\",\"digest\":\"sha256:8ea07e4ab470da8cc5be6527e8b2737fe96f5b7490f8572ea2fe1d39b8715404\",\"params\":{\"color\":\"#d84039\",\"radiusMeters\":1.75}},\"components\":{\"placement\":{\"kind\":\"air\",\"minClearanceMeters\":15},\"motion\":{\"kind\":\"path-follow\",\"pathId\":\"coast-tour\",\"speedMetersPerSecond\":27.25,\"loop\":true,\"orientToPath\":true,\"phase01\":0.125},\"animation\":{\"id\":\"propeller\",\"version\":\"1\",\"enabled\":true}}}],\"paths\":[{\"id\":\"coast-tour\",\"interpolation\":\"polyline\",\"closed\":true,\"pointsMeters\":[{\"x\":-1e-7,\"y\":50,\"z\":0},{\"x\":70.5,\"y\":55,\"z\":0},{\"x\":0,\"y\":50,\"z\":80}]}]},\"diagnostics\":[],\"sceneDigest\":\"sha256:88569bb0d09d3b23eed4d65f5a7d76a63f70cc12fc18f7aa952f58f5382648d5\"}"
     },
     {
+      "id": "city-overlay-legacy",
+      "entry": "city.scene.overlay.validate",
+      "args": {
+        "raw": {
+          "schemaVersion": 1,
+          "cityId": "city-lockstep",
+          "revision": 3,
+          "name": "锁步城",
+          "seed": 20261115,
+          "profile": {
+            "schemaVersion": 1,
+            "id": "arid-dunes",
+            "version": 1,
+            "biome": "arid",
+            "geography": {
+              "generator": "arid-dunes-v1",
+              "parameters": {
+                "dunes": {
+                  "duneScale": 190,
+                  "duneAmplitude": 11,
+                  "orientationDeg": 18
+                }
+              }
+            },
+            "visuals": {
+              "themeId": "desert"
+            }
+          }
+        }
+      },
+      "expected": "{\"ok\":true,\"value\":{\"schemaVersion\":1,\"cityId\":\"city-lockstep\",\"revision\":3,\"name\":\"锁步城\",\"seed\":20261115,\"profile\":{\"schemaVersion\":1,\"id\":\"arid-dunes\",\"version\":1,\"biome\":\"arid\",\"geography\":{\"generator\":\"arid-dunes-v1\",\"parameters\":{\"dunes\":{\"duneScale\":190,\"duneAmplitude\":11,\"orientationDeg\":18}}},\"visuals\":{\"themeId\":\"desert\"}}},\"diagnostics\":[]}"
+    },
+    {
+      "id": "city-overlay-valid",
+      "entry": "city.scene.overlay.validate",
+      "args": {
+        "raw": {
+          "schemaVersion": 1,
+          "cityId": "city-lockstep",
+          "revision": 3,
+          "name": "锁步城",
+          "seed": 20261115,
+          "profile": {
+            "schemaVersion": 1,
+            "id": "arid-dunes",
+            "version": 1,
+            "biome": "arid",
+            "geography": {
+              "generator": "arid-dunes-v1",
+              "parameters": {
+                "dunes": {
+                  "duneScale": 190,
+                  "duneAmplitude": 11,
+                  "orientationDeg": 18
+                }
+              }
+            },
+            "visuals": {
+              "themeId": "desert"
+            }
+          },
+          "sceneOverlay": {
+            "schemaVersion": 1,
+            "sceneDigest": "sha256:5627c808c0a8052cef5c683c627e750271fe219089a37add3726cf64c9dc6513",
+            "scene": {
+              "schemaVersion": 2,
+              "objects": [],
+              "paths": []
+            }
+          }
+        }
+      },
+      "expected": "{\"ok\":true,\"value\":{\"schemaVersion\":1,\"cityId\":\"city-lockstep\",\"revision\":3,\"name\":\"锁步城\",\"seed\":20261115,\"profile\":{\"schemaVersion\":1,\"id\":\"arid-dunes\",\"version\":1,\"biome\":\"arid\",\"geography\":{\"generator\":\"arid-dunes-v1\",\"parameters\":{\"dunes\":{\"duneScale\":190,\"duneAmplitude\":11,\"orientationDeg\":18}}},\"visuals\":{\"themeId\":\"desert\"}},\"sceneOverlay\":{\"schemaVersion\":1,\"sceneDigest\":\"sha256:5627c808c0a8052cef5c683c627e750271fe219089a37add3726cf64c9dc6513\",\"scene\":{\"schemaVersion\":2,\"objects\":[],\"paths\":[]}}},\"diagnostics\":[]}"
+    },
+    {
+      "id": "city-overlay-invalid-digest",
+      "entry": "city.scene.overlay.validate",
+      "args": {
+        "raw": {
+          "schemaVersion": 1,
+          "cityId": "city-lockstep",
+          "revision": 3,
+          "name": "锁步城",
+          "seed": 20261115,
+          "profile": {
+            "schemaVersion": 1,
+            "id": "arid-dunes",
+            "version": 1,
+            "biome": "arid",
+            "geography": {
+              "generator": "arid-dunes-v1",
+              "parameters": {
+                "dunes": {
+                  "duneScale": 190,
+                  "duneAmplitude": 11,
+                  "orientationDeg": 18
+                }
+              }
+            },
+            "visuals": {
+              "themeId": "desert"
+            }
+          },
+          "sceneOverlay": {
+            "schemaVersion": 1,
+            "sceneDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            "scene": {
+              "schemaVersion": 2,
+              "objects": [],
+              "paths": []
+            }
+          }
+        }
+      },
+      "expected": "{\"ok\":false,\"diagnostics\":[{\"code\":\"city_scene_overlay_invalid\",\"path\":\"sceneOverlay\",\"severity\":\"error\",\"message\":\"Overlay digest does not match its scene.\"}]}"
+    },
+    {
       "id": "scene-v2-unknown-field",
       "entry": "scene.v2.validate",
       "args": {
