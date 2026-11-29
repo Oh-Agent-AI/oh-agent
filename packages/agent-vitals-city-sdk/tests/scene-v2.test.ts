@@ -6,6 +6,7 @@ import {
 } from "../src/sceneV2";
 import type { Result } from "../src/types";
 import { validateSceneDraft } from "../src/validate";
+import { OFFICIAL_ASSET_FACTORIES_V1, resolveSceneAssetFactoryV1, validateSceneFactoryBindingsV2, type CreatorAssetFactoryV1 } from "../src/creatorAssetFactories";
 import { CREATOR_LIMITS_V1 } from "../src/creatorCapabilities";
 
 const transform = {
@@ -113,6 +114,40 @@ test("applies batches atomically with forward references and referential deletes
     { op: "scene.object.remove", objectId: airplane.id },
   ]), "scene_transform_invalid");
   expectCode(applySceneOperationsV2(empty, [{ op: "scene.object.remove", objectId: airplane.id, extra: true }]), "scene_v2_operation_invalid");
+});
+
+test("verifies exact factory pins, parameter ranges and asset-bound animation versions", () => {
+  const { id, version, digest } = OFFICIAL_ASSET_FACTORIES_V1.find(item => item.id === "official.aircraft.biplane")!;
+  const asset = { kind: "factory", id, version, digest, params: {} } as const;
+  assert.deepEqual(expectValue(resolveSceneAssetFactoryV1(asset)).params, { color: "#c8452c", radiusMeters: 1 });
+  assert.deepEqual(expectValue(resolveSceneAssetFactoryV1({ ...asset, params: { color: "#4477CC", radiusMeters: 1.5 } })).params,
+    { color: "#4477CC", radiusMeters: 1.5 });
+  expectCode(resolveSceneAssetFactoryV1({ ...asset, version: "9.0.0" }), "scene_v2_factory_unavailable");
+  expectCode(resolveSceneAssetFactoryV1({ ...asset, digest: "sha256:" + "0".repeat(64) }), "scene_v2_factory_unavailable");
+  for (const params of [{ radiusMeters: 80 }, { color: "red" }, { url: "file:///tmp/texture" }]) {
+    expectCode(resolveSceneAssetFactoryV1({ ...asset, params }), "scene_v2_factory_params_invalid");
+  }
+  const boundScene = (animation: unknown) => expectValue(validateSceneDraftV2({ ...duringFlight, objects: [
+    { ...airplane, asset, components: { ...airplane.components, animation } },
+  ] }));
+  const valid = { id: "propeller", version: "1", enabled: true };
+  assert.ok(validateSceneFactoryBindingsV2(boundScene(valid)).ok);
+  expectCode(validateSceneFactoryBindingsV2(boundScene({ ...valid, version: "2" })), "scene_v2_animation_unavailable");
+  expectCode(validateSceneFactoryBindingsV2(boundScene({ ...valid, params: { speed: 2 } })), "scene_v2_animation_unavailable");
+});
+
+test("resolves a non-aircraft factory with its own typed parameter schema", () => {
+  const lantern: CreatorAssetFactoryV1 = {
+    ...OFFICIAL_ASSET_FACTORIES_V1[0], id: "test.decor.lantern", name: "Lantern", forwardAxis: "-Z", animations: [],
+    parameterSchema: { type: "object", additionalProperties: false, properties: {
+      intensity: { type: "number", minimum: 0, maximum: 10 }, lit: { type: "boolean", default: true },
+    }, required: ["intensity"] },
+  };
+  const { id, version, digest } = lantern;
+  const ref = { kind: "factory", id, version, digest, params: { intensity: 2 } } as const;
+  assert.deepEqual(expectValue(resolveSceneAssetFactoryV1(ref, [lantern])).params, { intensity: 2, lit: true });
+  expectCode(resolveSceneAssetFactoryV1({ ...ref, params: { radiusMeters: 1 } }, [lantern]), "scene_v2_factory_params_invalid");
+  expectCode(resolveSceneAssetFactoryV1(ref), "scene_v2_factory_unavailable");
 });
 
 test("scene operation batches respect the existing Creator preview limit", () => {

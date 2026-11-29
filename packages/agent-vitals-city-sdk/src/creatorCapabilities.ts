@@ -6,6 +6,7 @@
  * Rust（include_str!）与 MCP 消费生成产物；本文件是单一来源，改这里 + 重新生成，
  * 不改 Rust。`capabilityVersion` 变更时 preview/operation 记录随之可诊断版本偏斜。
  */
+import { OFFICIAL_ASSET_FACTORIES_V1 } from "./creatorAssetFactories.generated";
 import { CITY_SKIN_PACK_IDS_V1 } from "./themes";
 import { ARID_DUNES_WORLD_V2, COASTAL_ISLANDS_WORLD_V1 } from "./worldParameters";
 
@@ -177,7 +178,8 @@ export const CREATOR_CAPABILITIES_PROJECTION_V1: CreatorCapabilitiesProjection =
     skin: { select: "skin.select", skins: CREATOR_CONTENT_V1.skins },
     cityPatch: { upsert: "city.patch.upsert", remove: "city.patch.remove", maxBytes: CREATOR_BUDGETS_V1.cityPatchBytes },
     assets: { import: "creator.asset.import（桌面原生选择器，MCP 不接收路径）",
-      maxImportedModelBytes: CREATOR_LIMITS_V1.maxImportedModelBytes, maxAssets: CREATOR_LIMITS_V1.maxProjectAssets },
+      maxImportedModelBytes: CREATOR_LIMITS_V1.maxImportedModelBytes, maxAssets: CREATOR_LIMITS_V1.maxProjectAssets,
+      factories: OFFICIAL_ASSET_FACTORIES_V1 },
     playtest: { start: "creator.project.playtest.start", result: "creator.project.playtest.result",
       cancel: "creator.project.playtest.cancel", ttlMs: CREATOR_LIMITS_V1.playtestTtlMs },
     project: { create: "creator.project.create", publish: "creator.project.publish",

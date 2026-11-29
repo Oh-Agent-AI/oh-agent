@@ -12,8 +12,8 @@
  * JSON.stringify(outcome)）。对象永不跨桥（W1 spike 风险 ③ 的句柄生命周期封装：
  * 每次调用一个全新 Runtime/Context，调用结束整体销毁，无跨调用句柄）。
  */
-import { applySceneOperationsV2, computeSceneDigestV2, estimateVehiclePerformanceV1, validateCityInstance, validateMiniGamePack, validateSceneDraft, validateSceneDraftV2,
-  validateVehicleProfileV1, validateWorldParametersV1, type DiagnosticV1, type VehicleProfileV1 } from "@oh-agent/city-sdk";
+import { applySceneOperationsV2, computeSceneDigestV2, estimateVehiclePerformanceV1, validateCityInstance, validateMiniGamePack, validateSceneDraft, validateSceneDraftV2, validateSceneFactoryBindingsV2,
+  validateVehicleProfileV1, validateWorldParametersV1, type DiagnosticV1, type Result, type SceneDraftV2, type VehicleProfileV1 } from "@oh-agent/city-sdk";
 import { normalizeVehicleProfileInput } from "./sdkValidation";
 import { applyCityWorldOperations } from "./cityWorldOperations";
 
@@ -99,6 +99,12 @@ export function gateValidateWorldParameters(capability: unknown, input: unknown)
   return { ok: checked.ok, value: checked.ok ? checked.value : null, diagnostics: checked.ok ? [] : checked.diagnostics };
 }
 
+function gateSceneV2(checked: Result<SceneDraftV2>): GateOutcome {
+  if (!checked.ok) return checked;
+  const bound = validateSceneFactoryBindingsV2(checked.value);
+  return bound.ok ? { ...bound, sceneDigest: computeSceneDigestV2(bound.value) } : bound;
+}
+
 /** 入口注册表：invoke 按 entry 名分发；未知入口显式判负（不静默）。 */
 type GateHandler = (args: unknown) => GateOutcome;
 // 参数约定：每个入口一律收「命名参数对象」，避免「有的入口收裸值、有的收包装」
@@ -117,14 +123,10 @@ const registry: Record<string, GateHandler> = {
     return gateValidateCityCreate(input.name, input.seed, input.profile);
   },
   "scene.draft.validate": args => gateValidateSceneDraft(rawOf(args)),
-  "scene.v2.validate": args => {
-    const checked = validateSceneDraftV2(rawOf(args));
-    return checked.ok ? { ...checked, sceneDigest: computeSceneDigestV2(checked.value) } : checked;
-  },
+  "scene.v2.validate": args => gateSceneV2(validateSceneDraftV2(rawOf(args))),
   "scene.v2.apply": args => {
     const input = args as { scene: unknown; operations: unknown };
-    const checked = applySceneOperationsV2(input.scene, input.operations);
-    return checked.ok ? { ...checked, sceneDigest: computeSceneDigestV2(checked.value) } : checked;
+    return gateSceneV2(applySceneOperationsV2(input.scene, input.operations));
   },
   "game.pack.validate": args => gateValidateMiniGamePack(rawOf(args)),
   "world.parameters.validate": args => {
