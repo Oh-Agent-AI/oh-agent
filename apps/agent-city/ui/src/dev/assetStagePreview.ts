@@ -51,6 +51,7 @@ function setPlayback(next: boolean): void {
 
 function updateStats(): void {
   const state = stage.validate();
+  if (playing && !state.playing) setPlayback(false);
   if (document.activeElement !== time) time.value = String(state.time);
   element("time-value").textContent = `${state.time.toFixed(2)} s`;
   play.disabled = step.disabled = time.disabled = !state.animation;

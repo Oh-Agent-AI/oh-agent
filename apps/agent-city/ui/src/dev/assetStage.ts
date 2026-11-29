@@ -130,7 +130,7 @@ export class AssetStage {
   }
 
   setPlayback(playing: boolean, speed = this.speed): void {
-    this.playing = playing;
+    this.playing = playing && !!this.model && !!this.animation && !this.disposed;
     if (Number.isFinite(speed)) this.speed = THREE.MathUtils.clamp(speed, 0.1, 4);
   }
 
@@ -152,7 +152,7 @@ export class AssetStage {
       modelTriangles += Math.floor(count / 3) * (object instanceof THREE.InstancedMesh ? object.count : 1);
     });
     return { ready: !!this.model, diagnostic: this.diagnostic ?? null, ref: this.ref ? structuredClone(this.ref) : null, view: this.selectedView,
-      time: this.elapsed, animation: this.animation ?? null, sizeMeters: size,
+      time: this.elapsed, playing: this.playing, speed: this.speed, animation: this.animation ?? null, sizeMeters: size,
       modelTriangles, stageDrawCalls: info.render.calls, stageTriangles: info.render.triangles,
       gpuGeometries: info.memory.geometries, gpuTextures: info.memory.textures };
   }
@@ -219,8 +219,13 @@ export class AssetStage {
     const dt = Math.min(0.05, (now - (this.previousFrame ?? now)) / 1000);
     this.previousFrame = now;
     if (this.playing && this.animation && this.model) {
-      this.model.animations.get(this.animation)?.(dt * this.speed);
-      this.elapsed += dt * this.speed;
+      const advance = Math.min(dt * this.speed, 60 - this.elapsed);
+      this.model.animations.get(this.animation)?.(advance);
+      this.elapsed += advance;
+      if (this.elapsed >= 60) {
+        this.elapsed = 60;
+        this.playing = false;
+      }
     }
     this.draw();
     this.frame = requestAnimationFrame(this.tick);

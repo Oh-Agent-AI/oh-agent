@@ -70,7 +70,12 @@ try {
     const blue = await image();
     const failure = await stage.preview({ ...ref, digest: "sha256:" + "0".repeat(64) });
     const afterFailure = await image();
+    await stage.seek(59.99);
+    stage.setPlayback(true, 4);
+    await new Promise(resolve => setTimeout(resolve, 120));
+    const ended = stage.validate();
     stage.unload();
+    stage.setPlayback(true);
     const cleared = stage.validate();
     for (let i = 0; i < 100; i++) {
       await stage.preview(ref);
@@ -78,7 +83,7 @@ try {
       stage.unload();
     }
     return {
-      initial, cleared, final: stage.validate(), firstPng: baseline,
+      initial, ended, cleared, final: stage.validate(), firstPng: baseline,
       seekChanged: String(baseline) !== String(seekFirst),
       repeatable: String(seekFirst) === String(seekSecond) && String(baseline) === String(reset),
       colorChanged: String(baseline) !== String(blue), failedPreserved: !failure && String(blue) === String(afterFailure),
@@ -89,6 +94,9 @@ try {
   assert.ok(result.initial.modelTriangles > 0);
   assert.equal(new Set(result.viewHashes).size, 5);
   assert.ok(result.seekChanged && result.repeatable && result.colorChanged && result.failedPreserved);
+  assert.equal(result.ended.time, 60);
+  assert.equal(result.ended.playing, false);
+  assert.equal(result.cleared.playing, false);
   assert.ok(result.cleared.gpuGeometries < result.initial.gpuGeometries);
   assert.ok(result.cleared.gpuTextures < result.initial.gpuTextures);
   assert.deepEqual(result.final, result.cleared);
