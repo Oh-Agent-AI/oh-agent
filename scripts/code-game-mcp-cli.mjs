@@ -127,6 +127,7 @@ async function main() {
       buildId: required("build"),
       ...(flags.get("seed") ? { seed: Number(flags.get("seed")) } : {}),
       ...(flags.get("ticks") ? { ticks: Number(flags.get("ticks")) } : {}),
+      ...(flags.get("scenario") ? { scenario: flags.get("scenario") } : {}),
     }],
     preview: () => ["creator_code_preview", {
       workspaceId: required("workspace"),

@@ -40,6 +40,13 @@ async function json(args) {
 const created = await json(["create", "--title", "Publish Test", "--operation", "op-publish-1"]);
 const built = await json(["build", "--workspace", created.workspaceId, "--revision", created.gameRevision]);
 assert.equal(built.status, "succeeded", JSON.stringify(built.diagnostics));
+// 发布门要求精确 buildId 的无头测试记录，且 verdict=passed——不带 scenario 的
+// 完成只能给 inconclusive（完成 ≠ 通过游戏）。
+const scenario = JSON.stringify({ schemaVersion: 1, scenarioId: "s.publish",
+  assertions: [{ id: "ok", kind: "outcome", expectOutcome: "success" }] });
+const tested = await json(["test", "--workspace", created.workspaceId, "--build", built.buildId, "--ticks", "1800", "--scenario", scenario]);
+assert.equal(tested.executionOk, true, JSON.stringify(tested));
+assert.equal(tested.verdict, "passed", JSON.stringify(tested));
 const published = await json([
   "publish", "--workspace", created.workspaceId, "--build", built.buildId,
   "--version", "0.1.0", "--operation", "op-publish-2",
