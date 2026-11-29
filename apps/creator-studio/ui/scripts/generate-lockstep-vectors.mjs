@@ -20,7 +20,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ARID_DUNES_WORLD_V2, CREATOR_TEMPLATES_V1, FIXED_WING_VEHICLE_PRESET_V1, ORNITHOPTER_VEHICLE_PRESET_V1 } from "@oh-agent/city-sdk";
+import { ARID_DUNES_WORLD_V2, FIXED_WING_VEHICLE_PRESET_V1, ORNITHOPTER_VEHICLE_PRESET_V1 } from "@oh-agent/city-sdk";
 import { citySdkGate } from "../src/embeddedGate.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -41,12 +41,42 @@ const dunes = {
 const cityDoc = {
   schemaVersion: 1, cityId: "city-lockstep", revision: 3, name: "锁步城", seed: 20261115, profile: dunes,
 };
-const flightPack = clone(CREATOR_TEMPLATES_V1.find(item => item.id === "flight-checkpoint").pack);
+// Retain the stored V1 pack input independently of the current template's default rules.
+const flightPack = {
+  schemaVersion: 1, id: "creator.flight-checkpoint", rulesVersion: 1,
+  slots: { gates: { kind: "zone", min: 3, max: 8, requires: ["fly"] } },
+  integerParameters: { timeLimitTicks: { min: 60, max: 36000, default: 3600 } },
+  rules: {
+    counters: { next: { initial: 0, max: 3 } },
+    nodes: [
+      { id: "start-timer", on: { type: "run.started" }, actions: [{ op: "timer.start", timerId: "timeout", durationTicks: { parameter: "timeLimitTicks" } }] },
+      { id: "advance", on: { type: "zone.entered", slot: "gates" }, when: [{ op: "counter.eqEventIndex", counter: "next" }], actions: [{ op: "counter.add", counter: "next", amount: 1 }] },
+      { id: "finish", on: { type: "zone.entered", slot: "gates" }, when: [{ op: "counter.eq", counter: "next", value: 3 }], actions: [{ op: "run.finish", outcome: "success" }] },
+      { id: "timeout", on: { type: "timer.expired", timerId: "timeout" }, actions: [{ op: "run.finish", outcome: "failure" }] },
+    ],
+  },
+};
 const outOfBounds = clone(orni); outOfBounds.physics.maxSpeedMps = 999;
 const unphysical = clone(orni); unphysical.physics.wingAreaM2 = 2.0;
 const unknownKey = clone(orni); unknownKey.extra = 1;
 const schema2 = clone(orni); schema2.schemaVersion = 2;
 const hyphenLabel = clone(orni); hyphenLabel.label = "扑翼-原型机(wing)-01";
+
+const pathV2 = {
+  id: "coast-tour", interpolation: "polyline", closed: true,
+  pointsMeters: [{ x: -0.0000001, y: 50, z: 0 }, { x: 70.5, y: 55, z: 0 }, { x: 0, y: 50, z: 80 }],
+};
+const airplaneV2 = {
+  id: "scenic-airplane", kind: "model",
+  asset: { kind: "factory", id: "official.aircraft.biplane", version: "1.0.0", digest: "sha256:" + "b".repeat(64),
+    params: { color: "朱红🛩", radiusMeters: 1.75 } },
+  transform: { positionMeters: { x: 0, y: 50, z: 0 }, rotationRadians: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } },
+  components: { placement: { kind: "air", minClearanceMeters: 15 },
+    motion: { kind: "path-follow", pathId: pathV2.id, speedMetersPerSecond: 27.25, loop: true, orientToPath: true, phase01: 0.125 },
+    animation: { id: "propeller", version: "1", enabled: true } },
+};
+const emptyV2 = { schemaVersion: 2, objects: [], paths: [] };
+const touringV2 = { schemaVersion: 2, objects: [airplaneV2], paths: [pathV2] };
 
 const vectors = [
   { id: "vehicle-ok", entry: "vehicle.profile.validate", args: { raw: orni } },
@@ -74,6 +104,14 @@ const vectors = [
     args: { name: "锁步城", seed: -1, profile: dunes } },
   { id: "scene-draft-invalid", entry: "scene.draft.validate",
     args: { raw: { schemaVersion: 1, objects: [{ id: "obj-1", kind: "not-a-kind" }] } } },
+  { id: "scene-v2-valid", entry: "scene.v2.validate", args: { raw: touringV2 } },
+  { id: "scene-v2-unknown-field", entry: "scene.v2.validate", args: { raw: { ...touringV2, frame: 1 } } },
+  { id: "scene-v2-forward-reference", entry: "scene.v2.apply", args: { scene: emptyV2, operations: [
+    { op: "scene.object.upsert", object: airplaneV2 }, { op: "scene.path.upsert", path: pathV2 },
+  ] } },
+  { id: "scene-v2-reject-dangling-path", entry: "scene.v2.apply", args: { scene: touringV2, operations: [
+    { op: "scene.path.remove", pathId: pathV2.id },
+  ] } },
   { id: "game-pack-ok", entry: "game.pack.validate", args: { raw: flightPack } },
   { id: "game-pack-invalid", entry: "game.pack.validate", args: { raw: { ...flightPack, slots: {} } } },
   { id: "world-parameters-direct-ok", entry: "world.parameters.validate",
