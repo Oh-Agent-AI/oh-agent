@@ -153,6 +153,30 @@ mod tests {
     }
 
     #[test]
+    fn city_recipe_edits_preserve_overlay_and_stale_previews_cannot_erase_it() {
+        let home = std::env::temp_dir().join(crate::creator_store::new_id("w03-recipe-").unwrap());
+        let profile = json!({"schemaVersion":1});
+        let city = crate::creator_cities::create_city(&home, "owner", "create", "Test", 42, &profile).unwrap();
+        let city_id = city["cityId"].as_str().unwrap().to_owned();
+        let stale = crate::creator_cities::preview_city(&home, "window", &city_id, 0, "Old", 42, &profile).unwrap();
+        let scene = scenic_scene();
+        let checked = crate::embedded_city_sdk::invoke("scene.v2.validate", &json!({"raw":scene})).unwrap();
+        let proof = ReviewedScene { city_id: city_id.clone(), candidate_id: "candidate-1".into(), candidate_revision: 1,
+            base_revision: 0, scene_digest: checked["sceneDigest"].as_str().unwrap().into(), scene };
+        commit_reviewed_scene(&home, "owner", "scene-commit", &proof).unwrap();
+        assert_eq!(crate::creator_cities::commit_city(&home, "owner", "window", &city_id,
+            stale["previewId"].as_str().unwrap(), 0, "stale-recipe").unwrap_err(), "revision_conflict");
+        let preview = crate::creator_cities::preview_city(&home, "window", &city_id, 1, "Renamed", 42, &profile).unwrap();
+        let result = crate::creator_cities::commit_city(&home, "owner", "window", &city_id,
+            preview["previewId"].as_str().unwrap(), 1, "recipe-commit").unwrap();
+        assert_eq!(result["revision"], 2);
+        assert_eq!(crate::creator_cities::read_city(&home, &city_id).unwrap()["name"], "Renamed");
+        assert_eq!(read_scene_overlay(&home, &city_id, 2).unwrap().unwrap()["sceneDigest"], proof.scene_digest);
+        assert_eq!(read_scene_overlay(&home, &city_id, 1).unwrap().unwrap()["sceneDigest"], proof.scene_digest);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
     fn restored_overlay_rejects_corrupt_content_and_wrong_revision() {
         let home = std::env::temp_dir().join(crate::creator_store::new_id("w03-restore-").unwrap());
         let city = crate::creator_cities::create_city(&home, "owner", "create", "Test", 42, &json!({"schemaVersion":1})).unwrap();
