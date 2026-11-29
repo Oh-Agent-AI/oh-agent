@@ -47,6 +47,7 @@ export class WorldSceneCandidateLayer {
   private readonly scope: SceneRuntimeScope;
   private sources: ReturnType<typeof createProjectAssetSources> | null = null;
   private disposed = false;
+  private reconcileSequence = 0;
 
   constructor(host: WorldSceneFrameHost, assets: CityProjectAssetCatalogV1,
     files: ReadonlyMap<string, Uint8Array>, options: WorldSceneCandidateLayerOptions) {
@@ -64,6 +65,7 @@ export class WorldSceneCandidateLayer {
       scope: options.scope,
       assets: this.manager,
       onReceipt: options.onReceipt,
+      onUnavailable: () => options.onStatus?.("failed"),
     });
     this.host.addOverlay(this.group, { previewEntities: true });
     this.detachFrame = this.host.attachWorldPreviewSession(this.session);
@@ -79,6 +81,7 @@ export class WorldSceneCandidateLayer {
     definition: SceneDraftV2;
   }>): Promise<ReconcileResult> {
     if (this.disposed) throw new Error("scene_scope_disposed");
+    const sequence = ++this.reconcileSequence;
     const request: ReconcileRequest = {
       scope: this.scope,
       baseRevision: String(input.baseRevision),
@@ -87,7 +90,7 @@ export class WorldSceneCandidateLayer {
       definition: input.definition,
     };
     const result = await this.session.reconcile(request);
-    if (!this.disposed) this.status?.(result.status);
+    if (!this.disposed && sequence === this.reconcileSequence) this.status?.(result.status);
     return result;
   }
 

@@ -69,6 +69,8 @@ test("the controller keeps a stable candidate scope while Host previewId changes
   revised.onReceipt?.({ cityId: "city-1", previewId: "renderer-preview-2", candidateRevision: 2,
     sceneDigest: revised.sceneDigest, generation: 2, frameId: 9, status: "rendered", errors: [] });
   assert.equal(controller.receipt?.previewId, "preview-2");
+  revised.onStatus?.("failed");
+  assert.equal(controller.receipt, null);
   controller.clear();
   assert.equal(controller.candidate, null);
 });

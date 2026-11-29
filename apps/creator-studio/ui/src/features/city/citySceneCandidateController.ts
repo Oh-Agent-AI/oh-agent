@@ -120,7 +120,12 @@ export class CitySceneCandidateController {
         this.onReceipt?.(bound);
       },
       onStatus: status => {
-        if (this.current === candidate) this.onStatus?.(status);
+        if (sequence !== this.sequence || this.current !== candidate) return;
+        if (status === "failed") {
+          this.latestReceipt = null;
+          this.onReceipt?.(null);
+        }
+        this.onStatus?.(status);
       },
     };
     this.latestPreviewId = previewId;

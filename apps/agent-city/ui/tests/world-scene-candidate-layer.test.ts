@@ -62,7 +62,11 @@ test("the City viewport layer owns one stable root, frame session and asset leas
   assert.equal(receipts[0]!.previewId, "preview-1");
   assert.equal(manager.stats().live, 1);
 
+  host.sessions[0]!.suspend();
+  assert.deepEqual(statuses, ["rendered", "failed"]);
+
   layer.dispose();
+  assert.deepEqual(statuses, ["rendered", "failed", "failed"]);
   assert.equal(host.removed[0], layer.group);
   assert.equal(host.detached, 1);
   assert.equal(manager.stats().live, 0);

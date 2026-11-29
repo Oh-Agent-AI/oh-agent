@@ -12,11 +12,13 @@ export class WorldPreviewSession {
   private readonly reconciler: WorldSceneReconciler;
   private paused = false;
   private disposed = false;
+  private readonly onUnavailable: (() => void) | undefined;
 
   constructor(options: { root: THREE.Object3D; scope: SceneRuntimeScope; assets: AssetInstanceManager;
-    pick?: PickAdapter; onReceipt?: (receipt: SceneRenderReceipt) => void }) {
+    pick?: PickAdapter; onReceipt?: (receipt: SceneRenderReceipt) => void; onUnavailable?: () => void }) {
     // Each adapter is session-owned, so the scope string need not identify a global registry.
     this.behavior = new WorldBehaviorAdapter("preview");
+    this.onUnavailable = options.onUnavailable;
     this.reconciler = new WorldSceneReconciler({ ...options, behavior: this.behavior, requestFrame: this.frames.requestFrame });
   }
 
@@ -30,7 +32,7 @@ export class WorldPreviewSession {
     try {
       this.behavior.tick(deltaSeconds, this.paused);
     } catch (error) {
-      this.frames.suspend("scene_frame_unavailable");
+      this.suspend();
       throw error;
     }
   }
@@ -48,18 +50,19 @@ export class WorldPreviewSession {
       draw();
       this.presented();
     } catch (error) {
-      this.frames.suspend("scene_frame_unavailable");
+      this.suspend();
       throw error;
     }
   }
 
-  suspend(): void { this.frames.suspend(); }
+  suspend(): void { if (!this.disposed) { this.frames.suspend(); this.onUnavailable?.(); } }
   resume(): void { if (!this.disposed) this.frames.resume(); }
   stats(): ReturnType<WorldSceneReconciler["stats"]> { return this.reconciler.stats(); }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.onUnavailable?.();
     this.frames.dispose();
     this.reconciler.dispose();
     this.behavior.dispose();

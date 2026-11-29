@@ -126,10 +126,15 @@ export function CityViewport({ seed, preparedBase, windowDays, worldProfile, onE
   ].join("|") : null;
   useEffect(() => {
     if (!engineState || !firstModelFrame || !worldSceneCandidate || !candidateScopeKey) return;
+    const currentInScope = () => {
+      const current = worldSceneCandidateRef.current;
+      return current && [current.scope.cityId, current.scope.editorSessionId, current.scope.viewRole,
+        current.scope.previewId ?? ""].join("|") === candidateScopeKey ? current : null;
+    };
     const layer = new WorldSceneCandidateLayer(engineState, worldSceneCandidate.assets, worldSceneCandidate.files, {
       scope: worldSceneCandidate.scope,
-      onReceipt: receipt => worldSceneCandidateRef.current?.onReceipt?.(receipt),
-      onStatus: status => worldSceneCandidateRef.current?.onStatus?.(status),
+      onReceipt: receipt => currentInScope()?.onReceipt?.(receipt),
+      onStatus: status => currentInScope()?.onStatus?.(status),
     });
     setCandidateLayer({ engine: engineState, layer, scopeKey: candidateScopeKey });
     return () => {
