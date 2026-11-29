@@ -88,7 +88,7 @@ worldSceneCandidate?: WorldSceneCandidateProps
 2. Studio 从 `creator.city.scene.read` 读同一 base revision 的 committed overlay；
 3. 用 SDK `applySceneOperationsV2` 重放同一批操作，计算 digest；任何与 Host `sceneDigest` 不一致即 fail closed；
 4. 构造 `WorldSceneCandidateProps`：scope 的 `previewId` 用稳定的 `candidateId`（不是每 revision 变化的 Host previewId），因此同一候选更新不重建 layer；
-5. `onReceipt` 将 renderer receipt 的 `previewId` 绑定为当前 Host previewId，存入 controller；
+5. `onReceipt` 将 W05 renderer receipt 的 string revision 映射为 Host 的 numeric `baseRevision/candidateRevision`，并把 `previewId` 绑定为当前 Host previewId，存入 controller；
 6. `useCreatorHostBridge` 在 `creator.city.scene.commit` 前用 controller 的 live receipt **覆盖/注入** `receipt`；Agent 无法伪造 receipt，viewport 没渲染过该候选时 fail closed（`creator_render_receipt_required`）。
 
 MCP `creator_city_scene_commit` 的 `receipt` 从 required 改为 optional：Studio-present 时由 bridge 注入；直接 Host 调用仍要求 receipt。`confirmed=true` 与 `--allow-local-writes` 仍保留。

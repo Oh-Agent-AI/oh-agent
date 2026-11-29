@@ -31,6 +31,7 @@ export type CitySceneRenderReceiptV1 = Readonly<{
   cityId: string;
   previewId: string;
   candidateId?: string;
+  baseRevision?: number;
   candidateRevision: number;
   sceneDigest: string;
   generation: number;
@@ -70,7 +71,8 @@ export function assertCitySceneReceipt(candidate: CitySceneCandidateRefV1, recei
   if (receipt.cityId !== candidate.cityId || receipt.previewId.length === 0
     || receipt.candidateRevision !== candidate.candidateRevision
     || receipt.sceneDigest !== candidate.sceneDigest || !digestPattern.test(receipt.sceneDigest)
-    || (receipt.candidateId !== undefined && receipt.candidateId !== candidate.candidateId)) {
+    || (receipt.candidateId !== undefined && receipt.candidateId !== candidate.candidateId)
+    || (receipt.baseRevision !== undefined && receipt.baseRevision !== candidate.baseRevision)) {
     throw new Error("city_scene_receipt_mismatch");
   }
 }

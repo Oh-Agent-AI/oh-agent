@@ -11,7 +11,7 @@ import type { CreatorRequest } from "../../adapters/creatorHost";
 import type { SceneRenderReceipt } from "../../../../../agent-city/ui/src/engine/world/worldSceneReconciler";
 import type { WorldSceneCandidateProps } from "../../../../../agent-city/ui/src/viewport/worldSceneCandidateLayer";
 import { buildCitySceneCandidateBundle } from "./citySceneCandidate";
-import type { CityScenePreviewResultV1, CitySceneReadResultV1 } from "./citySceneContracts";
+import type { CityScenePreviewResultV1, CitySceneReadResultV1, CitySceneRenderReceiptV1 } from "./citySceneContracts";
 
 export type CitySceneCandidateControllerOptions = Readonly<{
   request: CreatorRequest;
@@ -19,7 +19,7 @@ export type CitySceneCandidateControllerOptions = Readonly<{
   assets?: CityProjectAssetCatalogV1;
   files?: ReadonlyMap<string, Uint8Array>;
   onChange?: (candidate: WorldSceneCandidateProps | null) => void;
-  onReceipt?: (receipt: SceneRenderReceipt | null) => void;
+  onReceipt?: (receipt: CitySceneRenderReceiptV1 | null) => void;
   onStatus?: (status: Parameters<NonNullable<WorldSceneCandidateProps["onStatus"]>>[0]) => void;
 }>;
 
@@ -31,11 +31,11 @@ export class CitySceneCandidateController {
   private readonly assets: CityProjectAssetCatalogV1;
   private readonly files: ReadonlyMap<string, Uint8Array>;
   private readonly onChange: ((candidate: WorldSceneCandidateProps | null) => void) | undefined;
-  private readonly onReceipt: ((receipt: SceneRenderReceipt | null) => void) | undefined;
+  private readonly onReceipt: ((receipt: CitySceneRenderReceiptV1 | null) => void) | undefined;
   private readonly onStatus: CitySceneCandidateControllerOptions["onStatus"];
   private current: WorldSceneCandidateProps | null = null;
   private latestPreviewId = "";
-  private latestReceipt: SceneRenderReceipt | null = null;
+  private latestReceipt: CitySceneRenderReceiptV1 | null = null;
   private sequence = 0;
 
   constructor(options: CitySceneCandidateControllerOptions) {
@@ -49,7 +49,7 @@ export class CitySceneCandidateController {
   }
 
   get candidate(): WorldSceneCandidateProps | null { return this.current; }
-  get receipt(): SceneRenderReceipt | null { return this.latestReceipt; }
+  get receipt(): CitySceneRenderReceiptV1 | null { return this.latestReceipt; }
 
   /**
    * Reconstruct the exact Host candidate for rendering. The Host preview response
@@ -81,8 +81,25 @@ export class CitySceneCandidateController {
       assets: this.assets,
       files: this.files,
       onReceipt: receipt => {
-        if (this.current !== candidate) return;
-        const bound = { ...receipt, previewId };
+        if (this.current !== candidate || receipt.status !== "rendered") return;
+        if (receipt.cityId !== preview.cityId || receipt.sceneDigest !== preview.sceneDigest
+          || String(receipt.candidateRevision) !== String(preview.candidateRevision)) return;
+        // W05 receipts carry opaque wire revisions; W03 commits use numeric City
+        // revisions. Bind the exact Host candidate values instead of passing the
+        // renderer's string through to the Host.
+        const bound: CitySceneRenderReceiptV1 = {
+          cityId: preview.cityId,
+          previewId,
+          candidateId: preview.candidateId,
+          baseRevision: preview.baseRevision,
+          candidateRevision: preview.candidateRevision,
+          sceneDigest: preview.sceneDigest,
+          generation: receipt.generation,
+          frameId: receipt.frameId,
+          status: "rendered",
+          ...(receipt.renderedEntityIds ? { renderedEntityIds: receipt.renderedEntityIds } : {}),
+          errors: receipt.errors,
+        };
         this.latestReceipt = bound;
         this.onReceipt?.(bound);
       },

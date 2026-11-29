@@ -10,7 +10,7 @@ import { colliderPreviewOperations, type AgentColliderPreview } from "../feature
 import { isSceneObjectPreviewOperations } from "../features/preview/scenePreview";
 import { creatorRequest } from "../adapters/creatorHost";
 import type { CityScenePreviewResultV1 } from "../features/city/citySceneContracts";
-import type { SceneRenderReceipt } from "../../../../agent-city/ui/src/engine/world/worldSceneReconciler";
+import type { CitySceneRenderReceiptV1 } from "../features/city/citySceneContracts";
 import { digest } from "../adapters/creatorHostUtils";
 import type { AgentActivityItem } from "../features/agent/useAgentActivity";
 import type { AgentApprovalGate, AgentCommit } from "../features/agent/agentApproval";
@@ -43,7 +43,7 @@ type CreatorHostBridgeOptions = Readonly<{
   /** W05.4: hand a Host-validated City scene candidate to the Studio producer. */
   onCityScenePreview?: (preview: CityScenePreviewResultV1, operations: readonly Readonly<Record<string, unknown>>[]) => void;
   /** W05.4: the live renderer receipt is owned by Studio, never supplied by the Agent. */
-  citySceneReceipt?: () => SceneRenderReceipt | null;
+  citySceneReceipt?: () => CitySceneRenderReceiptV1 | null;
 }>;
 
 export function useCreatorHostBridge(options: CreatorHostBridgeOptions) {
