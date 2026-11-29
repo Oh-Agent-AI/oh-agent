@@ -15,7 +15,7 @@
 | `CityViewport` 接收 `worldSceneCandidate`，不重建 Canvas/CityParts | 已完成 |
 | Studio producer（overlay + operations → Scene V2） | 完成（factory/Scene V2） |
 | Studio `CityViewportPanel` 按 cityId 透传候选 bundle | 完成 |
-| live receipt → `creator.city.scene.commit` | 完成（Studio bridge 注入 receipt） |
+| live receipt → `creator.city.scene.commit` | 预览接线已准备；提交入口暂时关闭，等待可信确认与渲染证据 |
 | 真实 GPU 截图 / Desktop E2E | 未完成 |
 
 本 PR 让 **W05 Reconciler 真正接入 City 的帧循环**，并把候选 Scene 层做成一个稳定的 viewport 组件端口；Studio producer 现在能从 W03 preview + committed overlay 重建 Scene V2，并把 live receipt 注入 W03 commit。它仍不产生产品级“用户改场景 → 实时预览 → 确认保存”的完整 Desktop 证据：用户确认门禁、GLB 资产来源、City 自动聚焦和 W00 真机验收仍未完成。
@@ -89,9 +89,9 @@ worldSceneCandidate?: WorldSceneCandidateProps
 3. 用 SDK `applySceneOperationsV2` 重放同一批操作，计算 digest；任何与 Host `sceneDigest` 不一致即 fail closed；
 4. 构造 `WorldSceneCandidateProps`：scope 的 `previewId` 用稳定的 `candidateId`（不是每 revision 变化的 Host previewId），因此同一候选更新不重建 layer；
 5. `onReceipt` 将 W05 renderer receipt 的 string revision 映射为 Host 的 numeric `baseRevision/candidateRevision`，并把 `previewId` 绑定为当前 Host previewId，存入 controller；
-6. `useCreatorHostBridge` 在 `creator.city.scene.commit` 前用 controller 的 live receipt **覆盖/注入** `receipt`；Agent 无法伪造 receipt，viewport 没渲染过该候选时 fail closed（`creator_render_receipt_required`）。
+6. `useCreatorHostBridge` 在 `creator.city.scene.commit` 前用 controller 的 live receipt **覆盖/注入** `receipt`；viewport 没渲染过该候选时返回 `creator_render_receipt_required`。这只约束经过 Studio bridge 的请求，Host 还没有独立验证 renderer 来源。
 
-MCP `creator_city_scene_commit` 的 `receipt` 从 required 改为 optional：Studio-present 时由 bridge 注入；直接 Host 调用仍要求 receipt。`confirmed=true` 与 `--allow-local-writes` 仍保留。
+MCP `creator_city_scene_commit` 的 `receipt` 从 required 改为 optional，Studio-present 时由 bridge 注入。由于 `confirmed=true` 和 receipt 均可由调用方构造，Host 的公开提交入口暂时返回 `city_scene_trusted_confirmation_required`；W06 须接入可信用户确认及 renderer 来源验证后再开放。
 
 ## 验证
 

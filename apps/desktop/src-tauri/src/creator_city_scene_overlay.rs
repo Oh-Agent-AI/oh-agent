@@ -882,22 +882,22 @@ mod tests {
     }
 
     #[test]
-    fn dispatch_rows_expose_the_preview_commit_read_and_discard_face() {
+    fn dispatch_rejects_caller_supplied_confirmation_and_receipt() {
         let home = temp_home("w03-scene-dispatch-");
         let city_id = new_city(&home);
         let operations = scene_ops("plane-1", 0);
         let preview = crate::creator_projects::dispatch_as(&home, "owner", "studio-1", "creator.city.scene.preview",
             &json!({"cityId":city_id,"baseRevision":0,"operations":operations})).unwrap();
         let receipt = receipt_for(&preview);
-        let committed = crate::creator_projects::dispatch_as(&home, "owner", "studio-1", "creator.city.scene.commit",
+        let error = crate::creator_projects::dispatch_as(&home, "owner", "studio-1", "creator.city.scene.commit",
             &json!({"cityId":city_id,"candidateId":preview["candidateId"].clone(),
                 "candidateRevision":preview["candidateRevision"].clone(),"sceneDigest":preview["sceneDigest"].clone(),
                 "previewId":preview["previewId"].clone(),"expectedRevision":0,"operationId":"scene-dispatch","confirmed":true,
-                "receipt":receipt})).unwrap();
-        assert_eq!(committed["revision"], 1);
+                "receipt":receipt})).unwrap_err();
+        assert_eq!(error, "city_scene_trusted_confirmation_required");
         let read = crate::creator_projects::dispatch_as(&home, "owner", "studio-1", "creator.city.scene.read",
-            &json!({"cityId":city_id,"revision":1})).unwrap();
-        assert_eq!(read["sceneOverlay"]["sceneDigest"], preview["sceneDigest"]);
+            &json!({"cityId":city_id,"revision":0})).unwrap();
+        assert!(read["sceneOverlay"].is_null());
         let discarded = crate::creator_projects::dispatch_as(&home, "owner", "studio-1", "creator.city.scene.discard",
             &json!({"cityId":city_id,"candidateId":preview["candidateId"].clone()})).unwrap();
         assert_eq!(discarded["discarded"], true);

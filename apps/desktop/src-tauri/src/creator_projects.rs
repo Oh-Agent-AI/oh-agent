@@ -1601,14 +1601,11 @@ fn run_city_scene_preview(home: &Path, owner: &str, instance: &str, payload: &Va
         args_u64(payload, "baseRevision")?, candidate_id, candidate_revision, operations)
 }
 
-fn run_city_scene_commit(home: &Path, owner: &str, instance: &str, payload: &Value) -> Result<Value, &'static str> {
-    let confirmed = payload.get("confirmed").and_then(Value::as_bool).ok_or("creator_request_invalid")?;
-    let receipt = payload.get("receipt").filter(|value| value.is_object()).ok_or("city_scene_receipt_required")?;
-    let scene_digest = payload.get("sceneDigest").and_then(Value::as_str).ok_or("creator_request_invalid")?;
-    crate::creator_city_scene_overlay::commit_city_scene(home, owner, instance,
-        args_valid_id(payload, "cityId")?, args_valid_id(payload, "candidateId")?, args_u64(payload, "candidateRevision")?,
-        scene_digest, args_valid_id(payload, "previewId")?, args_u64(payload, "expectedRevision")?,
-        args_valid_id(payload, "operationId")?, confirmed, receipt)
+fn run_city_scene_commit(_home: &Path, _owner: &str, _instance: &str, _payload: &Value) -> Result<Value, &'static str> {
+    // Neither a caller-supplied boolean nor a JSON renderer receipt establishes
+    // user intent or rendering provenance. Keep this public route closed until
+    // a trusted Task/Review confirmation can bind both to the exact candidate.
+    Err("city_scene_trusted_confirmation_required")
 }
 
 fn run_city_scene_discard(home: &Path, owner: &str, instance: &str, payload: &Value) -> Result<Value, &'static str> {
