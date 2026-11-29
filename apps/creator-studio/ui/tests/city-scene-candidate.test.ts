@@ -72,3 +72,29 @@ test("the controller keeps a stable candidate scope while Host previewId changes
   controller.clear();
   assert.equal(controller.candidate, null);
 });
+
+test("successive deltas use the previous candidate and revoke old receipts on a failed update", async () => {
+  const request = (async <T,>() => read(null) as T) as CreatorRequest;
+  const controller = new CitySceneCandidateController({ request, editorSessionId: "studio-session" });
+  const first = await controller.begin(preview(1), operations);
+  first.onReceipt?.({ cityId: "city-1", previewId: "renderer", candidateRevision: 1,
+    sceneDigest: first.sceneDigest, generation: 1, frameId: 7, status: "rendered", errors: [] });
+  assert.ok(controller.receipt);
+  const delta = [{ op: "scene.object.upsert", object: { ...operations[0]!.object, id: "plane-two" } }];
+  const updatedScene = applySceneOperationsV2(applied.value, delta);
+  assert.ok(updatedScene.ok);
+  const second = await controller.begin(preview(2, computeSceneDigestV2(updatedScene.value)), delta);
+  assert.equal(second.definition.objects.length, 2);
+  assert.equal(controller.receipt, null);
+  first.onReceipt?.({ cityId: "city-1", previewId: "renderer", candidateRevision: 1,
+    sceneDigest: first.sceneDigest, generation: 2, frameId: 8, status: "rendered", errors: [] });
+  assert.equal(controller.receipt, null);
+  second.onReceipt?.({ cityId: "city-1", previewId: "renderer", candidateRevision: 2,
+    sceneDigest: second.sceneDigest, generation: 3, frameId: 9, status: "rendered", errors: [] });
+  assert.ok(controller.receipt);
+  await assert.rejects(controller.begin(preview(4), operations), /city_scene_candidate_history_unavailable/);
+  assert.equal(controller.receipt, null);
+  second.onReceipt?.({ cityId: "city-1", previewId: "renderer", candidateRevision: 2,
+    sceneDigest: second.sceneDigest, generation: 4, frameId: 10, status: "rendered", errors: [] });
+  assert.equal(controller.receipt, null);
+});

@@ -1,7 +1,8 @@
 /**
  * W05.4 — stateful bridge between W03's Host candidate and the City viewport.
  *
- * It reconstructs the render definition from the committed overlay + operations,
+ * It reconstructs the first definition from the committed overlay and applies
+ * later operation batches to the previous validated candidate,
  * keeps the Host previewId separate from the stable candidate scope, and stores
  * the receipt emitted by the real renderer. It does not commit; W03's Host commit
  * still requires the receipt and an explicit user confirmation.
@@ -57,12 +58,27 @@ export class CitySceneCandidateController {
    */
   async begin(preview: CityScenePreviewResultV1, operations: readonly Readonly<Record<string, unknown>>[]): Promise<WorldSceneCandidateProps> {
     const sequence = ++this.sequence;
-    const base = await this.request<CitySceneReadResultV1>("creator.city.scene.read", {
-      cityId: preview.cityId,
-      revision: preview.baseRevision,
-    });
+    // Once the Host has advanced, an earlier rendered revision can no longer
+    // authorize a commit, even while reconstruction is waiting or fails.
+    this.latestReceipt = null;
+    this.onReceipt?.(null);
+    let baseOverlay: CitySceneReadResultV1["sceneOverlay"];
+    if (preview.candidateRevision === 1) {
+      const base = await this.request<CitySceneReadResultV1>("creator.city.scene.read", {
+        cityId: preview.cityId,
+        revision: preview.baseRevision,
+      });
+      if (base.cityId !== preview.cityId || base.revision !== preview.baseRevision) throw new Error("city_scene_candidate_scope_mismatch");
+      baseOverlay = base.sceneOverlay;
+    } else {
+      const previous = this.current;
+      if (!previous || previous.scope.cityId !== preview.cityId || previous.scope.previewId !== preview.candidateId
+        || previous.baseRevision !== preview.baseRevision || previous.candidateRevision + 1 !== preview.candidateRevision)
+        throw new Error("city_scene_candidate_history_unavailable");
+      baseOverlay = { schemaVersion: 1, sceneDigest: previous.sceneDigest, scene: previous.definition };
+    }
     if (sequence !== this.sequence) throw new Error("city_scene_candidate_stale");
-    const bundle = buildCitySceneCandidateBundle({ baseOverlay: base.sceneOverlay, operations, preview });
+    const bundle = buildCitySceneCandidateBundle({ baseOverlay, operations, preview });
     if (sequence !== this.sequence) throw new Error("city_scene_candidate_stale");
     const previewId = preview.previewId;
     const candidate: WorldSceneCandidateProps = {
@@ -81,7 +97,7 @@ export class CitySceneCandidateController {
       assets: this.assets,
       files: this.files,
       onReceipt: receipt => {
-        if (this.current !== candidate || receipt.status !== "rendered") return;
+        if (sequence !== this.sequence || this.current !== candidate || receipt.status !== "rendered") return;
         if (receipt.cityId !== preview.cityId || receipt.sceneDigest !== preview.sceneDigest
           || String(receipt.candidateRevision) !== String(preview.candidateRevision)) return;
         // W05 receipts carry opaque wire revisions; W03 commits use numeric City
