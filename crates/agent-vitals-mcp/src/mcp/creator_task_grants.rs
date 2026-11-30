@@ -41,7 +41,6 @@ const MAX_EVIDENCE_BYTES: usize = 16 * 1024;
 /// 公共面读取：官方目录/模板/能力清单，与任何作品无关，始终允许。
 const CATALOG_TOOLS: &[&str] = &[
     "creator_capabilities_list", "creator_template_list", "creator_game_type_list", "creator_vehicle_list",
-    "creator_layout_list", "creator_story_projects_list", "creator_project_list", "creator_operation_status",
 ];
 
 /// 作品作用域读取：工具 → (所属作品种类, 作品 id 参数名)。放行范围 = grant 的
@@ -164,9 +163,9 @@ pub fn issue(data_home: &Path, task_id: &str, plan_revision: u64, artifacts: &[V
 #[allow(clippy::too_many_arguments)]
 pub fn issue_in_tx(tx: &rusqlite::Transaction<'_>, task_id: &str, plan_revision: u64, artifacts: &[Value],
     reference_artifacts: &[Value], attempt: u64, ttl_ms: u64, max_tool_calls: i64) -> Result<(String, String), ToolError> {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|duration| duration.as_nanos()).unwrap_or(0);
-    let token = sha256_hex(&format!("{task_id}:{nanos}:{}:{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), std::process::id()));
+    let mut secret = [0u8; 32];
+    getrandom::fill(&mut secret).map_err(|_| ToolError::new("creator_task_grant_unavailable", "Secure randomness is unavailable."))?;
+    let token: String = secret.iter().map(|byte| format!("{byte:02x}")).collect();
     let grant_id = new_id("task-grant-");
     let now = now_ms();
     tx.execute(
@@ -471,8 +470,11 @@ mod tests {
         let token = issue(&home, "task-1", 1, &[project_artifact()], &[reference], 1, 60_000, DEFAULT_MAX_TOOL_CALLS).unwrap();
         let grant = load(&home, &token, now_ms()).unwrap().unwrap();
         // 公共面始终允许。
-        for tool in ["creator_capabilities_list", "creator_template_list", "creator_layout_list"] {
+        for tool in ["creator_capabilities_list", "creator_template_list"] {
             assert!(authorize(&grant, tool, &json!({})).is_ok(), "{tool}");
+        }
+        for tool in ["creator_layout_list", "creator_story_projects_list", "creator_project_list", "creator_operation_status"] {
+            assert_eq!(authorize(&grant, tool, &json!({})).unwrap_err().code, "permission_denied", "{tool}");
         }
         // 任务自己的作品允许读；用户指定的参考作品允许读。
         assert!(authorize(&grant, "creator_project_read", &json!({"projectId":"project-1"})).is_ok());

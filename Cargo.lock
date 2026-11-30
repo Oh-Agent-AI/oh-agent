@@ -103,6 +103,7 @@ dependencies = [
  "agent-vitals-ingest",
  "agent-vitals-query",
  "agent-vitals-trust",
+ "getrandom 0.3.4",
  "jiff",
  "rusqlite",
  "serde",
