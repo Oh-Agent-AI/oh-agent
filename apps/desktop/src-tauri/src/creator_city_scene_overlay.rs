@@ -734,7 +734,6 @@ mod tests {
             ["cityId"].as_str().unwrap().to_owned()
     }
 
-    #[test]
     /// TC-E03/TC-E04（Trusted Confirmation 合同）：确认授权绑定候选修订与内容
     /// 摘要——修订号前进、摘要不符都是 stale，正式作品不动。
     #[test]
@@ -777,6 +776,7 @@ mod tests {
         std::fs::remove_dir_all(home).ok();
     }
 
+    #[test]
     fn preview_commit_and_idempotent_replay_write_one_overlay_revision() {
         let home = temp_home("w03-scene-commit-");
         let city_id = new_city(&home);

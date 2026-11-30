@@ -2294,7 +2294,7 @@ static DISPATCH_ROWS: &[CreatorMethodRow] = &[
     creator_row!("creator.task.plan.submit", &["taskId", "expectedPlanRevision", "expectedArtifactRevision", "steps", "operationId"], &[], run_shared_task),
     creator_row!("creator.task.plan.approve", &["taskId", "planRevision", "expectedArtifactRevision", "operationId"], &[], run_shared_task),
     creator_row!("creator.task.status", &["taskId"], &[], run_shared_task),
-    creator_row!("creator.task.execute", &["taskId", "expectedPlanRevision", "expectedArtifactRevision", "operationId"], &["timeoutMs", "executor", "mode", "includeViewport"], run_shared_task),
+    creator_row!("creator.task.execute", &["taskId", "expectedPlanRevision", "expectedArtifactRevision", "operationId"], &["timeoutMs", "executor", "mode", "includeViewport", "executionMode"], run_shared_task),
     creator_row!("creator.task.evidence.append", &["taskId", "planRevision", "expectedArtifactRevision", "criterionId", "kind", "trustLevel", "summary", "operationId"], &["stepId", "data", "proposedChangeSetId"], run_shared_task),
     creator_row!("creator.task.evidence.list", &["taskId"], &[], run_shared_task),
     creator_row!("creator.task.review.accept", &["taskId", "planRevision", "expectedArtifactRevision", "reviewerNote", "operationId"], &[], run_shared_task),
@@ -2949,6 +2949,16 @@ mod tests {
     use super::*;
     use crate::creator_city_patch::MAX_CITY_PATCH_OPS;
     use rusqlite::Connection;
+    #[test]
+    fn task_execute_accepts_tool_driven_field_at_host_boundary() {
+        let row = DISPATCH_ROWS.iter().find(|row| row.method == "creator.task.execute").unwrap();
+        let request = json!({"taskId":"task-1","expectedPlanRevision":1,"expectedArtifactRevision":0,
+            "operationId":"execute-1","executor":"acp:test","mode":"restricted","executionMode":"tool-driven"});
+        assert!(exact_payload_with_optional(&request, row.required, row.optional));
+        let mut invalid = request;
+        invalid["unexpected"] = json!(true);
+        assert!(!exact_payload_with_optional(&invalid, row.required, row.optional));
+    }
     // 保留治理（§6.2-O1）：历史有界化不破坏审计链、幂等回执窗口与当前文档。
     #[test]
     fn history_retention_prunes_documents_and_old_receipts() {
