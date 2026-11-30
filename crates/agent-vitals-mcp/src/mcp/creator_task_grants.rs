@@ -319,6 +319,101 @@ fn project_result(value: &Value) -> Value {
     Value::Object(out)
 }
 
+/// Studio 桥交来的渲染回执（W05 `SceneRenderReceipt` 经 `CitySceneCandidateController`
+/// 绑定 Host 候选值后的形状）。这里只做**形状**校验；回执与候选的逐字段一致由
+/// `record_render_evidence` 对照候选证据完成。Agent 侧永远到不了这条路径。
+#[derive(Clone, Debug)]
+pub struct RenderReceipt {
+    pub city_id: String,
+    pub preview_id: String,
+    pub candidate_id: String,
+    pub base_revision: u64,
+    pub candidate_revision: u64,
+    pub scene_digest: String,
+    pub generation: u64,
+    pub frame_id: u64,
+    pub rendered_entity_ids: Vec<String>,
+}
+
+pub fn parse_render_receipt(value: &Value) -> Result<RenderReceipt, ToolError> {
+    let invalid = || ToolError::new("city_scene_receipt_invalid", "Renderer receipt is malformed.");
+    let id = |key: &str| -> Result<String, ToolError> {
+        value.get(key).and_then(Value::as_str).filter(|text| !text.is_empty() && text.len() <= 256).map(str::to_owned).ok_or_else(invalid)
+    };
+    let number = |key: &str| -> Result<u64, ToolError> { value.get(key).and_then(Value::as_u64).ok_or_else(invalid) };
+    let generation = number("generation")?;
+    // 字段名与 Studio 的 CitySceneRenderReceiptV1（W05 wire 形状）一致：camelCase。
+    let frame_id = number("frameId")?;
+    if generation == 0 || frame_id == 0 { return Err(invalid()); }
+    if value.get("status").and_then(Value::as_str) != Some("rendered") { return Err(invalid()); }
+    if let Some(errors) = value.get("errors") {
+        if errors.as_array().is_some_and(|items| !items.is_empty()) {
+            return Err(ToolError::new("city_scene_receipt_errors", "The renderer reported errors for this frame."));
+        }
+    }
+    let rendered_entity_ids: Vec<String> = value.get("renderedEntityIds").and_then(Value::as_array)
+        .map(|ids| ids.iter().filter_map(Value::as_str).filter(|id| !id.is_empty() && id.len() <= 256).map(str::to_owned).collect())
+        .unwrap_or_default();
+    if rendered_entity_ids.len() > 10_000 { return Err(invalid()); }
+    Ok(RenderReceipt {
+        city_id: id("cityId")?, preview_id: id("previewId")?, candidate_id: id("candidateId")?,
+        base_revision: number("baseRevision")?, candidate_revision: number("candidateRevision")?,
+        scene_digest: id("sceneDigest")?, generation, frame_id, rendered_entity_ids,
+    })
+}
+
+/// 把 Studio 桥交来的渲染回执落成任务的 `render` 证据（VerifiedOutcome §4、§6）。
+///
+/// 绑定检查：回执必须与本任务**本轮**记录的 City 候选 Applied 证据逐字段一致——
+/// cityId / candidateId / candidateRevision / baseRevision / sceneDigest 全部对上，
+/// 旧 generation、别的候选、别的任务的回执一概 `city_scene_receipt_mismatch`。
+/// 只能由 Studio 桥（可信通道）调用；MCP 面不暴露这个入口。
+pub fn record_render_evidence(data_home: &Path, task_id: &str, plan_revision: u64, grant_id: &str,
+    receipt: &RenderReceipt) -> Result<String, ToolError> {
+    let mut db = grants_db(data_home)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(storage_error)?;
+    let matched = {
+        let mut statement = tx.prepare("SELECT data_json FROM creator_studio_task_evidence
+            WHERE task_id=?1 AND plan_revision=?2 AND kind='tool-call' AND step_id=?3 ORDER BY created_at_ms DESC,rowid DESC LIMIT 100").map_err(storage_error)?;
+        let rows = statement.query_map(rusqlite::params![task_id, plan_revision, grant_id], |row| row.get::<_, String>(0)).map_err(storage_error)?;
+        let mut matched = false;
+        for row in rows {
+            let data_json = row.map_err(storage_error)?;
+            let Ok(data) = serde_json::from_str::<Value>(&data_json) else { continue };
+            if data["ok"] != true || data["tool"].as_str() != Some("creator_city_scene_preview") { continue; }
+            let result = &data["result"];
+            let candidate = &result["candidateRef"];
+            if candidate["cityId"].as_str() == Some(receipt.city_id.as_str())
+                && candidate["candidateId"].as_str() == Some(receipt.candidate_id.as_str())
+                && candidate["candidateRevision"].as_u64() == Some(receipt.candidate_revision)
+                && candidate["baseRevision"].as_u64() == Some(receipt.base_revision)
+                && candidate["sceneDigest"].as_str() == Some(receipt.scene_digest.as_str())
+                && result["previewId"].as_str() == Some(receipt.preview_id.as_str()) {
+                matched = true;
+                break;
+            }
+        }
+        matched
+    };
+    if !matched {
+        return Err(ToolError::new("city_scene_receipt_mismatch",
+            "The receipt does not match any City scene candidate this task produced in the current round."));
+    }
+    let evidence_id = new_id("evidence-");
+    tx.execute("INSERT INTO creator_studio_task_evidence(evidence_id,task_id,plan_revision,step_id,criterion_id,kind,trust_level,summary,data_json,created_at_ms)
+        VALUES(?1,?2,?3,?4,'render','render','host-observed',?5,?6,?7)",
+        rusqlite::params![evidence_id, task_id, plan_revision, grant_id, "渲染回执已与候选核对",
+            json!({"cityId":receipt.city_id,"candidateId":receipt.candidate_id,"candidateRevision":receipt.candidate_revision,
+                "baseRevision":receipt.base_revision,"sceneDigest":receipt.scene_digest,"generation":receipt.generation,
+                "frameId":receipt.frame_id,"renderedEntityIds":receipt.rendered_entity_ids}).to_string(), now_ms()])
+        .map_err(storage_error)?;
+    append_event(&tx, task_id, "progress", "host", "host-observed", "渲染回执已与候选核对",
+        &json!({"rendered":{"candidateId":receipt.candidate_id,"candidateRevision":receipt.candidate_revision,"generation":receipt.generation}}))?;
+    tx.commit().map_err(storage_error)?;
+    notify_event_subscribers();
+    Ok(evidence_id)
+}
+
 pub struct ToolOutcome { pub tool: String, pub preview_id: String, pub result: Value, pub evidence_id: String }
 
 /// 回合结束后由 Host 调用：只认本轮执行期间记录的、与任务作品种类和期望修订号
@@ -530,6 +625,45 @@ mod tests {
             "SELECT COALESCE(SUM(tool_calls),0) FROM creator_task_tool_grants WHERE task_id='task-budget'",
             rusqlite::params![], |row| row.get(0)).unwrap();
         assert_eq!(total, DEFAULT_MAX_TASK_TOOL_CALLS);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn render_receipts_are_bound_to_this_rounds_city_candidate() {
+        let home = temp_home();
+        let city = json!({"kind":"creator-city","cityId":"city-1","expectedRevision":4});
+        let token = issue(&home, "task-render", 1, std::slice::from_ref(&city), &[], 1, 60_000, DEFAULT_MAX_TOOL_CALLS).unwrap();
+        let grant = load(&home, &token, now_ms()).unwrap().unwrap();
+        record_outcome(&home, &grant, "creator_city_scene_preview", &Ok(json!({"ok":true,"data":{
+            "previewId":"city-scene-preview-1","baseRevision":4,
+            "candidateRef":{"cityId":"city-1","candidateId":"cand-1","baseRevision":4,"candidateRevision":2,"sceneDigest":"sha256:aaaa"}}}))).unwrap();
+        let good = json!({"cityId":"city-1","previewId":"city-scene-preview-1","candidateId":"cand-1","baseRevision":4,
+            "candidateRevision":2,"sceneDigest":"sha256:aaaa","generation":3,"frameId":41,"status":"rendered",
+            "renderedEntityIds":["lighthouse"],"errors":[]});
+        let receipt = parse_render_receipt(&good).unwrap();
+        let evidence_id = record_render_evidence(&home, "task-render", 1, &grant.grant_id, &receipt).unwrap();
+        assert!(evidence_id.starts_with("evidence-"));
+        // 回执与候选任一字段不符 → 不落证据。
+        let mut stale = good.clone(); stale["candidateRevision"] = json!(1);
+        let error = record_render_evidence(&home, "task-render", 1, &grant.grant_id, &parse_render_receipt(&stale).unwrap()).unwrap_err();
+        assert_eq!(error.code, "city_scene_receipt_mismatch");
+        let mut other_digest = good.clone(); other_digest["sceneDigest"] = json!("sha256:bbbb");
+        assert_eq!(record_render_evidence(&home, "task-render", 1, &grant.grant_id, &parse_render_receipt(&other_digest).unwrap()).unwrap_err().code, "city_scene_receipt_mismatch");
+        // 别的任务 / 别的轮次：没有匹配的候选证据。
+        assert_eq!(record_render_evidence(&home, "task-other", 1, &grant.grant_id, &receipt).unwrap_err().code, "city_scene_receipt_mismatch");
+        assert_eq!(record_render_evidence(&home, "task-render", 1, "another-grant", &receipt).unwrap_err().code, "city_scene_receipt_mismatch");
+        // 形状校验：generation/frameId 必须 > 0、status 必须 rendered、errors 必须为空。
+        let mut zero_gen = good.clone(); zero_gen["generation"] = json!(0);
+        assert_eq!(parse_render_receipt(&zero_gen).unwrap_err().code, "city_scene_receipt_invalid");
+        let mut not_rendered = good.clone(); not_rendered["status"] = json!("failed");
+        assert_eq!(parse_render_receipt(&not_rendered).unwrap_err().code, "city_scene_receipt_invalid");
+        let mut with_errors = good.clone(); with_errors["errors"] = json!(["boom"]);
+        assert_eq!(parse_render_receipt(&with_errors).unwrap_err().code, "city_scene_receipt_errors");
+        // 账面：恰好一条 render 证据，全部 host-observed。
+        let (renders, trust): (i64, String) = grants_db(&home).unwrap().query_row(
+            "SELECT COUNT(*), MIN(trust_level) FROM creator_studio_task_evidence WHERE task_id='task-render' AND kind='render'",
+            rusqlite::params![], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+        assert_eq!((renders, trust.as_str()), (1, "host-observed"));
         std::fs::remove_dir_all(home).unwrap();
     }
 

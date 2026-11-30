@@ -2233,6 +2233,25 @@ pub fn task_execute_with_executor(data_home: &Path, payload: &Value, executor: &
     }
 }
 
+/// Studio 桥的渲染回执回传：定位任务当前轮次的 grant，把回执与候选逐字段核对后
+/// 落 `render` 证据。回执只能来自可信通道（本方法不在 MCP 工具表里）。
+fn task_render_evidence(data_home: &Path, payload: &Value) -> Result<Value, ToolError> {
+    let task_id = task_id_arg(payload, "taskId")?;
+    let plan_revision = task_revision_arg(payload, "planRevision")?;
+    let receipt = super::creator_task_grants::parse_render_receipt(
+        payload.get("receipt").ok_or_else(|| ToolError::new("invalid_argument", "`receipt` is required."))?)?;
+    let db = open_db(&sessions_db(data_home)?, false)?;
+    ensure_schema(&db)?;
+    // 本轮 grant = 该任务最新签发的一张（回合结束后已吊销，但证据按 grantId 归属；
+    // 回执晚于回合到达是正常的——渲染可能还在进行）。
+    let grant_id: String = db.query_row(
+        "SELECT grant_id FROM creator_task_tool_grants WHERE task_id=?1 ORDER BY created_at_ms DESC, rowid DESC LIMIT 1",
+        [&task_id], |row| row.get(0)).optional().map_err(|error| ToolError::new("storage_unavailable", error.to_string()))?
+        .ok_or_else(|| ToolError::new("creator_task_grant_invalid", "This task never ran in tool-driven mode."))?;
+    let evidence_id = super::creator_task_grants::record_render_evidence(data_home, &task_id, plan_revision, &grant_id, &receipt)?;
+    Ok(json!({"taskId":task_id,"evidenceId":evidence_id,"kind":"render","trustLevel":"host-observed"}))
+}
+
 fn task_execute(data_home: &Path, payload: &Value, creator_binary: Option<&std::path::Path>) -> Result<Value, ToolError> {
     // Keep the execution mode in the request identity and default to restricted.
     let mode = match payload.get("mode") {
@@ -2822,6 +2841,9 @@ pub fn task_dispatch(data_home: &Path, method: &str, payload: &Value, creator_bi
         "creator.task.plan.approve" => task_plan_approve(data_home, payload),
         "creator.task.status" => task_payload(data_home, task_id_arg(payload, "taskId")?.as_str()),
         "creator.task.execute" => task_execute(data_home, payload, creator_binary),
+        // COMM-02.1 步骤 4：Studio 桥交回渲染回执 → Host 核对后落 render 证据。
+        // 只经 task_dispatch（可信通道）可达；MCP 工具面不注册此方法，Agent 到不了。
+        "creator.task.render_evidence" => task_render_evidence(data_home, payload),
         "creator.task.evidence.append" => task_evidence_append(data_home, payload),
         "creator.task.evidence.list" => {
             let task = task_payload(data_home, task_id_arg(payload, "taskId")?.as_str())?;

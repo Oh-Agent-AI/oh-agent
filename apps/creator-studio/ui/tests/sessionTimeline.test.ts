@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { parseStudioSessionHistory, parseStudioToolCall, parseStudioToolCallTruncation, resolveSessionStatus, sessionStatusLabel, studioSessionTaskFromTask } from "../src/contracts/studioTask.ts";
-import { buildSessionTimelineRows, eventTrust, foldActiveEvents, projectToolCallTruncation, projectToolCalls, settleLine, toolCallDisplayStatus, toolCallLabel, toolCallStatusLabel, toolCallTruncationNote, turnOutcome, turnOutcomeLabel } from "../src/features/agent/sessionTimeline.ts";
+import type { StudioTaskEvidence } from "../src/contracts/studioTask.ts";
+import { buildSessionTimelineRows, eventTrust, foldActiveEvents, latestRenderEvidence, projectToolCallTruncation, projectToolCalls, settleLine, toolCallDisplayStatus, toolCallLabel, toolCallStatusLabel, toolCallTruncationNote, turnOutcome, turnOutcomeLabel } from "../src/features/agent/sessionTimeline.ts";
 
 const historyTask = (taskId: string, phase: string) => ({ taskId, phase, humanRequest: `需求 ${taskId}`, artifactKind: "creator-project", expectedRevision: 3, updatedAtMs: 100 });
 const event = (eventId: number, kind: string, summary: string) => ({ eventId, taskId: "t-active", seq: eventId, kind, source: "studio", trustLevel: "host-observed", summary, data: null, createdAtMs: eventId });
@@ -191,4 +192,20 @@ test("session row status follows the T3 priority: awaiting-confirmation > failed
   assert.equal(sessionStatusLabel["awaiting-confirmation"], "等待确认");
   assert.equal(sessionStatusLabel.failed, "失败");
   assert.equal(sessionStatusLabel.settled, "已结束");
+});
+
+test("render receipt evidence projects the latest host-observed row for the panel", () => {
+  const evidence = (kind: string, trustLevel: string, data: unknown, eventId = 1): StudioTaskEvidence =>
+    ({ evidenceId: `ev-${eventId}`, planRevision: 1, stepId: null, criterionId: "c", kind, trustLevel, summary: "s", data, createdAtMs: eventId });
+  const good = { cityId: "city-1", candidateId: "cand-1", candidateRevision: 2, baseRevision: 4, sceneDigest: "sha256:a",
+    generation: 3, frameId: 41, status: "rendered", renderedEntityIds: ["lighthouse"], errors: [] };
+  assert.deepEqual(latestRenderEvidence([]), null);
+  // 非 render 证据、agent-reported 的同类行都不参与投影。
+  assert.equal(latestRenderEvidence([evidence("preview", "host-observed", good), evidence("render", "agent-reported", good)]), null);
+  // 取最新一条 host-observed render 证据。
+  const latest = latestRenderEvidence([evidence("render", "host-observed", good, 1), evidence("render", "host-observed", { ...good, generation: 4, frameId: 55 }, 2)]);
+  assert.deepEqual(latest, { evidenceId: "ev-2", candidateId: "cand-1", candidateRevision: 2, generation: 4, frameId: 55 });
+  // 形状不全的行如实拒绝（面板宁可少显示也不虚报）。
+  assert.equal(latestRenderEvidence([evidence("render", "host-observed", { ...good, generation: 0 })]), null);
+  assert.equal(latestRenderEvidence([evidence("render", "host-observed", { ...good, frameId: "41" })]), null);
 });

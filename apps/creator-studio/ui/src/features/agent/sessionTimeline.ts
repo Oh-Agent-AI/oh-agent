@@ -1,4 +1,4 @@
-import { parseStudioToolCall, parseStudioToolCallTruncation, type StudioSessionTask, type StudioTask, type StudioTaskEvent, type StudioTaskPhase, type StudioToolCall, type StudioToolCallKind, type StudioToolCallStatus, type StudioToolCallTruncation } from "../../contracts/studioTask";
+import { parseStudioToolCall, parseStudioToolCallTruncation, type StudioSessionTask, type StudioTask, type StudioTaskEvidence, type StudioTaskEvent, type StudioTaskPhase, type StudioToolCall, type StudioToolCallKind, type StudioToolCallStatus, type StudioToolCallTruncation } from "../../contracts/studioTask";
 
 /**
  * 会话时间线行模型（T3 MessagesTimeline.logic 的领域化简化：discriminated union
@@ -111,6 +111,27 @@ const TOOL_CALL_KIND_LABELS: Record<StudioToolCallKind | "unknown", string> = Ob
 /** 展示名：宿主只放行标识符形态的工具名；自由文本标题回退为类别，此时按类别称呼。 */
 export function toolCallLabel(call: Pick<StudioToolCall, "tool" | "kind">): string {
   return call.tool || TOOL_CALL_KIND_LABELS[call.kind];
+}
+
+/**
+ * 渲染回执证据投影（COMM-02.1 步骤 4）：Studio 桥把 W05 回执交回 Host，Host 与
+ * 本轮 City 候选逐字段核对后落 `render` 证据（host-observed）。取最新一条即可；
+ * 证据绑定候选修订——面板只显示事实，不据此宣称已保存。
+ */
+export type StudioRenderEvidence = Readonly<{
+  evidenceId: string; candidateId: string; candidateRevision: number; generation: number; frameId: number;
+}>;
+export function latestRenderEvidence(evidence: readonly StudioTaskEvidence[]): StudioRenderEvidence | null {
+  const rows = evidence.filter(item => item.kind === "render" && item.trustLevel === "host-observed");
+  const latest = rows.at(-1);
+  if (!latest) return null;
+  const data = latest.data as Record<string, unknown> | null;
+  const candidateId = typeof data?.candidateId === "string" ? data.candidateId : null;
+  const candidateRevision = typeof data?.candidateRevision === "number" && Number.isSafeInteger(data.candidateRevision) ? data.candidateRevision : null;
+  const generation = typeof data?.generation === "number" && Number.isSafeInteger(data.generation) && data.generation > 0 ? data.generation : null;
+  const frameId = typeof data?.frameId === "number" && Number.isSafeInteger(data.frameId) && data.frameId > 0 ? data.frameId : null;
+  if (!candidateId || candidateRevision === null || generation === null || frameId === null) return null;
+  return Object.freeze({ evidenceId: latest.evidenceId, candidateId, candidateRevision, generation, frameId });
 }
 
 /** 事件来源的可读标记：Agent 上报（执行器转述）与 Host 观测分开，避免把 Agent 文本读成保存事实。 */

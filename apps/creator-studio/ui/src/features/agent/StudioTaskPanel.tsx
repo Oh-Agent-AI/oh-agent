@@ -3,7 +3,7 @@ import { canApproveTaskPlan, canCancelTask, canContinueRepairTask, canExecuteTas
 import type { StudioTaskController } from "./useStudioTasks";
 import { AgentDecisionCard } from "./AgentDecisionCard";
 import { AgentErrorBanner } from "./AgentErrorBanner";
-import { buildSessionTimelineRows, eventTrust, foldActiveEvents, projectToolCallTruncation, projectToolCalls } from "./sessionTimeline";
+import { buildSessionTimelineRows, eventTrust, foldActiveEvents, latestRenderEvidence, projectToolCallTruncation, projectToolCalls } from "./sessionTimeline";
 import { AgentToolCallList } from "./AgentToolCallList";
 import { SessionTimeline } from "./SessionTimelineView";
 import { useStopPhase } from "./useStopPhase";
@@ -190,6 +190,8 @@ export function StudioTaskPanel({ controller, goal, onGoalChange, projectReady, 
   const toolCalls = useMemo(() => projectToolCalls(events), [events]);
   // 宿主跟踪上限的截断标记：没有超出上限时为 null。
   const toolCallTruncation = useMemo(() => projectToolCallTruncation(events), [events]);
+  // COMM-02.1：渲染回执证据（W05 回执经 Studio 桥核对后由 Host 落账）。
+  const renderEvidence = useMemo(() => task ? latestRenderEvidence(task.evidence) : null, [task]);
   const rows = buildSessionTimelineRows({ history: history.tasks, truncated: history.truncated,
     activeTask: task ? { taskId: task.taskId, phase: task.phase, humanRequest: task.humanRequest } : null,
     events, subscriptionStatus });
@@ -229,6 +231,8 @@ export function StudioTaskPanel({ controller, goal, onGoalChange, projectReady, 
     </>}
     {/* Agent 工具调用（执行器上报）与下面的 Host 验证状态分开展示：调用成功 ≠ 已保存。 */}
     {toolCalls.length > 0 && <AgentToolCallList calls={toolCalls} taskPhase={task.phase} truncation={toolCallTruncation} />}
+    {/* Host 落账的渲染回执：画面已真实画出该候选修订（也不是保存依据）。 */}
+    {renderEvidence && <p className="agent-latest-event" role="status">渲染回执已核对 · 候选 {renderEvidence.candidateId} r{renderEvidence.candidateRevision} · 帧 {renderEvidence.generation}/{renderEvidence.frameId}</p>}
     {(connectionError || subscriptionError) && <p className="library-error" role="alert">{connectionError && `心跳：${connectionError} `}{subscriptionError && `订阅：${subscriptionError}；将从最后确认的位置继续。`}</p>}
     {task && (canApproveTaskPlan(task) || canExecuteTask(task)) && <AgentDecisionCard title={canExecuteTask(task) ? "准备执行" : "确认创作计划"}>
       <ol>{task.steps.map(step => <li key={step.stepId}>{step.title}</li>)}</ol>
