@@ -15,7 +15,8 @@ use crate::creator_store::{canonical_json, database, digest, new_id, now_ms, val
 
 const MAX_SCENE_BYTES: usize = 1024 * 1024;
 const MAX_SAFE_REVISION: u64 = 9_007_199_254_740_991;
-const MAX_SCENE_OPERATIONS: usize = 256;
+// Keep the Host's early budget aligned with CREATOR_LIMITS_V1 and Scene V2.
+const MAX_SCENE_OPERATIONS: usize = 128;
 const MAX_SCENE_OPERATION_BYTES: usize = 256 * 1024;
 const MAX_SCENE_CANDIDATES: usize = 64;
 const SCENE_CANDIDATE_TTL: Duration = Duration::from_secs(300);
@@ -732,6 +733,17 @@ mod tests {
         let operation_id = crate::creator_store::new_id("create-").unwrap();
         crate::creator_cities::create_city(home, "owner", &operation_id, "Test", 42, &json!({"schemaVersion":1})).unwrap()
             ["cityId"].as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn preview_rejects_more_than_sdk_operation_limit() {
+        let home = temp_home("w03-scene-operation-limit-");
+        let city_id = new_city(&home);
+        let operation = scene_ops("plane-1", 0)[0].clone();
+        let operations = Value::Array(vec![operation; 129]);
+        assert_eq!(preview_city_scene(&home, "owner", "studio-1", &city_id, 0, None, None, &operations)
+            .unwrap_err(), "city_scene_operations_invalid");
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
