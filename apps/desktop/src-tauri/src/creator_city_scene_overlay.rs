@@ -459,6 +459,19 @@ pub(crate) fn commit_city_scene(home: &Path, owner: &str, instance: &str, city_i
         return Err("city_scene_identity_invalid");
     }
     if !confirmed { return Err("city_scene_confirmation_required"); }
+    // Recover a completed City transaction before consulting the in-memory
+    // candidate: a restart or TTL expiry can remove it after the write landed.
+    let receipt_digest = digest(&canonical_json(receipt).map_err(|_| "city_scene_receipt_invalid")?);
+    let request_hash = digest(&canonical_json(&json!({"kind":"city.scene.commit.v1","cityId":city_id,
+        "candidateId":candidate_id,"candidateRevision":candidate_revision,"baseRevision":expected_revision,
+        "sceneDigest":scene_digest,"receiptDigest":receipt_digest})).map_err(|_| "city_scene_invalid")?);
+    let db = database(home)?;
+    let previous: Option<(String, String)> = db.query_row("SELECT operation_hash,result_json FROM creator_city_operations WHERE actor_id=?1 AND operation_id=?2",
+        params![owner,operation_id], |row| Ok((row.get(0)?,row.get(1)?))).optional().map_err(|_| "creator_store_unavailable")?;
+    if let Some((hash, raw)) = previous {
+        if hash != request_hash { return Err("operation_id_conflict"); }
+        return serde_json::from_str(&raw).map_err(|_| "creator_store_corrupt");
+    }
     let candidate = {
         let mut store = candidates().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         sweep_candidates(&mut store);
@@ -814,6 +827,14 @@ mod tests {
         assert_eq!(replay, committed);
         assert_eq!(commit_city_scene(&home, "owner", "studio-1", &city_id, candidate_id, candidate_revision,
             digest, preview_id, 0, "scene-commit-2", true, &receipt).unwrap_err(), "revision_conflict");
+        discard_city_scene(&home, "owner", "studio-1", &city_id, candidate_id).unwrap();
+        let recovered = commit_city_scene(&home, "owner", "studio-2", &city_id, candidate_id, candidate_revision,
+            digest, preview_id, 0, "scene-commit", true, &receipt).unwrap();
+        assert_eq!(recovered, committed);
+        let mut changed_receipt = receipt.clone();
+        changed_receipt["frameId"] = json!(78);
+        assert_eq!(commit_city_scene(&home, "owner", "studio-2", &city_id, candidate_id, candidate_revision,
+            digest, preview_id, 0, "scene-commit", true, &changed_receipt).unwrap_err(), "operation_id_conflict");
         std::fs::remove_dir_all(home).unwrap();
     }
 

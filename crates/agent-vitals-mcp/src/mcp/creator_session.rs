@@ -2334,11 +2334,22 @@ pub fn confirm_task_save(
     // COMM-02.1 步骤 5（W06）：场景候选的 Rendered 证据是确认前置（合同 §4 第 7-8 项、
     // 评审决定「City Scene 必须有 Rendered」）。宿主从**自己账本**重读步骤 4 落账的
     // 回执证据——不要求确认请求携带回执，也不采信任何调用方自述。
-    let render_receipt: Option<Value> = tx.query_row(
-        "SELECT data_json FROM creator_studio_task_evidence WHERE task_id=?1 AND plan_revision=?2 AND kind='render' AND trust_level='host-observed' ORDER BY created_at_ms DESC,rowid DESC LIMIT 1",
-        rusqlite::params![task_id,plan_revision], |row| row.get(0),
-    ).optional().map_err(storage_error)?
-        .and_then(|raw: String| serde_json::from_str(&raw).ok());
+    let render_receipt: Option<Value> = if let Some(candidate) = preview.get("candidateRef").filter(|value| value.is_object()) {
+        let mut statement = tx.prepare("SELECT data_json FROM creator_studio_task_evidence WHERE task_id=?1 AND plan_revision=?2 AND kind='render' AND trust_level='host-observed' ORDER BY created_at_ms DESC,rowid DESC").map_err(storage_error)?;
+        let rows = statement.query_map(rusqlite::params![task_id,plan_revision], |row| row.get::<_, String>(0)).map_err(storage_error)?;
+        let mut matching = None;
+        for row in rows {
+            let raw = row.map_err(storage_error)?;
+            let Ok(receipt) = serde_json::from_str::<Value>(&raw) else { continue };
+            if ["cityId", "candidateId", "candidateRevision", "baseRevision", "sceneDigest"].iter()
+                .all(|key| candidate.get(*key).is_some_and(|expected| !expected.is_null() && receipt.get(*key) == Some(expected)))
+                && receipt.get("previewId") == preview.get("previewId") {
+                matching = Some(receipt);
+                break;
+            }
+        }
+        matching
+    } else { None };
     if preview.get("candidateRef").is_some() && render_receipt.is_none() {
         return Err(ToolError::new("creator_render_receipt_required",
             "This City scene candidate was never rendered; open the candidate in Studio and let the renderer produce a frame first."));
@@ -2354,6 +2365,9 @@ pub fn confirm_task_save(
                 | "creator_task_preview_mismatch" | "operation_id_conflict" | "creator_preview_not_found"
                 | "creator_project_not_found" | "creator_city_not_found" | "story_project_not_found"
                 | "creator_preview_invalid" | "creator_validation_required" | "creator_capability_version_mismatch"
+                | "city_scene_candidate_expired" | "city_scene_candidate_stale" | "city_scene_candidate_scope_mismatch"
+                | "city_scene_receipt_invalid" | "city_scene_receipt_mismatch" | "city_scene_receipt_errors"
+                | "city_scene_identity_invalid" | "city_scene_confirmation_required"
                 | "story_argument_invalid" | "creator_request_invalid" | "permission_denied" | "revision_exhausted") {
                 db.execute("DELETE FROM creator_studio_task_confirm_intents WHERE operation_id=?1 AND state='pending'",
                     [&operation_id]).map_err(storage_error)?;
@@ -3621,6 +3635,13 @@ mod tests {
         let mut confirm = json!({"taskId":task_id,"planRevision":1,"expectedArtifactRevision":3,"previewId":"other-preview","operationId":"confirm-op"});
         assert_eq!(confirm_task_save(&home, &confirm, |_| panic!("mismatched preview")).unwrap_err().code, "creator_task_preview_mismatch");
         confirm["previewId"] = json!("preview-fake");
+        for code in ["city_scene_candidate_expired", "city_scene_candidate_stale", "city_scene_receipt_invalid"] {
+            assert_eq!(confirm_task_save(&home, &confirm, |_| Err(code)).unwrap_err().code, code);
+            let db = open_db(&sessions_db(&home).unwrap(), false).unwrap();
+            let pending: i64 = db.query_row("SELECT COUNT(*) FROM creator_studio_task_confirm_intents WHERE task_id=?1 AND state='pending'",
+                [task_id], |row| row.get(0)).unwrap();
+            assert_eq!(pending, 0, "{code} must not lock the task");
+        }
         let interrupted = confirm_task_save(&home, &confirm, |_| {
             let cancel = json!({"taskId":task_id,"operationId":"cancel-during-confirm"});
             assert_eq!(task_cancel(&home, &cancel).unwrap_err().code, "creator_task_confirmation_pending");
@@ -3638,6 +3659,37 @@ mod tests {
         assert_eq!(finished["confirm"]["recoveredFromReceipt"], true);
         let replay = confirm_task_save(&home, &confirm, |_| panic!("receipt should skip the commit")).unwrap();
         assert_eq!(replay["confirm"], finished["confirm"]);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn task_confirmation_uses_the_selected_candidate_render_receipt() {
+        let home = temp_home();
+        let session = session_open(&home, &json!({"agentId":"studio-local","projectId":"project-1"})).unwrap();
+        let session_id = session["data"]["sessionId"].as_str().unwrap();
+        prepare_artifact(&home, "project-1", 3);
+        let created = task_dispatch(&home, "creator.task.create", &studio_goal_with_preview(session_id, "goal-render-match"), None).unwrap();
+        let task_id = created["taskId"].as_str().unwrap();
+        task_dispatch(&home, "creator.task.plan.submit", &studio_plan(task_id, 1, "render-plan-submit"), None).unwrap();
+        task_dispatch(&home, "creator.task.plan.approve", &json!({"taskId":task_id,"planRevision":1,"expectedArtifactRevision":3,"operationId":"render-plan-approve"}), None).unwrap();
+        task_execute_with_executor(&home, &json!({"taskId":task_id,"expectedPlanRevision":1,"expectedArtifactRevision":3,"operationId":"render-execute","executor":"acp:fixture"}),
+            &super::super::creator_agent_executor::tests::FakeExecutor::success()).unwrap();
+        let candidate = json!({"cityId":"city-1","candidateId":"candidate-b","candidateRevision":2,"baseRevision":3,"sceneDigest":"sha256:b"});
+        let db = open_db(&sessions_db(&home).unwrap(), false).unwrap();
+        let preview = json!({"previewId":"preview-fake","baseRevision":3,"candidateRef":candidate});
+        db.execute("UPDATE creator_studio_task_evidence SET data_json=?2 WHERE task_id=?1 AND kind='preview'", rusqlite::params![task_id,preview.to_string()]).unwrap();
+        for (id, candidate_id, time) in [("render-b", "candidate-b", 1), ("render-c", "candidate-c", 2)] {
+            let receipt = json!({"cityId":"city-1","candidateId":candidate_id,"candidateRevision":2,"baseRevision":3,"sceneDigest":"sha256:b","previewId":"preview-fake"});
+            db.execute("INSERT INTO creator_studio_task_evidence(evidence_id,task_id,plan_revision,criterion_id,kind,trust_level,summary,data_json,created_at_ms) VALUES(?1,?2,1,'render','render','host-observed','render',?3,?4)",
+                rusqlite::params![id,task_id,receipt.to_string(),time]).unwrap();
+        }
+        drop(db);
+        let confirm = json!({"taskId":task_id,"planRevision":1,"expectedArtifactRevision":3,"previewId":"preview-fake","operationId":"render-confirm"});
+        let result = confirm_task_save(&home, &confirm, |context| {
+            assert_eq!(context["renderReceipt"]["candidateId"], "candidate-b");
+            Ok(4)
+        }).unwrap();
+        assert_eq!(result["phase"], "accepted");
         std::fs::remove_dir_all(home).unwrap();
     }
 
