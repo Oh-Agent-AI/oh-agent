@@ -403,9 +403,10 @@ pub fn record_render_evidence(data_home: &Path, task_id: &str, plan_revision: u6
     tx.execute("INSERT INTO creator_studio_task_evidence(evidence_id,task_id,plan_revision,step_id,criterion_id,kind,trust_level,summary,data_json,created_at_ms)
         VALUES(?1,?2,?3,?4,'render','render','host-observed',?5,?6,?7)",
         rusqlite::params![evidence_id, task_id, plan_revision, grant_id, "渲染回执已与候选核对",
-            json!({"cityId":receipt.city_id,"candidateId":receipt.candidate_id,"candidateRevision":receipt.candidate_revision,
-                "baseRevision":receipt.base_revision,"sceneDigest":receipt.scene_digest,"generation":receipt.generation,
-                "frameId":receipt.frame_id,"renderedEntityIds":receipt.rendered_entity_ids}).to_string(), now_ms()])
+            json!({"cityId":receipt.city_id,"previewId":receipt.preview_id,"candidateId":receipt.candidate_id,
+                "baseRevision":receipt.base_revision,"candidateRevision":receipt.candidate_revision,
+                "sceneDigest":receipt.scene_digest,"generation":receipt.generation,"frameId":receipt.frame_id,
+                "status":"rendered","renderedEntityIds":receipt.rendered_entity_ids,"errors":[]}).to_string(), now_ms()])
         .map_err(storage_error)?;
     append_event(&tx, task_id, "progress", "host", "host-observed", "渲染回执已与候选核对",
         &json!({"rendered":{"candidateId":receipt.candidate_id,"candidateRevision":receipt.candidate_revision,"generation":receipt.generation}}))?;

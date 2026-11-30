@@ -2331,9 +2331,22 @@ pub fn confirm_task_save(
     if preview["baseRevision"].as_u64() != Some(expected_revision) {
         return Err(ToolError::new("revision_conflict", "The reviewed preview is bound to a different baseline."));
     }
+    // COMM-02.1 步骤 5（W06）：场景候选的 Rendered 证据是确认前置（合同 §4 第 7-8 项、
+    // 评审决定「City Scene 必须有 Rendered」）。宿主从**自己账本**重读步骤 4 落账的
+    // 回执证据——不要求确认请求携带回执，也不采信任何调用方自述。
+    let render_receipt: Option<Value> = tx.query_row(
+        "SELECT data_json FROM creator_studio_task_evidence WHERE task_id=?1 AND plan_revision=?2 AND kind='render' AND trust_level='host-observed' ORDER BY created_at_ms DESC,rowid DESC LIMIT 1",
+        rusqlite::params![task_id,plan_revision], |row| row.get(0),
+    ).optional().map_err(storage_error)?
+        .and_then(|raw: String| serde_json::from_str(&raw).ok());
+    if preview.get("candidateRef").is_some() && render_receipt.is_none() {
+        return Err(ToolError::new("creator_render_receipt_required",
+            "This City scene candidate was never rendered; open the candidate in Studio and let the renderer produce a frame first."));
+    }
     tx.commit().map_err(storage_error)?;
 
-    let commit_revision = match commit(&json!({"artifact":artifact,"preview":preview})) {
+    let commit_revision = match commit(&json!({"artifact":artifact,"preview":preview,
+        "renderReceipt":render_receipt})) {
         Ok(revision) => revision,
         Err(code) => {
             // Domain CAS and preview errors establish that this commit did not land.

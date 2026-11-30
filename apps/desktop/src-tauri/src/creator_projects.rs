@@ -1344,7 +1344,7 @@ fn run_shared_task(home: &Path, _owner: &str, method: &str, payload: &Value) -> 
     agent_vitals_mcp::mcp::creator_session::task_dispatch(home, method, payload, creator_binary.as_deref()).map_err(|error| error.code)
 }
 
-fn run_trusted_confirm_save(home: &Path, owner: &str, _instance: &str, payload: &Value) -> Result<Value, &'static str> {
+fn run_trusted_confirm_save(home: &Path, owner: &str, instance: &str, payload: &Value) -> Result<Value, &'static str> {
     let operation_id = args_valid_id(payload, "operationId")?;
     agent_vitals_mcp::mcp::creator_session::confirm_task_save(home, payload, |context| {
         let artifact = &context["artifact"];
@@ -1353,6 +1353,21 @@ fn run_trusted_confirm_save(home: &Path, owner: &str, _instance: &str, payload: 
         let expected = args_u64(artifact, "expectedRevision")?;
         let committed = match artifact["kind"].as_str() {
             Some("creator-city") => {
+                // COMM-02.1 步骤 5（W06）：场景候选（tool-driven，preview 带 candidateRef）
+                // → W03 commit_city_scene：宿主从自己账本的 render 回执证据重建回执，
+                // commit_city_scene 内部按 validate_scene_receipt 复检绑定并单事务落盘。
+                // 旧 world-set 预览（无 candidateRef）保持 commit_city 路径不变。
+                if let Some(candidate) = preview.get("candidateRef").filter(|value| value.is_object()) {
+                    let receipt = context.get("renderReceipt").filter(|value| value.is_object())
+                        .ok_or("creator_render_receipt_required")?;
+                    let committed = crate::creator_city_scene_overlay::commit_city_scene(home, owner, instance,
+                        args_valid_id(artifact, "cityId")?,
+                        args_valid_id(candidate, "candidateId")?,
+                        args_u64(candidate, "candidateRevision")?,
+                        args_valid_id(candidate, "sceneDigest")?,
+                        args_valid_id(preview, "previewId")?, expected, operation_id, true, receipt)?;
+                    return args_u64(&committed, "revision").map_err(|_| "creator_request_invalid");
+                }
                 let actor = crate::creator_cities::city_preview_actor(preview_id);
                 crate::creator_cities::commit_city(home, owner,
                     actor.as_deref().unwrap_or(crate::plugin_host::HEADLESS_CREATOR_INSTANCE),
