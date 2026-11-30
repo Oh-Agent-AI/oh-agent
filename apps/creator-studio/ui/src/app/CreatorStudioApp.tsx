@@ -92,6 +92,7 @@ export function CreatorStudioApp() {
   const [citySceneCandidate, setCitySceneCandidate] = useState<WorldSceneCandidateProps | null>(null);
   // COMM-02.1 步骤 4：渲染回执回流 Host。任务经 ref 读取（控制器先于 useStudioTasks 构造）。
   const renderEvidenceTaskRef = useRef<{ taskId: string; planRevision: number } | null>(null);
+  const renderEvidenceSequenceRef = useRef(0);
   // setMessage 在本组件更下方声明：经 ref 转发，避免使用先于声明。
   const renderEvidenceMessageRef = useRef<(message: string) => void>(() => {});
   const citySceneController = useMemo(() => new CitySceneCandidateController({
@@ -99,11 +100,28 @@ export function CreatorStudioApp() {
     editorSessionId: "creator-studio",
     onChange: candidate => setCitySceneCandidate(candidate),
     onReceipt: receipt => {
+      const sequence = ++renderEvidenceSequenceRef.current;
       const task = renderEvidenceTaskRef.current;
       if (!task || !receipt) return;
-      // 回执只能由渲染器产生并经 Studio 桥交回；失败只记消息，不影响预览本身。
-      void creatorRequest("creator.task.render_evidence", { taskId: task.taskId, planRevision: task.planRevision, receipt })
-        .catch(() => renderEvidenceMessageRef.current("渲染回执未能登记为任务证据。"));
+      // The frame can arrive before its tool-call evidence commits. Retry only
+      // that race, and stop when the viewport or task advances.
+      void (async () => {
+        for (let attempt = 0; attempt < 30; attempt++) {
+          const current = renderEvidenceTaskRef.current;
+          if (sequence !== renderEvidenceSequenceRef.current || current?.taskId !== task.taskId
+            || current.planRevision !== task.planRevision) return;
+          try {
+            await creatorRequest("creator.task.render_evidence", { taskId: task.taskId, planRevision: task.planRevision, receipt });
+            return;
+          } catch (error) {
+            if (errorCode(error, "") !== "city_scene_receipt_mismatch" || attempt === 29) {
+              renderEvidenceMessageRef.current("渲染回执未能登记为任务证据。");
+              return;
+            }
+            await new Promise(resolve => window.setTimeout(resolve, 100));
+          }
+        }
+      })();
     },
   }), [creatorRequest]);
   const [installedWorldView, setInstalledWorldView] = useState<CityWorldSnapshot | null>(null);
@@ -285,11 +303,10 @@ export function CreatorStudioApp() {
     storyTaskActive ? false : !!(draftCityView || projectCityKey),
     storyTaskActive ? null : activeSessionId,
     executor => { void studioSessions.savePreferredExecutor(executor); });
-  // 回执归属的任务：只在 tool-driven 回合进行中（executing）登记，其它相位不收
-  // 回执——回合结束后 Host 已按当时的证据判定，迟到的回执不改写结论。
+  // Loading can finish after execution ends while the task awaits review.
   useEffect(() => {
     const task = studioTasks.task;
-    renderEvidenceTaskRef.current = task && task.phase === "executing" ? { taskId: task.taskId, planRevision: task.planRevision } : null;
+    renderEvidenceTaskRef.current = task && ["executing", "validating", "awaiting-review"].includes(task.phase) ? { taskId: task.taskId, planRevision: task.planRevision } : null;
   }, [studioTasks.task?.taskId, studioTasks.task?.planRevision, studioTasks.task?.phase]);
   // 会话档案里的首选执行器只在"切进这个会话"时回填一次；回填不写回 Host，
   // 否则每次切换都会把默认值当成用户偏好存下来。

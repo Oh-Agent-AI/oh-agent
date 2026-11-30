@@ -1815,6 +1815,28 @@ pub async fn plugin_request(app: tauri::AppHandle, webview: Webview, state: taur
             Err(code) => plugin_request_error(request.request_id, code, matches!(code, "creator_store_unavailable")),
         });
     }
+    // This is a Studio WebView-to-Host call, not a broker local call. Keeping it
+    // out of the plugin localCalls list prevents MCP clients from enqueueing it.
+    if method == "creator.task.render_evidence" {
+        if plugin_id != "creator-studio" || !payload.as_object().is_some_and(|obj|
+            obj.len() == 3 && ["taskId", "planRevision", "receipt"].iter().all(|key| obj.contains_key(*key))) {
+            return Ok(plugin_request_error(request.request_id, "permission_denied", false));
+        }
+        let _operation = state.1.lock().unwrap();
+        {
+            let host = state.0.lock().unwrap();
+            if !host.current.as_ref().is_some_and(|instance| instance.id == request.instance_id
+                && instance.plugin_id == "creator-studio" && instance.ready && !instance.suspended && instance.failed.is_none()) {
+                return Err("plugin_instance_mismatch".into());
+            }
+        }
+        let result = agent_vitals_mcp::mcp::creator_session::task_dispatch(
+            &crate::overview::data_home(), &method, &payload, None);
+        return Ok(match result {
+            Ok(value) => PluginResponseV1 { version: 1, request_id: request.request_id, ok: true, result: Some(value), error: None },
+            Err(error) => plugin_request_error(request.request_id, error.code, false),
+        });
+    }
     if method.starts_with("creator.") {
         if plugin_id != "creator-studio" { return Ok(plugin_request_error(request.request_id, "permission_denied", false)); }
         if !local_calls.iter().any(|allowed| allowed == &method) { return Ok(plugin_request_error(request.request_id, "permission_denied", false)); }
