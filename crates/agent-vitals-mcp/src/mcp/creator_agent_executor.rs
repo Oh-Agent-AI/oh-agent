@@ -576,7 +576,7 @@ fn probe_executors_uncached(data_home: &Path) -> Value {
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
         .output().map(|output| output.status.success()).unwrap_or(false);
     executors.push(json!({
-        "id": "codex", "name": "Codex CLI", "available": codex_available,
+        "id": "codex", "name": "Codex CLI", "available": codex_available, "toolDriven": false,
         "modes": [{"id": "full-access", "restricted": false, "label": "完全访问"}],
         "detail": if codex_available { String::from("exec 单发无审批处理者；写闸在宿主 MCP 只读 + 确认保存。受限执行待 app-server 适配（上线阻塞项）。") } else { String::from("codex CLI 不在 PATH") },
     }));
@@ -610,7 +610,7 @@ fn acp_probe_entry(entry: &AcpRegistryEntry, available: bool, needs_login: bool,
     let display_name = if entry.name.is_empty() { entry.id.clone() } else { entry.name.clone() };
     json!({
         "id": format!("acp:{}", entry.id), "name": display_name,
-        "available": available,
+        "available": available, "toolDriven": true,
         "protocolReachable": available,
         "needsLogin": needs_login,
         "modes": modes,
@@ -1867,6 +1867,20 @@ done
         assert_eq!(proposal["summary"], "Preview proposed");
         assert!(parse_proposal("not json").is_err());
         assert!(extract_agent_text(b"{}").is_err());
+    }
+
+    #[test]
+    fn acp_probe_entry_declares_tool_driven_support() {
+        // COMM-02.1 迁移阶段 C：能力声明按通道路由——ACP 通道支持工具驱动，
+        // codex 通道不支持（与 select_executor 的 acp/acp:* 限定一致）。
+        let entry = super::acp_probe_entry(
+            &super::AcpRegistryEntry { id: "claude-code".into(), name: "Claude Code".into(),
+                program: "claude-code-acp".into(), args: Vec::new() },
+            true, false,
+            vec![json!({"id": "plan", "restricted": true, "label": "Plan"})],
+            "probe".into());
+        assert_eq!(entry["id"], "acp:claude-code");
+        assert_eq!(entry["toolDriven"], true);
     }
 
     #[test]

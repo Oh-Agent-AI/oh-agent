@@ -70,6 +70,10 @@ export function StudioTaskPanel({ controller, goal, onGoalChange, projectReady, 
     busy, error, executor, startTask, viewportAttachmentScope, approvePlan, revisePlan, executeTask, confirmSave, rejectReview, cancelTask, refreshTask, history } = controller;
   const [viewportExecutor, setViewportExecutor] = useState("");
   useEffect(() => { setViewportExecutor(""); }, [executor]);
+  // COMM-02.1：工具驱动执行开关——仅当所选通道声明 toolDriven 能力时可见；
+  // 默认关闭（proposal 仍是默认路径，真实 ACP 验收通过前不翻转默认值）。
+  const [toolDrivenEnabled, setToolDrivenEnabled] = useState(false);
+  useEffect(() => { setToolDrivenEnabled(false); }, [executor]);
   const [reviewNote, setReviewNote] = useState("");
   const [committing, setCommitting] = useState(false);
   const [commitResult, setCommitResult] = useState("");
@@ -113,6 +117,8 @@ export function StudioTaskPanel({ controller, goal, onGoalChange, projectReady, 
   const executors = capabilities?.executors ?? [];
   const executorStatus = executors.find(item => item.id === executor);
   const badge = executorStatus ? executorBadge(executorStatus) : null;
+  const executorSupportsToolDriven = executorStatus?.toolDriven === true;
+  useEffect(() => { if (!executorSupportsToolDriven) setToolDrivenEnabled(false); }, [executorSupportsToolDriven]);
   // R3/P0：所选执行器不可用时禁止开始创作，原因直接可见。
   const chosenUnavailable = !executor || !badge || badge.disabled;
   const viewportConsent = viewportAttachmentScope && executor.startsWith("acp:") ? JSON.stringify([viewportAttachmentScope, executor]) : "";
@@ -121,6 +127,12 @@ export function StudioTaskPanel({ controller, goal, onGoalChange, projectReady, 
     <label className="agent-viewport-attachment"><span><input type="checkbox" checked={includeViewport} disabled={busy || chosenUnavailable || !projectReady}
       onChange={event => setViewportExecutor(event.target.checked ? viewportConsent : "")} /> 附上当前视口截图</span>
       <small className="muted">截图会发送给所选 Agent，联网 Agent 可能将图片交给模型服务。</small>
+    </label>
+  );
+  const toolDrivenOption = executorSupportsToolDriven && (
+    <label className="agent-tool-driven-attachment"><span><input type="checkbox" checked={toolDrivenEnabled} disabled={busy || chosenUnavailable || !projectReady}
+      onChange={event => setToolDrivenEnabled(event.target.checked)} /> 工具驱动执行</span>
+      <small className="muted">Agent 将直接调用工具修改候选并留下 Host 证据；保存仍需你在预览后确认。</small>
     </label>
   );
   const pendingDraft = useRef<{ previousTaskId?: string; submitted: string; draft: string } | null>(null);
@@ -142,15 +154,15 @@ export function StudioTaskPanel({ controller, goal, onGoalChange, projectReady, 
     onGoalChange(targetSuffix && original.endsWith(targetSuffix) ? original.slice(0, -targetSuffix.length) : original);
     composerInput.current?.focus();
   };
-  const dispatchGoal = (draft: string, withViewport: boolean) => {
+  const dispatchGoal = (draft: string, withViewport: boolean, withToolDriven = false) => {
     const text = normalizeStudioGoal(draft);
     if (!text) return;
     pendingDraft.current = { previousTaskId: task?.taskId, submitted: text + targetSuffix, draft };
     setViewportExecutor("");
     setReviewNote(""); setCommitResult("");
-    void startTask(text + targetSuffix, executor, withViewport, targetRefs);
+    void startTask(text + targetSuffix, executor, withViewport, targetRefs, withToolDriven);
   };
-  const send = () => { if (canSend) dispatchGoal(goal, includeViewport); };
+  const send = () => { if (canSend) dispatchGoal(goal, includeViewport, toolDrivenEnabled); };
   // 排队下一条：任务落终态且勾选「结束后自动发送」时发送草稿（回合边界排队）。
   useEffect(() => {
     if (!autoSendNext || !taskSettled) return;
@@ -159,7 +171,7 @@ export function StudioTaskPanel({ controller, goal, onGoalChange, projectReady, 
     if (busy || !projectReady || !studioOnline || sessionStatus !== "available" || chosenUnavailable) return;
     if (targetReference && targetReferenceStatus !== "current") return;
     setAutoSendNext(false);
-    dispatchGoal(draft, false);
+    dispatchGoal(draft, false, toolDrivenEnabled);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoSendNext, taskSettled, goal, busy, projectReady, studioOnline, sessionStatus, chosenUnavailable, targetReferenceStatus, task]);
   // 相位转换播报（读屏；settle 行的内容随相位而来，这里播一次即可）。
@@ -221,9 +233,10 @@ export function StudioTaskPanel({ controller, goal, onGoalChange, projectReady, 
     {task && (canApproveTaskPlan(task) || canExecuteTask(task)) && <AgentDecisionCard title={canExecuteTask(task) ? "准备执行" : "确认创作计划"}>
       <ol>{task.steps.map(step => <li key={step.stepId}>{step.title}</li>)}</ol>
       {canExecuteTask(task) && viewportOption}
+      {canExecuteTask(task) && toolDrivenOption}
       {canExecuteTask(task) && (!studioOnline || chosenUnavailable) && <p className="muted">连接可用的 Agent 后即可执行。</p>}
       <div className="actions">
-        {canExecuteTask(task) && <button disabled={busy || !studioOnline || chosenUnavailable} onClick={() => { setViewportExecutor(""); void executeTask(executor, includeViewport); }}>开始执行</button>}
+        {canExecuteTask(task) && <button disabled={busy || !studioOnline || chosenUnavailable} onClick={() => { setViewportExecutor(""); void executeTask(executor, includeViewport, toolDrivenEnabled); }}>开始执行</button>}
         {canApproveTaskPlan(task) && <button disabled={busy} onClick={() => void approvePlan()}>{isDefaultStudioPlan(task) ? "批准默认计划" : "批准计划"}</button>}
         {canReviseTaskPlan(task) && <button className="secondary" disabled={busy} onClick={() => void revisePlan()}>退回计划</button>}
       </div>
@@ -308,6 +321,7 @@ export function StudioTaskPanel({ controller, goal, onGoalChange, projectReady, 
       </div>}
       {canStart && !autoSendNext && submissionGoal.length > 4000 && <small role="alert">请缩短目标，含关联对象最多 4000 字。</small>}
       {canStart && viewportOption}
+      {canStart && toolDrivenOption}
       <div className="agent-compose-tools">
         <button type="submit" disabled={!canSend}
           title={`发送任务（⌘ / Ctrl + Enter）${sendDisabledReason ? ` · ${sendDisabledReason}` : ""}`}

@@ -217,7 +217,7 @@ export function useStudioTasks(request: CreatorRequest, scope: TaskScope, enable
   });
   /** 快速通道：默认计划不携带信息，提交即批准并执行；配额同意就是这一次点击。 */
   const startTask = async (goal: string, selected: string, includeViewport = false,
-    targetRefs?: readonly StudioTargetRef[]) => run(async () => {
+    targetRefs?: readonly StudioTargetRef[], includeToolDriven = false) => run(async () => {
     if (!usableExecutors.some(item => item.id === selected) || selected !== executor) throw new Error("请选择支持受限提案的 Agent。");
     const generation = generationRef.current;
     const submitted = await planSubmit(goal, targetRefs);
@@ -230,6 +230,7 @@ export function useStudioTasks(request: CreatorRequest, scope: TaskScope, enable
       const executed = parseStudioTask(await request("creator.task.execute", {
         taskId: approved.taskId, expectedPlanRevision: approved.planRevision, expectedArtifactRevision: approved.artifact.expectedRevision,
         operationId: operation("task-execute"), timeoutMs: 300_000, executor: selected, mode: "restricted", includeViewport: includeViewport && hasIsolatedViewport,
+        ...(includeToolDriven ? { executionMode: "tool-driven" } : {}),
       }));
       if (generation === generationRef.current) applyTask(executed);
     } catch (error) {
@@ -250,13 +251,14 @@ export function useStudioTasks(request: CreatorRequest, scope: TaskScope, enable
       steps: defaultStudioPlanSteps(), operationId: operation("plan-revise"),
     })));
   });
-  const executeTask = async (selected: string, includeViewport = false) => run(async () => {
+  const executeTask = async (selected: string, includeViewport = false, includeToolDriven = false) => run(async () => {
     if (!task || !usableExecutors.some(item => item.id === selected) || selected !== executor) return;
     const generation = generationRef.current;
     try {
       const executed = parseStudioTask(await request("creator.task.execute", {
         taskId: task.taskId, expectedPlanRevision: task.planRevision, expectedArtifactRevision: task.artifact.expectedRevision,
         operationId: operation("task-execute"), timeoutMs: 90_000, executor: selected, mode: "restricted", includeViewport: includeViewport && hasIsolatedViewport,
+        ...(includeToolDriven ? { executionMode: "tool-driven" } : {}),
       }));
       if (generation === generationRef.current) applyTask(executed);
     } catch (error) {

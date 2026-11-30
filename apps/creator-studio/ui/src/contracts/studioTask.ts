@@ -197,7 +197,7 @@ export type StudioEventBatch = Readonly<{ events: readonly StudioTaskEvent[]; ne
 export type StudioCapability = Readonly<{ id: string; headless: boolean; requiresStudioWebView: boolean; note: string }>;
 export type StudioAcpAgent = Readonly<{ id: string; name: string }>;
 export type StudioExecutorMode = Readonly<{ id: string; restricted: boolean; label: string; current?: boolean }>;
-export type StudioExecutorStatus = Readonly<{ id: string; name: string; available: boolean; modes: readonly StudioExecutorMode[]; detail?: string }>;
+export type StudioExecutorStatus = Readonly<{ id: string; name: string; available: boolean; modes: readonly StudioExecutorMode[]; detail?: string; /** COMM-02.1：该通道支持 tool-driven 执行（仅 ACP）；旧宿主缺省即不支持。 */ toolDriven?: boolean }>;
 export type StudioCapabilityStatus = Readonly<{ studioOnline: boolean; acpAgents: readonly StudioAcpAgent[]; executors: readonly StudioExecutorStatus[]; connections: readonly StudioConnection[]; capabilities: readonly StudioCapability[] }>;
 
 const connectionState = (value: unknown): StudioConnectionState => value === "online" || value === "busy" || value === "degraded" || value === "offline" ? value : "offline";
@@ -307,7 +307,9 @@ export function parseStudioCapabilityStatus(value: unknown): StudioCapabilitySta
       if (!parsed || !modeId || typeof parsed.restricted !== "boolean") throw new Error("creator_capability_invalid");
       return Object.freeze({ id: modeId, restricted: parsed.restricted, label: text(parsed.label) ?? modeId, ...(parsed.current === true ? { current: true } : {}) });
     }) : [];
-    return Object.freeze({ id: executorId, name: text(executor.name) ?? executorId, available: executor.available, modes: Object.freeze(modes), ...(text(executor.detail) ? { detail: text(executor.detail)! } : {}) });
+    return Object.freeze({ id: executorId, name: text(executor.name) ?? executorId, available: executor.available, modes: Object.freeze(modes),
+      ...(typeof executor.toolDriven === "boolean" ? { toolDriven: executor.toolDriven } : {}),
+      ...(text(executor.detail) ? { detail: text(executor.detail)! } : {}) });
   }) : [];
   return Object.freeze({ studioOnline: row.studioOnline, acpAgents: Object.freeze(acpAgents), executors: Object.freeze(executors), connections: parseStudioConnections(row), capabilities: Object.freeze(checked) });
 }
