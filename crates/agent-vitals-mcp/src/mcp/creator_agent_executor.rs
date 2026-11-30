@@ -1264,10 +1264,13 @@ fn error_tail_text(text: &str) -> String {
 }
 
 /// ACP prompt 的上游错误分类（纯函数，可单测）：计费/配额类单独成码，
-/// 提示换通道或充值；其余按 acp_failed 带细节。
+/// 提示换通道或充值；其余按 acp_failed 带细节。中文通道（如 BigModel）
+/// 的欠费文案不含英文关键词，需按"余额不足/资源包/充值"识别。
 fn classify_acp_prompt_error(detail: &str) -> ToolError {
     let lowered = detail.to_lowercase();
-    if lowered.contains("insufficient_balance") || lowered.contains("billing") || lowered.contains("402") || lowered.contains("quota") {
+    if lowered.contains("insufficient_balance") || lowered.contains("billing") || lowered.contains("402") || lowered.contains("quota")
+        || lowered.contains("余额不足") || lowered.contains("无可用资源包") || lowered.contains("请充值")
+        || lowered.contains("provider_business_error") {
         return ToolError::new("acp_quota_exhausted", format!("ACP agent upstream quota/billing failed: {detail}"));
     }
     if lowered.contains("unauthorized") || lowered.contains("api key") || lowered.contains("login") {
@@ -1834,6 +1837,10 @@ done
     fn acp_prompt_errors_classify_billing_and_auth_upstream() {
         let billing = super::classify_acp_prompt_error(r#"Internal error: API Error: 402 {"error":{"message":"billing checked pre-consume quota: 余额不足","type":"insufficient_balance"}}"#);
         assert_eq!(billing.code, "acp_quota_exhausted");
+        let chinese_billing = super::classify_acp_prompt_error(
+            "ProviderBusinessError: 余额不足或无可用资源包,请充值。\n  code: 'PROVIDER_BUSINESS_ERROR',\n  providerCode: '1113',\n  providerId: 'bigmodel-standard-api'",
+        );
+        assert_eq!(chinese_billing.code, "acp_quota_exhausted");
         let auth = super::classify_acp_prompt_error("Internal error: API Error: 401 invalid api key");
         assert_eq!(auth.code, "acp_auth_required");
         let plain = super::classify_acp_prompt_error("upstream blew up");
