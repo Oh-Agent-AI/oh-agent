@@ -46,6 +46,7 @@ mod creator_code_candidate;
 mod creator_code_playtest;
 mod creator_code_experience;
 mod creator_studio;
+pub mod creator_task_grants;
 mod city_world;
 #[cfg(feature = "mcp-internal")]
 mod query_sql_readonly;
@@ -228,6 +229,47 @@ pub fn dispatch_with_permissions(
 }
 
 pub fn dispatch_with_permissions_options(
+    name: &str,
+    args: &Value,
+    data_home: &Path,
+    allow_local_writes: bool,
+    include_city: bool,
+) -> Result<Value, ToolError> {
+    // COMM-02：执行器拉起的 creator server 带着 task grant 运行时，授权由 token 决定，
+    // 不由调用方参数决定。没有 grant 的普通进程行为不变。
+    dispatch_with_grant(name, args, data_home, allow_local_writes, include_city, creator_task_grants::token_from_env().as_deref())
+}
+
+/// 带可选 task grant 的派发。grant 存在时：先取回授权记录（不存在/吊销/过期一律拒绝），
+/// 过能力层与作品作用域检查，原子占用一次调用预算，执行后把真实结果记为 Host 工具
+/// 证据。Agent 的工具调用因此只能落在本任务的只读 + 候选写范围内。
+pub fn dispatch_with_grant(
+    name: &str,
+    args: &Value,
+    data_home: &Path,
+    allow_local_writes: bool,
+    include_city: bool,
+    grant_token: Option<&str>,
+) -> Result<Value, ToolError> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|duration| duration.as_millis() as u64).unwrap_or(0);
+    let grant = match grant_token {
+        None => None,
+        Some(token) => Some(creator_task_grants::load(data_home, token, now).map_err(|error| ToolError::new(error.code, format!("Task grant could not be read: {}", error.message)))?
+            .ok_or_else(|| ToolError::new("creator_task_grant_invalid", "The task grant is unknown, revoked or expired; this execution is over."))?),
+    };
+    if let Some(grant) = &grant {
+        creator_task_grants::authorize(grant, name, args)?;
+        creator_task_grants::consume(data_home, grant, now)?;
+    }
+    let result = dispatch_tool(name, args, data_home, allow_local_writes, include_city);
+    if let Some(grant) = &grant {
+        // 调用成功却留不下证据，Host 事后就无法核验：按失败返回，不让无凭据的成功通过。
+        creator_task_grants::record_outcome(data_home, grant, name, &result)?;
+    }
+    result
+}
+
+fn dispatch_tool(
     name: &str,
     args: &Value,
     data_home: &Path,

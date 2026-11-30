@@ -1344,7 +1344,7 @@ fn run_shared_task(home: &Path, _owner: &str, method: &str, payload: &Value) -> 
     agent_vitals_mcp::mcp::creator_session::task_dispatch(home, method, payload, creator_binary.as_deref()).map_err(|error| error.code)
 }
 
-fn run_trusted_confirm_save(home: &Path, owner: &str, _instance: &str, payload: &Value) -> Result<Value, &'static str> {
+fn run_trusted_confirm_save(home: &Path, owner: &str, instance: &str, payload: &Value) -> Result<Value, &'static str> {
     let operation_id = args_valid_id(payload, "operationId")?;
     agent_vitals_mcp::mcp::creator_session::confirm_task_save(home, payload, |context| {
         let artifact = &context["artifact"];
@@ -1353,6 +1353,21 @@ fn run_trusted_confirm_save(home: &Path, owner: &str, _instance: &str, payload: 
         let expected = args_u64(artifact, "expectedRevision")?;
         let committed = match artifact["kind"].as_str() {
             Some("creator-city") => {
+                // COMM-02.1 步骤 5（W06）：场景候选（tool-driven，preview 带 candidateRef）
+                // → W03 commit_city_scene：宿主从自己账本的 render 回执证据重建回执，
+                // commit_city_scene 内部按 validate_scene_receipt 复检绑定并单事务落盘。
+                // 旧 world-set 预览（无 candidateRef）保持 commit_city 路径不变。
+                if let Some(candidate) = preview.get("candidateRef").filter(|value| value.is_object()) {
+                    let receipt = context.get("renderReceipt").filter(|value| value.is_object())
+                        .ok_or("creator_render_receipt_required")?;
+                    let committed = crate::creator_city_scene_overlay::commit_city_scene(home, owner, instance,
+                        args_valid_id(artifact, "cityId")?,
+                        args_valid_id(candidate, "candidateId")?,
+                        args_u64(candidate, "candidateRevision")?,
+                        args_valid_id(candidate, "sceneDigest")?,
+                        args_valid_id(preview, "previewId")?, expected, operation_id, true, receipt)?;
+                    return args_u64(&committed, "revision").map_err(|_| "creator_request_invalid");
+                }
                 let actor = crate::creator_cities::city_preview_actor(preview_id);
                 crate::creator_cities::commit_city(home, owner,
                     actor.as_deref().unwrap_or(crate::plugin_host::HEADLESS_CREATOR_INSTANCE),
@@ -2279,7 +2294,7 @@ static DISPATCH_ROWS: &[CreatorMethodRow] = &[
     creator_row!("creator.task.plan.submit", &["taskId", "expectedPlanRevision", "expectedArtifactRevision", "steps", "operationId"], &[], run_shared_task),
     creator_row!("creator.task.plan.approve", &["taskId", "planRevision", "expectedArtifactRevision", "operationId"], &[], run_shared_task),
     creator_row!("creator.task.status", &["taskId"], &[], run_shared_task),
-    creator_row!("creator.task.execute", &["taskId", "expectedPlanRevision", "expectedArtifactRevision", "operationId"], &["timeoutMs", "executor", "mode", "includeViewport"], run_shared_task),
+    creator_row!("creator.task.execute", &["taskId", "expectedPlanRevision", "expectedArtifactRevision", "operationId"], &["timeoutMs", "executor", "mode", "includeViewport", "executionMode"], run_shared_task),
     creator_row!("creator.task.evidence.append", &["taskId", "planRevision", "expectedArtifactRevision", "criterionId", "kind", "trustLevel", "summary", "operationId"], &["stepId", "data", "proposedChangeSetId"], run_shared_task),
     creator_row!("creator.task.evidence.list", &["taskId"], &[], run_shared_task),
     creator_row!("creator.task.review.accept", &["taskId", "planRevision", "expectedArtifactRevision", "reviewerNote", "operationId"], &[], run_shared_task),
@@ -2934,6 +2949,16 @@ mod tests {
     use super::*;
     use crate::creator_city_patch::MAX_CITY_PATCH_OPS;
     use rusqlite::Connection;
+    #[test]
+    fn task_execute_accepts_tool_driven_field_at_host_boundary() {
+        let row = DISPATCH_ROWS.iter().find(|row| row.method == "creator.task.execute").unwrap();
+        let request = json!({"taskId":"task-1","expectedPlanRevision":1,"expectedArtifactRevision":0,
+            "operationId":"execute-1","executor":"acp:test","mode":"restricted","executionMode":"tool-driven"});
+        assert!(exact_payload_with_optional(&request, row.required, row.optional));
+        let mut invalid = request;
+        invalid["unexpected"] = json!(true);
+        assert!(!exact_payload_with_optional(&invalid, row.required, row.optional));
+    }
     // 保留治理（§6.2-O1）：历史有界化不破坏审计链、幂等回执窗口与当前文档。
     #[test]
     fn history_retention_prunes_documents_and_old_receipts() {

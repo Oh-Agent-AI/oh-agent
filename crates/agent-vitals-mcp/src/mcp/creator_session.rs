@@ -92,20 +92,20 @@ fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-fn new_id(prefix: &str) -> String {
+pub(super) fn new_id(prefix: &str) -> String {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
     let salt = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     format!("{prefix}{:016x}{:04x}", nanos ^ (salt << 32), salt & 0xffff)
 }
 
-fn sessions_db(data_home: &Path) -> Result<PathBuf, ToolError> {
+pub(super) fn sessions_db(data_home: &Path) -> Result<PathBuf, ToolError> {
     let directory = data_home.join("state/creator");
     std::fs::create_dir_all(&directory).map_err(|_| ToolError::new("storage_unavailable", "Creator data directory is not writable; session bookkeeping needs it."))?;
     Ok(directory.join("sessions.sqlite"))
 }
 
-fn open_db(path: &Path, read_only: bool) -> Result<rusqlite::Connection, ToolError> {
+pub(super) fn open_db(path: &Path, read_only: bool) -> Result<rusqlite::Connection, ToolError> {
     let flags = if read_only {
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
     } else {
@@ -118,7 +118,7 @@ fn open_db(path: &Path, read_only: bool) -> Result<rusqlite::Connection, ToolErr
     Ok(db)
 }
 
-fn ensure_schema(db: &rusqlite::Connection) -> Result<(), ToolError> {
+pub(super) fn ensure_schema(db: &rusqlite::Connection) -> Result<(), ToolError> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS creator_sessions (
             session_id TEXT PRIMARY KEY, agent_id TEXT NOT NULL,
@@ -185,7 +185,17 @@ fn ensure_schema(db: &rusqlite::Connection) -> Result<(), ToolError> {
             kind TEXT NOT NULL, source TEXT NOT NULL, trust_level TEXT NOT NULL,
             summary TEXT NOT NULL, data_json TEXT NOT NULL, created_at_ms INTEGER NOT NULL,
             UNIQUE(task_id, seq));
-        CREATE INDEX IF NOT EXISTS creator_task_events_cursor ON creator_task_events(task_id,event_id);",
+        CREATE INDEX IF NOT EXISTS creator_task_events_cursor ON creator_task_events(task_id,event_id);
+        -- COMM-02 任务作用域工具授权：token 只以 SHA-256 落库；执行器拉起的 creator
+        -- MCP server 按 token 取回记录并在每次 tools/call 前核对作用域/TTL/预算。
+        -- 不存在任何含 commit/publish 能力的 grant：正式保存只走用户确认流程。
+        CREATE TABLE IF NOT EXISTS creator_task_tool_grants (
+            token_hash TEXT PRIMARY KEY, grant_id TEXT NOT NULL, task_id TEXT NOT NULL,
+            attempt INTEGER NOT NULL, plan_revision INTEGER NOT NULL,
+            artifacts_json TEXT NOT NULL, reference_json TEXT NOT NULL DEFAULT '[]',
+            max_tool_calls INTEGER NOT NULL, tool_calls INTEGER NOT NULL DEFAULT 0,
+            expires_at_ms INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, created_at_ms INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS creator_task_tool_grants_task ON creator_task_tool_grants(task_id);",
     ).map_err(|error| ToolError::new("storage_unavailable", format!("sessions schema unavailable: {error}")))?;
     {
         let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('creator_studio_tasks') WHERE name='target_refs_json')",
@@ -382,14 +392,14 @@ fn event_notifications() -> &'static (Mutex<u64>, Condvar) {
     NOTIFY.get_or_init(|| (Mutex::new(0),Condvar::new()))
 }
 
-fn notify_event_subscribers() {
+pub(super) fn notify_event_subscribers() {
     let (lock,condition) = event_notifications();
     let mut generation = lock.lock().unwrap_or_else(|error| error.into_inner());
     *generation = generation.saturating_add(1);
     condition.notify_all();
 }
 
-fn append_event(tx: &rusqlite::Transaction<'_>, task_id: &str, kind: &str, source: &str,
+pub(super) fn append_event(tx: &rusqlite::Transaction<'_>, task_id: &str, kind: &str, source: &str,
     trust_level: &str, summary: &str, data: &Value) -> Result<Value, ToolError> {
     if !matches!(kind,"accepted" | "plan" | "progress" | "executor-output" | "preview" | "evidence" | "failure" | "cancel" | "review")
         || summary.is_empty() || summary.chars().count() > 240 || task_canonical_json(data)?.len() > 4 * 1024 {
@@ -828,7 +838,7 @@ pub fn register_playtest_job(data_home: &Path, response: &Value) {
     }
 }
 
-fn valid_playtest_run_id(value: &str) -> bool {
+pub(super) fn valid_playtest_run_id(value: &str) -> bool {
     let bytes = value.as_bytes();
     !bytes.is_empty() && bytes.len() <= 128 && bytes[0].is_ascii_alphanumeric()
         && bytes.iter().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b':' | b'-'))
@@ -1874,6 +1884,14 @@ pub fn task_execute_with_executor(data_home: &Path, payload: &Value, executor: &
     };
     // 会话化执行器（ACP）的回合含多轮工具调用，上限放宽到 10 分钟；任务仍可随时取消。
     let timeout_ms = payload.get("timeoutMs").and_then(Value::as_u64).unwrap_or(90_000).clamp(100, 600_000);
+    // COMM-02.1：执行模式。proposal 是既有路径（默认）；tool-driven 走 MCP 工具
+    // 自主创作，结果由宿主从本轮 grant 的工具证据核验，不解析 Agent 的最终文本。
+    let execution_mode = match payload.get("executionMode") {
+        None => super::creator_agent_executor::ExecutionMode::Proposal,
+        Some(Value::String(value)) if value == "proposal" => super::creator_agent_executor::ExecutionMode::Proposal,
+        Some(Value::String(value)) if value == "tool-driven" => super::creator_agent_executor::ExecutionMode::ToolDriven,
+        _ => return Err(ToolError::new("invalid_argument", "`executionMode` must be \"proposal\" or \"tool-driven\".")),
+    };
     // executor 参数形态："codex" | "acp"（默认通道）| "acp:<agentId>"（注册表条目）。
     let requested_executor = payload.get("executor").and_then(Value::as_str).unwrap_or("codex");
     let executor_name: String = match requested_executor {
@@ -1892,6 +1910,13 @@ pub fn task_execute_with_executor(data_home: &Path, payload: &Value, executor: &
     // PR10：code-game 任务的真实工作面是 build/test 判据（代码工具族产出），不是
     // 宿主 Preview；project/city/story 仍要求 agent-preview。
     let code_game_task = task["artifact"]["kind"].as_str() == Some("code-game");
+    // 合同 §9.1：tool-driven 首切片只支持受限 ACP 会话与 project/city/story 工件；
+    // 不支持时如实拒绝，绝不静默降级成 proposal。
+    if execution_mode == super::creator_agent_executor::ExecutionMode::ToolDriven
+        && (code_game_task || !(executor_name == "acp" || executor_name.starts_with("acp:"))) {
+        return Err(ToolError::new("creator_task_execution_mode_unsupported",
+            "Tool-driven execution currently requires an ACP agent and a creator-project/city/story artifact."));
+    }
     // PR11：ready 是首轮执行；repairing 是预算内修复轮入口（只有 code-game 会进入
     // 该相位）。其余相位不可执行。
     let repair_entry = phase == "repairing";
@@ -1945,6 +1970,13 @@ pub fn task_execute_with_executor(data_home: &Path, payload: &Value, executor: &
         rusqlite::params![task_id,json!({"execution":{"operationId":operation_id,"executor":executor_name,"status":"executing","attempt":attempt} }).to_string(),now_ms()]).map_err(|error| ToolError::new("storage_unavailable", format!("{error}")))?;
     let push_agent_id = format!("{executor_name}:{task_id}");
     connection_upsert(&tx,&push_agent_id,&session_id,ConnectionUpdate { executor:Some(connection_executor),transport:Some(if executor_name.starts_with("acp") { "acp-stdio" } else { "mcp-stdio" }),state:"busy",capabilities:Some(vec!["task.execute".into(),"events.publish".into()]),stable_error:None,at_ms:now_ms() })?;
+    // COMM-02.1：tool-driven 模式在本事务内签发任务工具授权（token 只随执行器
+    // 请求下发给 MCP server 进程；grant_id 写进本轮工具证据，回合判定按它取界）。
+    let (tool_grant_token, tool_grant_id) = if execution_mode == super::creator_agent_executor::ExecutionMode::ToolDriven {
+        crate::mcp::creator_task_grants::issue_in_tx(&tx, &task_id, expected_plan_revision,
+            &[task["artifact"].clone()], &[], attempt, timeout_ms + 60_000,
+            crate::mcp::creator_task_grants::DEFAULT_MAX_TOOL_CALLS)?
+    } else { (String::new(), String::new()) };
     tx.commit().map_err(|error| ToolError::new("storage_unavailable", format!("{error}")))?;
     execution_cancellations().lock().unwrap_or_else(|error| error.into_inner()).insert(task_id.clone(), cancelled.clone());
     let _ = append_event_db(data_home,&task_id,"progress",executor_name,"host-observed","执行器进程已启动",&json!({"executor":executor_name,"phase":"executing","attempt":attempt}));
@@ -1977,6 +2009,8 @@ pub fn task_execute_with_executor(data_home: &Path, payload: &Value, executor: &
         target_refs: if task["targetRefs"].is_null() { None } else { Some(task["targetRefs"].clone()) },
         plan_revision: expected_plan_revision, timeout: std::time::Duration::from_millis(timeout_ms), include_viewport,
         repair_diagnostics,
+        execution_mode,
+        tool_grant: Some(tool_grant_token.clone()),
     };
     let heartbeat_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let heartbeat_home = data_home.to_path_buf();
@@ -2013,6 +2047,9 @@ pub fn task_execute_with_executor(data_home: &Path, payload: &Value, executor: &
     if current_phase == "cancelled" {
         connection_upsert(&tx,&push_agent_id,&session_id,ConnectionUpdate { executor:None,transport:None,state:"offline",capabilities:None,stable_error:Some(Some("codex_cancelled")),at_ms:now_ms() })?;
         tx.commit().map_err(|error| ToolError::new("storage_unavailable", error.to_string()))?;
+        if execution_mode == super::creator_agent_executor::ExecutionMode::ToolDriven {
+            let _ = crate::mcp::creator_task_grants::revoke(data_home, &task_id);
+        }
         return Err(ToolError::new("codex_cancelled", "Task execution was cancelled."));
     }
     if current_phase != "executing" || current_plan != expected_plan_revision {
@@ -2044,7 +2081,19 @@ pub fn task_execute_with_executor(data_home: &Path, payload: &Value, executor: &
         .and_then(|success| success.preview["buildId"].as_str())
         .filter(|value| valid_content_digest(value))
         .map(str::to_owned);
-    let result = match result {
+    let result = if execution_mode == super::creator_agent_executor::ExecutionMode::ToolDriven {
+        // COMM-02.1：Agent 的最终文本不参与判定——任务结论只来自本轮 grantId 下
+        // 的交付工具成功证据（VerifiedOutcome：无证据按 preview_required 收尾）。
+        match crate::mcp::creator_task_grants::verified_outcome(&tx, &task_id, expected_plan_revision, &tool_grant_id, &task["artifact"]) {
+            Ok(Some(outcome)) => Ok((super::creator_agent_executor::AgentExecutionSuccess {
+                summary: format!("tool-driven：交付证据来自 {}", outcome.tool), preview: outcome.result.clone() },
+                outcome.preview_id, Value::Null)),
+            Ok(None) => Err(ToolError::new("preview_required",
+                "Tool-driven execution produced no qualifying deliverable evidence; the agent's final summary is never treated as completion.")),
+            Err(error) => Err(error),
+        }
+    } else {
+        match result {
         Ok(success) => {
             if code_game_task {
                 // code-game：宿主不产 Preview。执行器回块必须携带它真实指认的
@@ -2064,6 +2113,7 @@ pub fn task_execute_with_executor(data_home: &Path, payload: &Value, executor: &
             }
         }
         Err(error) => Err(error),
+        }
     };
     match result {
         Ok((success, work_id, verified)) => {
@@ -2103,6 +2153,9 @@ pub fn task_execute_with_executor(data_home: &Path, payload: &Value, executor: &
             let result = json!({"taskId":task_id,"phase":"awaiting-review","proposedChangeSetId":work_id,"lastEvidenceId":last_evidence_id});
             task_save_receipt(&tx, &operation_id, &hash, &result)?;
             tx.commit().map_err(|error| ToolError::new("storage_unavailable", format!("{error}")))?;
+            if execution_mode == super::creator_agent_executor::ExecutionMode::ToolDriven {
+                let _ = crate::mcp::creator_task_grants::revoke(data_home, &task_id);
+            }
             connection_upsert(&db,&push_agent_id,&session_id,ConnectionUpdate { executor:None,transport:None,state:"offline",capabilities:None,stable_error:Some(None),at_ms:now_ms() })?;
             notify_event_subscribers();
             task_payload(data_home, &task_id)
@@ -2170,11 +2223,33 @@ pub fn task_execute_with_executor(data_home: &Path, payload: &Value, executor: &
                 rusqlite::params![task_id,json!({"execution":{"operationId":operation_id,"executor":executor_name,"status":"failed","code":error.code} }).to_string(),json!({"code":error.code}).to_string(),now_ms()]).map_err(|error| ToolError::new("storage_unavailable", format!("{error}")))?;
             append_event(&tx,&task_id,"failure","host","host-observed","执行器运行失败",&json!({"code":error.code,"message":error.message.chars().take(400).collect::<String>(),"executor":executor_name,"phase":"failed"}))?;
             tx.commit().map_err(|error| ToolError::new("storage_unavailable", format!("{error}")))?;
+            if execution_mode == super::creator_agent_executor::ExecutionMode::ToolDriven {
+                let _ = crate::mcp::creator_task_grants::revoke(data_home, &task_id);
+            }
             connection_upsert(&db,&push_agent_id,&session_id,ConnectionUpdate { executor:None,transport:None,state:"offline",capabilities:None,stable_error:Some(Some(if valid_connection_error(error.code) { error.code } else { "executor_failed" })),at_ms:now_ms() })?;
             notify_event_subscribers();
             Err(error)
         }
     }
+}
+
+/// Studio 桥的渲染回执回传：定位任务当前轮次的 grant，把回执与候选逐字段核对后
+/// 落 `render` 证据。回执只能来自可信通道（本方法不在 MCP 工具表里）。
+fn task_render_evidence(data_home: &Path, payload: &Value) -> Result<Value, ToolError> {
+    let task_id = task_id_arg(payload, "taskId")?;
+    let plan_revision = task_revision_arg(payload, "planRevision")?;
+    let receipt = super::creator_task_grants::parse_render_receipt(
+        payload.get("receipt").ok_or_else(|| ToolError::new("invalid_argument", "`receipt` is required."))?)?;
+    let db = open_db(&sessions_db(data_home)?, false)?;
+    ensure_schema(&db)?;
+    // 本轮 grant = 该任务最新签发的一张（回合结束后已吊销，但证据按 grantId 归属；
+    // 回执晚于回合到达是正常的——渲染可能还在进行）。
+    let grant_id: String = db.query_row(
+        "SELECT grant_id FROM creator_task_tool_grants WHERE task_id=?1 ORDER BY created_at_ms DESC, rowid DESC LIMIT 1",
+        [&task_id], |row| row.get(0)).optional().map_err(|error| ToolError::new("storage_unavailable", error.to_string()))?
+        .ok_or_else(|| ToolError::new("creator_task_grant_invalid", "This task never ran in tool-driven mode."))?;
+    let evidence_id = super::creator_task_grants::record_render_evidence(data_home, &task_id, plan_revision, &grant_id, &receipt)?;
+    Ok(json!({"taskId":task_id,"evidenceId":evidence_id,"kind":"render","trustLevel":"host-observed"}))
 }
 
 fn task_execute(data_home: &Path, payload: &Value, creator_binary: Option<&std::path::Path>) -> Result<Value, ToolError> {
@@ -2256,9 +2331,22 @@ pub fn confirm_task_save(
     if preview["baseRevision"].as_u64() != Some(expected_revision) {
         return Err(ToolError::new("revision_conflict", "The reviewed preview is bound to a different baseline."));
     }
+    // COMM-02.1 步骤 5（W06）：场景候选的 Rendered 证据是确认前置（合同 §4 第 7-8 项、
+    // 评审决定「City Scene 必须有 Rendered」）。宿主从**自己账本**重读步骤 4 落账的
+    // 回执证据——不要求确认请求携带回执，也不采信任何调用方自述。
+    let render_receipt: Option<Value> = tx.query_row(
+        "SELECT data_json FROM creator_studio_task_evidence WHERE task_id=?1 AND plan_revision=?2 AND kind='render' AND trust_level='host-observed' ORDER BY created_at_ms DESC,rowid DESC LIMIT 1",
+        rusqlite::params![task_id,plan_revision], |row| row.get(0),
+    ).optional().map_err(storage_error)?
+        .and_then(|raw: String| serde_json::from_str(&raw).ok());
+    if preview.get("candidateRef").is_some() && render_receipt.is_none() {
+        return Err(ToolError::new("creator_render_receipt_required",
+            "This City scene candidate was never rendered; open the candidate in Studio and let the renderer produce a frame first."));
+    }
     tx.commit().map_err(storage_error)?;
 
-    let commit_revision = match commit(&json!({"artifact":artifact,"preview":preview})) {
+    let commit_revision = match commit(&json!({"artifact":artifact,"preview":preview,
+        "renderReceipt":render_receipt})) {
         Ok(revision) => revision,
         Err(code) => {
             // Domain CAS and preview errors establish that this commit did not land.
@@ -2766,6 +2854,9 @@ pub fn task_dispatch(data_home: &Path, method: &str, payload: &Value, creator_bi
         "creator.task.plan.approve" => task_plan_approve(data_home, payload),
         "creator.task.status" => task_payload(data_home, task_id_arg(payload, "taskId")?.as_str()),
         "creator.task.execute" => task_execute(data_home, payload, creator_binary),
+        // COMM-02.1 步骤 4：Studio 桥交回渲染回执 → Host 核对后落 render 证据。
+        // 只经 task_dispatch（可信通道）可达；MCP 工具面不注册此方法，Agent 到不了。
+        "creator.task.render_evidence" => task_render_evidence(data_home, payload),
         "creator.task.evidence.append" => task_evidence_append(data_home, payload),
         "creator.task.evidence.list" => {
             let task = task_payload(data_home, task_id_arg(payload, "taskId")?.as_str())?;
@@ -3654,6 +3745,95 @@ mod tests {
         task_dispatch(&home, "creator.task.evidence.append", &studio_evidence(task_id, "execute-manual", "creator-declared"), None).unwrap();
         let accepted = task_dispatch(&home, "creator.task.review.accept", &json!({"taskId":task_id,"planRevision":1,"expectedArtifactRevision":3,"reviewerNote":"Accept after preview","operationId":"execute-accept"}), None).unwrap();
         assert_eq!(accepted["phase"], "accepted");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// COMM-02.1 测试执行器：模拟「creator MCP server 侧」在执行期间把交付工具
+    /// 结果写成宿主证据——这正是真实链路里 dispatch_with_grant 做的事。没有
+    /// grant 就如实报错（tool-driven 模式下请求必带 token）。
+    struct ToolEvidenceSeedingExecutor { ok: bool }
+    impl super::super::creator_agent_executor::CreatorAgentExecutor for ToolEvidenceSeedingExecutor {
+        fn execute(&self, request: super::super::creator_agent_executor::AgentExecutionRequest,
+            _cancelled: &std::sync::atomic::AtomicBool) -> Result<super::super::creator_agent_executor::AgentExecutionSuccess, ToolError> {
+            let token = request.tool_grant.as_deref()
+                .ok_or_else(|| ToolError::new("preview_required", "test executor requires a grant token"))?;
+            let grant = crate::mcp::creator_task_grants::load(&request.data_home, token, super::now_ms())
+                .unwrap().expect("grant must load inside the execution window");
+            let result = if self.ok {
+                Ok(json!({"ok":true,"data":{"previewId":"preview-tool","baseRevision":request.artifact["expectedRevision"]}}))
+            } else {
+                Err(ToolError::new("creator_preview_invalid", "seeded failure"))
+            };
+            crate::mcp::creator_task_grants::record_outcome(&request.data_home, &grant, "creator_scene_preview", &result).unwrap();
+            Ok(super::super::creator_agent_executor::AgentExecutionSuccess {
+                summary: "tool-driven turn finished".into(), preview: Value::Null })
+        }
+    }
+
+    fn tool_driven_task_ready(home: &Path, session_id: &str, operation_prefix: &str) -> String {
+        prepare_artifact(home, "project-1", 3);
+        let created = task_dispatch(home, "creator.task.create", &studio_goal_with_preview(session_id, &format!("{operation_prefix}-goal")), None).unwrap();
+        let task_id = created["taskId"].as_str().unwrap().to_owned();
+        task_dispatch(home, "creator.task.plan.submit", &studio_plan(&task_id, 1, &format!("{operation_prefix}-plan")), None).unwrap();
+        task_dispatch(home, "creator.task.plan.approve", &json!({"taskId":task_id,"planRevision":1,"expectedArtifactRevision":3,"operationId":format!("{operation_prefix}-approve")}), None).unwrap();
+        task_id
+    }
+
+    #[test]
+    fn tool_driven_execution_verifies_outcome_from_this_rounds_tool_evidence() {
+        let home = temp_home();
+        let session = session_open(&home, &json!({"agentId":"studio-local","projectId":"project-1"})).unwrap();
+        let session_id = session["data"]["sessionId"].as_str().unwrap();
+        let task_id = tool_driven_task_ready(&home, session_id, "td-ok");
+        let executor = ToolEvidenceSeedingExecutor { ok: true };
+        let executed = task_execute_with_executor(&home, &json!({"taskId":task_id,"expectedPlanRevision":1,
+            "expectedArtifactRevision":3,"operationId":"td-ok-run","executionMode":"tool-driven","executor":"acp"}), &executor).unwrap();
+        // 结论来自本轮 grant 的工具证据：awaiting-review + Host Preview 证据。
+        assert_eq!(executed["phase"], "awaiting-review");
+        assert_eq!(executed["proposedChangeSetId"], "preview-tool");
+        // 两条证据：本轮 tool-call 记录 + Host Preview 证据（全部 host-observed）。
+        assert_eq!(executed["evidence"].as_array().unwrap().len(), 2);
+        let kinds: Vec<&str> = executed["evidence"].as_array().unwrap().iter().map(|item| item["kind"].as_str().unwrap()).collect();
+        assert!(kinds.contains(&"tool-call") && kinds.contains(&"preview"), "kinds={kinds:?}");
+        assert!(executed["evidence"].as_array().unwrap().iter().all(|item| item["trustLevel"] == "host-observed"));
+        // 回合结束：grant 已吊销，迟到的工具调用一律拒绝。
+        // 吊销断言：本任务的 grant 全部 revoked（用真实 token 查不到，负样本查得到 None）。
+        let grant_row: i64 = {
+            let db = super::open_db(&super::sessions_db(&home).unwrap(), false).unwrap();
+            db.query_row("SELECT revoked FROM creator_task_tool_grants WHERE task_id=?1", [task_id.as_str()], |row| row.get(0)).unwrap()
+        };
+        assert_eq!(grant_row, 1, "grant must be revoked after the round");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn tool_driven_execution_fails_closed_without_qualifying_evidence() {
+        let home = temp_home();
+        let session = session_open(&home, &json!({"agentId":"studio-local","projectId":"project-1"})).unwrap();
+        let session_id = session["data"]["sessionId"].as_str().unwrap();
+        let task_id = tool_driven_task_ready(&home, session_id, "td-noev");
+        // 执行器成功返回但零工具证据：Agent 的「成功」不是完成依据。
+        let error = task_execute_with_executor(&home, &json!({"taskId":task_id,"expectedPlanRevision":1,
+            "expectedArtifactRevision":3,"operationId":"td-noev-run","executionMode":"tool-driven","executor":"acp"}), &crate::mcp::creator_agent_executor::tests::FakeExecutor::success()).unwrap_err();
+        assert_eq!(error.code, "preview_required");
+        let status = task_dispatch(&home, "creator.task.status", &json!({"taskId":task_id}), None).unwrap();
+        assert_eq!(status["phase"], "failed");
+        let events = events_subscribe(&home,&json!({"taskId":task_id,"limit":50})).unwrap();
+        let serialized = serde_json::to_string(&events).unwrap();
+        assert!(serialized.contains("preview_required"), "失败事件必须可复核：{serialized}");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn tool_driven_execution_rejects_unsupported_combinations() {
+        let home = temp_home();
+        let session = session_open(&home, &json!({"agentId":"studio-local","projectId":"project-1"})).unwrap();
+        let session_id = session["data"]["sessionId"].as_str().unwrap();
+        let task_id = tool_driven_task_ready(&home, session_id, "td-gate");
+        // 默认执行器是 codex：tool-driven 只支持 ACP——如实拒绝，不静默降级成 proposal。
+        let error = task_execute_with_executor(&home, &json!({"taskId":task_id,"expectedPlanRevision":1,
+            "expectedArtifactRevision":3,"operationId":"td-gate-run","executionMode":"tool-driven"}), &crate::mcp::creator_agent_executor::tests::FakeExecutor::success()).unwrap_err();
+        assert_eq!(error.code, "creator_task_execution_mode_unsupported");
         std::fs::remove_dir_all(home).unwrap();
     }
 

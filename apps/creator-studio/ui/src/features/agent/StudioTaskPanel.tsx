@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { canApproveTaskPlan, canCancelTask, canContinueRepairTask, canExecuteTask, canReviewTask, canReviseTaskPlan, isDefaultStudioPlan, normalizeStudioGoal, studioPhaseLabel, type StudioTargetRef, type StudioTaskPhase } from "../../contracts/studioTask";
 import type { StudioTaskController } from "./useStudioTasks";
 import { AgentDecisionCard } from "./AgentDecisionCard";
 import { AgentErrorBanner } from "./AgentErrorBanner";
-import { buildSessionTimelineRows, foldActiveEvents } from "./sessionTimeline";
+import { buildSessionTimelineRows, eventTrust, foldActiveEvents, latestRenderEvidence, projectToolCallTruncation, projectToolCalls } from "./sessionTimeline";
+import { AgentToolCallList } from "./AgentToolCallList";
 import { SessionTimeline } from "./SessionTimelineView";
 import { useStopPhase } from "./useStopPhase";
 import { useLiveRegion } from "./useLiveRegion";
@@ -69,6 +70,10 @@ export function StudioTaskPanel({ controller, goal, onGoalChange, projectReady, 
     busy, error, executor, startTask, viewportAttachmentScope, approvePlan, revisePlan, executeTask, confirmSave, rejectReview, cancelTask, refreshTask, history } = controller;
   const [viewportExecutor, setViewportExecutor] = useState("");
   useEffect(() => { setViewportExecutor(""); }, [executor]);
+  // COMM-02.1：工具驱动执行开关——仅当所选通道声明 toolDriven 能力时可见；
+  // 默认关闭（proposal 仍是默认路径，真实 ACP 验收通过前不翻转默认值）。
+  const [toolDrivenEnabled, setToolDrivenEnabled] = useState(false);
+  useEffect(() => { setToolDrivenEnabled(false); }, [executor]);
   const [reviewNote, setReviewNote] = useState("");
   const [committing, setCommitting] = useState(false);
   const [commitResult, setCommitResult] = useState("");
@@ -112,6 +117,8 @@ export function StudioTaskPanel({ controller, goal, onGoalChange, projectReady, 
   const executors = capabilities?.executors ?? [];
   const executorStatus = executors.find(item => item.id === executor);
   const badge = executorStatus ? executorBadge(executorStatus) : null;
+  const executorSupportsToolDriven = executorStatus?.toolDriven === true;
+  useEffect(() => { if (!executorSupportsToolDriven) setToolDrivenEnabled(false); }, [executorSupportsToolDriven]);
   // R3/P0：所选执行器不可用时禁止开始创作，原因直接可见。
   const chosenUnavailable = !executor || !badge || badge.disabled;
   const viewportConsent = viewportAttachmentScope && executor.startsWith("acp:") ? JSON.stringify([viewportAttachmentScope, executor]) : "";
@@ -120,6 +127,12 @@ export function StudioTaskPanel({ controller, goal, onGoalChange, projectReady, 
     <label className="agent-viewport-attachment"><span><input type="checkbox" checked={includeViewport} disabled={busy || chosenUnavailable || !projectReady}
       onChange={event => setViewportExecutor(event.target.checked ? viewportConsent : "")} /> 附上当前视口截图</span>
       <small className="muted">截图会发送给所选 Agent，联网 Agent 可能将图片交给模型服务。</small>
+    </label>
+  );
+  const toolDrivenOption = executorSupportsToolDriven && (
+    <label className="agent-tool-driven-attachment"><span><input type="checkbox" checked={toolDrivenEnabled} disabled={busy || chosenUnavailable || !projectReady}
+      onChange={event => setToolDrivenEnabled(event.target.checked)} /> 工具驱动执行</span>
+      <small className="muted">Agent 将直接调用工具修改候选并留下 Host 证据；保存仍需你在预览后确认。</small>
     </label>
   );
   const pendingDraft = useRef<{ previousTaskId?: string; submitted: string; draft: string } | null>(null);
@@ -141,15 +154,15 @@ export function StudioTaskPanel({ controller, goal, onGoalChange, projectReady, 
     onGoalChange(targetSuffix && original.endsWith(targetSuffix) ? original.slice(0, -targetSuffix.length) : original);
     composerInput.current?.focus();
   };
-  const dispatchGoal = (draft: string, withViewport: boolean) => {
+  const dispatchGoal = (draft: string, withViewport: boolean, withToolDriven = false) => {
     const text = normalizeStudioGoal(draft);
     if (!text) return;
     pendingDraft.current = { previousTaskId: task?.taskId, submitted: text + targetSuffix, draft };
     setViewportExecutor("");
     setReviewNote(""); setCommitResult("");
-    void startTask(text + targetSuffix, executor, withViewport, targetRefs);
+    void startTask(text + targetSuffix, executor, withViewport, targetRefs, withToolDriven);
   };
-  const send = () => { if (canSend) dispatchGoal(goal, includeViewport); };
+  const send = () => { if (canSend) dispatchGoal(goal, includeViewport, toolDrivenEnabled); };
   // 排队下一条：任务落终态且勾选「结束后自动发送」时发送草稿（回合边界排队）。
   useEffect(() => {
     if (!autoSendNext || !taskSettled) return;
@@ -158,7 +171,7 @@ export function StudioTaskPanel({ controller, goal, onGoalChange, projectReady, 
     if (busy || !projectReady || !studioOnline || sessionStatus !== "available" || chosenUnavailable) return;
     if (targetReference && targetReferenceStatus !== "current") return;
     setAutoSendNext(false);
-    dispatchGoal(draft, false);
+    dispatchGoal(draft, false, toolDrivenEnabled);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoSendNext, taskSettled, goal, busy, projectReady, studioOnline, sessionStatus, chosenUnavailable, targetReferenceStatus, task]);
   // 相位转换播报（读屏；settle 行的内容随相位而来，这里播一次即可）。
@@ -173,6 +186,12 @@ export function StudioTaskPanel({ controller, goal, onGoalChange, projectReady, 
   }, [task, error, failureCode, announce]);
   useEffect(() => { if (commitResult) announce(commitResult); }, [commitResult, announce]);
   const fold = foldActiveEvents(events);
+  // COMM-01：按 callId 聚合的工具调用（取每个调用的最新快照），对重复/重连重放幂等。
+  const toolCalls = useMemo(() => projectToolCalls(events), [events]);
+  // 宿主跟踪上限的截断标记：没有超出上限时为 null。
+  const toolCallTruncation = useMemo(() => projectToolCallTruncation(events), [events]);
+  // COMM-02.1：渲染回执证据（W05 回执经 Studio 桥核对后由 Host 落账）。
+  const renderEvidence = useMemo(() => task ? latestRenderEvidence(task.evidence) : null, [task]);
   const rows = buildSessionTimelineRows({ history: history.tasks, truncated: history.truncated,
     activeTask: task ? { taskId: task.taskId, phase: task.phase, humanRequest: task.humanRequest } : null,
     events, subscriptionStatus });
@@ -210,13 +229,18 @@ export function StudioTaskPanel({ controller, goal, onGoalChange, projectReady, 
       {(task.phase === "executing" || task.phase === "validating") && (fold.latest || fold.foldCount > 0) &&
         <p className="agent-latest-event">已执行 {events.length} 步{fold.latest ? ` · 最近：${fold.latest}` : ""}</p>}
     </>}
+    {/* Agent 工具调用（执行器上报）与下面的 Host 验证状态分开展示：调用成功 ≠ 已保存。 */}
+    {toolCalls.length > 0 && <AgentToolCallList calls={toolCalls} taskPhase={task.phase} truncation={toolCallTruncation} />}
+    {/* Host 落账的渲染回执：画面已真实画出该候选修订（也不是保存依据）。 */}
+    {renderEvidence && <p className="agent-latest-event" role="status">渲染回执已核对 · 候选 {renderEvidence.candidateId} r{renderEvidence.candidateRevision} · 帧 {renderEvidence.generation}/{renderEvidence.frameId}</p>}
     {(connectionError || subscriptionError) && <p className="library-error" role="alert">{connectionError && `心跳：${connectionError} `}{subscriptionError && `订阅：${subscriptionError}；将从最后确认的位置继续。`}</p>}
     {task && (canApproveTaskPlan(task) || canExecuteTask(task)) && <AgentDecisionCard title={canExecuteTask(task) ? "准备执行" : "确认创作计划"}>
       <ol>{task.steps.map(step => <li key={step.stepId}>{step.title}</li>)}</ol>
       {canExecuteTask(task) && viewportOption}
+      {canExecuteTask(task) && toolDrivenOption}
       {canExecuteTask(task) && (!studioOnline || chosenUnavailable) && <p className="muted">连接可用的 Agent 后即可执行。</p>}
       <div className="actions">
-        {canExecuteTask(task) && <button disabled={busy || !studioOnline || chosenUnavailable} onClick={() => { setViewportExecutor(""); void executeTask(executor, includeViewport); }}>开始执行</button>}
+        {canExecuteTask(task) && <button disabled={busy || !studioOnline || chosenUnavailable} onClick={() => { setViewportExecutor(""); void executeTask(executor, includeViewport, toolDrivenEnabled); }}>开始执行</button>}
         {canApproveTaskPlan(task) && <button disabled={busy} onClick={() => void approvePlan()}>{isDefaultStudioPlan(task) ? "批准默认计划" : "批准计划"}</button>}
         {canReviseTaskPlan(task) && <button className="secondary" disabled={busy} onClick={() => void revisePlan()}>退回计划</button>}
       </div>
@@ -256,8 +280,8 @@ export function StudioTaskPanel({ controller, goal, onGoalChange, projectReady, 
       <summary className="section-title">详情（过程与证据）</summary>
       <div className="studio-evidence-list">
         {events.length === 0 ? <p className="muted">尚无事件。</p> : events.map(item => <article key={item.eventId}>
-          {/* R2：默认视图只有「时间 · 摘要」；kind/trustLevel/eventId 收进原始记录。 */}
-          <p>{new Date(item.createdAtMs).toLocaleTimeString()} · {item.summary}</p>
+          {/* R2：默认视图只有「时间 · 摘要」+ 来源标记（COMM-01：Agent 上报与 Host 观测分开可见）；eventId 收进原始记录。 */}
+          <p><span className={`agent-trust is-${eventTrust(item.trustLevel).kind}`} title={`信任级 ${item.trustLevel}`}>{eventTrust(item.trustLevel).label}</span> {new Date(item.createdAtMs).toLocaleTimeString()} · {item.summary}</p>
           <details className="agent-raw-record"><summary>原始记录</summary>
             <code>#{item.seq} · {item.kind} · {item.trustLevel} · {item.source} · eventId {item.eventId}</code>
           </details>
@@ -301,6 +325,7 @@ export function StudioTaskPanel({ controller, goal, onGoalChange, projectReady, 
       </div>}
       {canStart && !autoSendNext && submissionGoal.length > 4000 && <small role="alert">请缩短目标，含关联对象最多 4000 字。</small>}
       {canStart && viewportOption}
+      {canStart && toolDrivenOption}
       <div className="agent-compose-tools">
         <button type="submit" disabled={!canSend}
           title={`发送任务（⌘ / Ctrl + Enter）${sendDisabledReason ? ` · ${sendDisabledReason}` : ""}`}

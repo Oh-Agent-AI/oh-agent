@@ -240,3 +240,22 @@ test("PR11 repairing phase and repair budget projection parse with frozen criter
   // 未冻结（criteriaRevision=0/null）与 unknown 相位守卫保持既有语义。
   assert.equal(parseStudioTask({ ...task, phase: "repairing", repair: { rounds: 0, maxRounds: 0, maxTokens: null, wallClockMs: null, startedAtMs: null, lastFailure: null } }).repair?.rounds, 0);
 });
+
+test("executor status parses optional toolDriven support without breaking old hosts", () => {
+  const status = parseStudioCapabilityStatus({
+    studioOnline: true,
+    capabilities: [],
+    connections: [],
+    acpAgents: [],
+    executors: [
+      { id: "acp:claude-code", name: "Claude Code", available: true, toolDriven: true, modes: [{ id: "plan", restricted: true, label: "Plan" }] },
+      { id: "codex", name: "Codex CLI", available: true, toolDriven: false, modes: [{ id: "full-access", restricted: false, label: "Full" }] },
+      { id: "legacy", name: "Old Host Executor", available: true, modes: [{ id: "plan", restricted: true, label: "Plan" }] },
+    ],
+  });
+  const byId = new Map(status.executors.map(item => [item.id, item]));
+  assert.equal(byId.get("acp:claude-code")?.toolDriven, true);
+  assert.equal(byId.get("codex")?.toolDriven, false);
+  // 旧宿主没有 toolDriven 字段：缺省为不支持，不影响投影。
+  assert.equal(byId.get("legacy")?.toolDriven, undefined);
+});

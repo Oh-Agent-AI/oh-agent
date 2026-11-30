@@ -735,6 +735,48 @@ mod tests {
             ["cityId"].as_str().unwrap().to_owned()
     }
 
+    /// TC-E03/TC-E04（Trusted Confirmation 合同）：确认授权绑定候选修订与内容
+    /// 摘要——修订号前进、摘要不符都是 stale，正式作品不动。
+    #[test]
+    fn confirmation_of_a_modified_candidate_is_stale() {
+        let home = temp_home("w03-scene-stale-");
+        let city_id = new_city(&home);
+        let preview = preview_city_scene(&home, "owner", "studio-1", &city_id, 0, None, None, &scene_ops("plane-1", 0)).unwrap();
+        let candidate_id = preview["candidateId"].as_str().unwrap();
+        let digest = preview["sceneDigest"].as_str().unwrap();
+        let preview_id = preview["previewId"].as_str().unwrap();
+        let receipt = receipt_for(&preview);
+        // 修订号不符 → stale。
+        let stale_revision = commit_city_scene(&home, "owner", "studio-1", &city_id, candidate_id, 2,
+            digest, preview_id, 0, "op-stale-rev", true, &receipt).unwrap_err();
+        assert_eq!(stale_revision, "city_scene_candidate_stale");
+        // 摘要不符 → stale。
+        let other_digest = format!("sha256:{}", "b".repeat(64));
+        let stale_digest = commit_city_scene(&home, "owner", "studio-1", &city_id, candidate_id, 1,
+            &other_digest, preview_id, 0, "op-stale-digest", true, &receipt).unwrap_err();
+        assert_eq!(stale_digest, "city_scene_candidate_stale");
+        // 正式作品未动。
+        assert_eq!(crate::creator_cities::read_city(&home, &city_id).unwrap()["revision"].as_u64(), Some(0));
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    /// TC-E06（部分）：过期候选的确认 → 明确错误；丢弃后同样不可确认。
+    #[test]
+    fn confirmation_of_expired_or_discarded_candidates_fails_closed() {
+        let home = temp_home("w03-scene-expired-");
+        let city_id = new_city(&home);
+        let preview = preview_city_scene(&home, "owner", "studio-1", &city_id, 0, None, None, &scene_ops("plane-1", 0)).unwrap();
+        let candidate_id = preview["candidateId"].as_str().unwrap();
+        let digest = preview["sceneDigest"].as_str().unwrap();
+        let preview_id = preview["previewId"].as_str().unwrap();
+        let receipt = receipt_for(&preview);
+        discard_city_scene(&home, "owner", "studio-1", &city_id, candidate_id).unwrap();
+        let error = commit_city_scene(&home, "owner", "studio-1", &city_id, candidate_id, 1,
+            digest, preview_id, 0, "op-discarded", true, &receipt).unwrap_err();
+        assert_eq!(error, "city_scene_candidate_expired");
+        std::fs::remove_dir_all(home).ok();
+    }
+
     #[test]
     fn preview_rejects_more_than_sdk_operation_limit() {
         let home = temp_home("w03-scene-operation-limit-");

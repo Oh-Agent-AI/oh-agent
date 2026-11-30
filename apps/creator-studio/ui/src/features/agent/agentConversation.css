@@ -70,6 +70,28 @@
 @media (prefers-reduced-motion: reduce) { .agent-settle.is-working .agent-settle-dot { animation: none; } }
 .agent-history-boundary { text-align: center; font-size: 12px; padding: 4px 0; }
 
+/* COMM-01 工具调用列表：执行器上报的生命周期（与 Host 验证状态分开展示）。 */
+.agent-tool-calls { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid #d8e3de; border-radius: 10px; background: #f7faf8; color: #506b61; font-size: 12px; }
+.agent-tool-calls-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.agent-tool-calls-truncated { color: #6b5a2e; }
+.agent-tool-calls ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.agent-tool-calls li { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.agent-tool-calls li code { color: #17483b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-tool-calls li .muted { flex-shrink: 0; }
+.agent-tool-calls button { justify-self: start; }
+.agent-tool-status { width: 8px; height: 8px; border-radius: 50%; background: #8aa79b; flex-shrink: 0; }
+.agent-tool-calls li.is-running .agent-tool-status { background: #36785e; animation: agent-settle-pulse 1.4s ease-in-out infinite; }
+.agent-tool-calls li.is-succeeded .agent-tool-status { background: #36785e; }
+.agent-tool-calls li.is-failed .agent-tool-status { background: #a84937; }
+.agent-tool-calls li.is-cancelled .agent-tool-status, .agent-tool-calls li.is-unreported .agent-tool-status { background: #b9ab84; }
+@media (prefers-reduced-motion: reduce) { .agent-tool-calls li.is-running .agent-tool-status { animation: none; } }
+/* 来源标记：Agent 上报（暖色，执行器转述）与 Host 观测（绿色，宿主事实）一眼可分。 */
+.agent-trust { display: inline-block; padding: 0 6px; border-radius: 99px; font-size: 10px; line-height: 16px; color: #63748a; background: #f2f6f3; border: 1px solid #d8e3de; vertical-align: middle; }
+.agent-trust.is-agent { color: #6b5a2e; background: #faf6e8; border-color: #e3d7b3; }
+.agent-trust.is-host { color: #17483b; background: #e8f4ed; border-color: #77a993; }
+.agent-trust.is-studio { color: #2f4f7a; background: #eef3fa; border-color: #b9cbe3; }
+.agent-trust.is-client { color: #5a4a7a; background: #f3effa; border-color: #cfc3e3; }
+
 /* 跳底按钮：绝对定位在时间线容器底部（显示由 useTimelineFollow 防抖控制）。 */
 .agent-jump-bottom { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%);
   padding: 5px 12px; border: 1px solid #b9cbc3; border-radius: 99px; background: #ffffffee; color: #25473a;

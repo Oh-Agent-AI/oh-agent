@@ -394,6 +394,7 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, summary:focu
 /* ST-07: durable goal/plan/evidence, distinct from the disconnected executor. */
 .studio-task-panel { display: grid; gap: 12px; padding: 12px; border: 1px solid #3a504d; border-radius: 10px; background: #142321; }
 .agent-viewport-attachment { display: grid; gap: 4px; }
+.agent-tool-driven-attachment { display: grid; gap: 4px; }
 .studio-task-panel textarea { width: 100%; min-height: 76px; margin: 0; }
 .studio-next-goal { padding: 10px; border: 1px solid #3a504d; border-radius: 8px; overflow-wrap: anywhere; }
 .studio-next-goal p { margin: 6px 0 0; }

@@ -90,11 +90,22 @@ export function CreatorStudioApp() {
   const [projectCity, setProjectCity] = useState<ProjectCityState | null>(null);
   const [draftCityView, setDraftCityView] = useState<CityInstanceV1 | null>(null);
   const [citySceneCandidate, setCitySceneCandidate] = useState<WorldSceneCandidateProps | null>(null);
+  // COMM-02.1 步骤 4：渲染回执回流 Host。任务经 ref 读取（控制器先于 useStudioTasks 构造）。
+  const renderEvidenceTaskRef = useRef<{ taskId: string; planRevision: number } | null>(null);
+  // setMessage 在本组件更下方声明：经 ref 转发，避免使用先于声明。
+  const renderEvidenceMessageRef = useRef<(message: string) => void>(() => {});
   const citySceneController = useMemo(() => new CitySceneCandidateController({
     request: creatorRequest,
     editorSessionId: "creator-studio",
     onChange: candidate => setCitySceneCandidate(candidate),
-  }), []);
+    onReceipt: receipt => {
+      const task = renderEvidenceTaskRef.current;
+      if (!task || !receipt) return;
+      // 回执只能由渲染器产生并经 Studio 桥交回；失败只记消息，不影响预览本身。
+      void creatorRequest("creator.task.render_evidence", { taskId: task.taskId, planRevision: task.planRevision, receipt })
+        .catch(() => renderEvidenceMessageRef.current("渲染回执未能登记为任务证据。"));
+    },
+  }), [creatorRequest]);
   const [installedWorldView, setInstalledWorldView] = useState<CityWorldSnapshot | null>(null);
   const draftCityViewRef = useRef<CityInstanceV1 | null>(null);
   const cityOpenRequest = useRef(0);
@@ -186,6 +197,7 @@ export function CreatorStudioApp() {
     openWorkspacePanel("code");
   };
   const [message, setMessage] = useState("");
+  renderEvidenceMessageRef.current = setMessage;
   const [goalDraft, setGoalDraft] = useState("");
   const [projectGoals, setProjectGoals] = useState<ReadonlyMap<string, string>>(() => new Map());
   const updateProjectGoal = (projectId: string, goal: string) =>
@@ -273,6 +285,12 @@ export function CreatorStudioApp() {
     storyTaskActive ? false : !!(draftCityView || projectCityKey),
     storyTaskActive ? null : activeSessionId,
     executor => { void studioSessions.savePreferredExecutor(executor); });
+  // 回执归属的任务：只在 tool-driven 回合进行中（executing）登记，其它相位不收
+  // 回执——回合结束后 Host 已按当时的证据判定，迟到的回执不改写结论。
+  useEffect(() => {
+    const task = studioTasks.task;
+    renderEvidenceTaskRef.current = task && task.phase === "executing" ? { taskId: task.taskId, planRevision: task.planRevision } : null;
+  }, [studioTasks.task?.taskId, studioTasks.task?.planRevision, studioTasks.task?.phase]);
   // 会话档案里的首选执行器只在"切进这个会话"时回填一次；回填不写回 Host，
   // 否则每次切换都会把默认值当成用户偏好存下来。
   const appliedExecutorSession = useRef<string | null>(null);
