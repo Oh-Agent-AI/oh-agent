@@ -307,7 +307,7 @@ Codex、Claude Code 和其他支持本地 MCP stdio 的客户端使用同一 ser
 | creator_playtest_result | 对 pending、claimed、completed、cancelled、failed、expired 等状态返回正确的唯一 run；终态不被后续查询改变；仅返回有界结果摘要和稳定失败码。 |
 | creator_playtest_cancel | 可取消 pending/claimed run 并释放活动租约；终态 run 幂等返回原终态；未知 runId 返回 not_found；取消后不能再写入完成证据。 |
 | creator_scene_describe | 对指定项目和 revision 返回项目摘要、对象类别计数、可选选中对象摘要、挂载/皮肤概况和可编辑类别；响应有界且不包含完整项目文档；revision 不匹配返回 revision_conflict；结果带 generatedAtMs，改变项目后旧摘要能被识别为旧 revision。 |
-| creator_scene_capture | 仅从活动官方 Studio 的本地 WebView 渲染器捕获；输出绑定捕获时的 projectId/revision 和镜头信息；编码后字节超预算、视口不可用或 Studio 未活动时返回可诊断错误；不接受任意路径、URL、远程读取或文件写入。当前输入只接受 projectId/revision。 |
+| creator_scene_capture | 仅从活动官方 Studio 的本地 WebView 渲染器捕获；输出绑定捕获时的 projectId/revision 和镜头信息；编码后字节超预算、视口不可用或 Studio 未活动时返回可诊断错误；不接受任意路径、URL、远程读取或文件写入。当前输入接受 projectId/revision 与可选 camera（对焦单个预览对象或点目标，非法/越界请求显式拒绝，不复用或污染用户视口相机状态）。 |
 | creator_capabilities_list | 返回 schemaVersion 1 的类别登记表：操作名、对象类别、预算和 preview 约束；不含可执行代码；生成的操作仍需经 preview 做权威校验；支持可选 category（未知类别返回 creator_capability_unknown）与 schemaVersion=1 过滤。 |
 | creator_scene_inspect | 只接受 projectId、revision 和稳定 objectId（三者必需）；只返回该对象允许的白名单属性、引用关系、编辑通道与约束；场景对象、挂载与只读 City 布局锚点三类来源可区分，布局锚点标记不可编辑；未知 objectId 返回 creator_object_not_found，过时 revision 返回 revision_conflict；不得返回源文件路径、GLB 字节、数据库字段或未授权的关联对象数据。当前验证：creator_projects.rs `scene_inspect_validate_and_capabilities_cover_whitelisted_views`。 |
 | creator_scene_validate | projectId 必需，revision 与 validationProfile（仅 `"static"`）可选；逐项诊断含稳定 code、severity、source 与 objectId（若适用）；需要 City 运行时的检查（drive 可达、碰撞、视觉评审等）如实列入 unchecked 并注明原因，未运行的检查不得显示通过；同一输入/revision 的确定性检查结果稳定且不消耗任何资源。当前验证：creator_projects.rs `scene_inspect_validate_and_capabilities_cover_whitelisted_views`、`scene_describe_capabilities_and_preview_diff_are_bounded`。 |

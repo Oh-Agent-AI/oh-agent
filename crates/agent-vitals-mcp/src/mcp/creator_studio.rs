@@ -173,7 +173,7 @@ pub fn specs() -> Vec<ToolSpec> {
         spec("creator_operation_status", "Look up a project operation: awaiting_confirmation means Studio is waiting for the user; committed is durable; not_found means no committed result is visible.", json!({"projectId":project_id_prop(),"operationId":operation_id_prop()}), &["projectId","operationId"]),
         spec("creator_playtest_history", "Read bounded local visual-playtest summaries for one project. Evidence is client-reported gameplay state, not anti-cheat or leaderboard proof; no input traces, raw logs or analytics are returned.", json!({"projectId":project_id_prop(),"limit":{"type":"integer","minimum":1,"maximum":32}}), &["projectId","limit"]),
         spec("creator_scene_describe", "Compact Agent-facing summary of one project/revision: revision, object counts by kind, optional selected-object whitelist summary, mounts/skin overview, city patch size and editable categories. Bounded; does not return the full project document. Provide `revision` to fail with revision_conflict when the project has moved on. Requires the official Creator Studio plugin to be open.", json!({"projectId":project_id_prop(),"revision":revision_prop(),"selectedObjectId":{"type":"string","minLength":1,"maxLength":128}}), &["projectId"]),
-        spec("creator_scene_capture", "Capture a bounded JPEG preview frame of the live 3D viewport from the active official Studio renderer. The image is returned as an MCP image content block (≤256 KiB encoded, bound to the capture-time project revision with camera info in structuredContent); the calling client receives it in its own context — cloud-connected agents will see the image outside this machine. Local only: no file paths, URLs or remote reads. Rejected when the viewport is not ready or the encoded frame exceeds the budget; use creator_scene_describe for a readable summary instead.", json!({"projectId":project_id_prop(),"revision":revision_prop()}), &["projectId"]),
+        spec("creator_scene_capture", "Capture a bounded JPEG preview frame of the live 3D viewport from the active official Studio renderer. The image is returned as an MCP image content block (≤256 KiB encoded, bound to the capture-time project revision with camera info in structuredContent); the calling client receives it in its own context — cloud-connected agents will see the image outside this machine. Local only: no file paths, URLs or remote reads. Rejected when the viewport is not ready or the encoded frame exceeds the budget; use creator_scene_describe for a readable summary instead.", json!({"projectId":project_id_prop(),"revision":revision_prop(),"camera":{"type":"object","additionalProperties":false,"description":"Optional capture-time camera: focus one preview object or aim at a point; the live viewport camera is restored after the frame.","properties":{"focusObjectId":{"type":"string","minLength":1,"maxLength":128},"target":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"distanceM":{"type":"number","minimum":1,"maximum":5000},"azimuthDeg":{"type":"number","minimum":-180,"maximum":180},"elevationDeg":{"type":"number","minimum":-80,"maximum":80}}}}), &["projectId"]),
         spec("creator_capabilities_list", "List the registered Creator operation categories, object kinds, budgets and capability versions (schemaVersion 1). Provide `category` to get just that category's capabilities (unknown categories return creator_capability_unknown); `schemaVersion` only supports 1. Use category `assets` to discover official factory IDs, version/digest pins, parameters and animations. Returns no executable code, and generated operations still go through preview/commit validation.", json!({"category":{"type":"string","minLength":1,"maxLength":64},"schemaVersion":{"type":"integer","enum":[1]}}), &[]),
         spec("creator_template_list", "List the unified creation template catalog (schemaVersion 1): declarative mini-game templates and Code Game templates side by side, each with runtime, genre/tags, compatibility (required world capabilities) and source identity. Catalog entries are creation-entry metadata, not executable authorization: creating from a template still goes through creator_project_create (declarative) or creator_code_project_create (Code Game), where the host validates template provenance, digest, compatibility and user grants. Read-only and offline.", json!({"runtime":{"type":"string","enum":["declarative","code"]}}), &[]),
         spec("creator_scene_inspect", "Inspect one stable objectId (scene object, mount id, or pinned City layout anchor) at an explicit revision: whitelist fields, references and edit constraints only. Never returns source paths, GLB bytes or unrelated analytics. revision_conflict means the project moved on; creator_object_not_found means the id is not an object, mount or layout anchor of this project.", json!({"projectId":project_id_prop(),"revision":revision_prop(),"objectId":{"type":"string","minLength":1,"maxLength":128}}), &["projectId","revision","objectId"]),
@@ -317,7 +317,10 @@ fn call_error(code: &str) -> ToolError {
         "creator_mount_parameter_not_found" | "creator_mount_parameter_unknown" | "creator_mount_parameter_invalid" | "creator_mount_parameter_range" | "creator_mount_parameter_binding_mismatch" => ToolError::new("invalid_argument", code),
         // PR13 §7 绑定版本闸：City 已走到新 revision 时拒绝在旧钉住快照上写入。
         "creator_binding_city_moved" => ToolError::new("invalid_argument", "The City has moved to a newer revision than the revision this project is pinned to; re-propose bindings with creator_game_binding_propose against the current revision and bind through a project bound to it (creator_binding_city_moved)."),
-        value if value.starts_with("creator_scene_") || value.starts_with("creator_mount_") || value == "creator_skin_not_found" || value == "creator_game_invalid" || value == "creator_game_operation_unsupported" => ToolError::new("invalid_argument", "Creator payload failed schema or budget validation."),
+        // 稳定码必须原样透出（2026-12-02）：此前所有 creator_scene_* 都折叠成一句
+        // “schema or budget validation”，验收时拿不到 creator_scene_asset_missing /
+        // digest_mismatch 这类区分——拒绝发生了，但说不清拒绝在哪一层。
+        value if value.starts_with("creator_scene_") || value.starts_with("creator_mount_") || value == "creator_skin_not_found" || value == "creator_game_invalid" || value == "creator_game_operation_unsupported" => ToolError::new("invalid_argument", format!("Creator payload failed schema or budget validation ({value}).")),
         "creator_vehicle_invalid" => ToolError::new("invalid_argument", "Vehicle profile failed structural validation; physics keys must match the declared flight model (see creator_vehicle_list) and camera is never accepted on define."),
         "creator_vehicle_out_of_bounds" => ToolError::new("invalid_argument", "A vehicle physics/camera/bounds value is outside the version-1 contract range; check creator_vehicle_list physicsBounds/cameraBounds/boundsLimits."),
         "creator_vehicle_unphysical" => ToolError::new("invalid_argument", "Vehicle wing loading (mass/wingArea) or thrust-to-mass (thrust/mass) is outside the physical feasibility ratios; adjust massKg, wingAreaM2 or thrustN."),
@@ -418,6 +421,40 @@ fn optional_u64(args: &Value, key: &str) -> Result<Option<u64>, ToolError> {
         None | Some(Value::Null) => Ok(None),
         Some(value) => value.as_u64().map(Some).ok_or_else(|| ToolError::new("invalid_argument", format!("`{key}` must be a non-negative integer"))),
     }
+}
+
+/// creator_scene_capture 的相机闸（2026-12-01）：`focusObjectId` 与 `target` 互斥、
+/// 距离/角度有界、数值必须有限。非法请求显式拒绝，不静默退回远景——静默通过会让
+/// 调用方以为按请求对焦了，实际拿到的是默认相机，正是取证最容易骗过自己的地方。
+fn optional_capture_camera(args: &Value) -> Result<Option<Value>, ToolError> {
+    let Some(camera) = args.get("camera").filter(|value| !value.is_null()) else { return Ok(None) };
+    let object = camera.as_object().ok_or_else(|| ToolError::new("invalid_argument", "`camera` must be an object"))?;
+    const ALLOWED: [&str; 5] = ["focusObjectId", "target", "distanceM", "azimuthDeg", "elevationDeg"];
+    if object.keys().any(|key| !ALLOWED.contains(&key.as_str())) {
+        return Err(ToolError::new("invalid_argument", "`camera` only accepts focusObjectId, target, distanceM, azimuthDeg, elevationDeg"));
+    }
+    let focus = object.get("focusObjectId").and_then(Value::as_str).filter(|value| !value.is_empty() && value.len() <= 128);
+    let target = object.get("target").and_then(Value::as_array)
+        .filter(|values| values.len() == 3 && values.iter().all(|value| value.as_f64().is_some_and(f64::is_finite)));
+    if focus.is_some() && target.is_some() {
+        return Err(ToolError::new("invalid_argument", "`camera` accepts focusObjectId or target, not both"));
+    }
+    if focus.is_none() && target.is_none() {
+        return Err(ToolError::new("invalid_argument", "`camera` requires focusObjectId or target"));
+    }
+    if let Some(distance) = object.get("distanceM") {
+        if !distance.as_f64().is_some_and(|value| (1.0..=5000.0).contains(&value)) {
+            return Err(ToolError::new("invalid_argument", "`camera.distanceM` must be within 1..=5000"));
+        }
+    }
+    for (key, min, max) in [("azimuthDeg", -180.0_f64, 180.0_f64), ("elevationDeg", -80.0, 80.0)] {
+        if let Some(value) = object.get(key) {
+            if !value.as_f64().is_some_and(|value| value.is_finite() && (min..=max).contains(&value)) {
+                return Err(ToolError::new("invalid_argument", format!("`camera.{key}` must be within {min}..={max}")));
+            }
+        }
+    }
+    Ok(Some(camera.clone()))
 }
 
 fn optional_nonempty_string<'a>(args: &'a Value, key: &str) -> Result<Option<&'a str>, ToolError> {
@@ -769,6 +806,7 @@ pub fn run(name: &str, args: &Value, data_home: &Path, allow_local_writes: bool)
             let project_id = required_string(args,"projectId")?;
             let mut payload = json!({"projectId":project_id});
             if let Some(revision) = optional_u64(args, "revision")? { payload["revision"] = json!(revision); }
+            if let Some(camera) = optional_capture_camera(args)? { payload["camera"] = camera; }
             let data = call(data_home, "creator.scene.capture", &payload, 20_000)?;
             let data = data.get("data").cloned().ok_or_else(|| ToolError::new("data_unavailable", "Creator Studio returned no capture."))?;
             capture_result_envelope(&data)
@@ -1175,6 +1213,15 @@ mod capture_tests {
         assert!(error.message.contains("same operationId"));
     }
 
+    /// 场景类错误码必须出现在消息里（2026-12-02）：否则 A04 这类负例只能看到
+    /// “schema or budget validation”，分不清是 asset_missing 还是 digest_mismatch。
+    #[test]
+    fn scene_error_codes_are_surfaced_in_the_message() {
+        let error = call_error("creator_scene_asset_missing");
+        assert_eq!(error.code, "invalid_argument");
+        assert!(error.message.contains("creator_scene_asset_missing"), "{}", error.message);
+    }
+
     /// 合法 JPEG dataUrl → image content 块 + 元数据；dataUrl 从 structuredContent 摘除。
     #[test]
     fn capture_result_returns_image_content_and_strips_data_url() {
@@ -1199,6 +1246,30 @@ mod capture_tests {
         let oversize = json!({"dataUrl":format!("data:image/jpeg;base64,{}", "A".repeat(MAX_CAPTURE_ENCODED_CHARS + 1)),
             "bytes":MAX_CAPTURE_ENCODED_CHARS as u64 + 100});
         assert_eq!(capture_result_envelope(&oversize).unwrap_err().code, "creator_capture_budget_exceeded");
+    }
+
+    /// creator_scene_capture 的相机闸（2026-12-01）：对象对焦与点目标都放行，
+    /// 互斥/缺失/越界/未知字段显式拒绝——静默退回远景会让取证以为已经拉近。
+    #[test]
+    fn capture_camera_accepts_focus_or_target_and_rejects_ambiguous_requests() {
+        let focus = json!({"focusObjectId":"model-1","distanceM":12});
+        assert_eq!(optional_capture_camera(&json!({"camera":focus})).unwrap(), Some(focus));
+        let point = json!({"target":[0.0,1.0,2.0],"distanceM":40,"azimuthDeg":-30.0,"elevationDeg":20.0});
+        assert_eq!(optional_capture_camera(&json!({"camera":point})).unwrap(), Some(point));
+        assert_eq!(optional_capture_camera(&json!({})).unwrap(), None);
+        for invalid in [
+            json!({"camera":{"focusObjectId":"model-1","target":[0,0,0]}}),
+            json!({"camera":{}}),
+            json!({"camera":{"target":[0,0,0],"distanceM":0.5}}),
+            json!({"camera":{"target":[0,0,0],"distanceM":9000}}),
+            json!({"camera":{"target":[0,0,0],"azimuthDeg":361}}),
+            json!({"camera":{"target":[0,0,0],"elevationDeg":-90}}),
+            json!({"camera":{"focusObjectId":""}}),
+            json!({"camera":{"focusObjectId":"model-1","zoom":2}}),
+            json!({"camera":"close-up"}),
+        ] {
+            assert_eq!(optional_capture_camera(&invalid).unwrap_err().code, "invalid_argument", "{invalid}");
+        }
     }
 
     /// Story 注册表稳定错误码（RFC V3 §12）映射为可执行的 invalid_argument / not_found。

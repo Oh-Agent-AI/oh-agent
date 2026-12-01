@@ -133,7 +133,7 @@ Agent 与宿主之间不再需要任何消息通道。push 与 pull 并存：`cr
 | creator_scene_preview | projectId、baseRevision、operations（1..=128 条） | — | 预览（不落盘）；操作词汇见 `creator_capabilities_list` 的 `operations` 段 |
 | creator_project_commit | projectId、previewId、expectedRevision、operationId | — | 写入；确认两段式的第二段（§6.3） |
 | creator_scene_describe | projectId | revision（漂移即 `revision_conflict`）、selectedObjectId | 只读（需 Studio）；有界摘要，不回完整文档 |
-| creator_scene_capture | projectId | revision | 只读（WebView 本地出帧）；MCP image content 块，编码 ≤256 KiB（350_000 字符硬顶） |
+| creator_scene_capture | projectId | revision、camera（可选：`focusObjectId` 或三点 `target`，距离/方位/俯仰有界；仅捕获帧生效，取帧后恢复原相机） | 只读（WebView 本地出帧）；MCP image content 块，编码 ≤256 KiB（350_000 字符硬顶） |
 | creator_scene_inspect | projectId、revision、objectId | — | 只读（需 Studio）；只回白名单字段，`creator_object_not_found`=非本项目的对象/挂载/布局锚点 |
 | creator_scene_validate | projectId | revision、validationProfile（仅 `"static"`） | 只读（需 Studio）；Studio 合并 city-sdk 语义诊断与宿主结构/资产事实，需 City runtime 的项显式 `unchecked` |
 | creator_capabilities_list | — | category（≤64 字符；未知类别返回 `creator_capability_unknown`）、schemaVersion（仅支持 1） | 只读；**静态契约，离线可用**（DoD §10） |

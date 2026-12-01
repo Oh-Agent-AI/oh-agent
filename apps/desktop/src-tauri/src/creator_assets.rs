@@ -225,3 +225,78 @@ pub fn read_city_release_asset(home: &Path, release_id: &str, asset_digest: &str
     inspect_glb(&bytes)?;
     Ok(bytes)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::inspect_glb;
+    use serde_json::{json, Value};
+
+    /// 最小合法 GLB：JSON chunk 4 字节对齐 + BIN chunk；三顶点三角形，bounds 由 accessor 决定。
+    fn glb(document: &Value, bin: &[u8]) -> Vec<u8> {
+        let mut json_bytes = serde_json::to_vec(document).unwrap();
+        while json_bytes.len() % 4 != 0 { json_bytes.push(b' '); }
+        let mut bin_bytes = bin.to_vec();
+        while bin_bytes.len() % 4 != 0 { bin_bytes.push(0); }
+        let total = 12 + 8 + json_bytes.len() + 8 + bin_bytes.len();
+        let mut out = Vec::with_capacity(total);
+        out.extend_from_slice(b"glTF");
+        out.extend_from_slice(&2u32.to_le_bytes());
+        out.extend_from_slice(&(total as u32).to_le_bytes());
+        out.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
+        out.extend_from_slice(&0x4E4F_534Au32.to_le_bytes());
+        out.extend_from_slice(&json_bytes);
+        out.extend_from_slice(&(bin_bytes.len() as u32).to_le_bytes());
+        out.extend_from_slice(&0x004E_4942u32.to_le_bytes());
+        out.extend_from_slice(&bin_bytes);
+        out
+    }
+
+    fn document(low: [f32; 3], high: [f32; 3]) -> Value {
+        json!({
+            "asset": {"version": "2.0"},
+            "buffers": [{"byteLength": 36}],
+            "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 36}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": low, "max": high}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        })
+    }
+
+    #[test]
+    fn accepts_a_minimal_glb_and_reports_accessor_bounds() {
+        let bounds = inspect_glb(&glb(&document([0.0, 0.0, 0.0], [3.0, 4.0, 5.0]), &[0u8; 36])).unwrap();
+        assert_eq!(bounds, json!({"x": 3.0, "y": 4.0, "z": 5.0}));
+    }
+
+    /// A04 负例的宿主侧保证：坏容器、外部资源、缺 bounds、越界尺寸、多 buffer 各报各的 code，
+    /// 不能混成一句 invalid——否则 UI 只能显示“导入失败”，取证分不清拒绝发生在哪一层。
+    #[test]
+    fn rejects_invalid_glb_shapes_with_specific_codes() {
+        let valid = glb(&document([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]), &[0u8; 36]);
+
+        let mut bad_magic = valid.clone();
+        bad_magic[..4].copy_from_slice(b"GLBX");
+        assert_eq!(inspect_glb(&bad_magic).unwrap_err(), "creator_asset_glb_invalid");
+
+        let truncated = &valid[..valid.len() - 4];
+        assert_eq!(inspect_glb(truncated).unwrap_err(), "creator_asset_glb_invalid");
+
+        let mut external = document([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
+        external["images"] = json!([{"uri": "textures/helmet.png"}]);
+        assert_eq!(inspect_glb(&glb(&external, &[0u8; 36])).unwrap_err(), "creator_asset_external_resource_denied");
+
+        let mut missing_bounds = document([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
+        missing_bounds["accessors"][0].as_object_mut().unwrap().remove("min");
+        assert_eq!(inspect_glb(&glb(&missing_bounds, &[0u8; 36])).unwrap_err(), "creator_asset_bounds_invalid");
+
+        let huge = document([0.0, 0.0, 0.0], [20_000.0, 1.0, 1.0]);
+        assert_eq!(inspect_glb(&glb(&huge, &[0u8; 36])).unwrap_err(), "creator_asset_bounds_invalid");
+
+        let mut two_buffers = document([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
+        two_buffers["buffers"] = json!([{"byteLength": 36}, {"byteLength": 36}]);
+        assert_eq!(inspect_glb(&glb(&two_buffers, &[0u8; 36])).unwrap_err(), "creator_asset_budget_exceeded");
+
+        let mut extension = document([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
+        extension["extensionsUsed"] = json!(["KHR_materials_unlit"]);
+        assert_eq!(inspect_glb(&glb(&extension, &[0u8; 36])).unwrap_err(), "creator_asset_budget_exceeded");
+    }
+}

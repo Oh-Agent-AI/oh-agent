@@ -79,8 +79,21 @@ export type CityEntitySelection = Readonly<{
 export type CityCreatorSkinId = CitySkinPackIdV1;
 /** 视口捕获结果：不可用与超预算必须可区分，调用方按 code 映射 MCP 错误。 */
 export type CaptureFrameResult =
-  | { ok: true; dataUrl: string; width: number; height: number; downscaled: boolean }
-  | { ok: false; code: "creator_capture_unavailable" | "creator_capture_budget_exceeded" };
+  | { ok: true; dataUrl: string; width: number; height: number; downscaled: boolean;
+      camera: Readonly<{ position: readonly number[]; target: readonly number[] }> }
+  | { ok: false; code: "creator_capture_unavailable" | "creator_capture_budget_exceeded" | "creator_capture_focus_unavailable" };
+/**
+ * 捕获时的临时相机（2026-12-01）：只在取帧的这一帧生效，取完恢复原相机，
+ * 不劫持用户视口。`focusObjectId` 按对象包围盒对焦（与 UI「定位」同一套几何），
+ * `target + distanceM` 用于对准场景里的点；两者互斥。
+ */
+export type CaptureCameraRequest = Readonly<{
+  focusObjectId?: string;
+  target?: readonly [number, number, number];
+  distanceM?: number;
+  azimuthDeg?: number;
+  elevationDeg?: number;
+}>;
 export type CityCreatorSkinOverrideToken = Readonly<{
   owner: symbol;
   serial: number;
@@ -1231,36 +1244,96 @@ export class CityEngine {
    *  质量从 0.72 逐档降到 0.3，仍超则按 0.75× 降采样重绘再压；全部档位用尽才返回
    *  budget 失败。视口不可用（headless/上下文丢失/已销毁）与超预算用不同 code
    *  返回，调用方不得把二者混成一句“unavailable”。 */
-  captureFrame(maxChars = 330_000): CaptureFrameResult {
+  captureFrame(maxChars = 330_000, request?: CaptureCameraRequest): CaptureFrameResult {
     if (this.options.headless || this.disposed || this.contextLost) return { ok: false, code: "creator_capture_unavailable" };
-    const encode = (canvas: HTMLCanvasElement, quality: number) => {
-      const dataUrl = canvas.toDataURL("image/jpeg", quality);
-      return dataUrl.startsWith("data:image/jpeg") ? dataUrl : null;
-    };
-    this.renderFrame();
-    const source = this.renderer.domElement;
-    for (const quality of [0.72, 0.5, 0.35]) {
-      const dataUrl = encode(source, quality);
-      if (dataUrl && dataUrl.length <= maxChars) return { ok: true, dataUrl, width: source.width, height: source.height, downscaled: false };
-    }
-    // 原尺寸压不进预算：离屏画布降采样重绘（最远降到 0.35 质量 + 0.4× 尺寸）。
-    let scale = 0.75;
-    while (scale >= 0.4) {
-      const offscreen = document.createElement("canvas");
-      offscreen.width = Math.max(1, Math.round(source.width * scale));
-      offscreen.height = Math.max(1, Math.round(source.height * scale));
-      const context = offscreen.getContext("2d");
-      if (!context) return { ok: false, code: "creator_capture_unavailable" };
-      context.drawImage(source, 0, 0, offscreen.width, offscreen.height);
-      for (const quality of [0.6, 0.4]) {
-        const dataUrl = encode(offscreen, quality);
-        if (dataUrl && dataUrl.length <= maxChars) {
-          return { ok: true, dataUrl, width: offscreen.width, height: offscreen.height, downscaled: true };
-        }
+    const restore = request ? this.applyCaptureCamera(request) : null;
+    if (restore === false) return { ok: false, code: "creator_capture_focus_unavailable" };
+    try {
+      const encode = (canvas: HTMLCanvasElement, quality: number) => {
+        const dataUrl = canvas.toDataURL("image/jpeg", quality);
+        return dataUrl.startsWith("data:image/jpeg") ? dataUrl : null;
+      };
+      this.renderFrame();
+      const source = this.renderer.domElement;
+      const camera = { position: this.camera.position.toArray(), target: this.controls.target.toArray() };
+      for (const quality of [0.72, 0.5, 0.35]) {
+        const dataUrl = encode(source, quality);
+        if (dataUrl && dataUrl.length <= maxChars) return { ok: true, dataUrl, width: source.width, height: source.height, downscaled: false, camera };
       }
-      scale -= 0.15;
+      // 原尺寸压不进预算：离屏画布降采样重绘（最远降到 0.35 质量 + 0.4× 尺寸）。
+      let scale = 0.75;
+      while (scale >= 0.4) {
+        const offscreen = document.createElement("canvas");
+        offscreen.width = Math.max(1, Math.round(source.width * scale));
+        offscreen.height = Math.max(1, Math.round(source.height * scale));
+        const context = offscreen.getContext("2d");
+        if (!context) return { ok: false, code: "creator_capture_unavailable" };
+        context.drawImage(source, 0, 0, offscreen.width, offscreen.height);
+        for (const quality of [0.6, 0.4]) {
+          const dataUrl = encode(offscreen, quality);
+          if (dataUrl && dataUrl.length <= maxChars) {
+            return { ok: true, dataUrl, width: offscreen.width, height: offscreen.height, downscaled: true, camera };
+          }
+        }
+        scale -= 0.15;
+      }
+      return { ok: false, code: "creator_capture_budget_exceeded" };
+    } finally {
+      restore?.();
     }
-    return { ok: false, code: "creator_capture_budget_exceeded" };
+  }
+
+  /**
+   * 捕获专用相机（2026-12-01）：先记下 orbit 相机与 target，取帧后原样恢复。
+   * 对焦几何与 `focusEntity` 一致（包围盒中心 + 水平方向 + 距离系数），但**不**改
+   * 选中态/高亮/autoRotate —— MCP 取证不应该在用户界面上留下任何副作用。
+   * 返回 false 表示目标不可用（对象不存在、包围盒为空、参数越界），调用方按
+   * `creator_capture_focus_unavailable` 拒绝，而不是悄悄退回远景。
+   */
+  private applyCaptureCamera(request: CaptureCameraRequest): (() => void) | false {
+    const previous = { position: this.camera.position.clone(), target: this.controls.target.clone(), minDistance: this.controls.minDistance };
+    const restore = () => {
+      this.camera.position.copy(previous.position);
+      this.controls.target.copy(previous.target);
+      this.controls.minDistance = previous.minDistance;
+      this.controls.update();
+    };
+    if (request.focusObjectId && request.target) return false;
+    if (request.focusObjectId) {
+      const object = this.previewEntities.get(request.focusObjectId);
+      if (!object) return false;
+      object.updateWorldMatrix(true, true);
+      const bounds = new THREE.Box3().setFromObject(object);
+      if (bounds.isEmpty()) return false;
+      const center = bounds.getCenter(new THREE.Vector3());
+      const size = bounds.getSize(new THREE.Vector3());
+      const distance = request.distanceM ?? Math.max(8, size.length() * 2.4);
+      if (!Number.isFinite(distance) || distance < 1 || distance > 5000) return false;
+      const direction = new THREE.Vector3().subVectors(this.camera.position, this.controls.target).setY(0).normalize();
+      if (direction.lengthSq() < 0.01) direction.set(0.8, 0, 0.6).normalize();
+      this.controls.target.copy(center);
+      this.camera.position.copy(center).addScaledVector(direction, distance).add(new THREE.Vector3(0, distance * 0.65, 0));
+      this.controls.minDistance = 0.5;
+      this.controls.update();
+      return restore;
+    }
+    if (request.target) {
+      const [x, y, z] = request.target;
+      if (![x, y, z].every(Number.isFinite)) return false;
+      const distance = request.distanceM ?? 50;
+      if (!(distance >= 1 && distance <= 5000)) return false;
+      const azimuth = (request.azimuthDeg ?? 45) * Math.PI / 180;
+      const elevation = Math.max(-80, Math.min(80, request.elevationDeg ?? 30)) * Math.PI / 180;
+      this.controls.target.set(x, y, z);
+      this.camera.position.set(
+        x + distance * Math.cos(elevation) * Math.cos(azimuth),
+        y + distance * Math.sin(elevation),
+        z + distance * Math.cos(elevation) * Math.sin(azimuth));
+      this.controls.minDistance = 0.5;
+      this.controls.update();
+      return restore;
+    }
+    return false;
   }
 
   /** 按主题的方位/高度角放太阳。曾放在城市中心正上方约 bounds 高、水平只偏 139 处——

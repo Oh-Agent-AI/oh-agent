@@ -13,11 +13,34 @@ import type { CityScenePreviewResultV1 } from "../features/city/citySceneContrac
 import type { CitySceneRenderReceiptV1 } from "../features/city/citySceneContracts";
 import { deliverCityScenePreview } from "../features/city/cityScenePreviewDelivery";
 import { digest } from "../adapters/creatorHostUtils";
+
+/**
+ * 捕获相机请求的 WebView 侧闸（2026-12-01）：MCP/宿主已做结构校验，这里再守一次
+ * 边界（互斥、有限值、距离范围），避免把 NaN/超大距离带进 Three.js。非法即拒绝，
+ * 不做“静默退回远景”。 */
+function readCaptureCamera(value: unknown): CaptureCameraRequest | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const allowed = ["focusObjectId", "target", "distanceM", "azimuthDeg", "elevationDeg"];
+  if (Object.keys(record).some(key => !allowed.includes(key))) return null;
+  const focus = typeof record.focusObjectId === "string" && record.focusObjectId.length > 0 && record.focusObjectId.length <= 128 ? record.focusObjectId : undefined;
+  const target = Array.isArray(record.target) && record.target.length === 3
+    && record.target.every(item => typeof item === "number" && Number.isFinite(item)) ? record.target as [number, number, number] : undefined;
+  const number = (name: string) => typeof record[name] === "number" && Number.isFinite(record[name]) ? record[name] as number : undefined;
+  const distance = number("distanceM"), azimuth = number("azimuthDeg"), elevation = number("elevationDeg");
+  if (focus && target) return null;
+  if (!focus && !target) return null;
+  if (distance !== undefined && (distance < 1 || distance > 5000)) return null;
+  return { ...(focus ? { focusObjectId: focus } : {}), ...(target ? { target } : {}),
+    ...(distance !== undefined ? { distanceM: distance } : {}),
+    ...(azimuth !== undefined ? { azimuthDeg: azimuth } : {}), ...(elevation !== undefined ? { elevationDeg: elevation } : {}) };
+}
 import type { AgentActivityItem } from "../features/agent/useAgentActivity";
 import type { AgentApprovalGate, AgentCommit } from "../features/agent/agentApproval";
 import type { ApplyProject, CityDiagnosticContext, CityViewOpenResult, CityViewStatus, Project, StudioPanel } from "../contracts/creatorStudio";
 import { estimateVehiclePerformanceV1, validateCityInstance, validateCityInstanceWithSceneOverlay, validateCityLayoutScope, validateMiniGamePack, validateMount, validateSceneDraft, validateVehicleProfileV1, validateWorldPlanPatch, type CityInstanceV1, type CityWorldProfileV1 } from "@oh-agent/city-sdk";
 import { createCreatorLayoutSnapshot, createScopedCreatorLayoutSnapshot } from "../../../../agent-city/ui/src/engine/sdk/cityLayoutAdapter";
+import type { CaptureCameraRequest } from "../../../../agent-city/ui/src/engine/CityEngine";
 import type { CityEngine } from "../../../../agent-city/ui/src/engine/CityEngine";
 import { CITY_GENERATOR_VERSION } from "../../../../agent-city/ui/src/engine/planPatch";
 
@@ -383,13 +406,15 @@ export function useCreatorHostBridge(options: CreatorHostBridgeOptions) {
       if (decision.refreshViewport) applyRef.current(document, "preserve", open);
       // 帧按描述符给 capture 的 mailbox 预算（512 KiB）与 MCP 帧上限（350K 字符）
       // 逐档降级；不可用与超预算由 captureFrame 返回不同 code，不能混成一句。
-      const frame = engine.captureFrame();
+      const cameraRequest = payload.camera === undefined ? null : readCaptureCamera(payload.camera);
+      if (payload.camera !== undefined && !cameraRequest) throw new Error("creator_capture_camera_invalid");
+      const frame = engine.captureFrame(undefined, cameraRequest ?? undefined);
       if (!frame.ok) throw new Error(frame.code);
-      const camera = engine.inspectScene().camera as { position?: number[]; target?: number[] } | null;
       const result = { format: "image/jpeg", dataUrl: frame.dataUrl, width: frame.width, height: frame.height, downscaled: frame.downscaled,
         bytes: Math.ceil(frame.dataUrl.length * 0.75), projectId: open.projectId, revision: decision.revision, viewportRevision: open.revision,
         isolatedViewport: isolatedProjectEngineRef.current === engine && baseViewportStatusRef.current === "ready",
-        camera: camera ? { position: camera.position, target: camera.target } : null, capturedAtMs: Date.now() };
+        camera: { position: frame.camera.position, target: frame.camera.target },
+        ...(cameraRequest ? { cameraRequest } : {}), capturedAtMs: Date.now() };
       noteAgent("creator.scene.capture", payload, true, { revision: decision.revision });
       return result;
     };

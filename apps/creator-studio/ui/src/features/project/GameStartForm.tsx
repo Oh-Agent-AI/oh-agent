@@ -21,7 +21,10 @@ export function GameStartForm({ cities, layouts, template, worldRevision, busy, 
     if (!busy && hasLayout) onSubmit();
   }}>
     <label>玩法模板<select value={template} disabled={busy} onChange={event => onTemplateChange(event.target.value)}>
-      {declarativeTemplateCatalog.filter(option => option.templateId !== "flight-checkpoint").map(option => <option key={option.templateId} value={option.templateId}>{option.name}</option>)}
+      {/* 2026-12-01：官方飞行模板不再从新建表单隐藏。此前这里过滤 `flight-checkpoint`，与 SDK 的
+          CREATOR_TEMPLATES_V1、host 的 templates-index 三处不一致；可见不等于可玩——当前布局没有 fly
+          锚点时，挂载/校验仍按正常链路报错，不应该靠隐藏入口掩盖。 */}
+      {declarativeTemplateCatalog.map(option => <option key={option.templateId} value={option.templateId}>{option.name}</option>)}
     </select></label>
     <label>City 布局<select value={hasLayout ? worldRevision : ""} disabled={busy || layouts.length === 0} onChange={event => onLayoutChange(event.target.value)}>
       {!hasLayout && <option value="" disabled>{layouts.length === 0 ? "暂无 City 布局" : "选择布局"}</option>}
