@@ -40,6 +40,7 @@ import type { PendingCreatorPlaytestV1 } from "./game/activity/creatorPlaytestPe
 import { loadWorldSceneModels } from "./game/activity/creatorSceneModels";
 import { CityStoryPanel } from "./game/story/CityStoryPanel";
 import { resolveCityBoot } from "./game/activity/resolveCityBoot";
+import { WorldSceneCandidateLayer } from "./viewport/worldSceneCandidateLayer";
 import type { PlanPatchV1 } from "./engine/planPatch";
 import { createCreatorMiniGamePlan, CreatorMiniGameRuntimeControllerV1, type CreatorPublishedMiniGameV1 } from "./game/activity/creatorMiniGame";
 import { playtestOutcome } from "./game/activity/playtestOutcome";
@@ -200,6 +201,24 @@ function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; o
   const [creatorPlaytest, setCreatorPlaytest] = useState<CreatorPlaytestHandoffV1 | null>(null);
   const [playtestError, setPlaytestError] = useState<string | null>(null);
   const [worldSceneReady, setWorldSceneReady] = useState(() => !boot?.worldPackage);
+  const [cityOverlayReady, setCityOverlayReady] = useState(() => !boot?.city.sceneOverlay);
+  useEffect(() => {
+    const overlay = boot?.city.sceneOverlay;
+    if (!boot || !overlay) { setCityOverlayReady(true); return; }
+    setCityOverlayReady(false);
+    const engine = engineRef.current;
+    if (!firstModelFrame || !engine) return;
+    let cancelled = false;
+    const layer = new WorldSceneCandidateLayer(engine, boot.worldScene?.assets ?? { schemaVersion: 1, entries: [] },
+      boot.worldScene?.files ?? new Map(), { scope: { cityId: boot.city.cityId, editorSessionId: "playtest-city", viewRole: "base" } });
+    void layer.reconcile({ baseRevision: boot.city.revision, candidateRevision: boot.city.revision,
+      sceneDigest: overlay.sceneDigest, definition: overlay.scene }).then(result => {
+      if (cancelled) return;
+      if (result.status === "rendered") setCityOverlayReady(true);
+      else setPlaytestError("试玩城市的持久实体加载失败，试玩未启动。");
+    }).catch(() => { if (!cancelled) setPlaytestError("试玩城市的持久实体加载失败，试玩未启动。"); });
+    return () => { cancelled = true; layer.dispose(); };
+  }, [boot, firstModelFrame, worldProfile]);
   useEffect(() => {
     if (!boot?.worldPackage) { setWorldSceneReady(true); return; }
     setWorldSceneReady(false);
@@ -224,7 +243,7 @@ function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; o
   }, [boot, firstModelFrame, worldProfile]);
   useEffect(() => {
     setCreatorExperiences([]); setCreatorPlaytest(null);
-    if (!firstModelFrame || !embedded() || (boot?.worldPackage && !worldSceneReady)) return;
+    if (!firstModelFrame || !embedded() || (boot?.worldPackage && !worldSceneReady) || (boot && !cityOverlayReady)) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let attempts = 0;
@@ -255,7 +274,7 @@ function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; o
     };
     void load();
     return () => { cancelled = true; if (timer) clearTimeout(timer); };
-  }, [firstModelFrame, experience.seed, worldProfile, boot, worldSceneReady]);
+  }, [firstModelFrame, experience.seed, worldProfile, boot, worldSceneReady, cityOverlayReady]);
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine || !firstModelFrame || !embedded() || !creatorExperiences.length) return;

@@ -779,7 +779,9 @@ export class GameSession {
     this.applyCameraPose();
   }
 
-  private interrupt(reason: Extract<GamePauseReason, "focus-lost" | "host-hidden" | "lag">): void { this.runtime.pause(reason); }
+  private interrupt(reason: Extract<GamePauseReason, "focus-lost" | "host-hidden" | "lag">): void {
+    if (reason !== "focus-lost") this.runtime.pause(reason);
+  }
 
   private settleFailure(message: string, reason?: string): void {
     this.lastPrepareFailure = reason ?? null;

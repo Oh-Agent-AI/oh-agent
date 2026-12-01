@@ -38,6 +38,6 @@ export class DrivingInput {
     else if (this.actions.isRunning()) this.state[key] = true;
   };
   private readonly up = (event: KeyboardEvent) => { const key = this.map[event.code]; if (key) this.state[key] = false; };
-  private readonly interrupt = () => { this.clear(); this.actions.pause(); };
-  private readonly visibility = () => { if (document.visibilityState === "hidden") this.interrupt(); };
+  private readonly interrupt = () => { this.clear(); };
+  private readonly visibility = () => { if (document.visibilityState === "hidden") { this.clear(); this.actions.pause(); } };
 }

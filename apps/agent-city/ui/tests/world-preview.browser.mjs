@@ -18,7 +18,9 @@ try {
   assert.ok(before.calls > 0);
   await page.waitForTimeout(250);
   const moving = await page.evaluate(() => window.worldPreviewTest.inspect());
-  assert.notDeepEqual(moving.children[0].position, before.children[0].position);
+  for (let index = 0; index < before.children.length; index++) {
+    assert.notDeepEqual(moving.children[index].position, before.children[index].position, `plane ${index} must move independently`);
+  }
   const updated = await page.evaluate(() => window.worldPreviewTest.apply("#0000ff", "two"));
   assert.equal(updated.status, "rendered", JSON.stringify(updated.diagnostics));
   const after = await page.evaluate(() => window.worldPreviewTest.inspect());

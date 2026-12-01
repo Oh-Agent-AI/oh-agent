@@ -1,4 +1,4 @@
-import { validateCityInstance, validateCityLayoutSnapshotScoped, type CityInstanceV1, type CityLayoutSnapshotScoped, type SceneDraftV1, type CityProjectAssetCatalogV1 } from "@oh-agent/city-sdk";
+import { validateCityInstanceWithSceneOverlay, validateCityLayoutSnapshotScoped, type CityInstanceWithSceneOverlayV1, type CityLayoutSnapshotScoped, type SceneDraftV1, type CityProjectAssetCatalogV1 } from "@oh-agent/city-sdk";
 
 export type CityWorldPackageRefV1 = Readonly<{ packageId: string; version: string; contentDigest: string }>;
 export type LoadedCityWorldSceneV1 = Readonly<{ scene: SceneDraftV1; assets: CityProjectAssetCatalogV1; files: ReadonlyMap<string, Uint8Array> }>;
@@ -6,7 +6,7 @@ export type LoadedCityWorldSceneV1 = Readonly<{ scene: SceneDraftV1; assets: Cit
 export type PendingCreatorPlaytestV1 =
   | Readonly<{ pending: false }>
   | Readonly<{ pending: true; runId: string; releaseId: string; projectId: string; revision: number; worldRevision: string;
-      city: CityInstanceV1; layout: CityLayoutSnapshotScoped; worldPackage: CityWorldPackageRefV1 | null; worldScene?: LoadedCityWorldSceneV1 }>;
+      city: CityInstanceWithSceneOverlayV1; layout: CityLayoutSnapshotScoped; worldPackage: CityWorldPackageRefV1 | null; worldScene?: LoadedCityWorldSceneV1 }>;
 
 /** Pure parser for the pre-claim descriptor. A release's city revision, layout
  * revision and world revision must agree before the runtime may load it. */
@@ -16,7 +16,7 @@ export function parsePendingCreatorPlaytest(raw: unknown): PendingCreatorPlaytes
   }
   const value = raw as Record<string, unknown>;
   if (value.pending === false) return { pending: false };
-  const city = validateCityInstance(value.city);
+  const city = validateCityInstanceWithSceneOverlay(value.city);
   if (!city.ok) throw new Error(city.diagnostics[0]?.code ?? "creator_playtest_city_invalid");
   const layout = validateCityLayoutSnapshotScoped(value.layout);
   if (!layout.ok) throw new Error(layout.diagnostics[0]?.code ?? "creator_playtest_layout_invalid");

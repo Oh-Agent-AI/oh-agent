@@ -65,7 +65,7 @@ import { createSdkViewForCityLayout, type CityLayoutSdkViewV1 } from "./sdk/city
 import { buildSurfaceIndex } from "./surface/SurfaceIndex";
 import { buildSurfaceRegions } from "./surface/surfaceRegions";
 import { footprintSupport } from "../game/driving/surfaceFootprint";
-import { markPreviewEntityObject, PreviewDecorRegistry, PreviewEntityRegistry } from "./previewEntityRegistry";
+import { PreviewDecorRegistry, PreviewEntityRegistry } from "./previewEntityRegistry";
 
 export type CityEntitySelection = Readonly<{
   entityId: string;
@@ -1780,7 +1780,8 @@ export class CityEngine {
    * traversal-based overlay registration cannot see them.
    */
   registerPreviewEntity(entityId: string, root: THREE.Object3D): void {
-    markPreviewEntityObject(root, { entityId, label: entityId, kind: "scene-model" });
+    // The candidate layer marks the root with its Scene V2 kind before calling
+    // this host seam; the registry only owns pick resolution and lifetime.
     this.previewEntities.registerEntity(entityId, root);
     this.noteActivity();
   }

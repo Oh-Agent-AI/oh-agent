@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { parsePendingCreatorPlaytest } from "../src/game/activity/creatorPlaytestPending.ts";
+import { computeSceneDigestV2 } from "@oh-agent/city-sdk";
 
 const city = { schemaVersion: 1, cityId: "city-desert", revision: 0, name: "沙海之门", seed: 42,
   profile: { schemaVersion: 1, id: "egypt-desert", version: 1, biome: "arid",
@@ -25,5 +26,14 @@ test("accepts a pending city-scoped playtest only when city, layout and world re
 test("passes through the no-pending case and rejects malformed descriptors", () => {
   assert.deepEqual(parsePendingCreatorPlaytest({ pending: false }), { pending: false });
   assert.throws(() => parsePendingCreatorPlaytest(null), /creator_playtest/);
-  assert.throws(() => parsePendingCreatorPlaytest({ pending: true }), /(city_instance_invalid_shape|creator_playtest)/);
+  assert.throws(() => parsePendingCreatorPlaytest({ pending: true }), /(city_scene_overlay_invalid|city_instance_invalid_shape|creator_playtest)/);
+});
+
+test("accepts a validated persistent scene overlay and rejects a mismatched digest", () => {
+  const scene = { schemaVersion: 2 as const, objects: [], paths: [] };
+  const sceneOverlay = { schemaVersion: 1, scene, sceneDigest: computeSceneDigestV2(scene) };
+  const parsed = parsePendingCreatorPlaytest({ ...pending, city: { ...city, sceneOverlay } });
+  assert.equal(parsed.pending && parsed.city.sceneOverlay?.sceneDigest, sceneOverlay.sceneDigest);
+  assert.throws(() => parsePendingCreatorPlaytest({ ...pending, city: { ...city,
+    sceneOverlay: { ...sceneOverlay, sceneDigest: `sha256:${"0".repeat(64)}` } } }), /city_scene_overlay_invalid/);
 });
