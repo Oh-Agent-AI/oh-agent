@@ -7,7 +7,7 @@ export class RenderFrameObserver {
   private disposed = false;
   private readonly pending = new Set<{ resolve: (frame: number) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
 
-  constructor(private readonly timeoutMs = 10_000) {
+  constructor(private readonly timeoutMs = 10_000, private readonly onFrameRequested?: () => void) {
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw new Error("scene_frame_timeout_invalid");
   }
 
@@ -20,6 +20,7 @@ export class RenderFrameObserver {
         reject(new Error("scene_frame_timeout"));
       }, this.timeoutMs) };
       this.pending.add(waiter);
+      this.onFrameRequested?.();
     });
   };
 

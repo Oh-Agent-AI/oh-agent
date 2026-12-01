@@ -7,7 +7,7 @@ import { WorldSceneReconciler, type PickAdapter, type ReconcileRequest, type Rec
 
 /** One isolated preview; its owner supplies the engine's frame loop and renderer. */
 export class WorldPreviewSession {
-  private readonly frames = new RenderFrameObserver();
+  private readonly frames: RenderFrameObserver;
   private readonly behavior: WorldBehaviorAdapter;
   private readonly reconciler: WorldSceneReconciler;
   private paused = false;
@@ -15,9 +15,11 @@ export class WorldPreviewSession {
   private readonly onUnavailable: (() => void) | undefined;
 
   constructor(options: { root: THREE.Object3D; scope: SceneRuntimeScope; assets: AssetInstanceManager;
-    pick?: PickAdapter; onReceipt?: (receipt: SceneRenderReceipt) => void; onUnavailable?: () => void }) {
+    pick?: PickAdapter; onReceipt?: (receipt: SceneRenderReceipt) => void; onUnavailable?: () => void;
+    onFrameRequested?: () => void }) {
     // Each adapter is session-owned, so the scope string need not identify a global registry.
     this.behavior = new WorldBehaviorAdapter("preview");
+    this.frames = new RenderFrameObserver(10_000, options.onFrameRequested);
     this.onUnavailable = options.onUnavailable;
     this.reconciler = new WorldSceneReconciler({ ...options, behavior: this.behavior, requestFrame: this.frames.requestFrame });
   }

@@ -16,6 +16,7 @@ export interface WorldSceneFrameHost {
   addOverlay(object: THREE.Object3D, options?: Readonly<{ previewEntities?: boolean }>): void;
   removeOverlay(object: THREE.Object3D): void;
   attachWorldPreviewSession(session: WorldPreviewSession): () => void;
+  requestWorldPreviewFrame?(): void;
 }
 
 export type WorldSceneCandidateProps = Readonly<{
@@ -27,13 +28,13 @@ export type WorldSceneCandidateProps = Readonly<{
   assets: CityProjectAssetCatalogV1;
   files: ReadonlyMap<string, Uint8Array>;
   onReceipt?: (receipt: SceneRenderReceipt) => void;
-  onStatus?: (status: ReconcileResult["status"]) => void;
+  onStatus?: (status: ReconcileResult["status"], code?: string) => void;
 }>;
 
 export type WorldSceneCandidateLayerOptions = Readonly<{
   scope: SceneRuntimeScope;
   onReceipt?: (receipt: SceneRenderReceipt) => void;
-  onStatus?: (status: ReconcileResult["status"]) => void;
+  onStatus?: (status: ReconcileResult["status"], code?: string) => void;
   /** Test seam; production uses the shared project asset sources. */
   createManager?: (assets: CityProjectAssetCatalogV1, files: ReadonlyMap<string, Uint8Array>) => AssetInstanceManager;
 }>;
@@ -65,14 +66,19 @@ export class WorldSceneCandidateLayer {
       scope: options.scope,
       assets: this.manager,
       onReceipt: options.onReceipt,
-      onUnavailable: () => options.onStatus?.("failed"),
+      onFrameRequested: () => this.host.requestWorldPreviewFrame?.(),
+      // Candidate disposal must invalidate its receipt, but normal teardown of
+      // a committed base layer is not a failure to load the saved scene.
+      onUnavailable: () => {
+        if (!this.disposed || this.scope.viewRole !== "base") options.onStatus?.("failed", "scene_frame_unavailable");
+      },
     });
     this.host.addOverlay(this.group, { previewEntities: true });
     this.detachFrame = this.host.attachWorldPreviewSession(this.session);
     this.status = options.onStatus;
   }
 
-  private readonly status: ((status: ReconcileResult["status"]) => void) | undefined;
+  private readonly status: ((status: ReconcileResult["status"], code?: string) => void) | undefined;
 
   async reconcile(input: Readonly<{
     baseRevision: number;
@@ -90,7 +96,7 @@ export class WorldSceneCandidateLayer {
       definition: input.definition,
     };
     const result = await this.session.reconcile(request);
-    if (!this.disposed && sequence === this.reconcileSequence) this.status?.(result.status);
+    if (!this.disposed && sequence === this.reconcileSequence) this.status?.(result.status, result.diagnostics[0]?.code);
     return result;
   }
 

@@ -373,7 +373,7 @@ pub fn record_render_evidence(data_home: &Path, task_id: &str, plan_revision: u6
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(storage_error)?;
     let matched = {
         let mut statement = tx.prepare("SELECT data_json FROM creator_studio_task_evidence
-            WHERE task_id=?1 AND plan_revision=?2 AND kind='tool-call' AND step_id=?3 ORDER BY created_at_ms DESC,rowid DESC LIMIT 100").map_err(storage_error)?;
+            WHERE task_id=?1 AND plan_revision=?2 AND kind='tool-call' AND trust_level='host-observed' AND step_id=?3 ORDER BY created_at_ms DESC,rowid DESC").map_err(storage_error)?;
         let rows = statement.query_map(rusqlite::params![task_id, plan_revision, grant_id], |row| row.get::<_, String>(0)).map_err(storage_error)?;
         let mut matched = false;
         for row in rows {
@@ -424,7 +424,7 @@ pub fn verified_outcome(tx: &rusqlite::Transaction<'_>, task_id: &str, plan_revi
     // 轮次边界由 grantId（evidence.step_id）构造性保证：只有本轮签发的 grant 产出的
     // 证据参与判定，跨轮/跨任务的迟到证据结构上进不来。
     let mut statement = tx.prepare("SELECT evidence_id,data_json FROM creator_studio_task_evidence
-        WHERE task_id=?1 AND plan_revision=?2 AND kind='tool-call' AND step_id=?3 ORDER BY created_at_ms DESC,rowid DESC LIMIT 100").map_err(storage_error)?;
+        WHERE task_id=?1 AND plan_revision=?2 AND kind='tool-call' AND trust_level='host-observed' AND step_id=?3 ORDER BY created_at_ms DESC,rowid DESC").map_err(storage_error)?;
     let rows = statement.query_map(rusqlite::params![task_id, plan_revision, grant_id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))).map_err(storage_error)?;
     for row in rows {
         let (evidence_id, data_json) = row.map_err(storage_error)?;
@@ -667,6 +667,36 @@ mod tests {
             "SELECT COUNT(*), MIN(trust_level) FROM creator_studio_task_evidence WHERE task_id='task-render' AND kind='render'",
             rusqlite::params![], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
         assert_eq!((renders, trust.as_str()), (1, "host-observed"));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn long_task_retains_early_candidate_and_render_evidence() {
+        let home = temp_home();
+        let city = json!({"kind":"creator-city","cityId":"city-1","expectedRevision":4});
+        let token = issue(&home, "task-long", 1, std::slice::from_ref(&city), &[], 1, 60_000, DEFAULT_MAX_TOOL_CALLS).unwrap();
+        let grant = load(&home, &token, now_ms()).unwrap().unwrap();
+        record_outcome(&home, &grant, "creator_city_scene_preview", &Ok(json!({"ok":true,"data":{
+            "previewId":"city-scene-preview-1","baseRevision":4,
+            "candidateRef":{"cityId":"city-1","candidateId":"cand-1","baseRevision":4,"candidateRevision":2,"sceneDigest":"sha256:aaaa"}}}))).unwrap();
+        for _ in 0..110 {
+            record_outcome(&home, &grant, "creator_city_scene_read", &Ok(json!({"ok":true,"data":{}}))).unwrap();
+        }
+        let receipt = parse_render_receipt(&json!({"cityId":"city-1","previewId":"city-scene-preview-1","candidateId":"cand-1",
+            "baseRevision":4,"candidateRevision":2,"sceneDigest":"sha256:aaaa","generation":1,"frameId":1,"status":"rendered","errors":[]})).unwrap();
+        record_render_evidence(&home, "task-long", 1, &grant.grant_id, &receipt).unwrap();
+        let mut db = grants_db(&home).unwrap();
+        let tx = db.transaction().unwrap();
+        let outcome = verified_outcome(&tx, "task-long", 1, &grant.grant_id, &city).unwrap().unwrap();
+        assert_eq!(outcome.preview_id, "city-scene-preview-1");
+        assert!(verified_outcome(&tx, "task-long", 1, "different-grant", &city).unwrap().is_none());
+        drop(tx);
+        db.execute("UPDATE creator_studio_task_evidence SET trust_level='agent-reported' WHERE task_id='task-long' AND kind='tool-call' AND data_json LIKE '%creator_city_scene_preview%'", []).unwrap();
+        assert_eq!(record_render_evidence(&home, "task-long", 1, &grant.grant_id, &receipt).unwrap_err().code, "city_scene_receipt_mismatch");
+        let tx = db.transaction().unwrap();
+        assert!(verified_outcome(&tx, "task-long", 1, &grant.grant_id, &city).unwrap().is_none());
+        drop(tx);
+        drop(db);
         std::fs::remove_dir_all(home).unwrap();
     }
 

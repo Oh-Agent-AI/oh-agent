@@ -84,3 +84,47 @@ test("a disposed layer rejects new reconciles and does not double-release", asyn
     sceneDigest: normalizeWorldScene(scene).sceneDigest, definition: scene }), /scene_scope_disposed/);
   assert.equal(manager.stats().live, 0);
 });
+
+test("disposing a committed base layer does not report a load failure", () => {
+  const statuses: string[] = [];
+  const scope = { cityId: "city-a", editorSessionId: "committed-city", viewRole: "base" as const };
+  const host = new FakeHost();
+  const layer = new WorldSceneCandidateLayer(host, { schemaVersion: 1, entries: [] }, new Map(), {
+    scope, onStatus: status => statuses.push(status),
+  });
+  host.sessions[0]!.suspend();
+  assert.deepEqual(statuses, ["failed"]);
+  layer.dispose();
+  assert.deepEqual(statuses, ["failed"]);
+});
+
+test("a failed reconcile exposes the diagnostic code to its owner", async () => {
+  const events: Array<[string, string | undefined]> = [];
+  const layer = new WorldSceneCandidateLayer(new FakeHost(), { schemaVersion: 1, entries: [] }, new Map(), {
+    scope: { cityId: "city-a", editorSessionId: "edit", viewRole: "base" },
+    onStatus: (status, code) => events.push([status, code]),
+  });
+  const result = await layer.reconcile({ baseRevision: 1, candidateRevision: 1,
+    sceneDigest: `sha256:${"0".repeat(64)}`, definition: scene });
+  assert.equal(result.status, "failed");
+  assert.deepEqual(events, [["failed", "scene_digest_mismatch"]]);
+  layer.dispose();
+});
+
+test("reconcile requests actual host frames before and after installing a scene", async () => {
+  const host = new FakeHost();
+  let requested = 0;
+  const layer = new WorldSceneCandidateLayer({
+    addOverlay: root => host.addOverlay(root), removeOverlay: root => host.removeOverlay(root),
+    attachWorldPreviewSession: session => host.attachWorldPreviewSession(session),
+    requestWorldPreviewFrame: () => { requested += 1; setTimeout(() => host.sessions[0]!.presented(), 0); },
+  }, { schemaVersion: 1, entries: [] }, new Map(), {
+    scope: { cityId: "city-a", editorSessionId: "edit", viewRole: "base" },
+    createManager: () => new AssetInstanceManager(async () => ({ root: new THREE.Group(), release: () => {} })),
+  });
+  const result = await layer.reconcile({ baseRevision: 1, candidateRevision: 1,
+    sceneDigest: normalizeWorldScene(scene).sceneDigest, definition: scene });
+  assert.equal(result.status, "rendered");
+  assert.equal(requested, 2);
+  layer.dispose();
+});

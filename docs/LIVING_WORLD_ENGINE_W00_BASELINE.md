@@ -84,3 +84,19 @@ W00 真机链路在 V1 Tower Defense 上暴露了一个证据阻塞：Game V1 �
 - 复现：`git worktree add ... 77107fde` 后运行同一脚本应通过；当前 `dev` 运行应失败并逐 section 列出差异。
 
 V1 快照修复与真机验收见 PR #58（`7cf96035`），与本归因独立。
+
+## Living World 隔离桌面复测（2026-12-01）
+
+- 基线为 `codex/living-world-comm-integration@1155b8c3`，另包含本工作树的视口及资产来源修复；使用 macOS debug app 和隔离数据目录 `/tmp/oh-agent-live-acceptance.p3nSUa`，不代表已发布构建。
+- City `city-ed049bf2873e8e1d4e4bf8a92ab803c3`：Agent 使用官方双翼机工厂创建航线候选；Host 记录匹配的真实渲染回执，界面确认保存后 revision 0 → 1。候选过期确认失败后可取消，未改写 City。
+- 重开后，普通语言修改速度；一次候选未取得渲染回执，确认以 `creator_render_receipt_required` 拒绝，退回后 revision 1、速度 5 保持不变。随后另一候选取得渲染回执并确认保存，revision 1 → 2、速度 5 → 10；再次重启并重新打开后，下一候选取得回执并确认保存，revision 2 → 3、速度 10 → 12。City 的游戏安装数为 0。
+- 恢复时曾出现已保存实体加载失败；卸载时误报已修正，视口切换增加 scope 检查并暴露诊断代码。当前重启与编辑复测成功不证明间歇性回执缺失已彻底消除；尚缺真实运动轨迹、GPU、完整多候选和 GLB 真机证据。
+- 复测：Studio 单元测试 160 passed；City Scene Overlay Host 测试 21 passed；运动、reconciler、preview 和资源生命周期测试 44 passed；`node scripts/verify-city-game-session.mjs` 通过。`node scripts/verify-city-scene-baseline.mjs` 四组仍与 golden 不符，未更新 golden。GLB 加载器及 City/revision 资产快照匹配通过自动测试，尚无端到端桌面验收。
+
+### 后续 P0 批量修复复测
+
+- 针对桌面观察到的 `scene_frame_unavailable`，实体装配在等待帧时请求 CityEngine 真实绘制，只有绘制成功才向帧观察器报告；WebView 不调度动画帧时不再仅等待 rAF。基线/候选切换增加 scope 守卫，并区分正常卸载与加载失败。
+- 隔离 Desktop 重启后版本 3 的已保存实体报告已加载并渲染。Agent 用自然语言追加两架飞机和不同航线，候选 revision 2 的 Host 渲染证据包含 `test-plane`、`biplane-west`、`biplane-east`；界面确认保存后 City revision 3 → 4。数据库记录三个官方工厂实体、三条闭合路径、不同速度，安装游戏数为 0。再次重启后，版本 4 重新打开并报告实体已加载并渲染。
+- 候选有效期改为 30 分钟：自动测试覆盖 6 分钟可确认和 31 分钟安全过期。修复同一 grant 内超过 100 条工具记录导致早期候选证据不可查，并限制只使用 Host 观察到的证据。
+- 此轮回归：Creator MCP 257 项单测通过；3 项集成测试中 2 项因未配置验收环境而跳过、1 项通过。Studio 160 项测试、City Scene Overlay Host 22 项测试通过，City / Studio 类型检查通过。测试环境为隔离 debug build，尚非发布包。
+- 尚未取得真实设备上三架飞机持续飞行的时间序列、视觉可辨性、GPU 资源回落与完整 W00 基线证据；本次结果不构成 W00/W06 全部门禁通过。

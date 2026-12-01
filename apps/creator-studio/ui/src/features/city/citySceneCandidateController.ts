@@ -19,6 +19,7 @@ export type CitySceneCandidateControllerOptions = Readonly<{
   editorSessionId: string;
   assets?: CityProjectAssetCatalogV1;
   files?: ReadonlyMap<string, Uint8Array>;
+  assetSource?: (cityId: string, revision: number) => Readonly<{ assets: CityProjectAssetCatalogV1; files: ReadonlyMap<string, Uint8Array> }> | null;
   onChange?: (candidate: WorldSceneCandidateProps | null) => void;
   onReceipt?: (receipt: CitySceneRenderReceiptV1 | null) => void;
   onStatus?: (status: Parameters<NonNullable<WorldSceneCandidateProps["onStatus"]>>[0]) => void;
@@ -26,11 +27,18 @@ export type CitySceneCandidateControllerOptions = Readonly<{
 
 const emptyCatalog: CityProjectAssetCatalogV1 = { schemaVersion: 1, entries: [] };
 
+/** Do not resolve assets from a different open City or an obsolete revision. */
+export function scopedCitySceneAssetSource<T>(source: { cityId: string; revision: number; world: T } | null,
+  cityId: string, revision: number): T | null {
+  return source?.cityId === cityId && source.revision === revision ? source.world : null;
+}
+
 export class CitySceneCandidateController {
   private readonly request: CreatorRequest;
   private readonly editorSessionId: string;
   private readonly assets: CityProjectAssetCatalogV1;
   private readonly files: ReadonlyMap<string, Uint8Array>;
+  private readonly assetSource: CitySceneCandidateControllerOptions["assetSource"];
   private readonly onChange: ((candidate: WorldSceneCandidateProps | null) => void) | undefined;
   private readonly onReceipt: ((receipt: CitySceneRenderReceiptV1 | null) => void) | undefined;
   private readonly onStatus: CitySceneCandidateControllerOptions["onStatus"];
@@ -44,6 +52,7 @@ export class CitySceneCandidateController {
     this.editorSessionId = options.editorSessionId;
     this.assets = options.assets ?? emptyCatalog;
     this.files = options.files ?? new Map();
+    this.assetSource = options.assetSource;
     this.onChange = options.onChange;
     this.onReceipt = options.onReceipt;
     this.onStatus = options.onStatus;
@@ -81,6 +90,7 @@ export class CitySceneCandidateController {
     const bundle = buildCitySceneCandidateBundle({ baseOverlay, operations, preview });
     if (sequence !== this.sequence) throw new Error("city_scene_candidate_stale");
     const previewId = preview.previewId;
+    const source = this.assetSource?.(preview.cityId, preview.baseRevision);
     const candidate: WorldSceneCandidateProps = {
       scope: {
         cityId: preview.cityId,
@@ -94,8 +104,8 @@ export class CitySceneCandidateController {
       sceneDigest: preview.sceneDigest,
       baseRevision: preview.baseRevision,
       candidateRevision: preview.candidateRevision,
-      assets: this.assets,
-      files: this.files,
+      assets: source?.assets ?? this.assets,
+      files: source?.files ?? this.files,
       onReceipt: receipt => {
         if (sequence !== this.sequence || this.current !== candidate || receipt.status !== "rendered") return;
         if (receipt.cityId !== preview.cityId || receipt.sceneDigest !== preview.sceneDigest

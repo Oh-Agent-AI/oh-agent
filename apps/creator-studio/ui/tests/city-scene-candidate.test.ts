@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { OFFICIAL_ASSET_FACTORIES_V1, applySceneOperationsV2, computeSceneDigestV2, type SceneDraftV2 } from "@oh-agent/city-sdk";
 import type { CityScenePreviewResultV1, CitySceneReadResultV1 } from "../src/features/city/citySceneContracts";
 import { buildCitySceneCandidateBundle } from "../src/features/city/citySceneCandidate";
-import { CitySceneCandidateController } from "../src/features/city/citySceneCandidateController";
+import { CitySceneCandidateController, scopedCitySceneAssetSource } from "../src/features/city/citySceneCandidateController";
 import type { CreatorRequest } from "../src/adapters/creatorHost";
 
 const factory = OFFICIAL_ASSET_FACTORIES_V1.find(item => item.id === "official.aircraft.biplane")!;
@@ -41,6 +41,24 @@ test("the Studio builder reconstructs the Host candidate scene and checks its di
   assert.equal(computeSceneDigestV2(bundle.scene), hostPreview.sceneDigest);
   assert.throws(() => buildCitySceneCandidateBundle({ baseOverlay: null, operations,
     preview: { ...hostPreview, sceneDigest: `sha256:${"0".repeat(64)}` } }), /city_scene_preview_digest_mismatch/);
+});
+
+test("candidate rendering receives the asset snapshot for its exact City revision", async () => {
+  const assets = { schemaVersion: 1 as const, entries: [] };
+  const files = new Map<string, Uint8Array>([["model.glb", new Uint8Array([1, 2, 3])]]);
+  const calls: Array<[string, number]> = [];
+  const request = (async <T,>() => read(null) as T) as CreatorRequest;
+  const controller = new CitySceneCandidateController({ request, editorSessionId: "studio",
+    assetSource: (cityId, revision) => { calls.push([cityId, revision]); return { assets, files }; },
+  });
+  const candidate = await controller.begin(preview(1), operations);
+  assert.deepEqual(calls, [["city-1", 3]]);
+  assert.equal(candidate.assets, assets);
+  assert.equal(candidate.files, files);
+  const source = { cityId: "city-1", revision: 3, world: { assets, files } };
+  assert.equal(scopedCitySceneAssetSource(source, "city-1", 3), source.world);
+  assert.equal(scopedCitySceneAssetSource(source, "other-city", 3), null);
+  assert.equal(scopedCitySceneAssetSource(source, "city-1", 4), null);
 });
 
 test("the controller keeps a stable candidate scope while Host previewId changes per revision", async () => {

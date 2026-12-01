@@ -134,7 +134,7 @@ export function CityViewport({ seed, preparedBase, windowDays, worldProfile, onE
     const layer = new WorldSceneCandidateLayer(engineState, worldSceneCandidate.assets, worldSceneCandidate.files, {
       scope: worldSceneCandidate.scope,
       onReceipt: receipt => currentInScope()?.onReceipt?.(receipt),
-      onStatus: status => currentInScope()?.onStatus?.(status),
+      onStatus: (status, code) => currentInScope()?.onStatus?.(status, code),
     });
     setCandidateLayer({ engine: engineState, layer, scopeKey: candidateScopeKey });
     return () => {
@@ -144,7 +144,9 @@ export function CityViewport({ seed, preparedBase, windowDays, worldProfile, onE
   }, [engineState, firstModelFrame, candidateScopeKey, worldSceneCandidate?.assets, worldSceneCandidate?.files]);
   useEffect(() => {
     const current = worldSceneCandidateRef.current;
-    if (!candidateLayer || candidateLayer.engine !== engineState || !current) return;
+    // Effects run once with the previous layer while a new scope is being
+    // mounted. Never reconcile a new candidate into the old base layer.
+    if (!candidateLayer || candidateLayer.engine !== engineState || candidateLayer.scopeKey !== candidateScopeKey || !current) return;
     let cancelled = false;
     void candidateLayer.layer.reconcile({
       baseRevision: current.baseRevision,
@@ -153,7 +155,7 @@ export function CityViewport({ seed, preparedBase, windowDays, worldProfile, onE
       definition: current.definition,
     }).catch(() => { if (!cancelled && !candidateLayer.layer.isDisposed) current.onStatus?.("failed"); });
     return () => { cancelled = true; };
-  }, [candidateLayer, engineState, worldSceneCandidate?.baseRevision, worldSceneCandidate?.candidateRevision,
+  }, [candidateLayer, candidateScopeKey, engineState, worldSceneCandidate?.baseRevision, worldSceneCandidate?.candidateRevision,
     worldSceneCandidate?.sceneDigest, worldSceneCandidate?.definition]);
   const [selection, setSelection] = useState<BuildingSelection | null>(null);
   const [moveError, setMoveError] = useState<string | null>(null);

@@ -33,7 +33,7 @@ import { digest, errorCode } from "../adapters/creatorHostUtils";
 import { CityGameLibraryPanel } from "../features/library/CityGameLibraryPanel";
 import { CityViewportPanel, type PreviewViewportSource } from "../features/city/CityViewportPanel";
 import { CityDraftPanel } from "../features/city/CityDraftPanel";
-import { CitySceneCandidateController } from "../features/city/citySceneCandidateController";
+import { CitySceneCandidateController, scopedCitySceneAssetSource } from "../features/city/citySceneCandidateController";
 import type { WorldSceneCandidateProps } from "../../../../agent-city/ui/src/viewport/worldSceneCandidateLayer";
 import { CityArchivePanel } from "../features/city/CityArchivePanel";
 import { canCommitArchive, cityDraftValidation, DRAFT_CITY_PROFILE, parseArchivePreview, parseArchivedCities, parseCityDraft, type ArchivedCity, type CityArchivePreview, type CityDraft } from "../contracts/cityLifecycle";
@@ -90,6 +90,7 @@ export function CreatorStudioApp() {
   const [projectCity, setProjectCity] = useState<ProjectCityState | null>(null);
   const [draftCityView, setDraftCityView] = useState<CityInstanceV1 | null>(null);
   const [citySceneCandidate, setCitySceneCandidate] = useState<WorldSceneCandidateProps | null>(null);
+  const citySceneAssetSourceRef = useRef<{ cityId: string; revision: number; world: CityWorldSnapshot } | null>(null);
   // COMM-02.1 步骤 4：渲染回执回流 Host。任务经 ref 读取（控制器先于 useStudioTasks 构造）。
   const renderEvidenceTaskRef = useRef<{ taskId: string; planRevision: number } | null>(null);
   const renderEvidenceSequenceRef = useRef(0);
@@ -98,6 +99,9 @@ export function CreatorStudioApp() {
   const citySceneController = useMemo(() => new CitySceneCandidateController({
     request: creatorRequest,
     editorSessionId: "creator-studio",
+    assetSource: (cityId, revision) => {
+      return scopedCitySceneAssetSource(citySceneAssetSourceRef.current, cityId, revision);
+    },
     onChange: candidate => setCitySceneCandidate(candidate),
     onReceipt: receipt => {
       const sequence = ++renderEvidenceSequenceRef.current;
@@ -125,6 +129,11 @@ export function CreatorStudioApp() {
     },
   }), [creatorRequest]);
   const [installedWorldView, setInstalledWorldView] = useState<CityWorldSnapshot | null>(null);
+  citySceneAssetSourceRef.current = draftCityView && installedWorldView
+    ? { cityId: draftCityView.cityId, revision: draftCityView.revision, world: installedWorldView }
+    : !draftCityView && projectCity?.city && projectCity.worldScene
+      ? { cityId: projectCity.city.cityId, revision: projectCity.city.revision, world: projectCity.worldScene }
+      : null;
   const draftCityViewRef = useRef<CityInstanceV1 | null>(null);
   const cityOpenRequest = useRef(0);
   const draftEngineRef = useRef<CityEngine | null>(null);

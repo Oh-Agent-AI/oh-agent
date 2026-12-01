@@ -338,6 +338,7 @@ export class CityEngine {
   private gameFrame: ((dt: number) => void) | null = null;
   /** W05.4：世界 Scene 候选的帧观察者。每帧 tick 行为，draw 成功后才 presented。 */
   private readonly worldPreviewSessions = new Set<WorldPreviewSession>();
+  private worldPreviewFrameRequested = false;
   /** 相机 / 帧钩子 / 叠加对象的独占租约。ID 单调递增，过期 token 不能操作新租约。 */
   private readonly modeLeases = new ModeLeaseBook();
   private modeBattleClarity = false;
@@ -1741,6 +1742,23 @@ export class CityEngine {
       detached = true;
       this.worldPreviewSessions.delete(session);
     };
+  }
+
+  /** Present a real frame for an authoring change even if WKWebView delays rAF. */
+  requestWorldPreviewFrame(): void {
+    if (this.worldPreviewFrameRequested || this.disposed || this.contextLost || this.documentHidden || this.options.headless) return;
+    this.worldPreviewFrameRequested = true;
+    setTimeout(() => {
+      this.worldPreviewFrameRequested = false;
+      if (this.disposed || this.contextLost || this.documentHidden || !this.model) return;
+      try {
+        this.renderFrame();
+        this.lastRenderAt = performance.now();
+        for (const session of this.worldPreviewSessions) session.presented();
+      } catch {
+        for (const session of this.worldPreviewSessions) session.suspend();
+      }
+    }, 0);
   }
 
   addOverlay(object: THREE.Object3D, options?: Readonly<{ previewEntities?: boolean }>): void {

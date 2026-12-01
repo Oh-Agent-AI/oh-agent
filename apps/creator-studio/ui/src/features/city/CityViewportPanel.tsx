@@ -90,15 +90,17 @@ export function CityViewportPanel(props: Readonly<{
   const committedDraft = useMemo(() => {
     if (!draftCityView) return undefined;
     const layer = committedCityScene(draftCityView, installedWorldView);
-    return layer && { ...layer, onStatus: (status: "rendered" | "failed" | "stale") => {
-      if (status === "failed") messageRef.current("已保存的城市实体加载失败，请检查资产和场景诊断。");
+    return layer && { ...layer, onStatus: (status: "rendered" | "failed" | "stale", code?: string) => {
+      if (status === "failed") messageRef.current(`已保存的城市实体加载失败${code ? `（${code}）` : ""}，请检查资产和场景诊断。`);
+      else if (status === "rendered") messageRef.current("已保存的城市实体已加载并渲染。");
     } };
   }, [draftCityView, installedWorldView]);
   const committedProject = useMemo(() => {
     if (!projectCity?.city) return undefined;
     const layer = committedCityScene(projectCity.city, projectCity.worldScene);
-    return layer && { ...layer, onStatus: (status: "rendered" | "failed" | "stale") => {
-      if (status === "failed") messageRef.current("已保存的城市实体加载失败，请检查资产和场景诊断。");
+    return layer && { ...layer, onStatus: (status: "rendered" | "failed" | "stale", code?: string) => {
+      if (status === "failed") messageRef.current(`已保存的城市实体加载失败${code ? `（${code}）` : ""}，请检查资产和场景诊断。`);
+      else if (status === "rendered") messageRef.current("已保存的城市实体已加载并渲染。");
     } };
   }, [projectCity]);
   const draftScene = draftCityView ? selectCityScene(draftCityView, committedDraft, citySceneCandidate) : undefined;

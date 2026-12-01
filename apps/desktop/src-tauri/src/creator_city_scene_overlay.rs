@@ -19,7 +19,8 @@ const MAX_SAFE_REVISION: u64 = 9_007_199_254_740_991;
 const MAX_SCENE_OPERATIONS: usize = 128;
 const MAX_SCENE_OPERATION_BYTES: usize = 256 * 1024;
 const MAX_SCENE_CANDIDATES: usize = 64;
-const SCENE_CANDIDATE_TTL: Duration = Duration::from_secs(300);
+// Give a human time to inspect the scene without making candidates permanent.
+const SCENE_CANDIDATE_TTL: Duration = Duration::from_secs(30 * 60);
 const MAX_RECEIPT_ENTITY_IDS: usize = 10_000;
 
 // Deliberately private: routes cannot turn a raw client scene + "commit" claim
@@ -787,6 +788,30 @@ mod tests {
         let error = commit_city_scene(&home, "owner", "studio-1", &city_id, candidate_id, 1,
             digest, preview_id, 0, "op-discarded", true, &receipt).unwrap_err();
         assert_eq!(error, "city_scene_candidate_expired");
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    #[test]
+    fn scene_candidates_allow_a_longer_review_but_still_expire() {
+        let home = temp_home("w03-scene-review-time-");
+        let city_id = new_city(&home);
+        let preview = preview_city_scene(&home, "owner", "studio-1", &city_id, 0, None, None, &scene_ops("plane-1", 0)).unwrap();
+        assert_eq!(preview["expiresInMs"], 1_800_000);
+        let candidate_id = preview["candidateId"].as_str().unwrap();
+        candidates().lock().unwrap().get_mut(candidate_id).unwrap().created = Instant::now() - Duration::from_secs(6 * 60);
+        let result = commit_city_scene(&home, "owner", "studio-1", &city_id, candidate_id, 1,
+            preview["sceneDigest"].as_str().unwrap(), preview["previewId"].as_str().unwrap(), 0,
+            "review-after-six-minutes", true, &receipt_for(&preview)).unwrap();
+        assert_eq!(result["revision"], 1);
+
+        let next = preview_city_scene(&home, "owner", "studio-1", &city_id, 1, None, None, &scene_ops("plane-2", 0)).unwrap();
+        let next_id = next["candidateId"].as_str().unwrap();
+        candidates().lock().unwrap().get_mut(next_id).unwrap().created = Instant::now() - Duration::from_secs(31 * 60);
+        let error = commit_city_scene(&home, "owner", "studio-1", &city_id, next_id, 1,
+            next["sceneDigest"].as_str().unwrap(), next["previewId"].as_str().unwrap(), 1,
+            "review-after-expiry", true, &receipt_for(&next)).unwrap_err();
+        assert_eq!(error, "city_scene_candidate_expired");
+        assert_eq!(crate::creator_cities::read_city(&home, &city_id).unwrap()["revision"], 1);
         std::fs::remove_dir_all(home).ok();
     }
 
