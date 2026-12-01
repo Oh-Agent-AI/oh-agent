@@ -19,7 +19,7 @@ export function SceneTargetPicker({ getEngine, onSelect }: {
     engine.setRepairHook({ onSecondary: cancel, onClick({ pickedId, ground }) {
       const road = !pickedId && ground && engine.currentLayout && nearestRoadTarget(engine.currentLayout, ground.x, ground.z);
       const target = pickedId ? `场景对象 ${pickedId}` : road ? `${road.kind === "edge" ? "道路" : "路口"} ${road.id}` : null;
-      if (!target) { setHint("此处没有可关联的对象，请点击建筑或道路"); return; }
+      if (!target) { setHint("此处没有可关联的对象，请点击建筑、道路或场景对象"); return; }
       select.current(target);
       cancel();
     } });
@@ -30,6 +30,6 @@ export function SceneTargetPicker({ getEngine, onSelect }: {
     if (engine) { setEngine(null); setHint(""); return; }
     const ready = getEngine();
     setEngine(ready);
-    setHint(ready ? "点选建筑或道路，Esc 取消" : "等待城市加载完成");
+    setHint(ready ? "点选建筑、道路或场景对象，Esc 取消" : "等待城市加载完成");
   }}>{engine ? "取消选择" : "关联场景对象"}</button>{hint && <span role="status">{hint}</span>}</div>;
 }

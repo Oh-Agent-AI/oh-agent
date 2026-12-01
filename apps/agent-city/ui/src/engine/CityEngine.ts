@@ -1907,7 +1907,10 @@ export class CityEngine {
     if (this.drivingWorldFrame) return;
     if (!this.parts) return;
     if (this.repairHook) {
-      const picked = this.pick();
+      // Target association must see the same live Scene V2 entities as normal
+      // selection; the City building picker cannot resolve candidate roots.
+      const preview = this.pickPreviewEntity();
+      const picked = preview?.entityId ?? this.pick();
       const ground = this.groundPointAtPointer();
       this.repairHook.onClick({ pickedId: picked, ground, ray: this.currentRay() });
       return;
