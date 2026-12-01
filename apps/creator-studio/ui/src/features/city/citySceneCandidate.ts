@@ -7,13 +7,19 @@
  * and refuses to render if its local digest disagrees with the Host. It never
  * writes a City or a candidate.
  */
-import { applySceneOperationsV2, computeSceneDigestV2, type SceneDraftV2 } from "@oh-agent/city-sdk";
+import { applySceneOperationsV2, canonicalJson, computeSceneDigestV2, type SceneDraftV2 } from "@oh-agent/city-sdk";
 import type { CityScenePreviewResultV1, CitySceneReadResultV1 } from "./citySceneContracts";
 
 export type CitySceneCandidateBundle = Readonly<{
   preview: CityScenePreviewResultV1;
   scene: SceneDraftV2;
 }>;
+
+/** Only surviving added or changed objects can be focused in the candidate. */
+export function changedCitySceneObjectIds(base: SceneDraftV2 | undefined, candidate: SceneDraftV2): string[] {
+  const previous = new Map((base?.objects ?? []).map(object => [object.id, canonicalJson(object)]));
+  return candidate.objects.filter(object => previous.get(object.id) !== canonicalJson(object)).map(object => object.id);
+}
 
 export function buildCitySceneCandidateBundle(input: Readonly<{
   baseOverlay: CitySceneReadResultV1["sceneOverlay"];

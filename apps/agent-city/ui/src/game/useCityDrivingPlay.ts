@@ -358,9 +358,11 @@ export function useCityDrivingPlay(engine: RefObject<CityEngine | null>, host: R
       isFocused: () => document.hasFocus() && document.visibilityState !== "hidden",
       onInput: car.setInput,
       onInterrupt: (reason: InputInterrupt) => {
-        inputSource.current?.clear(); sfxRef.current?.suspend();
+        inputSource.current?.clear();
+        if (reason === "focus-lost") return;
+        sfxRef.current?.suspend();
         if (reason === "host-suspended") exit();
-        else if (reason === "focus-lost" || reason === "host-hidden") car.pause(reason);
+        else if (reason === "host-hidden") car.pause(reason);
       },
       onCommand: (event) => {
         if (event.code === "Escape") {

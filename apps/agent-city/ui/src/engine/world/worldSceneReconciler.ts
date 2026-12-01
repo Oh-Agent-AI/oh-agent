@@ -75,7 +75,7 @@ export type ReconcileResult = Readonly<{
 }>;
 
 export type PickAdapter = Readonly<{
-  register(entityId: string, root: THREE.Object3D): void;
+  register(entityId: string, root: THREE.Object3D, kind: SceneObjectV2["kind"]): void;
   unregister(entityId: string): void;
 }>;
 
@@ -574,7 +574,7 @@ export class WorldSceneReconciler {
     applyAuthoredTransform(container, entity.object.transform);
     container.add(staged.content);
     this.root.add(container);
-    this.pick?.register(entity.id, container);
+    this.pick?.register(entity.id, container, entity.object.kind);
     this.behavior?.attach(entity.id, entity.object, staged.content, this.behaviorContext(entity, staged.lease, next));
     this.runtime.set(entity.id, {
       entityId: entity.id,
@@ -600,7 +600,7 @@ export class WorldSceneReconciler {
     this.pick?.unregister(id);
     applyAuthoredTransform(entity.root, after.object.transform);
     entity.root.add(staged.content);
-    this.pick?.register(id, entity.root);
+    this.pick?.register(id, entity.root, after.object.kind);
     this.behavior?.attach(id, after.object, staged.content, this.behaviorContext(after, staged.lease, next));
     previousLease?.release();
     this.commitEntity(entity, after, after.object);

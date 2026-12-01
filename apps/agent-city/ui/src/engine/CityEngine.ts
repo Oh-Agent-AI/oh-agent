@@ -1783,6 +1783,9 @@ export class CityEngine {
    * traversal-based overlay registration cannot see them.
    */
   registerPreviewEntity(entityId: string, root: THREE.Object3D): void {
+    // The candidate layer writes the Scene V2 view metadata (kind, candidate
+    // revision, pickId) before calling this seam. Preserve it; only fall back to
+    // a plain scene-model mark for a host that did not go through the layer.
     const metadata = previewEntityMetadata(root);
     if (metadata) {
       if (metadata.entityId !== entityId) throw new Error("preview_entity_metadata_mismatch");

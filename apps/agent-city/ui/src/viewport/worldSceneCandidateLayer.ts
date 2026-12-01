@@ -11,14 +11,16 @@ import { AssetInstanceManager } from "../engine/world/assetInstanceManager";
 import { createAssetResolver, createProjectAssetSources } from "../engine/world/assetSources";
 import { WorldPreviewSession } from "../engine/world/worldPreviewSession";
 import type { PickAdapter, ReconcileRequest, ReconcileResult, SceneRenderReceipt, SceneRuntimeScope } from "../engine/world/worldSceneReconciler";
-import { markPreviewEntityObject, type PreviewEntityScene } from "../engine/previewEntityRegistry";
+import { markPreviewEntityObject, previewEntityMetadata, type PreviewEntityScene, type PreviewEntityObjectKind } from "../engine/previewEntityRegistry";
+
+export type WorldScenePickKind = "model" | "collider" | "anchor";
 
 export interface WorldSceneFrameHost {
   addOverlay(object: THREE.Object3D, options?: Readonly<{ previewEntities?: boolean }>): void;
   removeOverlay(object: THREE.Object3D): void;
   attachWorldPreviewSession(session: WorldPreviewSession): () => void;
   /** Register one reconciled W05 entity after its root exists (optional host seam). */
-  registerPreviewEntity?(entityId: string, root: THREE.Object3D): void;
+  registerPreviewEntity?(entityId: string, root: THREE.Object3D, kind?: WorldScenePickKind): void;
   unregisterPreviewEntity?(root: THREE.Object3D): void;
   requestWorldPreviewFrame?(): void;
 }
@@ -77,10 +79,10 @@ export class WorldSceneCandidateLayer {
     const register = host.registerPreviewEntity?.bind(host);
     const unregister = host.unregisterPreviewEntity?.bind(host);
     this.pickAdapter = register && unregister ? {
-      register: (entityId, root) => {
-        this.markPickRoot(entityId, root);
+      register: (entityId, root, kind) => {
+        this.markPickRoot(entityId, root, kind);
         this.pickedRoots.set(entityId, root);
-        register(entityId, root);
+        register(entityId, root, kind);
       },
       unregister: entityId => {
         const root = this.pickedRoots.get(entityId);
@@ -122,10 +124,13 @@ export class WorldSceneCandidateLayer {
     };
   }
 
-  private markPickRoot(entityId: string, root: THREE.Object3D): void {
+  private markPickRoot(entityId: string, root: THREE.Object3D, kind?: WorldScenePickKind): void {
     const scene = this.sceneMetadata();
+    const metadataKind: PreviewEntityObjectKind = kind === "collider" ? "scene-collider"
+      : kind === "anchor" ? "scene-anchor" : kind === "model" ? "scene-model"
+      : previewEntityMetadata(root)?.kind ?? "scene-model";
     markPreviewEntityObject(root, {
-      entityId, label: entityId, kind: "scene-model",
+      entityId, label: entityId, kind: metadataKind,
       // A V1 world scene may use the same entityId; namespace only the registry
       // key so selection still reports the real entityId.
       pickId: `${this.scope.viewRole}:${this.scope.cityId}:${this.scope.editorSessionId}:${this.scope.previewId ?? "committed"}:${entityId}`,

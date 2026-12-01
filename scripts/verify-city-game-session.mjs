@@ -103,6 +103,22 @@ function fakeEngine() {
   session.dispose();
 }
 
+// A focus change releases held keys but does not stop the active flight.
+{
+  const engine = fakeEngine(); engine.currentLayout = layout; engine.currentModel = model;
+  const session = new GameSession(engine, { onState() {}, onExited() {} });
+  assert.ok((await session.enter({ mode: "practice" }, { cityReady: true, cinemaActive: false, filmActive: false, busy: false })).ok);
+  documentShim.activeElement = {};
+  pressKey("KeyW");
+  assert.equal(session.input.snapshot().throttleUp, true);
+  for (const fn of windowListeners.get("blur") ?? []) fn();
+  assert.equal(session.input.snapshot().throttleUp, false, "focus loss clears held input");
+  assert.equal(session.controller.snapshot.paused, null, "focus loss does not pause flight");
+  session.pause("user");
+  assert.equal(session.controller.snapshot.paused?.reason, "user", "manual pause still works");
+  session.dispose(); documentShim.activeElement = null;
+}
+
 // ── 1) 准备失败 → 重试完整重建（不再进入空局面）──
 {
   const engine = fakeEngine();
