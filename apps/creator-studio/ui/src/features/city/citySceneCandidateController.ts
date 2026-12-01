@@ -104,6 +104,7 @@ export class CitySceneCandidateController {
       sceneDigest: preview.sceneDigest,
       baseRevision: preview.baseRevision,
       candidateRevision: preview.candidateRevision,
+      hostPreviewId: previewId,
       assets: source?.assets ?? this.assets,
       files: source?.files ?? this.files,
       onReceipt: receipt => {

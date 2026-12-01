@@ -477,6 +477,7 @@
         "creator.city.scene.commit",
         "creator.city.scene.discard",
         "creator.city.scene.read",
+        "creator.city.scene.candidate.verify",
         "creator.city.patch.preview",
         "creator.city.list",
         "creator.city.read",

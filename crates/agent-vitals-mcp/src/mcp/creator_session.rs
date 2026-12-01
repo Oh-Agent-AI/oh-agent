@@ -1298,10 +1298,42 @@ fn task_check_target_refs(data_home: &Path, artifact: &Value, target_refs: &Valu
                 }
                 _ => return Err(target_ref_error("creator_target_ref_scope_conflict", index, "entityKind does not belong to a creator-story artifact.")),
             },
-            // creator-city：city-building/city-decor 的成员库（City 运行时）不在本层
-            // 可读范围，只做 kind 域检查；其余 entityKind 与 City 工件不符。
-            _ => if !matches!(entity_kind, "city-building" | "city-decor") {
-                return Err(target_ref_error("creator_target_ref_scope_conflict", index, "entityKind does not belong to a creator-city artifact."));
+            // creator-city：持久化建筑/装饰的成员库不在本层可读范围；W05 场景
+            // 实体必须由一个 live candidate preview 证明（Host 本地候选库），
+            // 不能只凭 entityKind 放行。
+            _ => {
+                if !matches!(entity_kind, "city-building" | "city-decor" | "scene-model" | "scene-collider" | "scene-anchor") {
+                    return Err(target_ref_error("creator_target_ref_scope_conflict", index, "entityKind does not belong to a creator-city artifact."));
+                }
+                if entity_kind.starts_with("scene-") {
+                    let preview_id = item["previewId"].as_str().unwrap_or_default();
+                    if preview_id.is_empty() {
+                        return Err(target_ref_error("creator_target_ref_scope_conflict", index, "scene entity targetRefs require a Host-issued previewId."));
+                    }
+                    let response = match agent_vitals_query::query::plugin_calls::call(data_home, "creator-studio",
+                        "creator.city.scene.candidate.verify",
+                        &json!({"cityId":scope_id,"previewId":preview_id,"entityId":entity_id}),
+                        PREVIEW_VERIFY_TIMEOUT_MS) {
+                        Ok(response) => response,
+                        Err(code) => return Err(ToolError::new("plugin_unavailable",
+                            format!("targetRefs[{index}] City candidate could not be verified against the host candidate ledger ({code}); retry with the desktop host running."))),
+                    };
+                    if response["ok"] != true {
+                        let code = response["error"]["code"].as_str().unwrap_or_default();
+                        return Err(match code {
+                            "city_scene_candidate_expired" | "city_scene_candidate_entity_missing" =>
+                                target_ref_error("creator_target_ref_not_found", index,
+                                    "previewId/entityId is not a live candidate entity (expired, discarded or forged)."),
+                            "city_scene_candidate_scope_mismatch" | "permission_denied" =>
+                                target_ref_error("creator_target_ref_scope_conflict", index,
+                                    "previewId does not belong to this City's candidate scope."),
+                            "city_scene_candidate_stale" =>
+                                target_ref_error("creator_target_ref_stale", index,
+                                    "the candidate preview advanced; reselect the entity and retry."),
+                            _ => ToolError::new("data_unavailable", format!("targetRefs[{index}] City candidate verification failed ({code}).")),
+                        });
+                    }
+                }
             },
         }
         // 3) city 字段：匹配绑定 City 的权威快照（revision + worldRevision）。
@@ -3086,6 +3118,67 @@ mod tests {
         stop
     }
 
+    /// 假宿主候选台账：替答 creator.city.scene.candidate.verify（测试环境没有桌面
+    /// 宿主）。registry 以 previewId 记录 cityId + 允许的 entityId 集合。
+    fn fake_candidate_ledger(home: &Path, registry: &Value) -> Arc<std::sync::atomic::AtomicBool> {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let thread_home = home.to_path_buf();
+        let thread_registry = registry.clone();
+        let thread_stop = stop.clone();
+        std::thread::spawn(move || {
+            let methods = [String::from("creator.city.scene.candidate.verify")];
+            while !thread_stop.load(std::sync::atomic::Ordering::Relaxed) && thread_home.exists() {
+                if let Ok(claimed) = agent_vitals_query::query::plugin_calls::claim_pending(&thread_home, "creator-studio", "test-host", &methods, 4) {
+                    for call in claimed {
+                        let preview_id = call["payload"]["previewId"].as_str().unwrap_or_default();
+                        let city_id = call["payload"]["cityId"].as_str().unwrap_or_default();
+                        let entity_id = call["payload"]["entityId"].as_str().unwrap_or_default();
+                        let entry = thread_registry.get(preview_id).cloned().unwrap_or(Value::Null);
+                        let allowed = entry["entities"].as_array()
+                            .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(entity_id)));
+                        let response = if entry.is_null() {
+                            json!({"ok":false,"error":{"code":"city_scene_candidate_expired"}})
+                        } else if entry["cityId"].as_str() != Some(city_id) {
+                            json!({"ok":false,"error":{"code":"city_scene_candidate_scope_mismatch"}})
+                        } else if !allowed {
+                            json!({"ok":false,"error":{"code":"city_scene_candidate_entity_missing"}})
+                        } else {
+                            json!({"ok":true,"result":{"ok":true,"previewId":preview_id,"cityId":city_id,"entityId":entity_id}})
+                        };
+                        let _ = agent_vitals_query::query::plugin_calls::respond(&thread_home, "creator-studio", "test-host",
+                            call["callId"].as_str().unwrap_or_default(), &response);
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        });
+        stop
+    }
+
+    #[test]
+    fn candidate_city_target_refs_require_the_host_candidate_ledger() {
+        let home = temp_home();
+        prepare_target_ref_sources(&home);
+        let ledger = fake_candidate_ledger(&home, &json!({
+            "candidate-preview-1":{"cityId":"city-1","entities":["plane-1","plane-2"]},
+        }));
+        let artifact = json!({"kind":"creator-city","cityId":"city-1","expectedRevision":7});
+        let refs = |item: Value| json!([item]);
+        task_check_target_refs(&home, &artifact, &refs(json!({"entityId":"plane-1","entityKind":"scene-model",
+            "previewId":"candidate-preview-1","projectRevision":7,"cityRevision":7,"worldRevision":"world-v7"}))).unwrap();
+        assert_eq!(task_check_target_refs(&home, &artifact, &refs(json!({"entityId":"plane-missing","entityKind":"scene-model",
+            "previewId":"candidate-preview-1","projectRevision":7,"cityRevision":7,"worldRevision":"world-v7"}))).unwrap_err().code,
+            "creator_target_ref_not_found");
+        assert_eq!(task_check_target_refs(&home, &artifact, &refs(json!({"entityId":"plane-1","entityKind":"scene-model",
+            "previewId":"candidate-forged","projectRevision":7,"cityRevision":7,"worldRevision":"world-v7"}))).unwrap_err().code,
+            "creator_target_ref_not_found");
+        assert_eq!(task_check_target_refs(&home, &artifact, &refs(json!({"entityId":"plane-1","entityKind":"scene-model",
+            "previewId":"candidate-preview-1","projectRevision":6,"cityRevision":7,"worldRevision":"world-v7"}))).unwrap_err().code,
+            "creator_target_ref_stale");
+        ledger.store(true, std::sync::atomic::Ordering::Relaxed);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
     /// PR03 权威校验：成员资格（scene/story 文档）、city 字段（绑定 City 快照）、
     /// previewId（宿主台账）与 projectRevision（artifact 权威 revision）逐条对照。
     #[test]
@@ -3095,6 +3188,8 @@ mod tests {
         let ledger = fake_preview_ledger(&home, &json!({
             "preview-live":{"projectId":"project-1","baseRevision":3},
             "preview-other":{"projectId":"project-2","baseRevision":5}}));
+        let candidate_ledger = fake_candidate_ledger(&home, &json!({
+            "preview-live":{"cityId":"city-1","entities":["plane-1"]}}));
         let artifact = json!({"kind":"creator-project","projectId":"project-1","expectedRevision":3});
         let refs = |item: Value| json!([item]);
         // 合法引用逐字段通过（成员资格 + City 绑定 + 台账归属 + 现势 revision）。
@@ -3128,8 +3223,10 @@ mod tests {
         let city = json!({"kind":"creator-city","cityId":"city-1","expectedRevision":7});
         task_check_target_refs(&home, &city, &refs(json!({"entityId":"building:9","entityKind":"city-building","previewId":"preview-live","projectRevision":7,"cityRevision":7,"worldRevision":"world-v7"}))).unwrap();
         assert_eq!(task_check_target_refs(&home, &city, &refs(json!({"entityId":"building:9","entityKind":"city-building","previewId":"preview-live","projectRevision":7,"cityRevision":6,"worldRevision":"world-v7"}))).unwrap_err().code, "creator_target_ref_stale");
-        assert_eq!(task_check_target_refs(&home, &city, &refs(json!({"entityId":"building:9","entityKind":"scene-model","previewId":"preview-live","projectRevision":7}))).unwrap_err().code, "creator_target_ref_scope_conflict");
+        task_check_target_refs(&home, &city, &refs(json!({"entityId":"plane-1","entityKind":"scene-model","previewId":"preview-live","projectRevision":7,"cityRevision":7,"worldRevision":"world-v7"}))).unwrap();
+        assert_eq!(task_check_target_refs(&home, &city, &refs(json!({"entityId":"plane-missing","entityKind":"scene-model","previewId":"preview-live","projectRevision":7,"cityRevision":7,"worldRevision":"world-v7"}))).unwrap_err().code, "creator_target_ref_not_found");
         ledger.store(true, std::sync::atomic::Ordering::Relaxed);
+        candidate_ledger.store(true, std::sync::atomic::Ordering::Relaxed);
         std::fs::remove_dir_all(home).unwrap();
     }
 

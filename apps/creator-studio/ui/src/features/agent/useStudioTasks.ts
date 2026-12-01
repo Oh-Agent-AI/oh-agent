@@ -328,6 +328,7 @@ export function useStudioTasks(request: CreatorRequest, scope: TaskScope, enable
   return { task, saved, history, sessionStatus, connections, capabilities, events, subscriptionStatus, subscriptionError, connectionError,
     viewportAttachmentScope: hasIsolatedViewport && scope
       ? JSON.stringify(scope) : null,
+    scopeKind: scope?.kind ?? null,
     busy, cancelling, error, executor, setExecutor: chooseExecutor, applyPreferredExecutor: setPreferredExecutor,
     createGoal, startTask, approvePlan, revisePlan, executeTask, confirmSave, appendEvidence, acceptReview, rejectReview, cancelTask, refreshTask };
 }

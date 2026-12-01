@@ -58,3 +58,23 @@ test("verification levels separate client playtest reports from Host verificatio
     { kind: "test", trustLevel: "host-verified", data },
   ], reference), "host-verified");
 });
+
+
+test("candidate entity references stay bound to their candidate revision", () => {
+  const candidate = { candidateId: "candidate-1", candidateRevision: 2, baseRevision: 8 };
+  const candidateRef = parsePreviewEntityReference({ ...reference, previewId: "host-preview-1", candidate });
+  const candidateScope = { ...scope, previewId: "host-preview-1", candidate };
+  assert.equal(previewEntityReferenceStatus(candidateRef, candidateScope), "current");
+  assert.equal(previewEntityReferenceStatus(candidateRef, { ...candidateScope, previewId: "host-preview-2" }), "stale");
+  assert.equal(previewEntityReferenceStatus(candidateRef, { ...candidateScope, candidate: { ...candidate, candidateRevision: 3 } }), "stale");
+  assert.equal(previewEntityReferenceStatus(candidateRef, scope), "stale");
+  assert.equal(previewEntityReferenceStatus(candidateRef, { ...candidateScope, cityRevision: 9 }), "stale");
+  assert.equal(previewEntityReferenceStatus({ ...candidateRef, cityRevision: 9 }, candidateScope), "stale");
+  assert.equal(entityVerificationLevel([
+    { kind: "test", trustLevel: "host-verified", data: { entityId: "taxi-17", projectRevision: 4, cityRevision: 8,
+      worldRevision: "world-v3", previewId: "preview-a", inspection: { status: "ready", worldRevision: "world-v3" } } },
+  ], candidateRef), "none");
+  assert.match(composeStudioTaskRequest("这个候选再高一点", candidateRef, candidateScope), /"candidateRevision":2/);
+  assert.throws(() => parsePreviewEntityReference({ ...reference, candidate: { ...candidate, candidateId: "" } }), /preview_entity_reference_invalid/);
+  assert.throws(() => parsePreviewEntityReference({ ...reference, candidate: { ...candidate, candidateRevision: -1 } }), /preview_entity_reference_invalid/);
+});

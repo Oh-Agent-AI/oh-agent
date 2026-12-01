@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   canApproveTaskPlan, canCancelTask, canContinueRepairTask, canExecuteTask, canReviewTask, canReviseTaskPlan, defaultStudioPlanSteps,
-  isDefaultStudioPlan, mergeStudioEvents, parseStudioCapabilityStatus, parseStudioConnections, parseStudioEventBatch, parseStudioTargetRefs, parseStudioTask, resolveSessionStatus, studioPhaseLabel, studioTaskScopeId,
+  isDefaultStudioPlan, mergeStudioEvents, parseStudioCapabilityStatus, parseStudioConnections, parseStudioEventBatch, parseStudioTargetRefs, parseStudioTask, previewEntityTargetRef, resolveSessionStatus, studioPhaseLabel, studioTaskScopeId,
 } from "../src/contracts/studioTask.ts";
 import { taskHasSceneObjectPreview } from "../src/features/agent/taskCommit.ts";
 
@@ -258,4 +258,22 @@ test("executor status parses optional toolDriven support without breaking old ho
   assert.equal(byId.get("codex")?.toolDriven, false);
   // 旧宿主没有 toolDriven 字段：缺省为不支持，不影响投影。
   assert.equal(byId.get("legacy")?.toolDriven, undefined);
+});
+
+
+test("a candidate selection becomes a City-scoped targetRef only for creator-city", () => {
+  const reference = { entityKind: "scene-model" as const, entityId: "plane", previewId: "host-preview-1",
+    projectRevision: 4, cityRevision: 8, worldRevision: "world-v3",
+    candidate: { candidateId: "candidate-1", candidateRevision: 2, baseRevision: 8 } };
+  assert.deepEqual(previewEntityTargetRef(reference, "creator-city"), {
+    entityKind: "scene-model", entityId: "plane", previewId: "host-preview-1",
+    projectRevision: 8, cityRevision: 8, worldRevision: "world-v3",
+  });
+  assert.equal(previewEntityTargetRef(reference, "creator-project"), null);
+  assert.equal(previewEntityTargetRef({ ...reference, previewId: undefined }, "creator-city"), null);
+  assert.equal(previewEntityTargetRef(reference, "code-game"), null);
+  assert.deepEqual(previewEntityTargetRef({ ...reference, candidate: undefined }, "creator-project"), {
+    entityKind: "scene-model", entityId: "plane", previewId: "host-preview-1",
+    projectRevision: 4, cityRevision: 8, worldRevision: "world-v3",
+  });
 });

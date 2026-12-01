@@ -1450,7 +1450,20 @@ export function CreatorStudioApp() {
     return worldRevision ? { projectId: current.projectId, cityId: current.cityId, projectRevision: current.revision,
       cityRevision: current.cityRevision, worldRevision, ...(previewId ? { previewId } : {}) } : null;
   };
-  const selectedEntityScope = selectedEntity ? entityScopeFor(selectedEntitySource.current) : null;
+  const selectedEntityScope = selectedEntity ? (() => {
+    const base = entityScopeFor(selectedEntitySource.current);
+    if (!base) return null;
+    const candidate = selectedEntity.candidate;
+    if (!candidate) return base;
+    const live = citySceneCandidate;
+    const matches = live && live.scope.cityId === selectedEntity.cityId
+      && live.scope.previewId === candidate.candidateId
+      && live.hostPreviewId === selectedEntity.previewId
+      && candidate.baseRevision === base.cityRevision
+      && live.baseRevision === candidate.baseRevision && live.candidateRevision === candidate.candidateRevision;
+    return matches ? { ...base, cityRevision: candidate.baseRevision,
+      ...(selectedEntity.previewId ? { previewId: selectedEntity.previewId } : {}), candidate } : base;
+  })() : null;
   const selectedEntityScopeRef = useRef(selectedEntityScope);
   selectedEntityScopeRef.current = selectedEntityScope;
   const selectedEntityStatus = selectedEntity ? previewEntityReferenceStatus(selectedEntity, selectedEntityScope) : "wrong-project" as const;
@@ -1478,8 +1491,20 @@ export function CreatorStudioApp() {
     const scope = entityScopeFor(source);
     if (!scope) { setMessage("当前 Preview 尚未就绪，请稍后重新选择对象。"); return; }
     try {
+      const scene = picked.scene;
+      const candidate = scene?.viewRole === "candidate" && scene.candidateId
+        && Number.isSafeInteger(scene.candidateRevision) && Number.isSafeInteger(scene.baseRevision)
+        ? { candidateId: scene.candidateId, candidateRevision: scene.candidateRevision!, baseRevision: scene.baseRevision! }
+        : undefined;
+      const hostPreviewId = candidate ? scene?.hostPreviewId : undefined;
       const reference = parsePreviewEntityReference({
         ...scope, schemaVersion: 1,
+        // A candidate entity exists in its base revision + candidate overlay, not
+        // in the currently committed City revision. Bind the base revision and
+        // carry the candidate identity instead of inventing a committed reference.
+        cityRevision: candidate?.baseRevision ?? scope.cityRevision,
+        ...(candidate ? { candidate } : {}),
+        ...(hostPreviewId ? { previewId: hostPreviewId } : {}),
         entityId: picked.entityId, label: picked.label, entityKind: picked.kind,
         pose: picked.pose,
       });
@@ -1487,7 +1512,9 @@ export function CreatorStudioApp() {
       setSelection({ scope: selectionScope, target: reference.label, reference });
       setEntityDiagnostic(idlePreviewEntityDiagnostic);
       openWorkspacePanel("agent");
-      setMessage(`已将「${reference.label}」带入 Agent Chat（${reference.entityId} · World ${reference.worldRevision}）。`);
+      const candidateSuffix = reference.candidate
+        ? ` · 候选 ${reference.candidate.candidateId}@${reference.candidate.candidateRevision}` : "";
+      setMessage(`已将「${reference.label}」带入 Agent Chat（${reference.entityId} · World ${reference.worldRevision}${candidateSuffix}）。`);
     } catch { setMessage("对象引用无效，请重新选择。"); }
   };
   const focusSelectedEntity = () => {

@@ -86,6 +86,7 @@ test("the controller keeps a stable candidate scope while Host previewId changes
   assert.equal(candidate.scope.previewId, "candidate-1");
   assert.equal(candidate.scope.editorSessionId, "studio-session");
   assert.equal(candidate.definition.objects.length, 1);
+  assert.equal(candidate.hostPreviewId, "preview-1");
   assert.equal(controller.receipt, null);
   candidate.onReceipt?.({ cityId: "city-1", previewId: "renderer-preview", candidateRevision: 1,
     sceneDigest: candidate.sceneDigest, generation: 1, frameId: 7, status: "rendered", errors: [] });
