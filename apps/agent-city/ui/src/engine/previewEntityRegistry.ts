@@ -25,7 +25,7 @@ export function previewEntityMetadata(object: THREE.Object3D): PreviewEntityMeta
 
 export function markPreviewEntityObject(object: THREE.Object3D, metadata: PreviewEntityMetadata): void {
   if (!metadata.entityId || metadata.entityId.length > 256 || !metadata.label || metadata.label.length > 256
-    || (metadata.pickId !== undefined && (!metadata.pickId || metadata.pickId.length > 512))) throw new Error("preview_entity_metadata_invalid");
+    || (metadata.pickId !== undefined && (!metadata.pickId || metadata.pickId.length > 1024))) throw new Error("preview_entity_metadata_invalid");
   const scene = metadata.scene;
   if (scene && (scene.viewRole !== "base" && scene.viewRole !== "candidate"
     || (scene.candidateId !== undefined && (!scene.candidateId || scene.candidateId.length > 128))
