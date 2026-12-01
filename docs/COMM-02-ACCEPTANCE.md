@@ -24,7 +24,7 @@
 | W06 City scene candidate 可信确认 | 已合入 | `502fa8bd`；Host 重读自己的 render receipt，agent-side commit 仍拒绝 |
 | Studio task panel 工具驱动开关/工具调用列表 | 已合入 | `useStudioTasks.ts`、`StudioTaskPanel.tsx`、session timeline |
 
-## 自动测试：作者提交记录（本次审计未复跑）
+## 自动测试：作者提交记录
 
 | 提交 | 记录的检查 |
 | --- | --- |
@@ -32,9 +32,22 @@
 | `63f11f65` | Studio typecheck + tests 158；MCP crate |
 | `502fa8bd` | desktop lib 610 + 2 ignored；MCP 254 + 3；clippy |
 | `b6af4f8f` | MCP 254 + 3；Studio 159；clippy |
-| `5076ae73` | 只改了 Host dispatch row + 边界测试，**没有记录测试结果** |
+| `5076ae73` | 只改了 Host dispatch row + 边界测试；边界测试在 2026-12-01 独立复跑通过 |
 
-> 这些是历史提交信息里的作者记录，不是本次独立复跑的证据。重新验收时应从 `origin/dev` 当前 HEAD 重跑。
+> 这些是历史提交信息里的作者记录。本次只独立复跑了下面列出的子集，不是全量套件。
+
+## 2026-12-01 独立复跑
+
+代码 HEAD：`dev@16209798`（COMM-02 实现与 `8d8457c0` 相同，之后只有文档提交）。
+
+| 命令 | 结果 |
+| --- | --- |
+| `cargo test -p agent-vitals-mcp --lib creator_task_grants` | **9 passed** |
+| `cargo test -p agent-vitals-mcp --lib tool_driven` | **5 passed** |
+| `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib task_execute_accepts_tool_driven_field_at_host_boundary` | **1 passed** |
+| `cd apps/creator-studio/ui && npm test` | **160 passed** |
+
+未跑：MCP 全量 crate、desktop 全量 lib、clippy、真实 ACP/Desktop E2E。
 
 ## 未完成 / 未验证
 
@@ -47,7 +60,7 @@
 
 ## 下一步（按顺序）
 
-1. 从 `origin/dev` 当前 HEAD 重跑自动测试 + clippy，记录实际结果。
+1. 补齐 MCP/desktop 全量测试与 clippy（当前只复跑了 COMM-02 相关子集）。
 2. 用真实 ACP 执行器跑一次 tool-driven 任务：读取作品、写候选、生成预览；验证拒绝/过期/跨 scope。
 3. 在真实 Desktop 中走一遍 W06：候选热更新 → live render receipt → 用户确认 → City commit → 重启恢复。
 4. 更新本文件和三份合同的状态；只有真实 E2E 通过后才把 COMM-02 标为完成。
