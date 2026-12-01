@@ -1,8 +1,8 @@
 # Oh Agent COMM-02 · 端到端场景：可驾驶的邮轮
 
-> 版本：v0.2 · 已提交 dev，设计待批准，代码未实现  
+> 版本：v0.2 · 实现已合入 dev；本走查尚未运行  
 > 日期：2026-11-30（v0.2 按评审修订）  
-> 状态：**已提交 dev，设计待批准，代码未实现（本走查未运行）。** 这是三份合同的联合走查，不是能力声明。每一步"现在能不能做到"见 §5。  
+> 状态：**实现已合入 dev（45b4dde0 / 5076ae73）；本走查未运行，不构成能力声明。** 这是三份合同的联合走查，不是能力声明。每一步"现在能不能做到"见 §5。  
 > 关联：[Tool Grant Contract](COMM-02-TOOL-GRANT-CONTRACT.md) · [VerifiedOutcome Contract](COMM-02-VERIFIED-OUTCOME-CONTRACT.md) · [Trusted Confirmation Contract](COMM-02-TRUSTED-CONFIRMATION-CONTRACT.md)
 
 ## 0. 场景

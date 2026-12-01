@@ -1,8 +1,8 @@
 # Oh Agent COMM-02 · Trusted Confirmation Contract（可信确认合同）
 
-> 版本：v0.3 · 已提交 dev，设计待批准，代码未实现  
+> 版本：v0.3 · 已合入 dev，验收进行中  
 > 日期：2026-11-30（v0.3 修正事务接口：逐项事务）  
-> 状态：**已提交 dev，设计待批准，代码未实现。**  
+> 状态：**实现已合入 dev（45b4dde0 / 5076ae73），真实验收待完成。**  
 > 评审记录：2026-11-30 原则批准；v0.2 采纳三项决定与四处收口；v0.3 修正 §3.2/§4 的整组单事务表述，改为逐项事务（评审指出接口草案与 §6 的部分成功语义矛盾）。 文中标"拟新增"的类型、函数与工具行为都是建议；标"现有"的符号已在 `dev`（`16649309`）或 #67 分支的源码上核对。  
 > 关联：[Tool Grant Contract](COMM-02-TOOL-GRANT-CONTRACT.md) · [VerifiedOutcome Contract](COMM-02-VERIFIED-OUTCOME-CONTRACT.md) · [端到端场景：可驾驶的邮轮](COMM-02-E2E-CRUISE-SHIP-SCENARIO.md)  
 > 贯穿原则：**Studio 负责授权和验证，Agent 负责创作和迭代。**

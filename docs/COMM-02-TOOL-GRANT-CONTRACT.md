@@ -1,8 +1,8 @@
 # Oh Agent COMM-02 · Tool Grant Contract（任务作用域工具授权合同）
 
-> 版本：v0.2 · 已提交 dev，设计待批准，代码未实现  
+> 版本：v0.2 · 已合入 dev，验收进行中  
 > 日期：2026-11-30（v0.2 按评审修订）  
-> 状态：**已提交 dev，设计待批准，代码未实现。** 文中标"拟新增"的类型、函数与工具名都是建议；标"现有"的符号已在 `dev` 源码上核对。  
+> 状态：**实现已合入 dev（45b4dde0 / 5076ae73），真实验收待完成。** 文中标"拟新增"的类型、函数与工具名都是建议；标"现有"的符号已在 `dev` 源码上核对。  
 > 评审记录：2026-11-30 评审通过原则，采纳分级读取、selectedCandidate、同版本复用验证三个决定（已并入 §3/§4/§10）。  
 > 关联：[VerifiedOutcome Contract](COMM-02-VERIFIED-OUTCOME-CONTRACT.md) · [Trusted Confirmation Contract](COMM-02-TRUSTED-CONFIRMATION-CONTRACT.md) · [端到端场景：可驾驶的邮轮](COMM-02-E2E-CRUISE-SHIP-SCENARIO.md)  
 > 上游：《Studio — ACP / MCP Agent 创作执行架构审查与改造 RFC》COMM-02  
