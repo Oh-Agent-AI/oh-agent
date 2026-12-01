@@ -110,8 +110,11 @@ export function CityViewportPanel(props: Readonly<{
   const [baseForPreview, setBaseForPreview] = useState<string | null>(null);
   useEffect(() => { setBaseForPreview(null); }, [props.agentRevealSignal]);
   const showBase = !!agentPreviewId && baseForPreview === agentPreviewId;
+  // A live W05 candidate is pickable even when the project City also has a
+  // fixed world package; without a candidate the base world remains read-only.
   const canPick = !installedWorldView && !agentCityPreview && !!props.selectionScope &&
-    (!!draftCityView || (!!projectCityKey && projectCity?.key === projectCityKey && !!projectCity.city && !projectCity.worldScene));
+    (!!draftCityView || (!!projectCityKey && projectCity?.key === projectCityKey && !!projectCity.city
+      && (!projectCity.worldScene || !!props.citySceneCandidate)));
   const scopedProjectPatch = projectCity?.city ? project?.cityPatch ?? projectCity.city.planPatch : null;
   const isolatedPatchResult = projectCityKey && projectCity?.key === projectCityKey && projectCity.city && scopedProjectPatch
     ? validateWorldPlanPatch(scopedProjectPatch, projectCity.city.seed, CITY_GENERATOR_VERSION) : null;
