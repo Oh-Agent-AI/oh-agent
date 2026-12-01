@@ -31,6 +31,19 @@ export class PreviewEntityRegistry {
   private readonly roots = new Map<THREE.Object3D, Map<string, THREE.Object3D>>();
   private readonly entities = new Map<string, THREE.Object3D>();
 
+  /**
+   * Register one already-marked root as a single entity. W05 candidate entities
+   * are added after the owning overlay root was registered, so they cannot rely
+   * on the traversal-based `register(root)` call made when that root was empty.
+   */
+  registerEntity(entityId: string, root: THREE.Object3D): void {
+    if (this.roots.has(root)) throw new Error("preview_entity_duplicate");
+    if (this.entities.has(entityId)) throw new Error("preview_entity_duplicate");
+    const entries = new Map<string, THREE.Object3D>([[entityId, root]]);
+    this.roots.set(root, entries);
+    this.entities.set(entityId, root);
+  }
+
   register(root: THREE.Object3D): void {
     if (this.roots.has(root)) return;
     const entries = new Map<string, THREE.Object3D>();

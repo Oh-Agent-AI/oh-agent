@@ -49,3 +49,19 @@ test("decor entity poses survive hover changes and are bounded to the current Ci
   registry.clear();
   assert.equal(registry.get("decor:site:harbor"), null);
 });
+
+
+test("registerEntity attaches a live entity root after the overlay was created", () => {
+  const root = new THREE.Group();
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
+  root.add(mesh);
+  markPreviewEntityObject(root, { entityId: "plane", label: "plane", kind: "scene-model" });
+  const registry = new PreviewEntityRegistry();
+  registry.registerEntity("plane", root);
+  assert.deepEqual(registry.pickableRoots(), [root]);
+  assert.equal(registry.resolve(mesh), root);
+  assert.equal(registry.entityIdFor(root), "plane");
+  registry.unregister(root);
+  assert.equal(registry.resolve(mesh), null);
+  assert.equal(registry.get("plane"), null);
+});
