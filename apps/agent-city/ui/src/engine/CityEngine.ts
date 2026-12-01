@@ -65,13 +65,15 @@ import { createSdkViewForCityLayout, type CityLayoutSdkViewV1 } from "./sdk/city
 import { buildSurfaceIndex } from "./surface/SurfaceIndex";
 import { buildSurfaceRegions } from "./surface/surfaceRegions";
 import { footprintSupport } from "../game/driving/surfaceFootprint";
-import { markPreviewEntityObject, PreviewDecorRegistry, PreviewEntityRegistry } from "./previewEntityRegistry";
+import { markPreviewEntityObject, previewEntityMetadata, PreviewDecorRegistry, PreviewEntityRegistry, type PreviewEntityScene } from "./previewEntityRegistry";
 
 export type CityEntitySelection = Readonly<{
   entityId: string;
   label: string;
   kind: "scene-model" | "scene-collider" | "scene-anchor" | "city-building" | "city-decor";
   pose: Readonly<{ x: number; y: number; z: number; heading: number }>;
+  /** Present for W05 pickable entities; absent for legacy City buildings/decor. */
+  scene?: PreviewEntityScene;
 }>;
 
 export type CityCreatorSkinId = CitySkinPackIdV1;
@@ -1455,7 +1457,8 @@ export class CityEngine {
       const direction = new THREE.Vector3(0, 0, 1).transformDirection(object.matrixWorld);
       if (![...position.toArray(), direction.x, direction.z].every(Number.isFinite)) return null;
       return { entityId: id, label: metadata.label, kind: metadata.kind,
-        pose: { x: position.x, y: position.y, z: position.z, heading: Math.atan2(direction.z, direction.x) } };
+        pose: { x: position.x, y: position.y, z: position.z, heading: Math.atan2(direction.z, direction.x) },
+        ...(metadata.scene ? { scene: metadata.scene } : {}) };
     }
     const resolved = this.parts?.sessionIdForAsset(id) ?? id;
     const anchor = this.parts?.focusAnchorFor(resolved);
@@ -1780,7 +1783,12 @@ export class CityEngine {
    * traversal-based overlay registration cannot see them.
    */
   registerPreviewEntity(entityId: string, root: THREE.Object3D): void {
-    markPreviewEntityObject(root, { entityId, label: entityId, kind: "scene-model" });
+    const metadata = previewEntityMetadata(root);
+    if (metadata) {
+      if (metadata.entityId !== entityId) throw new Error("preview_entity_metadata_mismatch");
+    } else {
+      markPreviewEntityObject(root, { entityId, label: entityId, kind: "scene-model" });
+    }
     this.previewEntities.registerEntity(entityId, root);
     this.noteActivity();
   }

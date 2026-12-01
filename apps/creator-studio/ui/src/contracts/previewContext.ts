@@ -1,5 +1,12 @@
 export type PreviewEntityPose = Readonly<{ x: number; y: number; z: number; heading: number }>;
 
+/** The live W03/W05 candidate an entity currently belongs to. */
+export type PreviewEntityCandidate = Readonly<{
+  candidateId: string;
+  candidateRevision: number;
+  baseRevision: number;
+}>;
+
 export type PreviewEntityReference = Readonly<{
   schemaVersion: 1;
   projectId: string;
@@ -11,6 +18,7 @@ export type PreviewEntityReference = Readonly<{
   cityRevision: number;
   worldRevision: string;
   previewId?: string;
+  candidate?: PreviewEntityCandidate;
   pose: PreviewEntityPose;
   support?: Readonly<{ regionId?: string; surfaceId?: string }>;
 }>;
@@ -22,6 +30,7 @@ export type PreviewEntityScope = Readonly<{
   cityRevision: number;
   worldRevision: string;
   previewId?: string;
+  candidate?: PreviewEntityCandidate;
 }>;
 
 export type PreviewEntityReferenceStatus = "current" | "wrong-project" | "stale";
@@ -40,6 +49,7 @@ export function parsePreviewEntityReference(value: unknown): PreviewEntityRefere
     || !["scene-model", "scene-collider", "scene-anchor", "city-building", "city-decor"].includes(String(row.entityKind))
     || !revision(row.projectRevision) || !revision(row.cityRevision) || !identifier(row.worldRevision, 256)
     || (row.previewId !== undefined && !identifier(row.previewId, 128))
+    || (row.candidate !== undefined && !parseCandidate(row.candidate))
     || !pose || ![pose.x, pose.y, pose.z, pose.heading].every(finite)) throw new Error("preview_entity_reference_invalid");
   const support = row.support === undefined ? undefined : parseSupport(row.support);
   return Object.freeze({
@@ -53,9 +63,17 @@ export function parsePreviewEntityReference(value: unknown): PreviewEntityRefere
     cityRevision: row.cityRevision,
     worldRevision: row.worldRevision,
     ...(typeof row.previewId === "string" ? { previewId: row.previewId } : {}),
+    ...(row.candidate ? { candidate: parseCandidate(row.candidate)! } : {}),
     pose: Object.freeze({ x: Number(pose.x), y: Number(pose.y), z: Number(pose.z), heading: Number(pose.heading) }),
     ...(support ? { support } : {}),
   });
+}
+
+function parseCandidate(value: unknown): PreviewEntityCandidate | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (!identifier(row.candidateId, 128) || !revision(row.candidateRevision) || !revision(row.baseRevision)) return null;
+  return Object.freeze({ candidateId: row.candidateId, candidateRevision: row.candidateRevision, baseRevision: row.baseRevision });
 }
 
 function parseSupport(value: unknown): PreviewEntityReference["support"] {
@@ -72,6 +90,13 @@ function parseSupport(value: unknown): PreviewEntityReference["support"] {
 export function previewEntityReferenceStatus(reference: PreviewEntityReference, current: PreviewEntityScope | null): PreviewEntityReferenceStatus {
   if (!current) return "stale";
   if (reference.projectId !== current.projectId) return "wrong-project";
+  if (reference.candidate || current.candidate) {
+    if (!reference.candidate || !current.candidate) return "stale";
+    if (reference.candidate.candidateId !== current.candidate.candidateId
+      || reference.candidate.candidateRevision !== current.candidate.candidateRevision
+      || reference.candidate.baseRevision !== current.candidate.baseRevision
+      || reference.cityRevision !== reference.candidate.baseRevision) return "stale";
+  }
   return reference.cityId === current.cityId && reference.projectRevision === current.projectRevision
     && reference.cityRevision === current.cityRevision && reference.worldRevision === current.worldRevision
     && reference.previewId === current.previewId ? "current" : "stale";
@@ -119,6 +144,9 @@ export function entityVerificationLevel(
   evidence: readonly Readonly<{ kind: string; trustLevel: string; data: unknown }>[],
   reference: PreviewEntityReference,
 ): EntityVerificationLevel {
+  // Task evidence is bound to committed City revisions; a live candidate
+  // reference must not inherit that trust.
+  if (reference.candidate) return "none";
   if (evidence.some(item => sameVersionEntityTestEvidence(item, reference, "host-verified"))) return "host-verified";
   if (evidence.some(item => sameVersionEntityTestEvidence(item, reference, "city-client-reported"))) return "client-reported";
   return "none";

@@ -65,3 +65,31 @@ test("registerEntity attaches a live entity root after the overlay was created",
   assert.equal(registry.resolve(mesh), null);
   assert.equal(registry.get("plane"), null);
 });
+
+
+test("a scoped pickId lets a candidate share an entityId with a V1 scene", () => {
+  const base = new THREE.Group();
+  const baseMesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
+  base.add(baseMesh);
+  markPreviewEntityObject(base, { entityId: "plane", label: "plane", kind: "scene-model" });
+  const candidate = new THREE.Group();
+  const candidateMesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
+  candidate.add(candidateMesh);
+  markPreviewEntityObject(candidate, { entityId: "plane", label: "plane", kind: "scene-model",
+    pickId: "candidate:city-a:candidate-1:plane", scene: { viewRole: "candidate", candidateId: "candidate-1",
+      candidateRevision: 2, baseRevision: 1 } });
+  const registry = new PreviewEntityRegistry();
+  registry.register(base);
+  registry.registerEntity("plane", candidate);
+  assert.equal(registry.get("plane"), candidate);
+  assert.deepEqual(registry.metadataFor(candidate)?.scene, { viewRole: "candidate", candidateId: "candidate-1",
+    candidateRevision: 2, baseRevision: 1 });
+  assert.equal(registry.resolve(candidateMesh), candidate);
+  assert.equal(registry.resolve(baseMesh), base);
+  registry.unregister(candidate);
+  assert.equal(registry.get("plane"), base);
+  assert.equal(registry.resolve(candidateMesh), null);
+  assert.equal(registry.resolve(baseMesh), base);
+  registry.unregister(base);
+  assert.equal(registry.get("plane"), null);
+});

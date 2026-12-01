@@ -11,7 +11,7 @@ import { AssetInstanceManager } from "../engine/world/assetInstanceManager";
 import { createAssetResolver, createProjectAssetSources } from "../engine/world/assetSources";
 import { WorldPreviewSession } from "../engine/world/worldPreviewSession";
 import type { PickAdapter, ReconcileRequest, ReconcileResult, SceneRenderReceipt, SceneRuntimeScope } from "../engine/world/worldSceneReconciler";
-import { markPreviewEntityObject } from "../engine/previewEntityRegistry";
+import { markPreviewEntityObject, type PreviewEntityScene } from "../engine/previewEntityRegistry";
 
 export interface WorldSceneFrameHost {
   addOverlay(object: THREE.Object3D, options?: Readonly<{ previewEntities?: boolean }>): void;
@@ -53,6 +53,8 @@ export class WorldSceneCandidateLayer {
   private sources: ReturnType<typeof createProjectAssetSources> | null = null;
   private disposed = false;
   private reconcileSequence = 0;
+  private activeBaseRevision = 0;
+  private activeCandidateRevision = 0;
   private readonly pickedRoots = new Map<string, THREE.Object3D>();
   private readonly pickAdapter: PickAdapter | undefined;
 
@@ -71,7 +73,7 @@ export class WorldSceneCandidateLayer {
     const unregister = host.unregisterPreviewEntity?.bind(host);
     this.pickAdapter = register && unregister ? {
       register: (entityId, root) => {
-        markPreviewEntityObject(root, { entityId, label: entityId, kind: "scene-model" });
+        this.markPickRoot(entityId, root);
         this.pickedRoots.set(entityId, root);
         register(entityId, root);
       },
@@ -103,6 +105,28 @@ export class WorldSceneCandidateLayer {
 
   private readonly status: ((status: ReconcileResult["status"], code?: string) => void) | undefined;
 
+  private sceneMetadata(): PreviewEntityScene | undefined {
+    if (this.scope.viewRole === "base") return { viewRole: "base" };
+    if (!this.scope.previewId) return undefined;
+    return {
+      viewRole: "candidate",
+      candidateId: this.scope.previewId,
+      candidateRevision: this.activeCandidateRevision,
+      baseRevision: this.activeBaseRevision,
+    };
+  }
+
+  private markPickRoot(entityId: string, root: THREE.Object3D): void {
+    const scene = this.sceneMetadata();
+    markPreviewEntityObject(root, {
+      entityId, label: entityId, kind: "scene-model",
+      // A V1 world scene may use the same entityId; namespace only the registry
+      // key so selection still reports the real entityId.
+      pickId: `${this.scope.viewRole}:${this.scope.cityId}:${this.scope.editorSessionId}:${this.scope.previewId ?? "committed"}:${entityId}`,
+      ...(scene ? { scene } : {}),
+    });
+  }
+
   async reconcile(input: Readonly<{
     baseRevision: number;
     candidateRevision: number;
@@ -111,6 +135,8 @@ export class WorldSceneCandidateLayer {
   }>): Promise<ReconcileResult> {
     if (this.disposed) throw new Error("scene_scope_disposed");
     const sequence = ++this.reconcileSequence;
+    this.activeBaseRevision = input.baseRevision;
+    this.activeCandidateRevision = input.candidateRevision;
     const request: ReconcileRequest = {
       scope: this.scope,
       baseRevision: String(input.baseRevision),
@@ -119,7 +145,14 @@ export class WorldSceneCandidateLayer {
       definition: input.definition,
     };
     const result = await this.session.reconcile(request);
-    if (!this.disposed && sequence === this.reconcileSequence) this.status?.(result.status, result.diagnostics[0]?.code);
+    if (!this.disposed && sequence === this.reconcileSequence && result.status === "rendered") {
+      // Appearance-only updates keep the same root; refresh its pick metadata so
+      // selecting it reports this candidate revision, not the previous one.
+      for (const [entityId, root] of this.pickedRoots) this.markPickRoot(entityId, root);
+      this.status?.(result.status, result.diagnostics[0]?.code);
+    } else if (!this.disposed && sequence === this.reconcileSequence) {
+      this.status?.(result.status, result.diagnostics[0]?.code);
+    }
     return result;
   }
 
