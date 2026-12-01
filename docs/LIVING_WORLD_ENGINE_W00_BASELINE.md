@@ -123,3 +123,28 @@ V1 快照修复与真机验收见 PR #58（`7cf96035`），与本归因独立。
 - 后续真实 Desktop 飞行候选运行到 3600 tick，客户端回报 `outcome: failure`、`next: 0`，Host 记录 `creator_minigame_failed`；没有穿越检查点或完赛证据。此为真实失败结果，不作为通关或可发布证明。复跑 City Scene Overlay Host 测试 22 项和 Studio 候选/回执/恢复测试 9 项通过，覆盖并发、过期、跨 City、精确回执、幂等、拒绝与恢复；这些仍不能代替对应的桌面交互验收。
 - 复查飞行判定发现帧循环与 Creator 适配器重复将世界坐标换算成米，造成检查点判定与可见位置不一致；已改为仅由适配器换算。帧循环坐标回归、穿环计分及相关测试通过；这能解释潜在误判，但上述失败没有穿环证据，不能确认是该缺陷导致。修复后的真实桌面穿环及完整通关仍待复验。
 - 在 `dev@3d2dfad6` 再次运行 `node scripts/verify-city-scene-baseline.mjs`，380/1600 × day/night 四组仍失败；380 档 `city-vice-context-facades` 与 `city-vice-context-rooftops` 仍缺失。没有更新 golden；完整输出位于本机临时文件 `/tmp/oh-agent-scene-golden-current.log`。
+
+## Flight / Living World 六组验收执行（2026-12-01 22:43–23:10，`8b25dcc1`）
+
+- 执行方式：Codex Desktop 会话 `01a2320f…`（`gpt-6.2-sol`）在隔离 release 包上脚本驾驶，AX/CGEvent 输入 + ScreenCaptureKit 录像；证据根 `artifacts/acceptance-2026-12-01/8b25dcc1-round1/`，含 `manifest.md` / `results.csv` / `metrics.csv` / `checksums.txt`。脚本驾驶不等于人工操作，不构成人工易用性结论。
+- 构建：`8b25dcc1`（`dev`，领先 `origin/dev` 1 个未推送提交）；release 包源码二进制 SHA-256 `bad6c36e…`，隔离副本 ad-hoc 重签后为 `e25a95a1…`；macOS 26.5.2 / M3 Pro / 1512×982@2；Node 22.23.1；隔离数据目录 `/tmp/oh-agent-acceptance-8b25dcc1.KA3e4v`。
+- 预检 17 项：15 通过；`golden-current` 与 `golden-e37ffe3b` 失败（即下条 G 组，不是预检缺陷）。
+- F：F01/F02 通过（三轮 Host trace 均在 tick 154 计首环；round1/2 最终 `counters.next=3`）。F05 未通过：3 轮 2 次完赛（tick 1516、2731）1 次 3600 tick 超时（`next=1`，trace 仅 gate0），未达连续三次；用户当场口头放行，无书面豁免。F06 取得 failure 与 cancelled（23:00:43→23:02:51），取消后新 run 回执未取证。F07 焦点探针记录 `changed_focus=false`，Cmd-Tab 未产生真实失焦，失焦释放未验证，需复测。F03/F04/F08 未执行。`flight-checkpoint` 仍不在「新建 Game 项目」模板列表（复现既有记录）。
+- L：L3 通过——三次冷启动（23:07:29 / 23:08:40 / 23:09:55）均回到 revision 6、三实体、`sceneDigest sha256:27d2e0ed…` 一致，City revision 未推进。L2 未定论——warm 与三次冷启动各约 60s 录像齐全，但跟踪点几乎恒在投影航迹上（`path_distance_px ≤3 px`），不构成运动证据。L1 复用基线 rev6 城市（干净样本 23:10:15 才创建、未应用），L4/L5 未执行。
+- G：仍失败。`77107fde` 四组通过；当前与 `e37ffe3b` 的 66 条逐区差异完全一致（规范化输出 SHA-256 `292fbc8b…`），合并后无新增漂移；380 档 `contextBuildings 3→0`、`roadEdges 550→552`、`roadComponents 448→449`（前后单连通、桥 8），1600 档三版一致（1377/1021/28/9）。golden 未更新，待产品/视觉裁决。
+- A/V/T 未执行；T 仍受「F 未达三次完赛」阻塞（官方模板入口 D2 已于当日 23:26 修复，见下条）。
+- 中断：23:10:51 `usage_limit_exceeded`（12/2 02:56 恢复），会话在 L2 判读与 L5 探查中终止；验收期间无代码改动，23:26 后仅做 D2 入口修复（见下条）。证据 397 MB、隔离环境 760 MB 仍在本机。
+- 逐项状态与证据见 `artifacts/acceptance-2026-12-01/8b25dcc1-round1/results.csv` 与同目录 `manifest.md`。
+- 2026-12-01 23:26 追加（D2）：用户裁决官方飞行模板**应出现在「新建 Game 项目」**。已移除 `GameStartForm` 对 `flight-checkpoint` 的过滤，新增组件渲染守卫（esbuild + `react-dom/server` 断言 4 个模板按目录顺序出现，恢复旧过滤时该测试失败）。验证：Studio 165 项测试、`typecheck`、`vite build` 均通过。桌面截图未复验——当前 shell 没有 Screen Recording / Accessibility 权限（`screencapture` 报 `could not create image from display`，System Events 报权限违例 -10004）。已用 `bash scripts/build-macos-app.sh` 于 23:36 重建（exit 0），新 app 二进制 SHA-256 `d7438635…`；打包进 Tauri 的 `CreatorStudio.plugin` bundle 含 4 个模板标签且不含旧过滤。因此该修复目前是组件级 + 打包级证据，仍不算桌面交互验收。可见不等于可玩：布局缺 `fly` 锚点时仍按正常链路报错，不用隐藏入口掩盖。
+
+- 2026-12-01 23:44 追加（A 组）：真实 GLB 导入**未执行、记 BLOCKED（无权限）**。唯一公开入口是 Studio「导入模型」→ `rfd::FileDialog` 原生选择器（MCP 的 76 个 `creator_*` 工具里没有导入），当前 shell 没有 Screen Recording / Accessibility（`screencapture` 与 System Events 均被拒）。已备资产包 `artifacts/acceptance-2026-12-01/8b25dcc1-round1/input/a-kit/`：CC BY 4.0 的 `DamagedHelmet.glb`（3,773,916 B，bounds 1.89×2.00×1.80 m，5 纹理）、CC0 的 `BoomBox.glb`、三个负例，以及复刻 `creator_assets.rs::inspect_glb` 的 `check_glb.py` 和 A01–A05 执行手册。资产与负例已按宿主规则预检（wedge 通过、坏容器拒绝），但 A 组在此之前不产生任何 PASS。
+
+- 2026-12-02 00:14 追加（A01/A03 + 工具）：辅助功能已生效（`AXIsProcessTrusted=true`），用 AX 驱动隔离 app 完成真实 GLB 导入：`DamagedHelmet.glb`（3,773,916 B，`sha256:a1e3b04d…`）经 Studio「导入模型」+ 原生选择器进入项目，rev 3→4→5（预览通过 → 提交），冷启动后 rev 5、资产条目与场景对象恢复，模型在视口中可见。为判读材质新增 `creator_scene_capture` 的可选 `camera`（capture-time 对焦、取帧后恢复，非法请求显式拒绝），实测近景帧可见直立头盔与 PBR 金属材质（`artifacts/acceptance-2026-12-01/8b25dcc1-round1/screenshots/a01-model-closeup-rev5.jpg`）。A02/A04/A05 仍未做；A01 的渲染回执以 Studio 场景预览通过 + 提交后真实视口帧为证，previewId 短生命周期未单独留存。
+
+- 2026-12-02 00:35 追加（A04 工具与宿主校验）：`creator_assets.rs` 新增 GLB 校验单测，固定坏容器/截断/外部 URI/缺 bounds/超大 bounds/多 buffer/扩展 7 个负例的错误码（desktop workspace `cargo test … creator_asset` 3 passed）。桌面导入负例仍卡在原生 NSOpenPanel：Go-to-folder sheet 无法被脚本提交（Return 无效、AXPress row `-25206`、坐标点击不选中），`creator_operations` 无新记录、revision 仍 5，故 A04 保持 BLOCKED，缺口记 GAP-02。
+
+- 2026-12-02 00:50 追加（A02 通过、A04 四项负例）：原生 NSOpenPanel 这次用 AX 行选中（`AXSelected=true`）+ Open 打通。导入第二个模型 `BoomBox.glb`（rev 5→6）→ 场景预览（提交态仍 rev 6、`scene.objects=1`，预览不写入）→ 保存（rev 7、objects 2）→ 再次保存（rev 7 不变，重复确认幂等）→ 冷启动后 rev 7 两模型恢复，A02 通过。导入负例 `invalid-container` / `truncated` / `external-uri` / 重复导入分别得到 `creator_asset_glb_invalid`、`creator_asset_glb_invalid`、`creator_asset_external_resource_denied`、`creator_asset_already_imported`，revision/assets 均不变；错误 pin 与未授权引用仍未覆盖，A04 保持 BLOCKED。A05 两个模型共存但都在原点，切换/载入中关闭/20 次装卸未做。
+
+- 2026-12-02 01:05 追加（A04 通过）：MCP 错误映射改为原样透出稳定码（`Creator payload failed schema or budget validation (creator_scene_…)`），用 release CLI 驱动 `creator_scene_preview` 补齐场景级负例。7 类负例全部拿到确切码——导入面 `creator_asset_glb_invalid` / `creator_asset_external_resource_denied` / `creator_asset_already_imported`；场景面 `creator_scene_asset_not_found`（未授权引用、错误 pin）与 `creator_scene_asset_digest_mismatch`（篡改已存字节，探测后已还原）。事后 revision 7 / assets 2 / objects 2 不变，A04 通过。
+
+- 2026-12-02 01:15 追加（L2/L4 通过）：用 `creator_scene_capture` 的 `camera.focusObjectId` 取渲染器授权诊断坐标（`camera.target` = 对象包围盒中心），三机各采样 0/5/10/30/60s——test-plane y=49.946、biplane-west y=52.946、biplane-east y=61.446，各 5 个互不重合位置、步长符合 12/20/16 m/s 的闭合航线周期运动，L2 通过。同期 `creator_experience_list=[]`、最新 playtest 为 cancelled/failed/completed（无 claimed），三机仍在运动，L4 通过；“安装 Flight 后退出仍运动”因无可安装 experience 未做。像素跟踪法（`path_distance_px ≤3px`）不再作为证据。
