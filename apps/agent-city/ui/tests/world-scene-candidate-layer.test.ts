@@ -20,6 +20,7 @@ class FakeHost implements WorldSceneFrameHost {
   readonly added: THREE.Object3D[] = [];
   readonly removed: THREE.Object3D[] = [];
   readonly sessions: WorldPreviewSession[] = [];
+  readonly picked = new Map<string, THREE.Object3D>();
   detached = 0;
   addOverlay(object: THREE.Object3D): void { this.added.push(object); }
   removeOverlay(object: THREE.Object3D): void { this.removed.push(object); }
@@ -27,6 +28,22 @@ class FakeHost implements WorldSceneFrameHost {
     this.sessions.push(session);
     return () => { this.detached += 1; };
   }
+  registerPreviewEntity(entityId: string, root: THREE.Object3D): void { this.picked.set(entityId, root); }
+  unregisterPreviewEntity(root: THREE.Object3D): void {
+    for (const [entityId, value] of this.picked) if (value === root) this.picked.delete(entityId);
+  }
+}
+
+async function settle(layer: WorldSceneCandidateLayer, host: FakeHost, definition: SceneDraftV2, candidateRevision: number) {
+  const pending = layer.reconcile({ baseRevision: 0, candidateRevision,
+    sceneDigest: normalizeWorldScene(definition).sceneDigest, definition });
+  await flush();
+  host.sessions[0]!.tick(0);
+  host.sessions[0]!.presented();
+  await flush();
+  host.sessions[0]!.tick(0);
+  host.sessions[0]!.presented();
+  return pending;
 }
 
 test("the City viewport layer owns one stable root, frame session and asset leases", async () => {
@@ -127,4 +144,30 @@ test("reconcile requests actual host frames before and after installing a scene"
   assert.equal(result.status, "rendered");
   assert.equal(requested, 2);
   layer.dispose();
+});
+
+
+test("candidate entities are registered for pointer picking and removed with the render", async () => {
+  const scope = { cityId: "city-a", editorSessionId: "edit", viewRole: "candidate" as const, previewId: "preview-1" };
+  const host = new FakeHost();
+  const manager = new AssetInstanceManager(async () => ({ root: new THREE.Group(), release: () => {} }));
+  const layer = new WorldSceneCandidateLayer(host, { schemaVersion: 1, entries: [] }, new Map(), {
+    scope, createManager: () => manager,
+  });
+  const first = await settle(layer, host, scene, 1);
+  assert.equal(first.status, "rendered");
+  const picked = host.picked.get("plane");
+  assert.ok(picked, "the live candidate entity must be pickable");
+  assert.equal(picked?.parent, layer.group);
+  assert.equal((picked?.userData.__ohAgentPreviewEntity as { entityId?: string } | undefined)?.entityId, "plane");
+  assert.equal(host.picked.size, 1);
+
+  const empty: SceneDraftV2 = { schemaVersion: 2, objects: [], paths: [] };
+  const removed = await settle(layer, host, empty, 2);
+  assert.equal(removed.status, "rendered");
+  assert.equal(host.picked.size, 0);
+
+  layer.dispose();
+  assert.equal(host.picked.size, 0);
+  assert.equal(manager.stats().live, 0);
 });

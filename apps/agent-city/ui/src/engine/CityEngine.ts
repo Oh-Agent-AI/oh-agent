@@ -65,7 +65,7 @@ import { createSdkViewForCityLayout, type CityLayoutSdkViewV1 } from "./sdk/city
 import { buildSurfaceIndex } from "./surface/SurfaceIndex";
 import { buildSurfaceRegions } from "./surface/surfaceRegions";
 import { footprintSupport } from "../game/driving/surfaceFootprint";
-import { PreviewDecorRegistry, PreviewEntityRegistry } from "./previewEntityRegistry";
+import { markPreviewEntityObject, PreviewDecorRegistry, PreviewEntityRegistry } from "./previewEntityRegistry";
 
 export type CityEntitySelection = Readonly<{
   entityId: string;
@@ -1771,6 +1771,23 @@ export class CityEngine {
     if (this.previewEntities.pickableRoots().includes(object)) this.clearPreviewEntityHighlight();
     this.previewEntities.unregister(object);
     this.scene.remove(object);
+    this.noteActivity();
+  }
+
+  /**
+   * Register one live W05 candidate entity for pointer picking. The candidate
+   * layer adds entities after its overlay root is already in the scene, so the
+   * traversal-based overlay registration cannot see them.
+   */
+  registerPreviewEntity(entityId: string, root: THREE.Object3D): void {
+    markPreviewEntityObject(root, { entityId, label: entityId, kind: "scene-model" });
+    this.previewEntities.registerEntity(entityId, root);
+    this.noteActivity();
+  }
+
+  unregisterPreviewEntity(root: THREE.Object3D): void {
+    if (this.previewEntities.pickableRoots().includes(root)) this.clearPreviewEntityHighlight();
+    this.previewEntities.unregister(root);
     this.noteActivity();
   }
 

@@ -10,12 +10,16 @@ import type { CityProjectAssetCatalogV1, SceneDraftV2 } from "@oh-agent/city-sdk
 import { AssetInstanceManager } from "../engine/world/assetInstanceManager";
 import { createAssetResolver, createProjectAssetSources } from "../engine/world/assetSources";
 import { WorldPreviewSession } from "../engine/world/worldPreviewSession";
-import type { ReconcileRequest, ReconcileResult, SceneRenderReceipt, SceneRuntimeScope } from "../engine/world/worldSceneReconciler";
+import type { PickAdapter, ReconcileRequest, ReconcileResult, SceneRenderReceipt, SceneRuntimeScope } from "../engine/world/worldSceneReconciler";
+import { markPreviewEntityObject } from "../engine/previewEntityRegistry";
 
 export interface WorldSceneFrameHost {
   addOverlay(object: THREE.Object3D, options?: Readonly<{ previewEntities?: boolean }>): void;
   removeOverlay(object: THREE.Object3D): void;
   attachWorldPreviewSession(session: WorldPreviewSession): () => void;
+  /** Register one reconciled W05 entity after its root exists (optional host seam). */
+  registerPreviewEntity?(entityId: string, root: THREE.Object3D): void;
+  unregisterPreviewEntity?(root: THREE.Object3D): void;
   requestWorldPreviewFrame?(): void;
 }
 
@@ -49,6 +53,8 @@ export class WorldSceneCandidateLayer {
   private sources: ReturnType<typeof createProjectAssetSources> | null = null;
   private disposed = false;
   private reconcileSequence = 0;
+  private readonly pickedRoots = new Map<string, THREE.Object3D>();
+  private readonly pickAdapter: PickAdapter | undefined;
 
   constructor(host: WorldSceneFrameHost, assets: CityProjectAssetCatalogV1,
     files: ReadonlyMap<string, Uint8Array>, options: WorldSceneCandidateLayerOptions) {
@@ -61,10 +67,25 @@ export class WorldSceneCandidateLayer {
       this.sources = createProjectAssetSources(assets, files);
       this.manager = new AssetInstanceManager(createAssetResolver(this.sources));
     }
+    const register = host.registerPreviewEntity?.bind(host);
+    const unregister = host.unregisterPreviewEntity?.bind(host);
+    this.pickAdapter = register && unregister ? {
+      register: (entityId, root) => {
+        markPreviewEntityObject(root, { entityId, label: entityId, kind: "scene-model" });
+        this.pickedRoots.set(entityId, root);
+        register(entityId, root);
+      },
+      unregister: entityId => {
+        const root = this.pickedRoots.get(entityId);
+        this.pickedRoots.delete(entityId);
+        if (root) unregister(root);
+      },
+    } : undefined;
     this.session = new WorldPreviewSession({
       root: this.group,
       scope: options.scope,
       assets: this.manager,
+      ...(this.pickAdapter ? { pick: this.pickAdapter } : {}),
       onReceipt: options.onReceipt,
       onFrameRequested: () => this.host.requestWorldPreviewFrame?.(),
       // Candidate disposal must invalidate its receipt, but normal teardown of
@@ -73,7 +94,9 @@ export class WorldSceneCandidateLayer {
         if (!this.disposed || this.scope.viewRole !== "base") options.onStatus?.("failed", "scene_frame_unavailable");
       },
     });
-    this.host.addOverlay(this.group, { previewEntities: true });
+    // Individual reconciled entities register themselves through `pickAdapter`;
+    // the overlay root is intentionally not a pick root (it is empty at this point).
+    this.host.addOverlay(this.group);
     this.detachFrame = this.host.attachWorldPreviewSession(this.session);
     this.status = options.onStatus;
   }
@@ -110,6 +133,10 @@ export class WorldSceneCandidateLayer {
     this.detachFrame();
     this.host.removeOverlay(this.group);
     this.session.dispose();
+    // Reconciler disposal unregisters every entity, but keep the layer safe if a
+    // future host/session fails before its first cleanup pass.
+    for (const root of this.pickedRoots.values()) this.host.unregisterPreviewEntity?.(root);
+    this.pickedRoots.clear();
     this.manager.dispose();
     this.sources?.gltf.dispose();
   }
