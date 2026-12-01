@@ -447,6 +447,34 @@ pub(crate) fn preview_city_scene(home: &Path, owner: &str, instance: &str, city_
     }))
 }
 
+/// Verify one entity against a live W03 candidate preview for task targetRefs.
+/// The previewId is the Host-issued per-revision handle, not the stable candidateId.
+pub(crate) fn verify_city_scene_candidate(home: &Path, owner: &str, instance: &str,
+    city_id: &str, preview_id: &str, entity_id: &str) -> Result<Value, &'static str> {
+    if !valid_id(owner) || !valid_id(instance) || !valid_id(city_id) || !valid_id(preview_id) || !valid_id(entity_id) {
+        return Err("city_scene_identity_invalid");
+    }
+    let mut store = candidates().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    sweep_candidates(&mut store);
+    let candidate = store.values().find(|candidate| candidate.home == home
+        && candidate.owner == owner && candidate.instance == instance
+        && candidate.city_id == city_id && candidate.preview_id == preview_id)
+        .ok_or("city_scene_candidate_expired")?;
+    let present = candidate.scene.get("objects").and_then(Value::as_array)
+        .is_some_and(|objects| objects.iter().any(|object| object.get("id").and_then(Value::as_str) == Some(entity_id)));
+    if !present { return Err("city_scene_candidate_entity_missing"); }
+    Ok(json!({
+        "ok": true,
+        "cityId": city_id,
+        "previewId": preview_id,
+        "candidateId": candidate.candidate_id,
+        "candidateRevision": candidate.candidate_revision,
+        "baseRevision": candidate.base_revision,
+        "sceneDigest": candidate.scene_digest,
+        "entityId": entity_id,
+    }))
+}
+
 /// Commit one exact candidate revision after validating the renderer receipt
 /// bound to it. The durable overlay, revision row and idempotency receipt are
 /// written in one City transaction; a failure leaves the baseline untouched.
@@ -747,6 +775,36 @@ mod tests {
         let operation_id = crate::creator_store::new_id("create-").unwrap();
         crate::creator_cities::create_city(home, "owner", &operation_id, "Test", 42, &json!({"schemaVersion":1})).unwrap()
             ["cityId"].as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn candidate_entities_are_verifiable_for_task_target_refs() {
+        let home = temp_home("w03-scene-target-ref-");
+        let city_id = new_city(&home);
+        let preview = preview_city_scene(&home, "owner", "studio-1", &city_id, 0, None, None,
+            &scene_ops("plane-1", 0)).unwrap();
+        let preview_id = preview["previewId"].as_str().unwrap();
+        let candidate_id = preview["candidateId"].as_str().unwrap();
+        let verified = verify_city_scene_candidate(&home, "owner", "studio-1", &city_id, preview_id, "plane-1").unwrap();
+        assert_eq!(verified["candidateId"], candidate_id);
+        assert_eq!(verified["candidateRevision"], 1);
+        assert_eq!(verified["sceneDigest"], preview["sceneDigest"]);
+        assert_eq!(verify_city_scene_candidate(&home, "owner", "studio-1", &city_id, preview_id, "plane-missing").unwrap_err(),
+            "city_scene_candidate_entity_missing");
+        assert_eq!(verify_city_scene_candidate(&home, "owner", "studio-1", "city-other", preview_id, "plane-1").unwrap_err(),
+            "city_scene_candidate_expired");
+        assert_eq!(verify_city_scene_candidate(&home, "other", "studio-1", &city_id, preview_id, "plane-1").unwrap_err(),
+            "city_scene_candidate_expired");
+        let next = preview_city_scene(&home, "owner", "studio-1", &city_id, 0, Some(candidate_id), Some(1),
+            &scene_ops("plane-2", 10)).unwrap();
+        assert_eq!(verify_city_scene_candidate(&home, "owner", "studio-1", &city_id, preview_id, "plane-1").unwrap_err(),
+            "city_scene_candidate_expired");
+        let next_preview_id = next["previewId"].as_str().unwrap();
+        assert!(verify_city_scene_candidate(&home, "owner", "studio-1", &city_id, next_preview_id, "plane-1").is_ok());
+        assert!(verify_city_scene_candidate(&home, "owner", "studio-1", &city_id, next_preview_id, "plane-2").is_ok());
+        assert_eq!(verify_city_scene_candidate(&home, "owner", "studio-1", &city_id, next_preview_id, "plane-missing").unwrap_err(),
+            "city_scene_candidate_entity_missing");
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     /// TC-E03/TC-E04（Trusted Confirmation 合同）：确认授权绑定候选修订与内容

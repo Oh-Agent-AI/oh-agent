@@ -153,6 +153,7 @@ export function CityViewport({ seed, preparedBase, windowDays, worldProfile, onE
       candidateRevision: current.candidateRevision,
       sceneDigest: current.sceneDigest,
       definition: current.definition,
+      hostPreviewId: current.hostPreviewId,
     }).catch(() => { if (!cancelled && !candidateLayer.layer.isDisposed) current.onStatus?.("failed"); });
     return () => { cancelled = true; };
   }, [candidateLayer, candidateScopeKey, engineState, worldSceneCandidate?.baseRevision, worldSceneCandidate?.candidateRevision,

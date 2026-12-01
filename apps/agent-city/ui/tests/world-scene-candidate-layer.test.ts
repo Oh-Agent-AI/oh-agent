@@ -34,9 +34,10 @@ class FakeHost implements WorldSceneFrameHost {
   }
 }
 
-async function settle(layer: WorldSceneCandidateLayer, host: FakeHost, definition: SceneDraftV2, candidateRevision: number) {
+async function settle(layer: WorldSceneCandidateLayer, host: FakeHost, definition: SceneDraftV2, candidateRevision: number,
+  hostPreviewId?: string) {
   const pending = layer.reconcile({ baseRevision: 0, candidateRevision,
-    sceneDigest: normalizeWorldScene(definition).sceneDigest, definition });
+    sceneDigest: normalizeWorldScene(definition).sceneDigest, definition, ...(hostPreviewId ? { hostPreviewId } : {}) });
   await flush();
   host.sessions[0]!.tick(0);
   host.sessions[0]!.presented();
@@ -152,7 +153,7 @@ test("candidate entities are registered for pointer picking and removed with the
   const host = new FakeHost();
   const manager = new AssetInstanceManager(async () => ({ root: new THREE.Group(), release: () => {} }));
   const layer = new WorldSceneCandidateLayer(host, { schemaVersion: 1, entries: [] }, new Map(), {
-    scope, createManager: () => manager,
+    scope, hostPreviewId: "host-preview-1", createManager: () => manager,
   });
   const first = await settle(layer, host, scene, 1);
   assert.equal(first.status, "rendered");
@@ -161,17 +162,17 @@ test("candidate entities are registered for pointer picking and removed with the
   assert.equal(picked?.parent, layer.group);
   const metadata = picked?.userData.__ohAgentPreviewEntity as { entityId?: string; scene?: unknown } | undefined;
   assert.equal(metadata?.entityId, "plane");
-  assert.deepEqual(metadata?.scene, { viewRole: "candidate", candidateId: "preview-1", candidateRevision: 1, baseRevision: 0 });
+  assert.deepEqual(metadata?.scene, { viewRole: "candidate", candidateId: "preview-1", candidateRevision: 1, baseRevision: 0, hostPreviewId: "host-preview-1" });
   assert.equal((metadata as { pickId?: string } | undefined)?.pickId, "candidate:city-a:edit:preview-1:plane");
   assert.equal(host.picked.size, 1);
 
   const raised: SceneDraftV2 = { ...scene, objects: [{ ...scene.objects[0]!,
     transform: { ...scene.objects[0]!.transform, positionMeters: { x: 0, y: 40, z: 0 } } }] };
-  const revised = await settle(layer, host, raised, 2);
+  const revised = await settle(layer, host, raised, 2, "host-preview-2");
   assert.equal(revised.status, "rendered");
   assert.equal(host.picked.get("plane"), picked, "an in-place update must keep the same pick root");
   assert.deepEqual((picked?.userData.__ohAgentPreviewEntity as { scene?: unknown }).scene,
-    { viewRole: "candidate", candidateId: "preview-1", candidateRevision: 2, baseRevision: 0 });
+    { viewRole: "candidate", candidateId: "preview-1", candidateRevision: 2, baseRevision: 0, hostPreviewId: "host-preview-2" });
 
   const empty: SceneDraftV2 = { schemaVersion: 2, objects: [], paths: [] };
   const removed = await settle(layer, host, empty, 3);

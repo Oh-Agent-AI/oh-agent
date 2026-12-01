@@ -1628,6 +1628,12 @@ fn run_city_scene_discard(home: &Path, owner: &str, instance: &str, payload: &Va
         args_valid_id(payload, "cityId")?, args_valid_id(payload, "candidateId")?)
 }
 
+fn run_city_scene_candidate_verify(home: &Path, owner: &str, instance: &str, payload: &Value) -> Result<Value, &'static str> {
+    crate::creator_city_scene_overlay::verify_city_scene_candidate(home, owner, instance,
+        args_valid_id(payload, "cityId")?, args_valid_id(payload, "previewId")?,
+        args_valid_id(payload, "entityId")?)
+}
+
 fn run_city_scene_read(home: &Path, _owner: &str, _instance: &str, payload: &Value) -> Result<Value, &'static str> {
     let revision = match payload.get("revision") {
         Some(value) => Some(value.as_u64().ok_or("creator_request_invalid")?),
@@ -2251,6 +2257,7 @@ static DISPATCH_ROWS: &[CreatorMethodRow] = &[
     creator_row!("creator.city.scene.commit", &["cityId", "candidateId", "candidateRevision", "sceneDigest", "previewId", "expectedRevision", "operationId", "confirmed", "receipt"], &[], run_city_scene_commit),
     creator_row!("creator.city.scene.discard", &["cityId", "candidateId"], &[], run_city_scene_discard),
     creator_row!("creator.city.scene.read", &["cityId"], &["revision"], run_city_scene_read),
+    creator_row!("creator.city.scene.candidate.verify", &["cityId", "previewId", "entityId"], &[], run_city_scene_candidate_verify),
     creator_row!("creator.city.edit.commit", &["cityId", "previewId", "expectedRevision", "operationId"], &[], run_city_commit),
     creator_row!("creator.city.edit.preview", &["cityId", "baseRevision", "validation"], &["name", "seed", "profile", "operations"], run_city_preview),
     creator_row!("creator.city.patch.preview", &["cityId", "baseRevision", "patch", "validation"], &[], run_city_patch_preview),

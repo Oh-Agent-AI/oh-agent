@@ -27,6 +27,37 @@ export type StudioStoryTargetRef = Readonly<{
   projectRevision: number;
 }>;
 export type StudioTargetRef = StudioCityTargetRef | StudioStoryTargetRef;
+
+/**
+ * Build the flat Host-validated targetRef for a selected City entity.
+ * A W05 candidate is City-scoped and only a creator-city artifact can own it;
+ * its revision is the candidate baseRevision, which the Host compares against
+ * the artifact expectedRevision (City revision, not project revision).
+ */
+export function previewEntityTargetRef(reference: Readonly<{
+  entityKind: StudioCityTargetRef["entityKind"];
+  entityId: string;
+  previewId?: string;
+  projectRevision: number;
+  cityRevision: number;
+  worldRevision: string;
+  candidate?: unknown;
+}>, artifactKind: string | null): StudioCityTargetRef | null {
+  if (!reference.previewId) return null;
+  if (artifactKind !== "creator-project" && artifactKind !== "creator-city") return null;
+  if (reference.candidate && artifactKind !== "creator-city") return null;
+  // A City scene entity must come from a Host-verifiable candidate; a bare
+  // previewId from another surface cannot authorize it.
+  if (artifactKind === "creator-city" && reference.entityKind.startsWith("scene-") && !reference.candidate) return null;
+  return Object.freeze({
+    entityKind: reference.entityKind,
+    entityId: reference.entityId,
+    previewId: reference.previewId,
+    projectRevision: artifactKind === "creator-city" ? reference.cityRevision : reference.projectRevision,
+    cityRevision: reference.cityRevision,
+    worldRevision: reference.worldRevision,
+  });
+}
 export function studioTaskScopeId(task: Pick<StudioTask, "artifact">): string {
   return task.artifact.projectId ?? task.artifact.cityId ?? task.artifact.storyId ?? task.artifact.workspaceId ?? "";
 }

@@ -7,6 +7,7 @@ export type PreviewEntityScene = Readonly<{
   candidateId?: string;
   candidateRevision?: number;
   baseRevision?: number;
+  hostPreviewId?: string;
 }>;
 export type PreviewEntityMetadata = Readonly<{
   entityId: string;
@@ -31,6 +32,7 @@ export function markPreviewEntityObject(object: THREE.Object3D, metadata: Previe
     || (scene.candidateId !== undefined && (!scene.candidateId || scene.candidateId.length > 128))
     || (scene.candidateRevision !== undefined && (!Number.isSafeInteger(scene.candidateRevision) || scene.candidateRevision < 0))
     || (scene.baseRevision !== undefined && (!Number.isSafeInteger(scene.baseRevision) || scene.baseRevision < 0))
+    || (scene.hostPreviewId !== undefined && (!scene.hostPreviewId || scene.hostPreviewId.length > 128))
     || (scene.viewRole === "candidate" && (!scene.candidateId || scene.candidateRevision === undefined || scene.baseRevision === undefined)))) {
     throw new Error("preview_entity_metadata_invalid");
   }

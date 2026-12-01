@@ -1455,9 +1455,11 @@ export function CreatorStudioApp() {
     const live = citySceneCandidate;
     const matches = live && live.scope.cityId === selectedEntity.cityId
       && live.scope.previewId === candidate.candidateId
+      && live.hostPreviewId === selectedEntity.previewId
       && candidate.baseRevision === base.cityRevision
       && live.baseRevision === candidate.baseRevision && live.candidateRevision === candidate.candidateRevision;
-    return matches ? { ...base, cityRevision: candidate.baseRevision, candidate } : base;
+    return matches ? { ...base, cityRevision: candidate.baseRevision,
+      ...(selectedEntity.previewId ? { previewId: selectedEntity.previewId } : {}), candidate } : base;
   })() : null;
   const selectedEntityScopeRef = useRef(selectedEntityScope);
   selectedEntityScopeRef.current = selectedEntityScope;
@@ -1491,6 +1493,7 @@ export function CreatorStudioApp() {
         && Number.isSafeInteger(scene.candidateRevision) && Number.isSafeInteger(scene.baseRevision)
         ? { candidateId: scene.candidateId, candidateRevision: scene.candidateRevision!, baseRevision: scene.baseRevision! }
         : undefined;
+      const hostPreviewId = candidate ? scene?.hostPreviewId : undefined;
       const reference = parsePreviewEntityReference({
         ...scope, schemaVersion: 1,
         // A candidate entity exists in its base revision + candidate overlay, not
@@ -1498,6 +1501,7 @@ export function CreatorStudioApp() {
         // carry the candidate identity instead of inventing a committed reference.
         cityRevision: candidate?.baseRevision ?? scope.cityRevision,
         ...(candidate ? { candidate } : {}),
+        ...(hostPreviewId ? { previewId: hostPreviewId } : {}),
         entityId: picked.entityId, label: picked.label, entityKind: picked.kind,
         pose: picked.pose,
       });

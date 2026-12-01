@@ -62,9 +62,10 @@ test("verification levels separate client playtest reports from Host verificatio
 
 test("candidate entity references stay bound to their candidate revision", () => {
   const candidate = { candidateId: "candidate-1", candidateRevision: 2, baseRevision: 8 };
-  const candidateRef = parsePreviewEntityReference({ ...reference, candidate });
-  const candidateScope = { ...scope, candidate };
+  const candidateRef = parsePreviewEntityReference({ ...reference, previewId: "host-preview-1", candidate });
+  const candidateScope = { ...scope, previewId: "host-preview-1", candidate };
   assert.equal(previewEntityReferenceStatus(candidateRef, candidateScope), "current");
+  assert.equal(previewEntityReferenceStatus(candidateRef, { ...candidateScope, previewId: "host-preview-2" }), "stale");
   assert.equal(previewEntityReferenceStatus(candidateRef, { ...candidateScope, candidate: { ...candidate, candidateRevision: 3 } }), "stale");
   assert.equal(previewEntityReferenceStatus(candidateRef, scope), "stale");
   assert.equal(previewEntityReferenceStatus(candidateRef, { ...candidateScope, cityRevision: 9 }), "stale");
