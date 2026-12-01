@@ -7,6 +7,7 @@ import { normalizeWorldScene } from "../src/engine/world/sceneDefinition";
 import { WorldSceneCandidateLayer, type WorldSceneFrameHost } from "../src/viewport/worldSceneCandidateLayer";
 import type { WorldPreviewSession } from "../src/engine/world/worldPreviewSession";
 import type { SceneRenderReceipt } from "../src/engine/world/worldSceneReconciler";
+import { markPreviewEntityObject, PreviewEntityRegistry } from "../src/engine/previewEntityRegistry";
 
 const factory = OFFICIAL_ASSET_FACTORIES_V1.find(item => item.id === "official.aircraft.biplane")!;
 const scene: SceneDraftV2 = { schemaVersion: 2, paths: [], objects: [{ id: "plane", kind: "model",
@@ -20,7 +21,7 @@ class FakeHost implements WorldSceneFrameHost {
   readonly added: THREE.Object3D[] = [];
   readonly removed: THREE.Object3D[] = [];
   readonly sessions: WorldPreviewSession[] = [];
-  readonly picked = new Map<string, THREE.Object3D>();
+  readonly picked = new Map<string, Readonly<{ root: THREE.Object3D; kind?: string }>>();
   detached = 0;
   addOverlay(object: THREE.Object3D): void { this.added.push(object); }
   removeOverlay(object: THREE.Object3D): void { this.removed.push(object); }
@@ -28,9 +29,11 @@ class FakeHost implements WorldSceneFrameHost {
     this.sessions.push(session);
     return () => { this.detached += 1; };
   }
-  registerPreviewEntity(entityId: string, root: THREE.Object3D): void { this.picked.set(entityId, root); }
+  registerPreviewEntity(entityId: string, root: THREE.Object3D, kind?: string): void {
+    this.picked.set(entityId, { root, kind });
+  }
   unregisterPreviewEntity(root: THREE.Object3D): void {
-    for (const [entityId, value] of this.picked) if (value === root) this.picked.delete(entityId);
+    for (const [entityId, value] of this.picked) if (value.root === root) this.picked.delete(entityId);
   }
 }
 
@@ -156,10 +159,11 @@ test("candidate entities are registered for pointer picking and removed with the
   });
   const first = await settle(layer, host, scene, 1);
   assert.equal(first.status, "rendered");
-  const picked = host.picked.get("plane");
-  assert.ok(picked, "the live candidate entity must be pickable");
-  assert.equal(picked?.parent, layer.group);
-  assert.equal((picked?.userData.__ohAgentPreviewEntity as { entityId?: string } | undefined)?.entityId, "plane");
+  const entry = host.picked.get("plane");
+  assert.ok(entry, "the live candidate entity must be pickable");
+  assert.equal(entry?.kind, "model");
+  assert.equal(entry?.root.parent, layer.group);
+  assert.equal((entry?.root.userData.__ohAgentPreviewEntity as { entityId?: string } | undefined)?.entityId, "plane");
   assert.equal(host.picked.size, 1);
 
   const empty: SceneDraftV2 = { schemaVersion: 2, objects: [], paths: [] };

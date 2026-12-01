@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CREATOR_TEMPLATES_V1, type CityLayoutV1 } from "@oh-agent/city-sdk";
-import { mountChoices, mountSlotDiagnostics, readMountBindings } from "../src/features/project/mountEditorModel.ts";
+import { mountChoices, mountPreflightError, mountSlotDiagnostics, readMountBindings } from "../src/features/project/mountEditorModel.ts";
 
 test("mount editor derives the entry and targets from the saved flight template", () => {
   const layout: CityLayoutV1 = {
@@ -20,6 +20,22 @@ test("mount editor derives the entry and targets from the saved flight template"
   assert.equal(choices.slots[0]?.id, "gates");
   assert.deepEqual(choices.slots[0]?.anchors.map(anchor => anchor.id), ["gate"]);
   assert.equal(readMountBindings("null"), null);
+});
+
+test("mount preflight explains missing flight gates and entry before SDK validation", () => {
+  const flight = CREATOR_TEMPLATES_V1.find(template => template.id === "flight-checkpoint")!;
+  const layout: CityLayoutV1 = { schemaVersion: 1, id: "demo", coordinateSystem: "city-local-m-v1",
+    anchors: [{ id: "street", kind: "spawn", capabilities: ["drive"], geometryRef: "street" }] };
+  assert.match(mountPreflightError(layout, flight.pack, "", {}) ?? "", /空中检查点.*0 个候选/);
+  const gates = Array.from({ length: 3 }, (_, i) => ({ id: `gate-${i}`, kind: "zone" as const,
+    capabilities: ["fly" as const], geometryRef: `gate-${i}` }));
+  const withGates = { ...layout, anchors: [...layout.anchors, ...gates] };
+  const bindings = { gates: gates.map(gate => gate.id) };
+  assert.match(mountPreflightError(withGates, flight.pack, "", bindings) ?? "", /没有满足玩法要求的起点/);
+  const withEntry = { ...withGates, anchors: [...withGates.anchors,
+    { id: "airport", kind: "spawn" as const, capabilities: ["fly" as const], geometryRef: "airport" }] };
+  assert.match(mountPreflightError(withEntry, flight.pack, "street", bindings) ?? "", /请选择满足玩法要求的起点/);
+  assert.equal(mountPreflightError(withEntry, flight.pack, "airport", bindings), null);
 });
 
 // PR13 §7 绑定诊断（画布可读、语义化）：missing/能力不足/无候选/健康四类。

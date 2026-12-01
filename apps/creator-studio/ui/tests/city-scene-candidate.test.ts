@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { OFFICIAL_ASSET_FACTORIES_V1, applySceneOperationsV2, computeSceneDigestV2, type SceneDraftV2 } from "@oh-agent/city-sdk";
 import type { CityScenePreviewResultV1, CitySceneReadResultV1 } from "../src/features/city/citySceneContracts";
-import { buildCitySceneCandidateBundle } from "../src/features/city/citySceneCandidate";
+import { buildCitySceneCandidateBundle, changedCitySceneObjectIds } from "../src/features/city/citySceneCandidate";
 import { CitySceneCandidateController, scopedCitySceneAssetSource } from "../src/features/city/citySceneCandidateController";
 import type { CreatorRequest } from "../src/adapters/creatorHost";
 
@@ -41,6 +41,16 @@ test("the Studio builder reconstructs the Host candidate scene and checks its di
   assert.equal(computeSceneDigestV2(bundle.scene), hostPreview.sceneDigest);
   assert.throws(() => buildCitySceneCandidateBundle({ baseOverlay: null, operations,
     preview: { ...hostPreview, sceneDigest: `sha256:${"0".repeat(64)}` } }), /city_scene_preview_digest_mismatch/);
+});
+
+test("candidate focus excludes unchanged and removed entities", () => {
+  const plane = applied.value.objects[0]!;
+  const second = { ...plane, id: "second" };
+  const base: SceneDraftV2 = { schemaVersion: 2, paths: [], objects: [plane, second] };
+  const changed = { ...second, transform: { ...second.transform, positionMeters: { x: 4, y: 30, z: 0 } } };
+  const candidate: SceneDraftV2 = { schemaVersion: 2, paths: [], objects: [changed] };
+  assert.deepEqual(changedCitySceneObjectIds(base, candidate), ["second"]);
+  assert.deepEqual(changedCitySceneObjectIds(base, base), []);
 });
 
 test("candidate rendering receives the asset snapshot for its exact City revision", async () => {

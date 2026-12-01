@@ -17,6 +17,8 @@ const MAX_CITY_PATCH_HIGHWAY_OPS: usize = 1_024;
 const MAX_CITY_PATCH_TERRAIN_OPS: usize = 256;
 const MAX_PATCH_COORD: f64 = 1_000_000.0;
 const MAX_PATCH_ROAD_WIDTH: f64 = 64.0;
+// Road snapshots normally use 64 anchors; reserve another 64 for authored areas.
+const MAX_CREATOR_LAYOUT_ANCHORS: usize = 128;
 
 // City geometry IDs include signed coordinates and slash-separated endpoints;
 // this is not a filesystem path or a general Creator object identifier.
@@ -38,7 +40,7 @@ pub(crate) fn validate_layout_snapshot(value: &Value) -> Result<(&str, &str), &'
     if layout.get("schemaVersion").and_then(Value::as_u64) != Some(1)
         || layout.get("coordinateSystem").and_then(Value::as_str) != Some("city-local-m-v1")
         || !layout.get("id").and_then(Value::as_str).is_some_and(valid_id) { return Err("creator_layout_snapshot_invalid"); }
-    let anchors = layout.get("anchors").and_then(Value::as_array).filter(|anchors| (1..=64).contains(&anchors.len())).ok_or("creator_layout_snapshot_invalid")?;
+    let anchors = layout.get("anchors").and_then(Value::as_array).filter(|anchors| (1..=MAX_CREATOR_LAYOUT_ANCHORS).contains(&anchors.len())).ok_or("creator_layout_snapshot_invalid")?;
     let mut seen = std::collections::HashSet::new();
     let mut anchor_capabilities = HashMap::<&str, std::collections::HashSet<&str>>::new();
     for anchor in anchors {
@@ -661,10 +663,8 @@ pub(crate) fn mutate_city_anchors(home: &Path, actor: &str, city_id: &str, base_
                 "toAnchorId": anchor_id, "capabilities": ["fly"]}));
         }
     }
-    // 64 是布局快照的锚点硬上限：一张满员的道路 City 再加空域门会超限。
-    // 必须在合并后显式判定，否则会被下面的布局校验笼统报成 snapshot_invalid，
-    // 调用方看不出是预算问题（W2 首次 headless 飞行课程就撞在这）。
-    if merged.len() > 64 { return Err("creator_city_anchor_budget_exceeded"); }
+    // Check the combined budget before validation so callers get a specific error.
+    if merged.len() > MAX_CREATOR_LAYOUT_ANCHORS { return Err("creator_city_anchor_budget_exceeded"); }
     let merged_layout = json!({"schemaVersion":1,"id":layout_id,"coordinateSystem":"city-local-m-v1","anchors":merged,
         "links":links});
     validate_layout_snapshot(&json!({"schemaVersion":1,"worldRevision":world_revision,"seed":layout["seed"],"layout":merged_layout}))?;
@@ -724,6 +724,33 @@ mod airspace_tests {
         let dir = std::env::temp_dir().join(format!("creator-airspace-test-{}-{}-{}", now_ms(), std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn full_road_layout_accepts_authored_flight_anchors_without_losing_roads() {
+        let home = home();
+        let city = crate::creator_cities::create_city(&home, "local-profile", "create-full-road-city", "Full road", 7, &json!({"schemaVersion":1})).unwrap();
+        let city_id = city["cityId"].as_str().unwrap();
+        let roads: Vec<Value> = (0..64).map(|i| json!({"id":format!("road-{i}"),"kind":"zone","capabilities":["drive"],"geometryRef":"road-geometry"})).collect();
+        let base = json!({"schemaVersion":3,"cityId":city_id,"cityRevision":0,"worldRevision":"world-full-road","seed":7,
+            "layout":{"schemaVersion":1,"id":"layout-full-road","coordinateSystem":"city-local-m-v1","anchors":roads,"links":[]},
+            "geometry":[{"geometryRef":"road-geometry","positionMeters":{"x":0,"y":0,"z":0}}]});
+        store_scoped_city_layout(&home, &base).unwrap();
+        let mut air = vec![json!({"id":"spawn-air","kind":"spawn","capabilities":["fly"],"position":{"x":0,"y":40,"z":0}})];
+        air.extend((0..63).map(|i| json!({"id":format!("gate-{i}"),"kind":"zone","capabilities":["fly"],
+            "position":{"x":i,"y":40,"z":0},"radiusMeters":20})));
+        let result = mutate_city_anchors(&home, "local-profile", city_id, 0, &json!(air), &[], "add-full-air-course").unwrap();
+        assert_eq!(result["anchorCount"], 128);
+        let db = database(&home).unwrap();
+        let raw: String = db.query_row("SELECT snapshot_json FROM creator_city_layouts_v2 WHERE city_id=?1 AND city_revision=1", params![city_id], |row| row.get(0)).unwrap();
+        let snapshot: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(&snapshot["layout"]["anchors"].as_array().unwrap()[..64], base["layout"]["anchors"].as_array().unwrap().as_slice());
+        assert_eq!(snapshot["geometry"].as_array().unwrap().len(), 65);
+        assert_eq!(snapshot["layout"]["links"].as_array().unwrap().len(), 63);
+        let extra = json!([{"id":"one-too-many","kind":"spawn","capabilities":["fly"],"position":{"x":0,"y":40,"z":0}}]);
+        assert_eq!(mutate_city_anchors(&home, "local-profile", city_id, 1, &extra, &[], "overflow-air-course").unwrap_err(), "creator_city_anchor_budget_exceeded");
+        assert_eq!(list_city_anchors(&home, city_id, None, None, None, 256).unwrap()["revision"], 1);
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]

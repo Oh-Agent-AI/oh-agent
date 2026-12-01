@@ -100,3 +100,21 @@ V1 快照修复与真机验收见 PR #58（`7cf96035`），与本归因独立。
 - 候选有效期改为 30 分钟：自动测试覆盖 6 分钟可确认和 31 分钟安全过期。修复同一 grant 内超过 100 条工具记录导致早期候选证据不可查，并限制只使用 Host 观察到的证据。
 - 此轮回归：Creator MCP 257 项单测通过；3 项集成测试中 2 项因未配置验收环境而跳过、1 项通过。Studio 160 项测试、City Scene Overlay Host 22 项测试通过，City / Studio 类型检查通过。测试环境为隔离 debug build，尚非发布包。
 - 尚未取得真实设备上三架飞机持续飞行的时间序列、视觉可辨性、GPU 资源回落与完整 W00 基线证据；本次结果不构成 W00/W06 全部门禁通过。
+
+### 编辑、重启与 WebGL 补充验收（2026-12-01）
+
+- 隔离测试城市 revision 4 中，真实 Agent 生成修改 `biplane-west` 的候选，先通过 Studio 退回，核对持久版本仍为 4；再次生成同一修改并通过 Studio 确认保存，界面显示版本 5。对比 Host 持久化的 revision 4、5，仅目标实体颜色由 `#2c77b8` 改为 `#0000ff`、速度由 13 改为 20 米/秒，另有 revision 与 scene digest 的预期变化；其余实体及航线无差异。
+- 重启隔离 debug Desktop 应用后，重新打开该城市，Studio 显示 revision 5 及“已保存的城市实体已加载并渲染”，游戏安装数为 0。用户先前确认真实桌面候选中可见一架蓝紫色飞机运动；仍缺重启后三架飞机逐一可辨识的时间序列，不能将单张截图或加载提示视为完整动态验收。
+- 在 City Vite 服务上运行 `npm run verify:world-preview-browser`：headless Chromium / SwiftShader 的 WebGL 测试中，三个工厂飞机的世界坐标均随帧改变，更新一个实例外观后对象身份和相机保持不变，释放后三个租约归零、几何资源从 33 归零，未捕获页面错误。截图为本机临时文件 `/tmp/living-world-preview-webgl.png`；此结果是浏览器夹具证据，不是原生 GPU 或 Desktop E2E 证据。
+- `world-scene-models.test.ts` 与 `world-asset-lifecycle.test.ts` 共 9 项通过，覆盖 GLB 完整性、实例材质隔离和资源租约释放；受授权 GLB 的真实 Desktop 导入、预览、确认和重启仍待验收。
+- 复跑 `CREATOR_ASSET_STAGE_CAPTURE=/tmp/oh-agent-asset-stage-acceptance.png node scripts/verify-asset-stage.mjs` 通过：独立舞台在 Chromium 软件 WebGL 中覆盖五视角、确定性截图与 seek、颜色隔离、错误 pin、授权 GLB、陈旧加载和资源计数；不代表 Studio 中已存在模型视图或原生 GPU 验收通过。
+- 在隔离 Desktop 的已保存城市依次切换“玩法 → 剧情 → 城市”，城市仍显示版本 5，创作会话历史重新出现。此次未打开实际 Game Run 或 Story 播放，未测未确认候选、相机状态及资源隔离；当前界面是“城市 / 玩法 / 剧情 / 测试”，缺少要求的模型视图。
+- 隔离 Desktop Flight 探查：项目库创建菜单列出“扑翼飞行检查点”，`flight-checkpoint` 代码模板被新建表单显式过滤；可选择的布局只有“内置 City · 64 个锚点”。以扑翼模板创建隔离项目后，玩法面板报告缺少具备 `fly` 能力的区域锚点（0 个候选），保存场地与创建试玩候选按钮禁用；点击校验返回 `Mount fields, references or identifiers do not match version 1.`。这证明当前测试环境的该入口无法直接试玩，不证明所有 City 布局均不支持飞行，也不等价于官方双翼 Flight Template 或五分钟目标验收。
+- `npm test --prefix packages/agent-vitals-city-game-runtime`：18 项通过，覆盖通用飞行检查点描述符注册、载具配置与兼容项合同。测试标明旧 `creator.flight-ornithopter-v1` 描述符在新注册表不可注册且为 preset-backed 兼容项；实际桌面项目是否走旧运行路径尚未验证，不能据此断言本次场地错误的根因。
+- 对上述通用错误进行修复并在同一隔离 Desktop 项目重测：校验前先呈现已有槽位诊断和兼容起点要求，再执行 SDK/Host 正式校验；点击“校验场地”现显示“空中检查点……0 个候选”，不再显示泛化的 Mount 字段错误。Studio 全套 162 项测试、类型检查和 Vite 构建通过；无可用飞行锚点的实际阻塞仍未解决。
+- 通过真实隔离 Desktop 的 `creator_city_layout_save` 为验收 City revision 5 捕获并保存 v3 布局，返回 64 个几何锚点。随后调用公开 MCP `creator_city_anchor_upsert`，同批请求新增一个 fly 起点及三个自带几何的 fly zone，Host 拒绝并报告 `creator_city_anchor_budget_exceeded`；查询确认城市仍为 revision 5。原因是当前 Creator 布局默认采样 64 个道路锚点，而 Host 合并布局总数上限亦为 64；未删除道路锚点或直接改数据库来规避。现有空域锚点 Host 单元测试 7 项通过，`airspace_anchors_bind_publish_and_start_a_flight_playtest` 单元测试 1 项通过（后者直接构造测试数据，试玩仅到 pending，不代表 Desktop 可玩）。
+- 修复容量后，在同一隔离 Desktop Host 复测：revision 5 的 v3 布局保留原 64 个道路锚点与全部原链接，新增一个 fly 起点及三个带几何的 fly zone 成功，城市生成 revision 6、共 68 个锚点和 68 条几何；revision 5/6 的 Scene Overlay 一致且仍有三架飞机。Host 布局总上限现为 128（单次变更仍限 64，链接和快照体积限制不变），边界回归验证达到 128、拒绝第 129 个且不推进 revision。
+- 通过真实 Host/MCP 在该 City 创建 `flight-checkpoint` 测试项目、定义固定翼参数并绑定三个空中检查点，绑定回执覆盖 3 个目标；发布在缺少真实预览证据时正确拒绝 `creator_release_evidence_required`。这仅证明 Host 创建和绑定，不证明已发布、真实试玩、共享飞机外观或五分钟体验。
+- 真实 Desktop 启动 Flight 候选曾失败：Host 持续返回 pending，City 入口使用旧 `validateCityInstance` 拒绝含 `sceneOverlay` 的城市，最终显示无法连接。修复入口为 overlay-aware 校验并保留 digest 检验，同时在试玩 City 使用既有世界场景层加载并渲染持久 Overlay，成功后才认领试玩。相关解析、启动与场景层测试 12 项及 City 类型检查通过。
+- 用更新后的隔离 debug Desktop 重启并进入 City：已越过原启动错误，看到 Creator 试玩中的双翼飞机与速度、高度 UI，暂停并退出后返回 Studio，Host 记录该试玩为 `cancelled`、无完成证据。运行开始说明加载门槛已跨过，不代表已完成赛道、通过键控、取得可发布证据、原生 GPU 指标或五分钟验收。
+- 重新启动真实桌面 Flight 候选，Host 将新运行标记为 `claimed`，City 显示飞机、飞行遥测及空中检查点；在隔离自动操作中出现暂停且倒计时推进缓慢，未取得可靠的键控或完赛证据，不能标作通过。独立查询确认 City 仍为 revision 6 且持久 Overlay 仍包含 3 个实体。本次试玩尚未结束，未将截图当成成功回执。

@@ -25,6 +25,17 @@ export function readMountBindings(value: string): Record<string, unknown> | null
   }
 }
 
+/** Give an actionable explanation before the SDK rejects an incomplete mount. */
+export function mountPreflightError(layout: CityLayoutV1, game: unknown, entryId: string,
+  bindings: Record<string, unknown>): string | null {
+  const diagnostic = mountSlotDiagnostics(layout, game, bindings)[0];
+  if (diagnostic) return diagnostic.message;
+  const entries = mountChoices(layout, game).entries;
+  if (!entries.length) return "这个城市没有满足玩法要求的起点，请补充兼容的起点或选择其他城市。";
+  if (!entries.some(anchor => anchor.id === entryId)) return "请选择满足玩法要求的起点后再校验场地。";
+  return null;
+}
+
 /** PR13 §7 绑定诊断（画布可读、语义化）：槽位名/点位引用可读，绝不出裸能力键 JSON 或坐标。
  *  锚点 id 只作为 targetId 引用出现——用户在画布上点它，不是读参数。 */
 export interface MountSlotDiagnostic {

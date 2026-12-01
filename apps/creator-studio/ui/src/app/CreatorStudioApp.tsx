@@ -22,7 +22,7 @@ import { taskCommitBlockedReason, taskHasSceneObjectPreview } from "../features/
 import { DraftDiscardDialog, type DraftDiscardRequest } from "./DraftDiscardDialog";
 import { useCreatorHostBridge } from "./useCreatorHostBridge";
 import { CodeGamePreviewPanel } from "../features/preview/CodeGamePreviewPanel";
-import { mountChoices, mountSlotLabel } from "../features/project/mountEditorModel";
+import { mountChoices, mountPreflightError, mountSlotLabel } from "../features/project/mountEditorModel";
 import { WorkspaceContentDrawer } from "../features/preview/WorkspaceContentDrawer";
 import { WorkspacePreview } from "../features/preview/WorkspacePreview";
 import { workspaceNextStep, type WorkspaceAction } from "../features/preview/workspaceNextStep";
@@ -34,6 +34,7 @@ import { CityGameLibraryPanel } from "../features/library/CityGameLibraryPanel";
 import { CityViewportPanel, type PreviewViewportSource } from "../features/city/CityViewportPanel";
 import { CityDraftPanel } from "../features/city/CityDraftPanel";
 import { CitySceneCandidateController, scopedCitySceneAssetSource } from "../features/city/citySceneCandidateController";
+import { changedCitySceneObjectIds } from "../features/city/citySceneCandidate";
 import type { WorldSceneCandidateProps } from "../../../../agent-city/ui/src/viewport/worldSceneCandidateLayer";
 import { CityArchivePanel } from "../features/city/CityArchivePanel";
 import { canCommitArchive, cityDraftValidation, DRAFT_CITY_PROFILE, parseArchivePreview, parseArchivedCities, parseCityDraft, type ArchivedCity, type CityArchivePreview, type CityDraft } from "../contracts/cityLifecycle";
@@ -1037,6 +1038,8 @@ export function CreatorStudioApp() {
       const layout = layoutSnapshot.value.layout;
       const bindings = JSON.parse(bindingsText) as Record<string, string[]>;
       if (!bindings || typeof bindings !== "object" || Array.isArray(bindings)) throw new Error("creator_mount_binding_invalid");
+      const preflightError = mountPreflightError(layout, gameResult.value, entryAnchorId, bindings);
+      if (preflightError) throw new Error(preflightError);
       const mount: CityGameMountV1 = {
         schemaVersion: 1, mountId: project.mounts[0]?.mountId ?? "main-mount",
         layout: { kind: "city-layout", id: layout.id, version: "1", digest: layoutSnapshot.value.worldRevision },
@@ -1524,6 +1527,20 @@ export function CreatorStudioApp() {
   };
   const viewAgentChanges = () => {
     if (previewLocked && taskPreview?.previewId !== activePreview?.previewId) { setMessage("Preview 已锁定；未切换画面。解锁后再次点击“查看改动”。"); return; }
+    const cityReceipt = citySceneController.receipt;
+    const city = draftCityView ?? projectCity?.city;
+    if (city && citySceneCandidate && cityReceipt && cityReceipt.previewId === studioTasks.task?.proposedChangeSetId
+      && cityReceipt.candidateId === citySceneCandidate.scope.previewId
+      && cityReceipt.cityId === city.cityId && cityReceipt.baseRevision === city.revision) {
+      const checked = validateCityInstanceWithSceneOverlay(city);
+      if (!checked.ok) { setMessage("城市场景无效，无法定位改动。"); return; }
+      const ids = changedCitySceneObjectIds(checked.value.sceneOverlay?.scene, citySceneCandidate.definition);
+      const target = selectedEntity && ids.includes(selectedEntity.entityId) ? selectedEntity.entityId : ids[0];
+      const engine = draftCityView ? draftEngineRef.current : isolatedProjectEngineRef.current ?? studioEngineRef.current;
+      if (target && engine?.focusEntity(target)) setMessage("已定位候选中的城市实体。");
+      else setMessage("候选中没有可定位的新增或修改实体。");
+      return;
+    }
     const evidence = studioTasks.task?.evidence.find(item => item.kind === "preview" && item.trustLevel === "host-observed"
       && (item.data as { previewId?: unknown } | null)?.previewId === studioTasks.task?.proposedChangeSetId);
     const changed = (evidence?.data as { changedObjects?: unknown } | null)?.changedObjects;
