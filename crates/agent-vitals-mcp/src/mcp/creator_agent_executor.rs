@@ -961,7 +961,7 @@ impl AcpAgentExecutor {
     }
 
     /// 驱动一次 ACP 会话：initialize → (authenticate) → session/new → session/prompt，
-    /// 期间应答 `session/request_permission`（一律拒绝/取消——analyze-only 策略），
+    /// 期间按任务模式应答 `session/request_permission`，
     /// 拒绝 fs/terminal/elicitation 客户端方法（Agent 应回退到 MCP 只读工具），
     /// 收集 `agent_message_chunk` 文本作为最终提案。
     fn run_acp_with_progress(&self, request: &AgentExecutionRequest, cancelled: &AtomicBool, callback: &AgentProgressCallback) -> Result<Value, ToolError> {
@@ -1056,7 +1056,8 @@ impl AcpAgentExecutor {
         let outcome = if tool_driven {
             // COMM-02.1：tool-driven 单轮直驱——不解析、不修复 JSON 提案；回合
             // 结论由宿主从本轮 grant 的工具证据核验（creator_session 结果分支）。
-            Self::prompt(stdin, receiver, &session_id, &mut next_id, prompt, cancelled, deadline, callback, ledger)
+            Self::prompt(stdin, receiver, &session_id, &mut next_id, prompt, cancelled, deadline, callback, ledger,
+                request.tool_grant.as_deref().is_some_and(|token| !token.is_empty()))
                 .map(|_text| Value::Null)
         } else {
             Self::propose(stdin, receiver, &session_id, &mut next_id, prompt, cancelled, deadline, callback, ledger)
@@ -1072,7 +1073,7 @@ impl AcpAgentExecutor {
     fn propose(stdin: &mut impl std::io::Write, receiver: &std::sync::mpsc::Receiver<String>,
         session_id: &str, next_id: &mut u64, prompt: Vec<Value>, cancelled: &AtomicBool, deadline: Instant,
         callback: &AgentProgressCallback, ledger: &mut ToolCallLedger) -> Result<Value, ToolError> {
-        let response = Self::prompt(stdin, receiver, session_id, next_id, prompt, cancelled, deadline, callback, ledger)?;
+        let response = Self::prompt(stdin, receiver, session_id, next_id, prompt, cancelled, deadline, callback, ledger, false)?;
         if let Ok(proposal) = parse_proposal(&response) {
             if !proposal["operations"].as_array().is_some_and(Vec::is_empty) {
                 return Ok(proposal);
@@ -1081,7 +1082,7 @@ impl AcpAgentExecutor {
         progress(callback, "progress", "正在请 Agent 补齐可预览的提案", json!({"stage":"proposal-repair"}));
         let correction = vec![json!({"type":"text","text":
             "Your previous reply did not provide a usable proposal. Using the original goal and artifact, return only one JSON object with summary and exactly one of operations (non-empty), game, document, or buildId (code-game), as specified for this artifact. If you called a preview tool, return the proposal content you sent to it, not the preview receipt. A box collider uses scene.object.upsert with kind collider, shape box, sizeMeters and transform. Do not save or publish."})];
-        let response = Self::prompt(stdin, receiver, session_id, next_id, correction, cancelled, deadline, callback, ledger)?;
+        let response = Self::prompt(stdin, receiver, session_id, next_id, correction, cancelled, deadline, callback, ledger, false)?;
         parse_proposal(&response).map_err(|error| ToolError::new("acp_output_invalid", error.message))
     }
 
@@ -1096,7 +1097,7 @@ impl AcpAgentExecutor {
             let (_, session_id, mut next_id) = executor.connect(stdin, receiver, json!([]), cancelled,
                 Instant::now() + Duration::from_secs(20), &callback)?;
             work(&mut |text| Self::prompt(stdin, receiver, &session_id, &mut next_id,
-                vec![json!({"type":"text","text":text})], cancelled, Instant::now() + Duration::from_secs(30), &callback, &mut ledger))
+                vec![json!({"type":"text","text":text})], cancelled, Instant::now() + Duration::from_secs(30), &callback, &mut ledger, false))
         })
     }
 
@@ -1149,10 +1150,26 @@ impl AcpAgentExecutor {
         Ok((initialized, session_id, next_id))
     }
 
+    fn permission_outcome(params: &Value, session_id: &str, task_granted: bool, ledger: &ToolCallLedger) -> Value {
+        let options = params["options"].as_array().into_iter().flatten();
+        let creator_call = params["toolCall"]["toolCallId"].as_str().and_then(|id| ledger.calls.get(id))
+            .is_some_and(|call| !tool_terminal(call.status) && (call.tool.starts_with("mcp.creator.creator_")
+                || call.tool.starts_with("mcp__creator__creator_")));
+        let allow_once = task_granted && params["sessionId"].as_str() == Some(session_id)
+            && params["_meta"]["is_mcp_tool_approval"] == true && creator_call;
+        let selected = if allow_once {
+            options.clone().find(|option| option["kind"] == "allow_once")
+        } else { None }.or_else(|| options.into_iter().find(|option|
+            matches!(option["kind"].as_str(), Some("reject_once" | "reject_always"))));
+        selected.and_then(|option| option["optionId"].as_str())
+            .map(|id| json!({"outcome":"selected","optionId":id}))
+            .unwrap_or_else(|| json!({"outcome":"cancelled"}))
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn prompt(stdin: &mut impl std::io::Write, receiver: &std::sync::mpsc::Receiver<String>,
         session_id: &str, next_id: &mut u64, prompt: Vec<Value>, cancelled: &AtomicBool, deadline: Instant,
-        callback: &AgentProgressCallback, ledger: &mut ToolCallLedger,
+        callback: &AgentProgressCallback, ledger: &mut ToolCallLedger, task_granted: bool,
     ) -> Result<String, ToolError> {
         if cancelled.load(Ordering::Relaxed) {
             return Err(ToolError::new("acp_cancelled", "ACP execution was cancelled."));
@@ -1205,12 +1222,9 @@ impl AcpAgentExecutor {
                     }
                 }
             } else if message["method"] == json!("session/request_permission") {
-                let request_id = message["id"].as_u64().unwrap_or(0);
-                let reject = message["params"]["options"].as_array().and_then(|options|
-                    options.iter().find(|option| option["kind"].as_str().is_some_and(|kind| kind.starts_with("reject")))
-                        .and_then(|option| option["optionId"].as_str().map(str::to_owned)));
-                let outcome = reject.map(|option_id| json!({"outcome":"selected","optionId":option_id}))
-                    .unwrap_or_else(|| json!({"outcome":"cancelled"}));
+                let request_id = &message["id"];
+                if !request_id.is_string() && !request_id.is_number() { continue; }
+                let outcome = Self::permission_outcome(&message["params"], session_id, task_granted, ledger);
                 Self::send(stdin, &json!({"jsonrpc":"2.0","id":request_id,"result":{"outcome":outcome}}))?;
             } else if message["method"].as_str().is_some_and(|method| method.starts_with("fs/") || method.starts_with("terminal/") || method == "elicitation/create") {
                 let request_id = message["id"].as_u64().unwrap_or(0);
@@ -1785,6 +1799,28 @@ done
         let serialized = serde_json::to_string(&updates.iter().map(|update| json!({"kind":update.kind,"summary":update.summary,"data":update.data})).collect::<Vec<_>>()).unwrap();
         for secret in ["secret.env","/private/creator-home","rawInput","rawOutput","hush"] { assert!(!serialized.contains(secret),"{secret}"); }
         let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn tool_driven_acp_allows_once_only_for_correlated_creator_mcp_calls() {
+        let mut ledger = ToolCallLedger::new();
+        let callback = noop_progress_callback();
+        ledger.observe_acp(&json!({"toolCallId":"creator-call","title":"mcp.creator.creator_city_scene_preview",
+            "kind":"execute","status":"in_progress"}), &callback);
+        let mut params = json!({"sessionId":"session-1","toolCall":{"toolCallId":"creator-call"},
+            "_meta":{"is_mcp_tool_approval":true},"options":[{"kind":"allow_always","optionId":"always"},
+                {"kind":"allow_once","optionId":"once"},{"kind":"reject_once","optionId":"deny"}]});
+        let outcome = |params: &Value, granted| AcpAgentExecutor::permission_outcome(params, "session-1", granted, &ledger);
+        assert_eq!(outcome(&params, true)["optionId"], "once");
+        assert_eq!(outcome(&params, false)["optionId"], "deny");
+        params["sessionId"] = json!("other-session");
+        assert_eq!(outcome(&params, true)["optionId"], "deny");
+        params["sessionId"] = json!("session-1");
+        params["toolCall"]["toolCallId"] = json!("unknown-call");
+        assert_eq!(outcome(&params, true)["optionId"], "deny");
+        params["toolCall"]["toolCallId"] = json!("creator-call");
+        params["_meta"] = json!({});
+        assert_eq!(outcome(&params, true)["optionId"], "deny");
     }
 
     #[test]
