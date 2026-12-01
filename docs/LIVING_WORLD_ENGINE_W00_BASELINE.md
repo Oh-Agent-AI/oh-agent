@@ -118,3 +118,8 @@ V1 快照修复与真机验收见 PR #58（`7cf96035`），与本归因独立。
 - 真实 Desktop 启动 Flight 候选曾失败：Host 持续返回 pending，City 入口使用旧 `validateCityInstance` 拒绝含 `sceneOverlay` 的城市，最终显示无法连接。修复入口为 overlay-aware 校验并保留 digest 检验，同时在试玩 City 使用既有世界场景层加载并渲染持久 Overlay，成功后才认领试玩。相关解析、启动与场景层测试 12 项及 City 类型检查通过。
 - 用更新后的隔离 debug Desktop 重启并进入 City：已越过原启动错误，看到 Creator 试玩中的双翼飞机与速度、高度 UI，暂停并退出后返回 Studio，Host 记录该试玩为 `cancelled`、无完成证据。运行开始说明加载门槛已跨过，不代表已完成赛道、通过键控、取得可发布证据、原生 GPU 指标或五分钟验收。
 - 重新启动真实桌面 Flight 候选，Host 将新运行标记为 `claimed`，City 显示飞机、飞行遥测及空中检查点；在隔离自动操作中出现暂停且倒计时推进缓慢，未取得可靠的键控或完赛证据，不能标作通过。独立查询确认 City 仍为 revision 6 且持久 Overlay 仍包含 3 个实体。本次试玩尚未结束，未将截图当成成功回执。
+- 焦点回归（2026-12-01）：在隔离 debug Desktop 启动飞行候选后使用 Cmd-Tab 切换焦点，再观察 City；未出现暂停面板，速度读数从 15 变为 14。按 Escape 仍可打开手动暂停，退出后返回 Studio。该检查针对窗口焦点切换；隐藏页面或挂起应用仍受原运行时限制，未证明后台持续运行或赛道完赛。
+- 旧的隔离试玩运行曾过期但 Studio 持续显示进行中：取消请求事务内先更新过期状态，却在终态返回时未提交，导致更新被回滚。修复终态返回前提交后，11 项飞行交接测试通过；真实 Host 的取消请求返回 expired，数据库确认活动槽已释放，Studio 恢复“重新试玩”。
+- 后续真实 Desktop 飞行候选运行到 3600 tick，客户端回报 `outcome: failure`、`next: 0`，Host 记录 `creator_minigame_failed`；没有穿越检查点或完赛证据。此为真实失败结果，不作为通关或可发布证明。复跑 City Scene Overlay Host 测试 22 项和 Studio 候选/回执/恢复测试 9 项通过，覆盖并发、过期、跨 City、精确回执、幂等、拒绝与恢复；这些仍不能代替对应的桌面交互验收。
+- 复查飞行判定发现帧循环与 Creator 适配器重复将世界坐标换算成米，造成检查点判定与可见位置不一致；已改为仅由适配器换算。帧循环坐标回归、穿环计分及相关测试通过；这能解释潜在误判，但上述失败没有穿环证据，不能确认是该缺陷导致。修复后的真实桌面穿环及完整通关仍待复验。
+- 在 `dev@3d2dfad6` 再次运行 `node scripts/verify-city-scene-baseline.mjs`，380/1600 × day/night 四组仍失败；380 档 `city-vice-context-facades` 与 `city-vice-context-rooftops` 仍缺失。没有更新 golden；完整输出位于本机临时文件 `/tmp/oh-agent-scene-golden-current.log`。

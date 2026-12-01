@@ -163,6 +163,23 @@ test("oriented flight gates score only when the aircraft crosses the ring apertu
   assert.equal(rimController.snapshot.state.counters.passed ?? 0, 0);
 });
 
+test("flight creator adapter scores a visible ring crossing in world coordinates", () => {
+  const orientedView: CityLayoutSdkViewV1 = {
+    ...airView,
+    geometry: new Map([...airView.geometry, ["g:gate-1", {
+      positionMeters: { x: 80, y: 55, z: 0 }, activationRadiusMeters: 6, facingRadians: 0,
+    }]]),
+  };
+  const plan = createCreatorMiniGamePlan(orientedView, { releaseId: "release-air", title: "Flight", game: airGame, mount: airMount }, { capability: "fly" });
+  assert.equal(plan.ok, true);
+  if (!plan.ok) return;
+  const controller = new CreatorMiniGameRuntimeControllerV1(plan.value, () => {});
+  controller.fixedStep({ x: 40, y: 27.5, z: -5 });
+  controller.fixedStep({ x: 40, y: 27.5, z: 5 });
+  assert.equal(controller.snapshot.completed, 1);
+  controller.dispose();
+});
+
 test("a fly mini-game refuses an entry anchor that does not declare fly", () => {
   // 槽位本身合法（gate-1 有 fly），只有入口是 drive-only 的出生点 → 必须停在入口能力这一关，
   // 而不是让飞机从一个「不是为自己准备的」出生点起飞。

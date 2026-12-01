@@ -605,6 +605,7 @@ pub(crate) fn cancel_playtest(home: &Path, studio_instance: &str, run_id: &str) 
     let successor_match = retired != 0 && successor.as_deref() == Some(studio_instance);
     if owner != studio_instance && !successor_match { return Err("creator_playtest_instance_mismatch"); }
     if matches!(status.as_str(), "completed" | "cancelled" | "failed" | "expired") {
+        tx.commit().map_err(|_| "creator_store_unavailable")?;
         return Ok(json!({"runId":run_id,"projectId":project_id,"revision":revision,"status":status,"cancelled":false}));
     }
     tx.execute("UPDATE creator_playtest_runs SET status='cancelled',active_slot=NULL,finished_at_ms=?1 WHERE run_id=?2", params![now,run_id])
@@ -776,6 +777,22 @@ mod flight_handoff_tests {
         assert_eq!(claimed["vehicle"], Value::Null);
         let _ = std::fs::remove_dir_all(legacy_home);
         let _ = std::fs::remove_dir_all(driving_home);
+    }
+
+    #[test]
+    fn cancelling_an_expired_run_persists_expiration_and_releases_the_slot() {
+        let home = home();
+        store_release(&home, "release-expired", 3, &release_snapshot(3, Some("flight")));
+        let started = start_playtest(&home, "studio-expired", "release-expired", None, None).unwrap();
+        let run_id = started["runId"].as_str().unwrap();
+        claim_playtest(&home, "city-expired", Some(run_id)).unwrap();
+        database(&home).unwrap().execute("UPDATE creator_playtest_runs SET expires_at_ms=0 WHERE run_id=?1", [run_id]).unwrap();
+        let result = cancel_playtest(&home, "studio-expired", run_id).unwrap();
+        assert_eq!(result["status"], "expired");
+        assert_eq!(read_playtest_result(&home, run_id).unwrap()["status"], "expired");
+        let next = start_playtest(&home, "studio-expired", "release-expired", None, None).unwrap();
+        assert_ne!(next["runId"], run_id);
+        let _ = std::fs::remove_dir_all(home);
     }
 
     /// 切走 City 不能把 claimed 槽位留成永远占着的活动行。另一座还活着的 City

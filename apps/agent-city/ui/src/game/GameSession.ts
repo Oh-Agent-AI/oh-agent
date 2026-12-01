@@ -13,7 +13,6 @@ import { FlightCameraControls } from "./FlightCameraControls";
 import { FlightVisuals } from "./FlightVisuals";
 import { initialSimState, flightParamsFor, vehicleFlightParams, stepFlight, lerpSim, PHYSICS_VERSION, VEHICLE_PHYSICS_VERSION, type FlightParams, type FlightSimState } from "./FlightSimulation";
 import { createCreatorGateCourse } from "./RaceCourse";
-import { toMeters } from "../engine/worldScale";
 import { sweepFlight } from "./FlightCollision";
 import { generateRaceCourse, COURSE_VERSION, type RaceCourse } from "./RaceCourse";
 import { COUNTDOWN_MS, RaceMission, stepFixedCountdown, type RaceMissionSnapshot, type RaceResult } from "./RaceMission";
@@ -721,7 +720,7 @@ export class GameSession {
     if (this.creator && !this.creatorFinished) {
       // 门触发用的是米制世界的真实航迹（含高度），与驾驶同一条共享触发路径。
       const controller = this.creator.controller;
-      controller.fixedStep({ x: toMeters(this.sim.x), y: toMeters(this.sim.y), z: toMeters(this.sim.z) }, this.sim.heading);
+      controller.fixedStep({ x: this.sim.x, y: this.sim.y, z: this.sim.z }, this.sim.heading);
       const status = controller.snapshot.status;
       if (status === "success" || status === "failure" || status === "error") {
         this.finishCreator(status, controller.snapshot.reason);

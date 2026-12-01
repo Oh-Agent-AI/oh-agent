@@ -487,7 +487,7 @@ function fakeEngine() {
   const engine = fakeEngine();
   engine.currentLayout = layout; engine.currentModel = model;
   const samples = [];
-  const creator = { controller: { fixedStep(position) { samples.push(position.x); }, snapshot: { status: "running", reason: null, completed: 0, total: 1 }, dispose() {} }, gates: [] };
+  const creator = { controller: { fixedStep(position) { samples.push({ ...position }); }, snapshot: { status: "running", reason: null, completed: 0, total: 1 }, dispose() {} }, gates: [] };
   const session = new GameSession(engine, { onState() {}, onExited() {} });
   const entered = await session.enter({ mode: "race" }, { cityReady: true, cinemaActive: false, filmActive: false, busy: false }, undefined, undefined, creator);
   assert.equal(entered.ok, true, entered.ok ? "" : entered.reason);
@@ -504,6 +504,7 @@ function fakeEngine() {
   const sampled = samples.length;
   engine.frame(1 / 60);
   assert.ok(samples.length > sampled, "racing samples the creator controller");
+  assert.deepEqual(samples.at(-1), { x: session.sim.x, y: session.sim.y, z: session.sim.z }, "creator controller receives world coordinates without converting them twice");
   assert.ok(Math.hypot(session.sim.x - frozen.x, session.sim.y - frozen.y, session.sim.z - frozen.z) > 0, "physics advances after countdown");
   session.exit();
 }
