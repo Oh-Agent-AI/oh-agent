@@ -13,7 +13,12 @@ const require = createRequire(new URL("../apps/desktop/ui-dev/package.json", imp
 const { buildSync } = require("esbuild");
 const THREE = createRequire(new URL("../apps/agent-city/ui/package.json", import.meta.url))("three");
 const load = (file, extraGlobals = {}) => {
-  const code = buildSync({ entryPoints: [new URL(`../apps/agent-city/ui/src/${file}`, import.meta.url).pathname],
+  // 解耦后共享模块住在 packages/asset-runtime：以 packages/ 开头的路径按仓根
+  // 解析，其余仍按 agent-city 应用源码解析（asset-runtime 抽出前的行为不变）。
+  const entry = file.startsWith("packages/")
+    ? new URL(`../${file}`, import.meta.url).pathname
+    : new URL(`../apps/agent-city/ui/src/${file}`, import.meta.url).pathname;
+  const code = buildSync({ entryPoints: [entry],
     // 游戏 BGM 是 Vite 的 `?url` 导入（GameAudio.ts → leonida-nights.m4a）：这里不播放，按空模块处理。
     // 曾无此项——游戏声音提交（6f2437ec）后本守卫在构建阶段就失败，main 上同样红。
     bundle: true, write: false, format: "cjs", platform: "node", loader: { ".m4a": "empty" } }).outputFiles[0].text;
@@ -510,7 +515,7 @@ function fakeEngine() {
 }
 // W02: keep the existing Flight model while allowing standalone, independently owned aircraft.
 {
-  const { createAircraftModel } = load("engine/assets/createAircraftModel.ts", { document: documentShim });
+  const { createAircraftModel } = load("packages/agent-vitals-asset-runtime/src/createAircraftModel.ts", { document: documentShim });
   const { FlightVisuals } = load("game/FlightVisuals.ts", { document: documentShim });
   const { flightParamsFor, initialSimState } = load("game/FlightSimulation.ts");
   const params = flightParamsFor(600);
@@ -564,7 +569,7 @@ function fakeEngine() {
     },
   });
   const factoryDocument = { createElement: () => ({ width: 1, height: 1, getContext: () => recordingContext }) };
-  const { createSceneFactoryModel } = load("engine/assets/sceneAssetFactories.ts", { document: factoryDocument });
+  const { createSceneFactoryModel } = load("packages/agent-vitals-asset-runtime/src/sceneAssetFactories.ts", { document: factoryDocument });
   const { OFFICIAL_ASSET_FACTORIES_V1 } = await import("../packages/agent-vitals-city-sdk/dist/index.js");
   const { id, version, digest, boundsMeters } = OFFICIAL_ASSET_FACTORIES_V1.find(asset => asset.id === "official.aircraft.biplane");
   const ref = { kind: "factory", id, version, digest, params: { radiusMeters: 1.5, color: "#2288cc" } };
