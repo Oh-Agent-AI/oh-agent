@@ -422,9 +422,13 @@ function buildPlan(seed: number, R: number, shape: Shape, biome: Biome, config: 
 
   // 分区判定 + 扇区街网（R5 步 6b：逐字迁至 planner/sectorBlocks.ts）：zoneFor 的惰性主干索引、街区网格、
   // 经 commitFixedLink 事务加街；网络原地改，blocks/parcelBuilders/frontNodes/roadGenerationDiagnostics 作返回值。
+  // The original coastal-islands generator zoned against the outer coast, not
+  // the minimum distance to both coast and river. Preserve that world's layout;
+  // other generators classify waterfront against their actual water bodies.
   const { zoneFor, blocks, roadGenerationDiagnostics, parcelBuilders, frontNodes } = buildSectorBlocks({ R, core, trunks, random, network,
     connectorWorld, seaside, hasSurfaceWater: geo.features.ocean || geo.features.river || geo.landform.waterBodies.length > 0,
-    waterClearance: geo.landform.waterClearance, buildable, reservations, key, trunkIndex, ringIndex, coastRoadIndex });
+    waterClearance: geographyGenerator === "coastal-islands-v1" ? geo.landform.signedLandDistance : geo.landform.waterClearance,
+    buildable, reservations, key, trunkIndex, ringIndex, coastRoadIndex });
 
   // 街网缝合（R5 步 6s：逐字迁至 planner/streetStitch.ts）：沿海路断头互接 → 环岛路 T 接 → 中途节点切边 → 首排角点接主干道 → 大道端接入。
   // 网络原地改（经 connectToNetwork / runConnection / addEdge），顺序不变。

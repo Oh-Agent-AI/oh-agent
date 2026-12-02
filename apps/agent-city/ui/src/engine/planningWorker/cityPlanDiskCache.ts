@@ -16,7 +16,7 @@ import { RADIUS_CALIBRATION_CONFIG } from "../cityPlan";
 import { PLANNING_PROTOCOL_VERSION, planningRequestKey, type PlanningParameters, type PlanningPlanSnapshot } from "./planningProtocol";
 
 export const CITY_PLAN_DISK_CACHE = {
-  version: 1,
+  version: 2,
   maxEntries: 8,
   dbName: "agent-city-plan-cache",
   storeName: "plans",
