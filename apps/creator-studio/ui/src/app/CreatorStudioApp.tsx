@@ -1,3 +1,4 @@
+import { ModelView } from "../features/preview/ModelView";
 import { useColliderViewport } from "../features/preview/useColliderViewport";
 import type { AgentColliderPreview } from "../features/preview/sceneColliderPreview";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -1678,10 +1679,10 @@ export function CreatorStudioApp() {
         saveStatus={editingGame ? hasUncommittedProjectEdits ? "未保存" : "草稿已保存" : null}
         badge={previewBadge}
         step={activePanel === "story" ? { status: "剧情创作" } : nextStep} hasProject={editingGame && activePanel !== "story"} busy={busy} browserPreview={browserPreview}
-        contentOpen={contentOpen} contentTab={activePanel === "story" ? "story" : activePanel === "play" || activePanel === "code" ? "game" : "city"}
+        contentOpen={contentOpen} contentTab={activePanel === "model" ? "model" : activePanel === "story" ? "story" : activePanel === "play" || activePanel === "code" ? "game" : "city"}
         onCloseContent={() => setContentOpen(false)} onOpenTests={() => openWorkspacePanel("agent")}
-        onOpenContent={tab => tab === "story" ? openStoryTool() : openWorkspacePanel(tab === "city" ? "project" : activePanel === "code" ? "code" : "play")}
-        toolPanel={<WorkspaceContentDrawer open={contentOpen} onClose={() => setContentOpen(false)}>
+        onOpenContent={tab => tab === "model" ? openWorkspacePanel("model") : tab === "story" ? openStoryTool() : openWorkspacePanel(tab === "city" ? "project" : activePanel === "code" ? "code" : "play")}
+        toolPanel={<WorkspaceContentDrawer open={contentOpen && activePanel !== "model"} onClose={() => setContentOpen(false)}>
 
         {activePanel === "code" && <CodeGamePreviewPanel request={creatorRequest} browserPreview={browserPreview} requestedBuildId={codePreviewBuildId} requestedSourceCityId={codePreviewSourceCityId} workspaceId={codeGameWorkspace?.workspaceId ?? null} onMessage={setMessage} />}
         {activePanel === "project" && <ProjectPanel
@@ -1724,7 +1725,7 @@ export function CreatorStudioApp() {
           const next = workspaceLayout.focus === "preview" ? "balanced" : "preview";
           workspaceLayout.setFocus(next);
           setMobilePane(next === "preview" ? "preview" : "chat");
-        }} onShowChat={() => setMobilePane("chat")}>{viewport}</WorkspacePreview> : viewport}
+        }} onShowChat={() => setMobilePane("chat")}><div hidden={activePanel === "model"} style={{height:"100%"}}>{viewport}</div>{activePanel === "model" && <ModelView key={draftCityView ? `${draftCityView.cityId}:${draftCityView.revision}` : `${project?.projectId ?? "none"}:${project?.revision ?? 0}`} scene={projectSceneView} city={draftCityView ?? (projectSceneView ? null : projectCity?.city)} />}</WorkspacePreview> : viewport}
       {route.section === "workspace" && <WorkspaceSplitter kind="agent" label="调整对话栏宽" dragging={workspaceLayout.dragging === "agent"}
         width={workspaceLayout.widths?.agent ?? 0} min={WORKSPACE_MIN_AGENT} max={4000}
         onPointerDown={workspaceLayout.startDrag("agent")} onPointerMove={workspaceLayout.moveDrag} onPointerUp={workspaceLayout.endDrag}

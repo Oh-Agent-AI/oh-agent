@@ -3,7 +3,7 @@ import type { WorkspaceAction, WorkspaceStep } from "./workspaceNextStep";
 import { workspaceAreaProps } from "../workspace/workspaceFocus";
 import "./workspacePreview.css";
 
-const tabs = { city: "城市", game: "玩法", story: "剧情", tests: "测试" } as const;
+const tabs = { city: "城市", model: "模型", game: "玩法", story: "剧情", tests: "测试" } as const;
 type ContentTab = Exclude<keyof typeof tabs, "tests">;
 export type PreviewBadge = Readonly<{ label: string; tone: "candidate" | "locked" | "saved" }>;
 
