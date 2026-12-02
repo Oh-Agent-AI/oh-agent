@@ -149,7 +149,13 @@ R5：在途 preview 隔离 PR 先合入。
 - `scripts/verify-decoupling-boundaries.mjs`：0 新增 ✅
 - CI：verify.yml `city_guards` 新增「解耦边界守卫」步骤
 
-2026-12-03 本机（Node 22.23.1 / Python 3.9.6）执行结果：以上全部通过 ✅。过程中两次链路失败
+2026-12-03 本机（Node 22.23.1 / Python 3.9.6）执行结果：以上全部通过 ✅。另两项补充验证：
+`scripts/verify-city-scene-baseline.mjs`（**本分支**）——四组整城场景图（380/1600 × 日/夜）与
+`golden/city-scene-baseline.json` 逐字节一致，是「渲染行为不变」的结构性证据；
+`scripts/verify-city-suite.mjs fast`（本分支）与 `scripts/verify-city-game-session.mjs`
+（W00 飞行基线守卫）通过——后者不在 fast 套件内，靠陈旧引用扫描抓出其对已迁走工厂源文件的
+两处 `load("engine/assets/…")`（910e7308 修复，load() 对 `packages/` 前缀路径改按仓根解析）。
+过程中两次链路失败
 如实记录：① 首轮 agent-city typecheck 报 `@oh-agent/city-sdk` TS2307——city-game-sdk 的
 node_modules 未安装即被 tsc 顺着深路径跟进，恰是 §1.1② 「未声明依赖」脆弱性的实证；②
 renderCanvas 批量改写的第一版模式漏掉 `./` 与 `../../` 两种相对形式、且当时的残留检查用了同一
