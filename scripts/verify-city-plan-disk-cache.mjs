@@ -55,6 +55,11 @@ setCityPlanDiskStore(disk);
 await clearCityPlanDiskCache();
 clearCityPlanCache();
 
+const oldDiskKey = JSON.stringify([1, RADIUS_CALIBRATION_CONFIG.version, planningRequestKey(input)]);
+await disk.set(oldDiskKey, snapshot);
+assert.notEqual(cityPlanDiskKey(input), oldDiskKey, "the previous planner cache version must not be reused");
+assert.equal(await readCityPlanSnapshot(input), null, "old cached layouts cannot bypass the corrected planner");
+
 await writeCityPlanSnapshot(input, snapshot);
 assert.deepEqual(await readCityPlanSnapshot(input), snapshot, "memory disk store round-trips the worker snapshot");
 assert.equal(await readCityPlanSnapshot({ ...input, seed: input.seed + 1 }), null, "seed changes must miss");

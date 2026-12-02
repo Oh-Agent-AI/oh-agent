@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(fileURLToPath(new URL("../apps/agent-city/ui", import.meta.url)));
 const target = path.join(root, "src/engine/generatorIdentity.generated.ts");
-const sources = [path.join(root, "src/engine/cityLayout.ts"), path.join(root, "src/engine/generatorVersion.ts")];
+const sources = [path.join(root, "src/engine/cityLayout.ts"), path.join(root, "src/engine/cityPlan.ts"), path.join(root, "src/engine/generatorVersion.ts")];
 function collect(directory) {
   for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
     const full = path.join(directory, entry.name);
