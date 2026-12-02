@@ -324,6 +324,10 @@ jobs:
         run: |
           node scripts/verify-export-click.mjs
           node scripts/verify-studio-reload-project.mjs
+      # City/Game 解耦栅栏：禁止新增跨边界 import（baseline 只减不增，
+      # 见 docs/CITY_GAME_DECOUPLING_PHASE1_AUDIT_2026-12-03.md 任务 05）。
+      - name: 解耦边界守卫
+        run: node scripts/verify-decoupling-boundaries.mjs
 
   city_heavy_guards:
     name: City heavy guard (${{ matrix.guard }})
