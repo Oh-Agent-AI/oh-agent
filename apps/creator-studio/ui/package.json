@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@agent-vitals/app-sdk": "file:../../../packages/agent-vitals-app-sdk",
+    "@oh-agent/asset-runtime": "file:../../../packages/agent-vitals-asset-runtime",
     "@oh-agent/city-sdk": "file:../../../packages/agent-vitals-city-sdk",
     "@oh-agent/narrative-sdk": "file:../../../packages/agent-vitals-narrative-sdk",
     "react": "^19.3.0",

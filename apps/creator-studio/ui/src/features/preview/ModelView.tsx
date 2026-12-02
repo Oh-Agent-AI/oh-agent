@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AssetStage } from "../../../../../agent-city/ui/src/dev/assetStage";
+import { AssetStage } from "@oh-agent/asset-runtime";
 import { modelViewSource } from "./modelViewSource";
 import type { ProjectSceneView } from "./projectSceneView";
 import "./modelView.css";
@@ -11,16 +11,22 @@ export function ModelView({ scene, city }: { scene: ProjectSceneView | null; cit
   const [selected, setSelected] = useState(0);
   const [status, setStatus] = useState("");
   const models = modelViewSource(city, scene);
+  // 渲染器归挂载期所有：资产读取经 ref 取最新 scene，effect 不得依赖
+  // scene/selected——曾经的写法把 WebGL 上下文和全部 GLB 资源跟着「切换下拉框」
+  // 一起销毁重建，这正是 ModelView 的 renderer 生命周期缺陷。
+  const sceneRef = useRef(scene);
+  sceneRef.current = scene;
   useEffect(() => {
     if (!container.current) return;
     const instance = new AssetStage(container.current, async ref => {
-      const entry = scene?.assets.entries.find(item => item.assetId === ref.assetId && item.sha256 === ref.digest);
-      const bytes = entry && scene?.files.get(entry.relativePath);
+      const live = sceneRef.current;
+      const entry = live?.assets.entries.find(item => item.assetId === ref.assetId && item.sha256 === ref.digest);
+      const bytes = entry && live?.files.get(entry.relativePath);
       return bytes ? { ref, bytes } : undefined;
     });
     stage.current = instance;
     return () => { stage.current = null; instance.dispose(); };
-  }, [scene, city, selected]);
+  }, []);
   useEffect(() => {
     const model = models[selected];
     if (!model || !stage.current) { setStatus("没有可预览的模型"); return; }
