@@ -11,7 +11,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { hashSeed } from "../../../cityModel";
-import { createRenderCanvas } from "../../renderCanvas";
+import { createRenderCanvas } from "@oh-agent/asset-runtime";
 import { LANDMARK_EDGE_MARGIN, PODIUM_FLOORS, type LandmarkSite } from "../../models/districtLandmarkFootprint";
 import { m, REAL } from "../../worldScale";
 

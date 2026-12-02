@@ -1,6 +1,6 @@
 /** Synthetic model review only; no host bridge or real city data. Not a production entry. */
 import * as THREE from "three";
-import { createModelStageView } from "./modelStageView";
+import { createModelStageView } from "@oh-agent/asset-runtime";
 import { CarVisuals } from "../game/CarVisuals";
 
 const stage = document.querySelector<HTMLElement>("#stage")!;

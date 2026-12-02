@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { createAircraftModel } from "../engine/assets/createAircraftModel";
+import { createAircraftModel } from "@oh-agent/asset-runtime";
 import type { FlightSimState, FlightParams } from "./FlightSimulation";
 import type { CourseRing } from "./RaceCourse";
 

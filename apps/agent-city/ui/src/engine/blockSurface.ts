@@ -1,6 +1,6 @@
 /** Presentation-only subtraction; proxy circles are not model physics proof. */
 import type { BlockSurfaceExclusion, CityBlock, Vec2 } from "./cityLayout";
-import type { RenderContext2D } from "./renderCanvas";
+import type { RenderContext2D } from "@oh-agent/asset-runtime";
 
 export function traceBlockSurface(ctx: RenderContext2D, block: CityBlock,
   toPixel: (x: number, z: number) => [number, number]): void {

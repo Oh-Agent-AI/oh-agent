@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { inspectGlbBytes, sha256Bytes, type ModelAssetRefV1, type SceneAssetRefV2 } from "@oh-agent/city-sdk";
-import { createSceneFactoryModel } from "../engine/assets/sceneAssetFactories";
+import { createSceneFactoryModel } from "./sceneAssetFactories";
 
 export interface AuthorizedStageGlb {
   readonly ref: ModelAssetRefV1;

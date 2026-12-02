@@ -186,7 +186,7 @@ test("world animations use scoped bindings, pause, and replace atomically", asyn
 test("independent official models animate without a Flight Game run", async () => {
   const { installCanvasShim } = await import("../../../../scripts/city-kit/scene-hash.mjs");
   installCanvasShim();
-  const { createSceneFactoryModel } = await import("../src/engine/assets/sceneAssetFactories");
+  const { createSceneFactoryModel } = await import("@oh-agent/asset-runtime");
   const { OFFICIAL_ASSET_FACTORIES_V1 } = await import("@oh-agent/city-sdk");
   const { WorldAnimationRuntime } = await import("../src/engine/world/animationRuntime");
   const descriptor = OFFICIAL_ASSET_FACTORIES_V1.find(item => item.id === "official.aircraft.biplane")!;

@@ -10,7 +10,7 @@ import { skyYawOf, type CityTheme } from "../cityTheme";
 import { makeCityTexture } from "../cityTextures";
 import { LIGHT_BUDGET, useOfZone } from "../cityLightBudget";
 import { CAR_STREET_LIGHT_GLSL, carLampsAdd, carStreetLightUniforms } from "../render/drivingStreetLights";
-import { createRenderCanvas } from "../renderCanvas";
+import { createRenderCanvas } from "@oh-agent/asset-runtime";
 
 /** terrainSystem 用到的 CityParts 成员（调用方以 `this as unknown as TerrainHost` 传入）。 */
 export interface TerrainHost {

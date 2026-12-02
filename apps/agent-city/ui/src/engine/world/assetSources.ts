@@ -6,7 +6,7 @@
  * `createSceneFactoryModel`，GLB 仍走项目资产快照的 catalog + files。
  */
 import type { CityProjectAssetCatalogV1, SceneAssetRefV2 } from "@oh-agent/city-sdk";
-import { createSceneFactoryModel, type SceneFactoryModel } from "../assets/sceneAssetFactories";
+import { createSceneFactoryModel, type SceneFactoryModel } from "@oh-agent/asset-runtime";
 import type { AssetInstance, SceneAssetParameters } from "./assetInstanceManager";
 import { GltfAssetPool } from "./gltfAssetPool";
 

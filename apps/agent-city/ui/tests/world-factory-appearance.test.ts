@@ -34,8 +34,7 @@ class FakeCanvas {
 
 (globalThis as unknown as { OffscreenCanvas: typeof FakeCanvas }).OffscreenCanvas = FakeCanvas;
 
-const { createBiplaneSceneModel } = await import("../src/engine/assets/biplaneSceneFactory");
-const { createSceneFactoryModel } = await import("../src/engine/assets/sceneAssetFactories");
+const { createBiplaneSceneModel, createSceneFactoryModel } = await import("@oh-agent/asset-runtime");
 
 const factoryRef = {
   kind: "factory" as const,

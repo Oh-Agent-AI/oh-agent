@@ -14,7 +14,7 @@ import { roadPaintPlan } from "./cityRoadPaint";
 import { cornerArc, renderRoadEdges, roadJunctionPlan, SIDEWALK_BAND, taperOutline } from "./cityRoadJunctions";
 import { polygonDistance } from "./cityPlan";
 import { subtractBlockSurfaceExclusions, traceBlockSurface } from "./blockSurface";
-import { createRenderCanvas, renderContext2D, type RenderCanvas, type RenderContext2D } from "./renderCanvas";
+import { createRenderCanvas, renderContext2D, type RenderCanvas, type RenderContext2D } from "@oh-agent/asset-runtime";
 import { COASTAL_PROFILE_ID_V1 } from "@oh-agent/city-sdk";
 
 export type DistrictPalette = {

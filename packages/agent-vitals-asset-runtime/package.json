@@ -1,0 +1,38 @@
+{
+  "name": "@oh-agent/asset-runtime",
+  "version": "0.1.0",
+  "description": "Shared asset stage and scene model factories: isolated preview renderer, authorized GLB loading, official scene factories. Consumed by agent-city (engine/dev pages) and creator-studio (ModelView).",
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "clean": "rm -rf dist",
+    "build": "node ./scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.build.json --noEmit",
+    "test": "npm run build && node --experimental-transform-types --import ../../scripts/mecha-ts-register.mjs --test tests/*.test.ts",
+    "pack:check": "npm run build && npm pack --dry-run"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@oh-agent/city-sdk": "file:../agent-vitals-city-sdk",
+    "three": "^0.186.1"
+  },
+  "devDependencies": {
+    "@types/three": "^0.186.0",
+    "esbuild": "0.25.12",
+    "typescript": "7.0.2"
+  }
+}

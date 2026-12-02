@@ -1,6 +1,6 @@
 /** Synthetic mecha model review only; no host bridge or city data. Not a production entry. */
 import * as THREE from "three";
-import { createModelStageView } from "./modelStageView";
+import { createModelStageView } from "@oh-agent/asset-runtime";
 import {
   MECHA_CELL_METERS, MECHA_METERS_PER_UNIT,
   createAssault, createBoss, createGunner, createRaider, createSupport, disposeMechaModel,

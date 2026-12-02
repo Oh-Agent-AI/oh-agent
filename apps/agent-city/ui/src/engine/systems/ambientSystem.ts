@@ -9,7 +9,7 @@ import { hashSeed } from "../../cityModel";
 import type { CityLayout, Vec2 } from "../cityLayout";
 import { baseSpeedOf, mergeGeometries, samplePolyline } from "../render/shared";
 import type { Car, CarPath } from "../render/types";
-import { createRenderCanvas } from "../renderCanvas";
+import { createRenderCanvas } from "@oh-agent/asset-runtime";
 
 /** ambientSystem 用到的 CityParts 成员（调用方以 `this as unknown as AmbientHost` 传入）。 */
 export interface AmbientHost {

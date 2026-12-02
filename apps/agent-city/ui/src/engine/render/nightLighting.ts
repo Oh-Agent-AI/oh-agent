@@ -10,7 +10,7 @@ import { CAR_LAMP_FADE_FAR, CAR_LAMP_FADE_NEAR, carPoolFadeUniforms } from "./dr
 import type { CityTheme } from "../cityTheme";
 import { roadPaintPlan } from "../cityRoadPaint";
 import { pavementIndex, renderRoadEdges } from "../cityRoadJunctions";
-import { createRenderCanvas } from "../renderCanvas";
+import { createRenderCanvas } from "@oh-agent/asset-runtime";
 import type { CityLayout } from "../cityLayout";
 import { culDeSacBulbRadius } from "../systems/roadSystem";
 import { BOX, EXPRESSWAY_DECK_THICKNESS, EXPRESSWAY_DECK_WIDTH } from "./shared";

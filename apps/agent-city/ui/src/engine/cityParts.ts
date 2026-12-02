@@ -20,7 +20,7 @@ import type { LoadedFlora } from "./cityFlora";
 import { decorKindForName } from "./cityDecor";
 import { makeDecoFacadeTexture, makeFacadeTexture, makeLabelSprite, paletteFor } from "./cityTextures";
 import type { TerrainField } from "./cityLayout";
-import { createRenderCanvas } from "./renderCanvas";
+import { createRenderCanvas } from "@oh-agent/asset-runtime";
 import { SegmentIndex, polygonDistance } from "./cityPlan";
 import { buildAirport } from "./cityAirport";
 import { LANDMARK_BUILDERS } from "./render/landmarkBuilders";

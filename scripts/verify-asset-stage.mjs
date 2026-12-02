@@ -120,7 +120,7 @@ try {
   }
   const triangle = triangleGlb();
   const glb = await page.evaluate(async ({ bytes, digest }) => {
-    const { AssetStage } = await import("/src/dev/assetStage.ts");
+    const { AssetStage } = await import("/node_modules/@oh-agent/asset-runtime/dist/index.js");
     const container = document.createElement("div");
     container.style.cssText = "position:absolute;left:0;top:0;width:360px;height:300px";
     document.body.append(container);
@@ -157,7 +157,7 @@ try {
   assert.deepEqual(glb, { absence: "asset_stage_glb_not_authorized", inspectionOk: true, loaded: true, triangles: 1,
     acceptedTamper: false, diagnostic: "asset_stage_glb_digest_mismatch", acceptedObsolete: false, readyAfterUnload: false });
   const resizedFraming = await page.evaluate(async () => {
-    const { AssetStage } = await import("/src/dev/assetStage.ts");
+    const { AssetStage } = await import("/node_modules/@oh-agent/asset-runtime/dist/index.js");
     const container = document.createElement("div");
     container.style.cssText = "position:absolute;left:0;top:0;width:1px;height:300px";
     document.body.append(container);

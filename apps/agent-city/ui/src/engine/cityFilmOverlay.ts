@@ -5,7 +5,7 @@
  */
 
 import type { CinematicCard } from "./cityCinematic";
-import type { RenderContext2D } from "./renderCanvas";
+import type { RenderContext2D } from "@oh-agent/asset-runtime";
 
 /** 字卡文案由页面按当前语言提供（引擎不认识 i18n）。 */
 export type FilmCardText = { eyebrow?: string; title: string; subtitle?: string };

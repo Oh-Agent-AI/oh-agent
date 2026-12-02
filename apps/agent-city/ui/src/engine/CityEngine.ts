@@ -51,7 +51,7 @@ import { CarCamera } from "../game/CarCamera";
 import { FlightCameraControls } from "../game/FlightCameraControls";
 import { RainbowArch, RainOverlay } from "./cityWeather";
 import { CityEnvironment, type CityEnvironmentSnapshot } from "./environment/CityEnvironment";
-import { createRenderCanvas, renderContext2D, type RenderCanvas } from "./renderCanvas";
+import { createRenderCanvas, renderContext2D, type RenderCanvas } from "@oh-agent/asset-runtime";
 import { buildingFrame, isSelectionGesture } from "./cityCameraInteraction";
 import type { ReturnCameraView } from "../game/types";
 import { CitySurfacePort, type CitySurfaceCapture, type ReadyCitySurfaceCapture, type CitySurfaceSource } from "./surface/citySurfacePort";

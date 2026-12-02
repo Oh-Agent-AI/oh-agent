@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { LandmarkCtx } from "../../models/landmarkContext";
-import { createRenderCanvas } from "../../renderCanvas";
+import { createRenderCanvas } from "@oh-agent/asset-runtime";
 import { hashSeed } from "../../../cityModel";
 
 /** 地标「twist-tower」的程序化造型（从 cityParts.buildLandmarks 的 if 链原样搬出，行为不变）。 */

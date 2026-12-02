@@ -1,5 +1,5 @@
 import type { CreatorAssetFactoryV1, SceneAssetRefV2 } from "@oh-agent/city-sdk";
-import { AssetStage, type AssetStageView } from "./assetStage";
+import { AssetStage, type AssetStageView } from "@oh-agent/asset-runtime";
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const stage = new AssetStage(element("stage"));

@@ -7,7 +7,7 @@ import { hashSeed, type CityModel } from "../../cityModel";
 import type { CityLayout } from "../cityLayout";
 import type { CityTheme } from "../cityTheme";
 import { paletteForDistrict } from "../cityTextures";
-import { createRenderCanvas } from "../renderCanvas";
+import { createRenderCanvas } from "@oh-agent/asset-runtime";
 import { LANDMARK_BUILDERS } from "../render/landmarkBuilders";
 import type { LandmarkHost } from "../models/landmarkContext";
 import { createMaterialFactory } from "../render/landmarkMaterials";

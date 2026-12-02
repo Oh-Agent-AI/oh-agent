@@ -40,6 +40,7 @@
   },
   "dependencies": {
     "@agent-vitals/app-sdk": "file:../../../packages/agent-vitals-app-sdk",
+    "@oh-agent/asset-runtime": "file:../../../packages/agent-vitals-asset-runtime",
     "@oh-agent/city-sdk": "file:../../../packages/agent-vitals-city-sdk",
     "mp4-muxer": "5.2.2",
     "react": "^19.3.0",
