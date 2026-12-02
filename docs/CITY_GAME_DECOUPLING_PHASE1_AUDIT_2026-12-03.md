@@ -1,0 +1,182 @@
+# City/Game 解耦第一阶段：依赖审计与执行计划（2026-12-03）
+
+基线 `dev@3928ee49`（origin/dev 同步）。本文档是解耦第一阶段（P0）的交付物：
+依赖关系图、迁移执行计划更新、第一阶段实际代码与自动化回归证据、后续 PR 清单与阻塞项。
+它**不取代**两份 2026-11-19 SPEC 与 RFC v1.1，而是把它们的第一批任务落手并补上依赖事实。
+
+## 0. 结论摘要
+
+- 解耦最大主体已量化：**creator-studio → agent-city 现存 26 条源码级 import 边**（基线审计时含
+  ModelView 为 27 条），集中消费 CityEngine / planPatch / CityViewport / worldSceneCandidateLayer /
+  worldSceneReconciler / planRoadRules。
+- `apps/agent-city/ui` 对 `city-game-sdk` / `city-game-runtime` 的真实依赖面是 **61 条深路径边**，
+  其中多条在 package.json **未声明依赖**——`npm ls` 与审计工具对此完全失明（本文 §5.2 有实证）。
+- 包间无循环依赖；`games/hello-city`、`tower-defense` 是全仓边界最干净的内容单元。
+- 唯一的 import 级反向依赖不存在，但有两处**语义反向**：`city-game-runtime` 包内置 Miami 应用
+  内容（builtin.ts / adapters.ts）；desktop 构建期直读 creator-studio `embeddedGate.ts` 并锁
+  bundle sha256。
+- 第一阶段代码已落地（本分支）：新包 `@oh-agent/asset-runtime`、ModelView 修复、依赖边界守卫
+  （130 条现存越界边全部入册，0 新增）+ CI 接线。
+
+## 1. 依赖审计（对应指令任务 1/2）
+
+### 1.1 五类边（逐类证据见本节表；行号以 `dev@3928ee49` 为准）
+
+**① 应用 → 应用内部源码**
+
+| from → to | 规模 | 代表证据 |
+| --- | --- | --- |
+| creator-studio → agent-city | 26 条（修复后） | `features/city/CityViewportPanel.tsx:5,6,12`（整个视口组件复用）、`app/useCreatorHostBridge.ts:42-45`、`features/city/citySceneCandidateController.ts:12,13`、`cityPlanPreflight.ts:1-3`、`contentSnapshot.ts:3` |
+| desktop → agent-city | 测试 fixture | `src-tauri/tests/remote_gateway_projection_fixture.mjs:3-7`（mecha 五模块规则引擎） |
+| desktop → creator-studio | 构建期 | `src-tauri/embedded_city_sdk/build.mjs`（ENTRY 直读 `embeddedGate.ts` + bundle sha256 锁） |
+| ~~creator-studio ModelView → agent-city dev/assetStage~~ | 已消除 | 原 `features/preview/ModelView.tsx:2`，本分支改经 `@oh-agent/asset-runtime` |
+
+**② 应用 → 包内部路径（绕过公开入口）**：agent-city 61 条（`useCodeGamePreview.ts:3-6,16`、
+`codeGamePreviewV2.ts:2-5`、`cityWorldSource.ts:5,13,14`、`cityInteractionRuntime.ts:2-5`、
+`miamiActivityEntries.ts:12`、`mcp/experienceStore.mjs:13`、`mcp/releaseStore.mjs:15` 等）；
+creator-studio 测试 2 条（`sdk-validation.test.ts:4,5`，且 `creatorTemplates`/`creatorCapabilities`
+未从 city-sdk 公开入口导出）；agent-city MCP 3 条。
+
+**③ 包间循环**：无。实际图为 `city-sdk ← city-game-sdk ← runtime` 与 `city-sdk ← runtime` 的菱形；
+`narrative-sdk` 刻意不 import city-sdk（`diagnostics.ts:8-9` 形状对齐注释）。
+
+**④ 反向依赖**：import 级零命中；语义反向两处——`packages/agent-vitals-city-game-runtime/src/
+{builtin,adapters}.ts` 固化 Miami 四活动目录与 ornithopter 原型（底层包被应用内容污染）；
+desktop 构建消费 creator-studio 源码（跨应用构建耦合）。
+
+**⑤ 兼容/历史桥**：`packages/agent-vitals-python/agent_vitals/compat.py`（完整 re-export 桥）；
+runtime `adapters.ts` 的 `createMiamiLegacyRegistry` / `DEPRECATED_GAME_TYPE_IDS_V1`；
+mecha legacy 三件（`monsters/legacy.ts` 等，行为适配非纯转发）；
+`viewport/CityViewport.tsx:27` 的 `WorldSceneCandidateProps` 转发（供 studio 消费）。
+
+### 1.2 Rust↔TS 双实现契约（import 扫描盲区，登记为债）
+
+`creator_city_patch.rs:430` ↔ `planPatch.ts`（逐字段对应无共享 schema）、
+`creator_experience.rs:8` ↔ `mcp/experienceStore.mjs`、`store.rs:87` ↔ `apps/cli/main.rs`、
+`city_dream_projection.rs:673` ↔ `"agent-city-display:v1"` 字符串契约、
+`plugin_host.rs` 十余处 `"creator-studio"` 硬编码特判。
+
+## 2. 能力归属盘点（对应指令任务 1）
+
+| 能力 | 现址 | 目标归属（规划） | 目标包现状 |
+| --- | --- | --- | --- |
+| Asset Stage + 隔离渲染器 | ~~`dev/assetStage*.ts`、`dev/modelStageView.ts`~~ | asset-runtime | **本分支已建 `packages/agent-vitals-asset-runtime`** |
+| 官方场景模型工厂（含 W02 双翼机） | ~~`engine/assets/*.ts`~~ | asset-runtime | 同上（`createAircraftModel` 696 行 + 工厂链） |
+| canvas 原语 renderCanvas | ~~`engine/renderCanvas.ts`~~（13 处引擎共用） | asset-runtime（单一归属） | 同上 |
+| GLB 资源池 / lease | `engine/world/gltfAssetPool.ts` 等 | asset-runtime（第二切片） | 未迁 |
+| CityEngine 实体管理 | `engine/CityEngine.ts`（单体 3087 行） | city-engine | RFC v1.1 §3.1：依赖消除后 W07 再包化，**禁空壳** |
+| Scene Reconciler / Motion | `engine/world/`（W05 已落位） | city-engine（world 子域） | 同上 |
+| 拾取/相机/输入 | CityEngine 内嵌 + `cityCameraInteraction.ts` 等 | city-engine | 同上 |
+| 道路建筑生成 | `engine/planner/`（58 文件 ~1.3 万行） | city-engine | 同上 |
+| Flight / Driving / Mecha / Cinema 四游戏 | `game/`（flight ~1.4k、driving ~7k、mecha ~1.9k、cinema 在 `engine/cityCinematic*`） | 独立 game 包（迁移 SPEC PR-04~07） | 无独立包 |
+| ModelView 入口 | creator-studio `features/preview/ModelView.tsx` | 消费方（包依赖） | 本分支已改 |
+| Code Game | `packages/city-game-sdk` + `games/{hello-city,tower-defense}` | 已就位 | 边界最干净 |
+
+四款内置游戏与 Code Game 是两回事：`packages/city-game-sdk` 服务 `games/*`（Agent 写的 TS 源码
+游戏），四款 Miami 内置游戏住在 `apps/agent-city/ui/src/{game,engine}`，经
+`miamiActivityHost.ts` + runtime 的 `builtin.ts` descriptor 注册。
+
+## 3. 与既有 SPEC/RFC 的对照（对应指令任务 3）
+
+- **两份 2026-11-19 SPEC 整体零落地**（PR-01~09、PR-S、GR-01~04、MG-AC/SP-AC 验收无一达成），
+  其「现状描述」部分与代码仍逐点吻合；时序权已被拆仓 SPEC §4/§9 取代。
+- **RFC v1.1 实际进度远超其文本头部**：W01（Scene V2）/W02（工厂+Asset Stage）/W04（Motion 核心）
+  done；W03/W05/W06 partial（数据面与接线已通，真机 E2E 与 golden 冻结未闭合）；W00 partial；
+  W07/W08 not-started。
+- **唯一实质冲突**：city-engine 包化时序（11-19 SPEC 说 PR-02/03 vs RFC 说 W07 后）——按 RFC §3.1
+  执行（与现状一致）：先消除依赖方向，W07 后再形成 `packages/city-engine`，禁空壳。
+  本计划的 Asset Stage 抽包不违反该条：`asset-runtime` 首日即承载真实代码（非壳）。
+- 流程约束沿用：迁移 SPEC §9「防回归测试先落库，初始为红，绿一个删一处」；RFC §10.2 交付记录
+  HEAD/触点/命令/证据 digest；「失败保留原记录，修复后换新构建编号重跑」。
+
+## 4. 第一阶段已落地代码（本分支 `claude/city-game-decouple-phase1`）
+
+1. **`packages/agent-vitals-asset-runtime`（新包，任务 04）**：原样迁出 `assetStage` /
+   `assetStageLoader` / `modelStageView` / `sceneAssetFactories` / `biplaneSceneFactory` /
+   `createAircraftModel` / `renderCanvas`（渲染行为不变；W02 factory digest 契约不变）。
+   构建 mirror city-sdk（tsc declarations + esbuild，`packages: "external"` 保持 three
+   单例与 city-sdk 共享）。消费方全部改走包公开入口：
+   - agent-city：`dev/assetStagePreview.ts`、`dev/{car,mecha}ModelPreview.ts`、
+     `engine/world/assetSources.ts`、`game/FlightVisuals.ts`、引擎 13 处 renderCanvas 引用、
+     两个 world 测试；
+   - creator-studio：`ModelView.tsx`（同时修复生命周期，见下）。
+   - `scripts/verify-asset-stage.mjs` 的浏览器动态 import 改指向包 dist。
+2. **ModelView 修复（任务 07）**：资产来源改经包公开入口（City/Candidate 来源逻辑
+   `modelViewSource.ts` 不变：city 走 `validateCityInstanceWithSceneOverlay`，candidate 走
+   scene.objects）；renderer 生命周期修复——WebGL 上下文与 GLB 资源归挂载期所有，不再随
+   「切换模型下拉框 / scene 变化」整体销毁重建（资产读取经 `sceneRef` 取最新 scene）。
+   行为差异：切换模型时旧模型保持显示直至新模型加载完成（原实现闪空屏）；其余渲染行为不变。
+3. **依赖边界守卫（任务 05）**：`scripts/verify-decoupling-boundaries.mjs` +
+   `scripts/decoupling-boundaries.baseline.json` + verify.yml `city_guards` 接线。
+   规则：app→app / app→package-internal / app→package-undeclared / package→package-* /
+   game→package-* 五类越界入册（**只减不增**）；package→app、game→app、app→game、
+   package→game 为硬红线（不允许 baseline，`--update` 拒绝写入）。
+   已知债登记：130 条现存越界（唯一键 125）＝ agent-city 深路径 61、跨应用 29
+   （studio 26 + desktop 3）、runtime 包间深路径 24、包未声明依赖 2、games 4。
+   ModelView 的 `dev/assetStage` 边已从 app→app 中消除。
+   范围外（守卫不扫，登记为债）：scripts/ 顶层验证脚本（工具层）、Rust↔TS 双实现契约
+   （§1.2）、`src-tauri/code-game/` 内嵌拷贝（vendored）。
+
+## 5. 更新后的迁移执行计划（后续 PR 清单与阻塞项）
+
+与既有 SPEC 的关系：本节是 **迁移 SPEC PR-02 §8.4（creator-studio 解耦 + 深路径改包依赖）与
+拆仓 SPEC S1 的分批落手**，时序按拆仓 SPEC（PR-01~03 → PR-S → 游戏外置），city-engine 包化
+按 RFC 推迟到 W07 后。
+
+| # | PR | 内容 | 前置 | 验收 |
+| --- | --- | --- | --- | --- |
+| PR-1 | 本分支 | asset-runtime 包 + ModelView 修复 + 边界守卫 + 本文档 | 无 | §6 全绿 |
+| PR-2 | studio 消费面收敛第一批 | `cityPlanPreflight` / `contentSnapshot` / `SceneTargetPicker` 的纯计算面下沉 city-sdk（或复用既有导出）；消 app→app 约 8 条 | city-sdk 导出面评审 | 边界 app→app 计数下降；city golden 四组不变 |
+| PR-3 | studio 视口消费收敛 | `CityViewportPanel` / `citySceneCandidateController` / `committedCityScene` 改走 city-engine 候选接口（W05 的 `worldSceneCandidateLayer` 正式化为 city-sdk 导出，非空壳：随本 PR 迁真实代码） | RFC §3.1 依赖方向核对 | Studio 165 测试 + world 系列测试 |
+| PR-4 | agent-city 深路径改声明依赖 | 61 条 `city-game-sdk` / `city-game-runtime` 深路径 → package.json 声明 + 公开入口（city-game-sdk 需补导出 `host/api/protocol` 内 agent-city 实际使用的符号） | PR-2 无关，可并行 | `npm ls` 可见真实依赖；边界 app→package-internal 清零 |
+| PR-5 | runtime 去 Miami 化 | `builtin.ts` / `adapters.ts` 的 Miami 目录与 ornithopter 原型迁回应用侧注册（迁移 SPEC PR-08 的前置） | PR-4 | runtime 零 Miami 标识符（GR-03 等价） |
+| PR-6 | desktop 构建期解耦 | embedded gate 的 ENTRY/锁机制参数化（`plugin_host.rs` "creator-studio" 特判一并参数化） | PR-3 | 桌面发布契约 + 嵌入锁步全绿 |
+| PR-7+ | SPEC PR-03（引擎剪 `../game/*`）→ PR-04~07（四游戏外置）→ PR-08（预置安装+删 Miami）→ PR-S（拆仓） | 按既有 SPEC | 各自 SPEC 前置 | GR-01~04 先落库（初始红），逐项转绿 |
+
+**阻塞项（不在解耦 PR 内解决，但影响排期）**：
+G 组 golden 冻结待产品/视觉复核（`verify-city-scene-baseline.mjs` 已由 `1bfe2219` 修复回归，
+golden 未动）；W00 真机门禁（B01-B04）未闭合；拆仓 SPEC R4a：relay 资产渠道解耦前 relay 不迁移；
+R5：在途 preview 隔离 PR 先合入。
+
+## 6. 验证记录（本分支）
+
+- `packages/agent-vitals-asset-runtime`：build + `tests/entry.test.ts` 冒烟 ✅
+- `apps/agent-city/ui` typecheck；`apps/creator-studio/ui` typecheck
+- `tests/world-motion.test.ts` + `tests/world-factory-appearance.test.ts`（工厂 digest 契约）
+- `apps/creator-studio/ui` 全量测试；两应用 vite build（含 fightWorker chunk）
+- `embedded_city_sdk/build.mjs --check`（嵌入锁步）
+- `scripts/verify-asset-stage.mjs`（headless Chromium WebGL：五视角/确定性截图/授权 GLB/资源释放）
+- `scripts/verify-decoupling-boundaries.mjs`：0 新增 ✅
+- CI：verify.yml `city_guards` 新增「解耦边界守卫」步骤
+
+2026-12-03 本机（Node 22.23.1 / Python 3.9.6）执行结果：以上全部通过 ✅。过程中两次链路失败
+如实记录：① 首轮 agent-city typecheck 报 `@oh-agent/city-sdk` TS2307——city-game-sdk 的
+node_modules 未安装即被 tsc 顺着深路径跟进，恰是 §1.1② 「未声明依赖」脆弱性的实证；②
+renderCanvas 批量改写的第一版模式漏掉 `./` 与 `../../` 两种相对形式、且当时的残留检查用了同一
+缺陷模式而未报，改为覆盖全部形式的模式后以穷举 grep 复验归零。
+
+## 7. 基线全量回归（指令任务 01，独立于本分支）
+
+对 `dev@3928ee49` 干净 worktree 的全量回归（镜像 verify.yml 全部本机 job + 上次被中断的
+两种子 heavy guard road-report/layout，账本
+`/Users/Admin/projects/regression-3928ee49-ledger.log`）在独立基线 worktree 进行，
+不与本分支混合。结果以账本为准，未跑的 job（Windows 交叉、真机桌面 E2E、GitHub Checks——
+verify.yml 的 push 触发分支不含 dev，最新 HEAD 本来就不会有 Checks）如实记录。
+
+2026-12-03 结果：**City 侧全绿**——含上次被中断的两种子 heavy guard
+（`CITY_GUARDS_EXHAUSTIVE=1` 的 road-report / layout，均 0）与完整 City 生产构建
+（fightWorker chunk 在场）；Python 全套 + 双 golden + 降级 + 假宿主 + catalog/桌面发布契约
+全绿。**Rust 侧**：cargo build / clippy 绿；`cargo test` 首个失败停止——
+`agent-vitals-probe` 的 `l0::tests::direct_arm_scrubs_inherited_relay_env` 失败（断言子进程
+看不到继承 ANTHROPIC_*，实测 8 个；本回归运行所在的 agent shell 环境恰好注入 8 个
+ANTHROPIC_* 变量，CI 环境无此变量，是否为环境触发用干净 env 复跑判定）；后续差分作业
+（rust_golden / code_game_loop / code_game_publish / stubs_rust）首轮因回归脚本自身缺陷失败
+（共享 CARGO_TARGET_DIR 后 BIN 路径仍指向 worktree 本地 target，FileNotFoundError×23），
+修正路径后重跑；`--no-fail-fast` 全量枚举补跑。以上复跑结果见同目录回归账本追加段。
+
+**复核判定**：四个差分作业修正脚本路径后全绿；`--no-fail-fast` 确认 Rust 唯一失败即
+probe 的 env 清洗缺陷——直连臂按 4 个固定名摘除，父 shell 的 `ANTHROPIC_DEFAULT_*_MODEL`
+等 8 个变量漏进子进程，CI 无 ANTHROPIC_* 变量故恒绿（假绿）。属真缺陷而非基线回归，已按
+「遗留缺陷走独立 bugfix」纪律在分支 `fix/probe-env-scrub`（f83c9c5b）改为按前缀摘除，
+probe 16/16 绿（在与泄漏同构的环境里复跑验证）。**基线结论：City/Python 全绿 + Rust 除该
+已修缺陷外全绿**。
