@@ -183,7 +183,13 @@ pub fn run_identity_probe(
     // 路线隔离（验收 e2e 实锤）：先摘掉**继承**的 ANTHROPIC_*——否则"官方
     // 直连"臂会静默走父 shell 的中转 env（cc-switch 三件套），对照就废了。
     // ANTHROPIC_MODEL 一律摘（模型经 --model 显式传，继承值只会干扰）。
-    for inherited in ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL"] {
+    // 按**前缀**摘，不是固定名单：固定名单摘 4 个名字，2026-12-03 基线回归
+    // 实锤 agent shell 带 11 个 ANTHROPIC_* 时子进程仍看到 8 个
+    // ANTHROPIC_DEFAULT_*_MODEL——中转/路由暗示原样泄进子进程，而 CI 环境
+    // 没有这些变量，固定名单的洞永远测不出（direct_arm_scrubs_inherited_
+    // relay_env 在 CI 假绿）。摘除发生在显式 env() 之前，直连臂自己注入的
+    // BASE_URL/AUTH_TOKEN 不受影响。
+    for inherited in std::env::vars().map(|(name, _)| name).filter(|name| name.starts_with("ANTHROPIC_")) {
         command.env_remove(inherited);
     }
     if let Some(url) = base_url {
