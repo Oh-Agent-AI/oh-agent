@@ -207,11 +207,23 @@ export class AssetStage {
   }
 
   private resize(): void {
-    const { renderer, camera } = this.viewport;
+    const { renderer, camera, controls } = this.viewport;
     const width = Math.max(1, this.container.clientWidth);
     const height = Math.max(1, this.container.clientHeight);
+    const previousAspect = camera.aspect;
+    const nextAspect = width / height;
     renderer.setSize(width, height, false);
-    camera.aspect = width / height;
+    camera.aspect = nextAspect;
+    if (this.model && previousAspect > 0 && previousAspect !== nextAspect) {
+      // Preserve the user's viewing direction and relative zoom while keeping
+      // the same framing when a narrow or hidden panel acquires its real size.
+      const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
+      const limitingAngle = (aspect: number) => Math.min(halfFov, Math.atan(Math.tan(halfFov) * aspect));
+      const scale = Math.sin(limitingAngle(previousAspect)) / Math.sin(limitingAngle(nextAspect));
+      camera.position.sub(controls.target).multiplyScalar(scale).add(controls.target);
+      camera.near = Math.max(camera.near * scale, 0.001);
+      camera.far = Math.max(camera.far * scale, camera.near * 2);
+    }
     camera.updateProjectionMatrix();
     this.draw();
   }

@@ -156,6 +156,27 @@ try {
   }, { bytes: [...triangle], digest: "sha256:" + createHash("sha256").update(triangle).digest("hex") });
   assert.deepEqual(glb, { absence: "asset_stage_glb_not_authorized", inspectionOk: true, loaded: true, triangles: 1,
     acceptedTamper: false, diagnostic: "asset_stage_glb_digest_mismatch", acceptedObsolete: false, readyAfterUnload: false });
+  const resizedFraming = await page.evaluate(async () => {
+    const { AssetStage } = await import("/src/dev/assetStage.ts");
+    const container = document.createElement("div");
+    container.style.cssText = "position:absolute;left:0;top:0;width:1px;height:300px";
+    document.body.append(container);
+    const stage = new AssetStage(container);
+    try {
+      const factory = stage.list().find(item => item.id === "official.aircraft.biplane");
+      if (!factory) throw new Error("biplane fixture missing");
+      await stage.preview({ kind: "factory", id: factory.id, version: factory.version, digest: factory.digest, params: {} });
+      container.style.width = "360px";
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const resized = stage.validate();
+      stage.setView("hero");
+      const fitted = stage.validate();
+      return { resized: resized.camera.position, fitted: fitted.camera.position, size: resized.viewportPixels };
+    } finally { stage.dispose(); container.remove(); }
+  });
+  assert.equal(resizedFraming.size.width, 360);
+  assert.ok(Math.hypot(...resizedFraming.resized.map((value, i) => value - resizedFraming.fitted[i])) < 0.01,
+    "a model loaded in a narrow stage stays framed when the stage expands");
   for (const path of ["/car-model.html", "/mecha-model.html"]) {
     await page.goto(origin + path);
     await page.waitForFunction(() => {
