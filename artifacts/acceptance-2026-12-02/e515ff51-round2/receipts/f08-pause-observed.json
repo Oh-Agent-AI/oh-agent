@@ -1,0 +1,10 @@
+{
+  "run_id": "playtest-6900a0f96b478e2b35e317cf874018ba",
+  "status": "claimed",
+  "active_slot": 1,
+  "created_at_ms": 1796180190347,
+  "expires_at_ms": 1796181990347,
+  "finished_at_ms": null,
+  "failure_code": null,
+  "observedAt": "2026-12-02T02:56:55.344483+00:00"
+}

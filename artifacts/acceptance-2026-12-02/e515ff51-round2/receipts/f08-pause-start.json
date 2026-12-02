@@ -1,0 +1,13 @@
+{
+  "ok": true,
+  "data": {
+    "runId": "playtest-6900a0f96b478e2b35e317cf874018ba",
+    "releaseId": "release-5afa71c5046678f32da02e4b2324c73e",
+    "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+    "revision": 3,
+    "status": "pending",
+    "artifactKind": "candidate",
+    "candidateId": "release-5afa71c5046678f32da02e4b2324c73e",
+    "requestId": "f08-expiry-pause-20261202"
+  }
+}

@@ -1,0 +1,482 @@
+[
+  {
+    "createdAtMs": 1796179195237,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 8,
+      "operationId": "edit:f17d7ab8-e6c0-4df5-96a7-2259a1390de8",
+      "documentDigest": "sha256:6fa68afbc6fa1486be84f0414ad1adf47bb16e54686263df7e9b7f2e5cbd10ad",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:40c4765c437052fdea9f622eedc8f8e5e1df662783e2d4d2efa9917f7047cab7",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796179211057,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 9,
+      "operationId": "edit:d5c3bd04-d7ac-4243-a8ed-3cb6810ff250",
+      "documentDigest": "sha256:eef61a6e3fc9d06ce8d034e2a69c25c3f7a3140a1bf3569801fc5855647e34c6",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:4ef1c392c1069ea3af50732c9a65b5990d8c9a5c5b3f947423a806e7cd738d66",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796179242611,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 10,
+      "operationId": "edit:31570322-8d52-4c83-98c8-4ed6f35925ce",
+      "documentDigest": "sha256:98244bfbfa19e2be29e4cbaaca3f9efef05076e0e9462e24cfa5db3b20ea28d3",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:0460b5b43b1fda57036fb57e703b514c8859c4c1f0b6d40fba12a35b4a2e6c28",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796179748348,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 11,
+      "operationId": "edit:3c8289d5-880f-4800-922b-d49d9616ce0b",
+      "documentDigest": "sha256:d3919b09ffc4df4fb7b304bb0c9c5ad716fad9f53bf85294d4c0b14ed3e10162",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:f0d81b25b139e3785161c0031ad421539a563b000f8b287e5279dc8cdfeb642b",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796179849357,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 12,
+      "operationId": "edit:08a833de-cfa8-4f30-8ca9-4a201fbaa5cd",
+      "documentDigest": "sha256:40aa4392595181d6d083f654a571e85c3c340cfcd7b65f1f00abdce2cfb33558",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:48ca34f0c4e9dcfba5cc2d5d4c4007d00dd5cf70d4a6e5b397edefc4b729e111",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796179857954,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 13,
+      "operationId": "edit:6f82a30e-25cd-43bd-9b86-1adb5dcb7eb7",
+      "documentDigest": "sha256:dd72e1c29587cc6d88195f05e197e269374d64ce43166b5a3fc0658287c10ed6",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:7c794c83192b2fa0c4223aa647f1f99e67ff9267a680c95c52be2509722ef21b",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796179865109,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 14,
+      "operationId": "edit:301de113-ec54-4e8d-994c-d1c129aa4bd4",
+      "documentDigest": "sha256:ed36f37ab81d66c3511b096add6456169111a8f7138b4bf1bff85c2da65968c9",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:f3d5e4223e33353e1dd77eaee102a99a6296e46ba0d3e7926dc22e6546106887",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796179870987,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 15,
+      "operationId": "edit:b0bc7b91-316b-40bf-906a-67451ead38b6",
+      "documentDigest": "sha256:0ee739debdd5c9f2085a314ad6d9f2e79b6a689d6ac13f85a11a1c91a51600fb",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:78c57c6f62e70788daa5645724316a011ba1db73b82086224037b9a535e321a5",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796179880483,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 16,
+      "operationId": "edit:ba859484-b3ec-4c71-b075-26b243481fc7",
+      "documentDigest": "sha256:98b99888d5f3d6967a39c9775331b3aa51d820594a220dee8926141411c29bfb",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:2a6b5a80d0b8af14855b932defe75a852bbbb1e644fc72096f0f8ea268bc3d23",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796179887032,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 17,
+      "operationId": "edit:555857a3-cf25-4632-93df-559f7c08a195",
+      "documentDigest": "sha256:715391324da41c345244e0ef57f1a594ac048bdf083fa53c19230f251b6b19f2",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:b6ba6e88996475c7a3a9a3b024aed3ce4d73be057a91e32c71245a4c0911c281",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796179893393,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 18,
+      "operationId": "edit:f5707cef-580e-4b05-a732-95e98ef39b56",
+      "documentDigest": "sha256:2c7b0572051cd2a28582b34876cf891535ae15603547f198343241ba9a334253",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:d81b4ed47f3f262148a65af28074d38e8bb248cff1dafff220da32d1bdee5b4f",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796179905633,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 19,
+      "operationId": "edit:9c28ebd5-6e0b-496c-993e-8f5e0e02da2d",
+      "documentDigest": "sha256:4c58d3aa29280d957b4e082a6b1ff864a571603fcd995bf8e5e71cdcc7c5c4c9",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:e567d7cfdbb25898d99c6cc89996e64f8ff4ae0e2c85344139a6d2444fad534b",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796179956218,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 20,
+      "operationId": "edit:8ac9ffeb-c761-4005-9cf1-c06a490e7d76",
+      "documentDigest": "sha256:c7dcfba3a6789faa75b109b5605137719fc6e5c5ea24890d58a537b77f4980d1",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:ed1687f09085b443e32d89922ef37b9726eab3c6628603845781694a980da1b7",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796179963346,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 21,
+      "operationId": "edit:53fccd73-ac45-4822-b456-d4d07a9298ca",
+      "documentDigest": "sha256:319133d1114e9fb813430fb8b24c0262aed0b0db1fe979eb9803857df47bc368",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:d0c632c771d9e45f534d330b74f26ef5ef2c0b2bb46fee9efdf6e9fa9c8b1b72",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796179969880,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 22,
+      "operationId": "edit:3bf77f36-df97-4430-a440-be1dec016716",
+      "documentDigest": "sha256:040ef5a3093f54427d4e924cacfa8b87edd207b313b1761287a6b7d8887bcf16",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:f2c437eeeac8157b6656bfb73c5067d93d90bf5be4cc2c6769d164b10719ca6a",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796179976455,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 23,
+      "operationId": "edit:f9929175-3bc4-41b0-8fcf-b2c4b675129d",
+      "documentDigest": "sha256:4246ea9471595b9614b4b5c18165544837c92227c1cfccf20a47b4b03ccf57c4",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:dcae21322b1fe52323c54c04fda54d8cd33886bd8d19bd736df6e2052e151558",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796179982805,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 24,
+      "operationId": "edit:884c5f6d-758c-4e3f-8d23-ed180bee0570",
+      "documentDigest": "sha256:05f9665429e4b9bfed8d3098acdd22fe33e37eec9e39c64d9cb452aa4d028018",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:45b4c489f75195c78d0439cf99899c8d50201f7c66d805eb0ccc5575efe30989",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796179989178,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 25,
+      "operationId": "edit:f3124b5a-0df5-476b-b268-e8480108f645",
+      "documentDigest": "sha256:a29b11551f1d2c8385c317d6d5232c0587204439b458d008a5325df7019500eb",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:cb0bd186745381c6cadf17d9bbefa21d330cf2744b5d1b81c3775fbf8d5ade98",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796179996005,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 26,
+      "operationId": "edit:2638f48d-df3d-4caa-970c-ca3bf7d19f19",
+      "documentDigest": "sha256:28140aee4d6695a107c3f79c99164e83f565459928c536ba909bc341079c23fd",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:f6deaa8a37e9ea2bf10bb88ae2270cf2601df52ceadbc66d68e2d732d7aa8483",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796180005016,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 27,
+      "operationId": "edit:5caf3027-d200-4340-8818-ea5157a8c91d",
+      "documentDigest": "sha256:c440e7f41209b758649d021f0f43025212e105a78ee04d48c7669dda36b01bba",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:613472c0db02a4dcc51cf3b9c38bfbfde358cfe29c343a8a46d525f4659a5de7",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796180012854,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 28,
+      "operationId": "edit:a4b64df4-f8d5-4962-bb51-00f784b9e1d4",
+      "documentDigest": "sha256:6c3b559d2b99086b78ecaa0142b9280b19ecb1bf72e23650fc9780b0c136a2c5",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:84b82b4380b36747d387ab4b81848d07247e7d3b2e2294c543f7a59e04b6df6d",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796180019240,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 29,
+      "operationId": "edit:fe9d1477-e2c6-4d08-8677-9f1dabff9198",
+      "documentDigest": "sha256:adc0b189e8be421aa2147e2838e4e96d32eb0173a8c51dd8bcf85e827719bb1c",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:f2241b745ae09213c01f16eace464bb9b91791118d7770133ff9b4e6ca6e006e",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796180026057,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 30,
+      "operationId": "edit:c96349c1-dfec-47a7-8c6c-2e31bef06510",
+      "documentDigest": "sha256:0d0bde991f577255004845c7c84394ce985c561df4df503f00e4dd3940748a44",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:24c1e3fbe0a7efbb0144849ff17e2e1ca3cf75e46ad1a184626ae3684f107cf1",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796180032370,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 31,
+      "operationId": "edit:59c6d468-5f3c-415a-a036-5af703833c36",
+      "documentDigest": "sha256:b2f44547d457e4a5cfc718adef3736f023488d16cb8b46be2d02d89bc8eb782d",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:923106fe51596fe945fa8149002bfe190a9505da43453b723bfb786a3a3c2da8",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796180038532,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 32,
+      "operationId": "edit:a81acedf-ae13-4222-a472-bdeafeccd139",
+      "documentDigest": "sha256:ee5e20f54cef4a4ec12cd7e4c7491abe215ed7a462b106dec573e02bfdcbbb8d",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:f29f1456ff6c2e988048292121fe1131824578d111b15c7fa8e1dc60aae7c629",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796180046212,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 33,
+      "operationId": "edit:90731779-c61a-4e5a-85c2-75657a545b7d",
+      "documentDigest": "sha256:78946f2b3cc102e6aebc006c54c8980b56ff499678010d6f575a60cf8c786443",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:135d5eafd6ecc96aff3004413a443b6f3e0c1c15c44bd1b551b2b647ea030dc8",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796180052177,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 34,
+      "operationId": "edit:6639e035-0cc7-45ce-b563-ef9e533f3da4",
+      "documentDigest": "sha256:70baef6da8d86ccc7050f8c9887207b864b123d95ebdb0380973d752d6f5cd72",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:05358dfbb83d29438c42a6f8529f3aa0792adf90aa8194a24a148a53f34e4fed",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796180058301,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 35,
+      "operationId": "edit:002ef9ab-4244-4d59-a14c-56c3c01aa7ba",
+      "documentDigest": "sha256:b5781f893a9149ada1f2a5b6575fcbe981c13831ac20cdaa1e748f8ef38988c9",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:c2a3d44c3f0fdb5adef2f5b23648e07e8dc50043c179eaae1d0a555268e4ec3d",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796180065509,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 36,
+      "operationId": "edit:b496ed7a-47cf-46de-aaad-551b5f0bacd0",
+      "documentDigest": "sha256:b68575d6042a02d5cb73b3312ea9224a4138fa717111cdd1bb31b96608a8ff22",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:2e4711cd19ee6931c005bb6ab1b9415f05c891b6289b2822830a8f3da874177c",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796180072153,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 37,
+      "operationId": "edit:9fca2a3e-2f5d-4091-9adc-ea0175688e39",
+      "documentDigest": "sha256:fc5d81176c08699329b0c0bc749dc6cba38613d4417cca1371b46cc586099c75",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:5b43313ea630cd38c1f72e3faafe693cdef480747096140bfd29995617801f8f",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796180081763,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 38,
+      "operationId": "edit:6d97878c-9277-4ea0-9348-914bd8a88993",
+      "documentDigest": "sha256:57f4b6e3c6de72eb863fec238c1acfc1bc3d7eb87dd03f572dce521df121277d",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:cfb8d33bc2a61c794fe8c11a84ba510a8b120a503203d961200f691cfeb60605",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796180089566,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 39,
+      "operationId": "edit:75795a3a-8516-402e-b139-80b6dc9475f2",
+      "documentDigest": "sha256:3db33fa2f1f8f54342e4952c2a08b132c7719ed3c11b08f246c59bc87879d30d",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:6b47e52f5a4691d9dd93976be8756a4a3f642385dfd2f0e3ffeb730e07bf2136",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796180097942,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 40,
+      "operationId": "edit:bcfe9f3b-0dcd-4fad-8362-4e48fc7bc6ae",
+      "documentDigest": "sha256:aa76cace2a8e4c32598a80da5976add6c9aa0ef532c1eecc8ddf5b687342a819",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:799f3402b171756b6d908bafe43b8568a8c01a2a385a5de1f734a947d58f0551",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796180104722,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 41,
+      "operationId": "edit:358c7e99-0022-4b52-bfe7-4845e9ac4b6b",
+      "documentDigest": "sha256:5363a1713a0c8c8c66afa04da4535040d8c3cf50bfcf15198c1423de536be099",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:8dc73e35f469271c62be9ebc3a618494fa57f5f5ed73ebeb6bbe4f3061294950",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796180111760,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 42,
+      "operationId": "edit:368beb78-2f63-4242-9dba-24c54d4a9c57",
+      "documentDigest": "sha256:efc893b4949adf19bca6d5ae77772d98184c77e1e82b7849c4fed7f1a3176e10",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:0798b783b39e12f0fdbb2de0c6ba5bf1ed2dfcf7578ae08cb9aae9b469515da2",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796180118366,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 43,
+      "operationId": "edit:0c2ff112-e953-43f0-b2ff-dc1691ef6b09",
+      "documentDigest": "sha256:efea055ac2220a4c483257bdb913a44dab63119778116ea0218a2b422eb5cbbf",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:128bf78bef8b3b1e9bf7d7b0f7dece35b3057c35144e76703b97304c294513e9",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796180128260,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 44,
+      "operationId": "edit:e93a7a52-4ca1-4d26-b916-ce7aa3a60b07",
+      "documentDigest": "sha256:6405574e6752d40e5cc0eb4324dc171d3e1a9edf35091424ac3943b52fa0d0ce",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:1a6d2d871463f0bf4bf0545986c82ea8b2456e0e67797284e715ca27d8bb05b4",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796180134573,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 45,
+      "operationId": "edit:79b420f5-8f8f-4591-9512-548ff21c15dd",
+      "documentDigest": "sha256:6dd37e76b4d52dd99d057c4aa03e93daa909952eda5f6fcd8fc2f3153d374dac",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:380957a4eff36f2793195a63244ab29442e58fdb77c3a309b17022a5c56c97c7",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796180141452,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 46,
+      "operationId": "edit:52739c10-d7da-4fb7-8edf-dc8cf8d4e09b",
+      "documentDigest": "sha256:3f8baa41206b01b8a2a6f6055921f920cc3a24026602a9d48df079e2d95b6fb0",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:42c879f2a48139cd8e2d9c56ff0471504ac2ac5741d8d55c7bf5fa5de97b085c",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  },
+  {
+    "createdAtMs": 1796180147709,
+    "result": {
+      "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+      "revision": 47,
+      "operationId": "edit:1e96fe0f-7db6-4787-bc7b-0d0e1ff03a24",
+      "documentDigest": "sha256:66872de012031061e6016ded073ffaf0a405c24fbb979620f4e3ce6ef9c40e4b",
+      "validation": "studio-envelope",
+      "validationDigest": "sha256:849e09ee5e9aa3baca4a2ff02f4e2383ad1fa4abfafef4ddb5d6dc205b12c852",
+      "capabilityVersion": "2026-11-17.1"
+    }
+  }
+]

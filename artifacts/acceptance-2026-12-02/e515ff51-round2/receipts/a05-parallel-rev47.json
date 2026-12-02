@@ -1,0 +1,33 @@
+{
+  "ok": true,
+  "data": {
+    "format": "image/jpeg",
+    "capturedAtMs": 1796180158038,
+    "width": 781,
+    "height": 336,
+    "downscaled": false,
+    "bytes": 13830,
+    "projectId": "project-4ce7a09a501017d33c1528030d9bc92f",
+    "revision": 47,
+    "viewportRevision": 47,
+    "isolatedViewport": true,
+    "camera": {
+      "position": [
+        6.977793636163216,
+        3.25,
+        4.016558858080615
+      ],
+      "target": [
+        4,
+        0,
+        0
+      ]
+    },
+    "cameraRequest": {
+      "focusObjectId": "model-2ff28f16-e00e-4b80-8190-215bc93ef434",
+      "distanceM": 5
+    },
+    "imageOmittedFromStructuredContent": true,
+    "encodedCharBudget": 350000
+  }
+}
