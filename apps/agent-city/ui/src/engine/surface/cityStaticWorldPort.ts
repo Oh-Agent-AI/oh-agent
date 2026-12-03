@@ -3,9 +3,9 @@ import type { CityLayout } from "../cityLayout";
 import type { CityStaticSceneSource } from "../cityParts";
 import { compileStaticStructureObstacles, type StructureObstacle } from "./compileSurface";
 import { copyRenderedSolids, type RenderedSolid } from "./renderedSolidTypes";
-import type { SolidInput } from "../../game/driving/CollisionIndex";
+import type { SolidInput } from "./collisionIndex";
 import { sha256SurfaceBytes } from "./surfaceDigest";
-import { CITY_SOLID_COMPILER_VERSION, isValidMountableHeight } from "../../game/driving/staticSolidContracts";
+import { CITY_SOLID_COMPILER_VERSION, isValidMountableHeight } from "./staticSolidContracts";
 import { canonicalCityWorldBytes } from "./citySurfacePort";
 import { CITY_SOLID_BUILD_BUDGET } from "./compileCitySolidInputs";
 

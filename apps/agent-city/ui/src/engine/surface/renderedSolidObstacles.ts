@@ -6,7 +6,7 @@
  * refuse the batch rather than silently dropping buildings. */
 import type { RenderedSolid } from "./renderedSolidTypes";
 import type { StructureObstacle } from "./compileSurface";
-import type { SolidInput } from "../../game/driving/CollisionIndex";
+import type { SolidInput } from "./collisionIndex";
 
 export const RENDERED_OBSTACLE_LIMITS = Object.freeze({ obstacles: 60_000, solids: 20_000 });
 

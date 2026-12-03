@@ -6,7 +6,7 @@
  * 路灯装饰（city-infrastructure-decorative）、沙滩/码头小品不是「建筑」。悬索桥与桁架桥的杆件已由
  * 结构描述符给出（structureCompiler），这里不再收一遍。被停到地下（y < −5，空槽位）的实例跳过。 */
 import * as THREE from "three";
-import type { SolidInput } from "../../game/driving/CollisionIndex";
+import type { SolidInput } from "./collisionIndex";
 
 export const SCENE_SOLID_INCLUDE: readonly string[] = Object.freeze([
   "city-shafts-", "city-roof-profile-", "city-massing", "city-vice-context-", "city-civic-boxes", "city-civic-cylinders",

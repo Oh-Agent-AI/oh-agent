@@ -39,7 +39,7 @@ import { buildRoadSurface, type RoadSurfaceHost } from "./systems/roadSurfaceSys
 import { compileGroundRoadSurface, type CompiledGroundRoadSurface } from "./surface/groundRoadCompiler";
 import type { CitySurfaceSource } from "./surface/citySurfacePort";
 import type { RenderedSolidSource } from "./surface/renderedSolidTypes";
-import type { SolidInput } from "../game/driving/CollisionIndex";
+import type { SolidInput } from "./surface/collisionIndex";
 import { collectSceneSolids } from "./surface/sceneSolids";
 import { buildInfrastructure, buildCulDeSacBulbs, buildJunctionIslands, buildChannelizedJunctions, buildDistrictExpressways, buildHighwayRamps, buildTrussBridges, type RoadHost } from "./systems/roadSystem";
 import { urbanPromenadeSegments, buildPromenade, buildBeachFurniture, buildBeachRibbon, buildMarina, buildLifeguardTowers, type SeasideHost } from "./systems/seasideSystem";

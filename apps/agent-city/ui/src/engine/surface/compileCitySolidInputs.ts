@@ -7,10 +7,10 @@
  */
 import { renderedSolidsToObstacles, RENDERED_OBSTACLE_LIMITS } from "./renderedSolidObstacles";
 import type { StructureObstacle } from "./compileSurface";
-import { boxSolidFromCorners, buildVersionedCollisionIndex, type CollisionIndex, type SolidInput } from "../../game/driving/CollisionIndex";
-import { CITY_SOLID_COMPILER_VERSION, CITY_SOLID_QUERY_CANDIDATE_BUDGET } from "../../game/driving/staticSolidContracts";
+import { boxSolidFromCorners, buildVersionedCollisionIndex, type CollisionIndex, type SolidInput } from "./collisionIndex";
+import { CITY_SOLID_COMPILER_VERSION, CITY_SOLID_QUERY_CANDIDATE_BUDGET } from "./staticSolidContracts";
 
-export { CITY_SOLID_COMPILER_VERSION, CITY_SOLID_QUERY_CANDIDATE_BUDGET } from "../../game/driving/staticSolidContracts";
+export { CITY_SOLID_COMPILER_VERSION, CITY_SOLID_QUERY_CANDIDATE_BUDGET } from "./staticSolidContracts";
 export const CITY_SOLID_BUILD_BUDGET = 60_000;
 export type CitySolidInputSnapshot = Readonly<{ revision: string; obstacles: readonly StructureObstacle[];
   sceneSolids: readonly SolidInput[]; renderedSolids: CityDrivingSnapshotRenderedSolids; }>;
