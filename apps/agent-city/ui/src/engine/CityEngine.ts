@@ -26,6 +26,7 @@ import { cityThemeForSkinPack, type CitySkinPackIdV1 } from "@oh-agent/city-sdk"
 import { loadCityAssets, type CityAssets } from "./cityAssets";
 import { loadBiomeFlora } from "./cityFlora";
 import { planCinematic, type CinematicCut, type CinematicPlan } from "./cityCinematic";
+import { MIAMI_CINEMA_CONTENT_V1 } from "./cityCinematicData";
 import { drawFilmOverlay, type FilmCardText } from "./cityFilmOverlay";
 import { Mp4Writer } from "./mp4Muxer";
 import { WebmFilmWriter, type WebmCodec } from "./webmMuxer";
@@ -78,10 +79,6 @@ export type CityCreatorSkinOverrideToken = Readonly<{
   previousTheme: CityThemeName;
   skinId: CityCreatorSkinId;
 }>;
-
-/** 航拍的昼夜区间（小时）：黄昏渐入，片尾 > 19:00 城市全亮（见 citySky 的灯光曲线）。 */
-const CINEMATIC_HOUR_FROM = 15;
-const CINEMATIC_HOUR_TO = 19.6;
 
 export type EngineQualityMode = "auto" | "high" | "eco";
 export type EngineStats = { fps: number; drawCalls: number; triangles: number; buildings: number; quality: QualityLevel; idle: boolean; geometries: number; textures: number };
@@ -2655,10 +2652,12 @@ export class CityEngine {
   /** 昼夜循环：live 跟随真实本地时间，回放跟随时间轴游标的小时——
    *  拖动时间轴可以看到城市从白天进入黄昏与夜晚（亮窗/星空/水色变化）。 */
   private updateDaylight(): void {
-    // 航拍用固定的「黄昏渐入」：15:00 → 19:36 随片长线性推进，片尾城市全亮。
+    // 航拍用固定的「黄昏渐入」：区间是 Miami 内容（cityCinematicData / games/miami-cinema），
+    // 线性推进机制留引擎。15:00 → 19:36 随片长推进，片尾城市全亮。
     // 不能跟随真实时钟（导出的片子必须可复现），也不能跟随回放游标（90 天窗口在片中转 90 个昼夜，会频闪）。
+    const { from: cinematicHourFrom, to: cinematicHourTo } = MIAMI_CINEMA_CONTENT_V1.dayNightHours;
     const cinematicHour = this.cinematic
-      ? CINEMATIC_HOUR_FROM + (CINEMATIC_HOUR_TO - CINEMATIC_HOUR_FROM) * Math.min(1, this.cinematic.lastSeconds / this.cinematic.plan.durationSec)
+      ? cinematicHourFrom + (cinematicHourTo - cinematicHourFrom) * Math.min(1, this.cinematic.lastSeconds / this.cinematic.plan.durationSec)
       : undefined;
     this.environmentSnapshot = this.environment.sample(this.cursorMs ?? Date.now(), cinematicHour);
     const hour = this.environmentSnapshot.hour;
