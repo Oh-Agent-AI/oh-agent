@@ -434,6 +434,17 @@ Asset Stage WebGL、双 vite 构建、导航守卫全绿、city-sdk 194 / asset-
 city-game-sdk 87 / runtime 12 不退化全绿 ✅。合并后需在应用侧补一次 npm install
 生成包链接（克隆早于包创建的工作树共性，非代码问题）。
 
+第十七波（PR-07 driving）链路：games/miami-driving **9/9**（三段 GR-04 digest +
+manifest + 预算/端口）、city-game-sdk **88/88**（surface 新入口）、city-sdk
+**194/194**、asset-runtime **16/16**、runtime **12/12**、双 typecheck、双 vite 构建、
+city fast（34 项）、四组整城 golden（逐字节一致）、**驾驶守卫族全过**（continuous/
+camera-collision-query/driving/architecture/collision/surface/vtol + browser 真实
+WebGL 953 网格）、flight/race/world-scale/session/navigation 守卫全绿、
+Asset Stage WebGL、`verify:mecha` **453/453**、agent-city 定向 **28/28**、
+`npm pack --dry-run`、边界守卫（17 条不变，0 新增）全绿 ✅。三条预存红守卫
+（driving-entry / bridge-crossing / city-game-mcp）已用 clean 基线 worktree 对照，
+非本刀引入，留单独修复波。
+
 ## 7. 基线全量回归（指令任务 01，独立于本分支）
 
 第十六波（PR-06 flight，合并者接手）链路：games/miami-flight **3/3**（GR-04 digest
@@ -503,6 +514,26 @@ asset-runtime **16/16**、city-game-sdk **87/87**、runtime **12/12**、Studio *
    `./det-math`。剩余接线同前（storage.game 宿主/安装资产/闭包删除随 PR-08/R5）。
    环境注记：工作树克隆漏拷 `apps/desktop/ui-dev/node_modules`（esbuild）导致 W00
    守卫假红，补拷后全绿——克隆校验需按包逐一核对。
+20. **PR-07 miami-driving 包迁移（第十七波，并行代理，四游戏外置完成）**：~2,428 行
+   迁入 `games/miami-driving`（固定步物理内核 + 连续内核 C + VTOL + 相机
+   VehicleChaseCamera/CarCamera + SafeRecovery + audit contracts；依赖仅
+   city-game-sdk/surface + three，§7.2 明文模型工厂 three 随包）；**§6.2 首片下沉
+   city-game-sdk `surface` 入口**（collisionIndex/staticSolidContracts/SurfaceIndex/
+   surfaceRegions/相机净空契约，引擎 5 文件改 shim，引擎与包同字节）；**GR-04 三段
+   digest**（physics 900 tick / continuous 600 tick / camera 600 帧，harness 与
+   `git show 7be23ce7:` 抽出的 21 个原文件实测逐字节一致）。**诚实偏差**：
+   `drivingStreetLights` 本刀**未随包**——它是引擎材质 shader 注入通道（被
+   roadSurfaceSystem/terrainSystem/nightLighting/cityParts 四处消费），随包需引擎
+   渲染管线改造（scene.attach 自渲染），登记为 PR-08 前置；CarVisuals 因消费该
+   GLSL 同步留应用。RoadAudit 工具层/spawnPoints 管线留应用（§6.2 整体下沉后随动）。
+   驾驶守卫族（architecture/collision/collision-differential/continuous/mountable/
+   release-graph/spawns/structure-world/surface/vtol/expressway/event-log/calibration/
+   camera-collision-query + browser 真实 WebGL 953 网格）全过；**三条预存红守卫如实
+   对照**（clean 基线同样失败，非本刀引入）：driving-entry（入口文本断言）、
+   bridge-crossing（no-ground vs aligned）、city-game-mcp（同 6 例）。剩余接线登记
+   包 README（streetLights 随包、§6.2 整体下沉、sealed build、flight 相机壳 game-kit
+   上移）。**四游戏外置至此完成**，PR-08（预置安装+删 Miami+storage.game 宿主）的
+   前置全部就绪。
 
 ## 7. 基线全量回归（指令任务 01，独立于本分支）
 
