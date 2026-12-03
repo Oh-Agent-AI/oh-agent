@@ -644,3 +644,33 @@ W00 复跑既有 Game 用例，W06 复跑涉及 City/Studio 共用链路的回�
 ## 14. Codex 执行指令（可直接作为 W00 任务）
 
 先读取本 RFC、仓内 Creator Studio 执行 tracker、AGENTS.md 及原拆仓 SPEC。以最新 dev 为实际工作基线；报告其 SHA 与本 RFC 差异。不要重做 PR01–14，不把 W 系列和旧 PR 编号混用。先完成 W00：核对 B01–B07，跑可运行的回归测试、标注真机验收缺口，记录 world/scene/asset/preview 的真实依赖与性能基线；对 B01–B04 的共用链路阻塞采用独立 bugfix，不扩大旧计划范围。冻结 W01 的数据合同、W02 的工厂边界后依赖顺序推进 W01–W06。每个 PR 输出实际文件差异、迁移、回滚、测试证据和未验证事项。首个产品验收：自然语言创建景观飞机，持续运动、同 Preview 增量调整、确认保存、重载、卸载 Flight 后仍飞。未执行真实桌面验收不得标记 W06 完成。W07/W08 分开评审，不将任意代码执行或物理拆仓提前混入 W01–W06。
+
+## 2026-12-03 状态对照（branch claude/city-game-decouple-phase1@f7e4847d）
+
+本节来自解耦第一阶段审计（`CITY_GAME_DECOUPLING_PHASE1_AUDIT_2026-12-03.md`，基线 `dev@3928ee49`），
+只回填固定基线 `6f74a090` 之后经代码核实的实际进度；本文编号、验收标准与 W 定义均保持原样，
+「未声称 Living World 已实施」的头部声明描述的是固定基线状态，不适用于以下回填。
+
+### W 系列实际进度（审计核实）
+
+- **W01（Scene V2 合同）/ W02（工厂 + Asset Stage）/ W04（Motion 核心）done**；
+- **W03 / W05 / W06 partial**：数据面与接线已通，真机 E2E 与 golden 冻结未闭合；
+- **W00 partial**（真机门禁 B01–B04 未闭合）；**W07 / W08 not-started**。
+
+### 解耦第一阶段与本文架构裁决的对应
+
+- **`packages/agent-vitals-asset-runtime` 已落地**：Asset Stage / 场景模型工厂（含 W02 双翼机 `createAircraftModel` 工厂链）/ `renderCanvas` 单源迁出，渲染行为不变、W02 factory digest 契约不变，首日即承载真实代码——符合 §3「禁止以空壳 package 代替功能交付」。
+- **依赖方向消除进行中，city-engine 包化仍按 §3.1 依赖门槛推迟到 W07 后**（与两份 2026-11-19 SPEC 的 PR-02/03 时序表述冲突时以本文为准）：候选场景中立 DTO（city-sdk `scene-runtime`）、布局转换与单位纯计算口（`layout-adapter` / `scale`）、道路拾取谓词与结构化引擎 port（`nearestRoadTarget` 等 + `SceneTargetEnginePort` / `ColliderViewportEnginePort`）、生成器版本契约（`generator-version`）、视口基线泛型 port（`SceneBaselineEngine`）、补丁契约（`plan-patch`）与 `ViewportEngine` 中立宿主 port（`viewport-engine`）已进 city-sdk 各公开子入口；**planner 与候选引擎本体留 apps/agent-city**。
+- **勘误**：`planPatch.ts` 是 876 行规划补丁引擎，不能按早稿「薄词表下沉」处理（审计 PR-3e 第一刀后 `PlanPatchV1` 类型族已单源迁入 city-sdk `plan-patch`，套用/宽容校验/重定位实现仍在引擎）；`worldSceneCandidateLayer` / `worldSceneReconciler` 含渲染职责，不进 data-only city-sdk。
+- **宿主与应用侧**：desktop 嵌入闸改从 city-sdk 构建（`gate` / `embedded-gate` 公开入口），不再直读 creator-studio 源码；`plugin_host.rs` 的 `"creator-studio"` 权限/生命周期特判保留为显式债项。agent-city 对 `city-game-sdk` / `city-game-runtime` / `city-sdk` 的 61 条深路径 import 改为 package.json 声明依赖 + 公开入口（余 5 条带论证留债）。
+- **依赖边界守卫**：`scripts/verify-decoupling-boundaries.mjs` + `scripts/decoupling-boundaries.baseline.json` 接 CI（verify.yml `city_guards`）；守卫账本 130 → 22 条（app→app 16 → 13）、0 新增。
+
+### 阻塞项不变
+
+- **W00 真机门禁（B01–B04）未闭合**，§1.3 逐条仍有效。
+- **G 组 golden 冻结待产品/视觉复核**（coastal 回归已由 `1bfe2219` 修复，golden 未动）——这是 W03/W05/W06 partial 转 done 的前置之一。
+- 拆仓前置不变：R4a（relay 资产渠道解耦前 relay 不迁移）与 R5（在途 preview 隔离 PR 先合入）。
+
+### 已知既有问题（dev@3928ee49 同样失败，非解耦分支引入，勿当作新回归）
+
+`verify-city-baseline.mjs` 30/30 blocks；`verify-city-ground-surface.mjs` `CITY_GENERATOR_VERSION 7 ≠ fixture 6`；`verify-creator-city-navigation.mjs`「关联场景对象」按钮遮挡「导出城市源码…」点击超时。

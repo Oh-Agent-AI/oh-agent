@@ -422,3 +422,41 @@ GR-01/GR-03 不依赖迁移完成即可落库；红的条目即迁移待办，�
 - 每个迁移 PR 以 GR-04 等价基线为验收，不以人工目测替代。
 - 拆仓（`agent-city-games`）在 PR-08 执行；PR-01~07 全部在主仓以包形态完成，保证可回退（**时序修订见优先级 spec**：拆仓整体前移至阶段 B）。
 - 本 spec 不放宽 MCP、导出、远程 City、Actor 数据权限；预置安装行为遵循 `CITY_CODE_GAME_PREVIEW_ISOLATION_SPEC_2026-11-19.md` 的 Installation 模型。
+
+## 2026-12-03 状态对照（branch claude/city-game-decouple-phase1@f7e4847d）
+
+本节来自解耦第一阶段审计（`CITY_GAME_DECOUPLING_PHASE1_AUDIT_2026-12-03.md`，基线 `dev@3928ee49`）。
+注意编号：下文的 PR-2~PR-6 与 PR-3b~3e 是审计 §5 的解耦批次编号，**不是**本 SPEC §10 的
+PR-01~09 内容清单编号；时序仍按拆仓优先级 SPEC（PR-01~03 → PR-S → 游戏外置）。
+
+### 已落地
+
+- **§8.4 creator-studio 解耦与深路径改包依赖实质落地**（审计 PR-2~PR-6 与 PR-3b~3e 第一刀）：
+  - agent-city 对 `city-game-sdk` / `city-game-runtime` / `city-sdk` 的 61 条深路径 import 全部改走公开入口并补 package.json 声明依赖（余 5 条带论证留债），`npm ls` 首次可见真实依赖面；
+  - 候选场景中立 DTO（city-sdk `scene-runtime`）、布局转换与单位纯计算口（`layout-adapter` / `scale`）、道路拾取谓词与结构化引擎 port（`nearestRoadTarget` 等 + `SceneTargetEnginePort` / `ColliderViewportEnginePort`）、生成器版本契约（`generator-version`）、视口基线泛型 port 与选择 DTO（`SceneBaselineEngine` + `PreviewEntityScene` / `CityEntitySelection`）、补丁契约与桥接宿主 port（`plan-patch` + `viewport-engine`）已进 city-sdk 各公开子入口；
+  - 「creator-studio 无 agent-city 相对路径源码 import」（§8.4 / MG-AC10）**尚未完全达成**：跨应用 app→app 边由 29 条收缩至 13 条，余边按论证保留（`PreparedCityBase` 预览基线、拾取 face 保真、committed-city-scene 集成测试引用真实渲染实现）。
+- **PR-08 的两项前置已落地**：
+  - **runtime 去 Miami 化**（审计 PR-5）：`MIAMI_ACTIVITY_CATALOG_V1`、ornithopter 原型、`createMiamiLegacyRegistry` 等迁回应用侧 `game/runtime/`（miamiCatalog.ts + miamiLegacyAdapters.ts）；runtime 包内仅保留 `BUILTIN_ACTIVITY_TEMPLATE_IDS` 模板 allowlist 常量与 `FLIGHT_CHECKPOINT_GAME_TYPE_V1`（Creator 平台游戏类型）。
+  - **desktop 构建期解耦**（审计 PR-6）：嵌入闸三源文件（embeddedGate / sdkValidation / cityWorldOperations）迁入 city-sdk，新增 `gate` / `embedded-gate` 公开入口，桌面构建不再直读 creator-studio 源码；`plugin_host.rs` 的 `"creator-studio"` 权限/生命周期特判保留为显式债项。
+- **asset-runtime 包与 ModelView 修复已落地**：Asset Stage / 场景模型工厂 / `renderCanvas` 单源迁出为 `packages/agent-vitals-asset-runtime`（非空壳，W02 factory digest 契约不变），creator-studio `ModelView` 改走包公开入口并修复 renderer 生命周期。
+- **依赖边界守卫先行接 CI**（呼应 §9「先落库」精神，但不等同本 SPEC GR 清单）：`scripts/verify-decoupling-boundaries.mjs` + `scripts/decoupling-boundaries.baseline.json`（只减不增，硬红线不允许 baseline）接入 verify.yml `city_guards`；守卫账本 130 → 22 条（app→app 16 → 13）、0 新增。
+
+### 未动项
+
+- 引擎反向依赖剪断（§10 PR-03，`CityEngine.ts` 移除全部 `../game/*` import）、四游戏外置（PR-04~07）、预置安装接线（PR-08 主体）、打包环境验收（PR-09）均未开始；§9 的 GR-01~04 尚未按本 SPEC 落库（审计 PR-7+ 待办）。
+
+### 勘误（修正 §5.1/§5.2 的范围假设，不改变归属结论）
+
+- `planPatch.ts` 是 876 行规划补丁引擎，与 cityPlan / cityLayout / planGeometry / planSites / surface 规则耦合，**不能**按「薄词表下沉」处理；已下沉的仅是 `PlanPatchV1` 类型族与 `PLAN_PATCH_VERSION`（city-sdk `plan-patch`），套用/宽容校验/重定位实现留引擎。
+- `worldSceneCandidateLayer` / `worldSceneReconciler` 含渲染职责，不进 data-only city-sdk；下沉的仅是其中立 DTO（`scene-runtime`）。
+- **city-engine 包化按 RFC v1.1 §3.1 推迟到 W07 后**：先消除依赖方向，W07 后再形成 `packages/city-engine`，禁空壳；**planner 与候选引擎本体留 apps/agent-city**。
+
+### 阻塞项不变
+
+- G 组 golden 冻结待产品/视觉复核（coastal 回归已由 `1bfe2219` 修复，golden 未动）——GR-04 等价基线依赖该冻结。
+- W00 真机门禁（B01-B04）未闭合（见 RFC v1.1 §1.3）。
+- 拆仓 SPEC R4a（relay 资产渠道解耦前 relay 不迁移）与 R5（在途 preview 隔离 PR 先合入）前置不变。
+
+### 已知既有问题（dev@3928ee49 同样失败，非解耦分支引入，勿当作新回归）
+
+`verify-city-baseline.mjs` 30/30 blocks；`verify-city-ground-surface.mjs` `CITY_GENERATOR_VERSION 7 ≠ fixture 6`；`verify-creator-city-navigation.mjs`「关联场景对象」按钮遮挡「导出城市源码…」点击超时。
