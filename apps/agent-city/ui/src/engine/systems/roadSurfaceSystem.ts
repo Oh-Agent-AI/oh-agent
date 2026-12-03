@@ -20,7 +20,7 @@
 import * as THREE from "three";
 import type { CityLayout } from "../cityLayout";
 import { LIGHT_BUDGET } from "../cityLightBudget";
-import { CAR_STREET_LIGHT_GLSL, carLampsAdd, carStreetLightUniforms } from "../render/drivingStreetLights";
+import type { DrivingStreetLightChannel } from "../gamePort";
 import { compileGroundRoadSurface, assertGroundRoadSurfaceMatches, ZEBRA_HALF, type CompiledGroundRoadSurface } from "../surface/groundRoadCompiler";
 export { roadSurfaceGeometry, runEndMarkings, roadLayerOf, roadMarkingKindOf, ROAD_SURFACE_LIFT, ZEBRA_HALF } from "../surface/groundRoadCompiler";
 
@@ -34,6 +34,8 @@ export interface RoadSurfaceHost {
   readonly disposables: Array<{ dispose: () => void }>;
   /** 与地形共用同一批 uniform 对象：沥青照片细节、夜间压暗、窗光外溢随地形一起更新。 */
   readonly terrainUniforms: Record<string, { value: unknown }> | null;
+  /** N5 解析街灯通道（宿主注入的包内实现）；null = 宿主不提供，跳过三处注入。 */
+  readonly streetLights: DrivingStreetLightChannel | null;
 }
 
 /** 路面标线色（sRGB）：白 = 车道 / 边线 / 斑马线 / 停止线，黄 = 次干 / 主干中线。 */
@@ -43,11 +45,15 @@ const MARK_YELLOW = "#e0c15c";
 function installRoadShader(host: RoadSurfaceHost, material: THREE.MeshLambertMaterial, cacheKey: string): void {
   const shared = host.terrainUniforms ?? {};
   const own = { uMarkWhite: { value: new THREE.Color(MARK_WHITE) }, uMarkYellow: { value: new THREE.Color(MARK_YELLOW) } };
+  // N5 开车模式解析街灯：路面是光池的主要受光面；注入面（uniforms/GLSL/求值块）经通道 port，
+  // 实现由宿主注入（Miami 车灯语义随包），uCarLampCount = 0 时注入块早退，其他模式零行为。
+  const lamps = host.streetLights;
   material.onBeforeCompile = (shader) => {
     for (const name of ["uDetail", "uNightDim", "uSpill", "uSpillGain", "uExtent", "uAsphaltC", "uAsphaltN", "uAsphaltMean", "uConcreteC", "uConcreteN", "uConcreteMean"]) {
       shader.uniforms[name] = shared[name] ?? { value: name === "uDetail" || name === "uNightDim" || name === "uSpillGain" ? 0 : name === "uExtent" ? 1 : name.endsWith("Mean") ? new THREE.Vector3(0.5, 0.5, 0.5) : null };
     }
-    Object.assign(shader.uniforms, own, carStreetLightUniforms());
+    Object.assign(shader.uniforms, own);
+    if (lamps) Object.assign(shader.uniforms, lamps.litUniforms());
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", `#include <common>
 attribute vec4 aRoadRun; varying vec4 vRoadRun; varying vec3 vRoadWorld; varying vec3 vRoadWNormal;
@@ -70,7 +76,7 @@ varying vec2 vRoadUV; varying vec4 vRoadEnds; varying vec4 vRoadEdges; varying v
 uniform float uDetail; uniform float uNightDim; uniform sampler2D uSpill; uniform float uSpillGain; uniform float uExtent;
 uniform sampler2D uAsphaltC; uniform sampler2D uAsphaltN; uniform vec3 uAsphaltMean; uniform vec3 uMarkWhite; uniform vec3 uMarkYellow;
 uniform sampler2D uConcreteC; uniform sampler2D uConcreteN; uniform vec3 uConcreteMean;
-${CAR_STREET_LIGHT_GLSL}
+${lamps ? lamps.litDeclarations : ""}
 // 抗锯齿基元：全部用 fwidth 做一个像素宽的过渡，任何缩放下线宽都是真实世界宽度。
 float roadLine(float d, float hw) { float fw = max(fwidth(d), 1e-4); return 1.0 - smoothstep(hw - fw, hw + fw, abs(d)); }
 float roadRange(float x, float a, float b) { float fw = max(fwidth(x), 1e-4); return smoothstep(a - fw, a + fw, x) * (1.0 - smoothstep(b - fw, b + fw, x)); }
@@ -123,8 +129,8 @@ float roadDash(float u, float period, float duty) { float x = u / period; float 
 diffuseColor.rgb *= mix(1.0, ${LIGHT_BUDGET.ambient.groundDim.toFixed(2)}, uNightDim);
 if (uSpillGain > 0.001) { vec2 suv = vRoadWorld.xz / uExtent + 0.5; totalEmissiveRadiance += texture2D(uSpill, suv).rgb * uSpillGain; }`)
       // N5 开车模式解析街灯：路面是光池的主要受光面，与地形共用同一组 uniform 对象。
-      .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
-${carLampsAdd("vRoadWorld", "vRoadWNormal")}`);
+      .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>${lamps ? `
+${lamps.litFragmentAdd("vRoadWorld", "vRoadWNormal")}` : ""}`);
   };
   material.customProgramCacheKey = () => cacheKey;
 }

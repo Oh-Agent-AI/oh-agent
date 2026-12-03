@@ -319,3 +319,51 @@ export interface ParkedVehiclePort {
   /** 机坪上的可开走飞机；diagonal = 城区对角线（与飞行游戏同一份尺度）。 */
   plane(diagonal: number, disposables: Array<{ dispose: () => void }>): THREE.Group;
 }
+
+/** ── N5 开车模式解析街灯通道 port（PR-08 streetLights 随包）：引擎把材质 shader 注入
+ *  面收敛为接口——蝙蝠翼光度学形状、钠灯 warm-up 曲线、GLSL 求值块、最近灯选取与贴纸
+ *  交叉淡化全部由注入实现供给（Miami 车灯语义在 games/miami-driving）；引擎消费方
+ *  （roadSurfaceSystem/terrainSystem/nightLighting/cityParts）只调接口，宿主经
+ *  CityEngineOptions.streetLights 注入。注入方向只能是 宿主→包→接口回填：引擎不 import
+ *  games、注入实现不 import apps。── */
+
+/** 引擎灯位纯函数表（nightLighting 的 StreetLampPlan）交给通道的结构子集；
+ *  实现侧不 import 引擎类型，结构等价由宿主装配处的 port 标注校验。 */
+export type StreetLampFeed = Readonly<{
+  x: number; z: number;
+  /** 灯头光学中心。 */
+  hx: number; hy: number; hz: number;
+  /** 路面法向（发射轴朝 −n 下倾）。 */
+  nx: number; nz: number;
+  /** warm-up 确定性哈希种子。 */
+  seed: number;
+  /** 道路等级（lampTier）。 */
+  tier: number;
+}>;
+
+/** N4 预算锚点（LIGHT_BUDGET.street 单源，随 update 注入）：解析光的 cd 标定锚是被它
+ *  在交叉带里替换掉的贴纸光斑——强度数值留引擎，注入实现不得自备，避免漂移。 */
+export type StreetLampBudgetFeed = Readonly<{
+  analyticCd: number;
+  warmStrike: readonly [number, number, number];
+  warmWorking: readonly [number, number, number];
+  warmthFloor: number;
+}>;
+
+export interface DrivingStreetLightChannel {
+  /** 受光材质（Lambert/Standard 通用）共享 uniforms：onBeforeCompile 里合并进 shader.uniforms
+   *  （同一对象引用，更新一处全体可见）。 */
+  litUniforms(): Record<string, { value: unknown }>;
+  /** fragment <common> 注入的 GLSL：声明 + 求值函数。 */
+  readonly litDeclarations: string;
+  /** fragment <lights_fragment_end> 注入的求值块（worldPos/worldNormal = 材质自己的世界 varying 名）。 */
+  litFragmentAdd(worldPos: string, worldNormal: string): string;
+  /** 贴纸光斑交叉淡化 uniforms（nightLighting 的 pools 材质）。 */
+  poolFadeUniforms(): Record<string, { value: unknown }>;
+  /** 交叉淡化带（米）：解析光淡出、贴纸光斑淡入。 */
+  readonly poolFadeBand: Readonly<{ near: number; far: number }>;
+  /** 每帧（仅开车相机）：取相机最近灯写入共享 uniform；night ∈ [0,1]，budget 为 N4 锚点。 */
+  update(lamps: readonly StreetLampFeed[], camX: number, camZ: number, night: number, budget: StreetLampBudgetFeed): void;
+  /** 退出开车模式（或白天）：清零解析灯、放开贴纸光斑。 */
+  clear(): void;
+}

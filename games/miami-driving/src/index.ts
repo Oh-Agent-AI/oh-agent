@@ -2,6 +2,8 @@ export * from "./carDimensions";
 export * from "./DrivingSimulation";
 export * from "./DrivingWorld";
 export * from "./CarCamera";
+export * from "./StreetLights";
+export * from "./CarVisuals";
 export * from "./VehicleChaseCamera";
 export * from "./driving/DrivingKernel";
 export * from "./driving/createContinuousDrivingKernel";

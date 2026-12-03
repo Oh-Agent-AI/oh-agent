@@ -40,12 +40,11 @@ import { compileGroundRoadSurface, type CompiledGroundRoadSurface } from "./surf
 import type { CitySurfaceSource } from "./surface/citySurfacePort";
 import type { RenderedSolidSource } from "./surface/renderedSolidTypes";
 import type { SolidInput } from "./surface/collisionIndex";
-import type { ParkedVehiclePort } from "./gamePort";
+import type { DrivingStreetLightChannel, ParkedVehiclePort } from "./gamePort";
 import { collectSceneSolids } from "./surface/sceneSolids";
 import { buildInfrastructure, buildCulDeSacBulbs, buildJunctionIslands, buildChannelizedJunctions, buildDistrictExpressways, buildHighwayRamps, buildTrussBridges, type RoadHost } from "./systems/roadSystem";
 import { urbanPromenadeSegments, buildPromenade, buildBeachFurniture, buildBeachRibbon, buildMarina, buildLifeguardTowers, type SeasideHost } from "./systems/seasideSystem";
 import { applySelfLit, applyNightOverlay, buildNightLights, setNightGlow, setNightHour, setNightWater, setSkyMix, type NightHost } from "./render/nightLighting";
-import { clearCarStreetLamps, updateCarStreetLamps } from "./render/drivingStreetLights";
 import { anchorFor, anchors, buildLabels, decorAt, decorTargets, hideOverlaysForPhoto, idAt, makeGroundRing, setHovered, setLabelsVisible, setSelected, type UiOverlayHost } from "./systems/uiOverlays";
 
 export type CityStaticSceneSource = Readonly<{ layout: CityLayout; rendered: RenderedSolidSource; solids: readonly SolidInput[];
@@ -68,6 +67,16 @@ export type OccupancySnapshot = {
   shaftUuids: string[];
   byId: Record<string, { shaftPrimary: number; shaftUpper: number; podium: number; roof: number; x: number; z: number; facade: number }>;
 };
+
+/** N5 解析街灯的 N4 校准锚点（cd 与 warm-up 端点）：预算单源留在引擎（与被解析光在交叉带
+ *  替换的贴纸光斑同一份 LIGHT_BUDGET.street），每帧随 update 注入包内通道实现——
+ *  Miami 车灯语义（形状/曲线/GLSL/选取/淡化）随包，强度数值不随包。 */
+const STREET_LAMP_BUDGET_FEED = {
+  analyticCd: LIGHT_BUDGET.street.analyticCd,
+  warmStrike: LIGHT_BUDGET.street.warmStrike,
+  warmWorking: LIGHT_BUDGET.street.warmWorking,
+  warmthFloor: LIGHT_BUDGET.street.warmthFloor,
+} as const;
 
 /** 静态城（只依赖 seed 的部分：地形/基建/高架/公共设施/地标/远山/树/水面/
  *  车/船/云/花园）。模块级缓存共享几何与材质，每个视口持有独立节点树；
@@ -212,7 +221,9 @@ export class CityParts {
   selectedId: string | null = null;
 
   constructor(private model: CityModel, private layout: CityLayout, previousDisplays: Map<string, number> | null = null,
-    private readonly theme: CityTheme = activeTheme(), readonly parkedVehicles: ParkedVehiclePort) {
+    private readonly theme: CityTheme = activeTheme(), readonly parkedVehicles: ParkedVehiclePort,
+    /** N5 解析街灯通道（宿主注入包内实现）；null = 宿主不提供（整城静态场景哈希 harness 的旧五参调用）。 */
+    readonly streetLights: DrivingStreetLightChannel | null = null) {
     CityParts.constructCount += 1;
     this.previousDisplays = previousDisplays;
     const total = model.buildings.length;
@@ -1138,15 +1149,16 @@ export class CityParts {
   setNightGlow(selfLit: number): void { setNightGlow(this as unknown as NightHost, selfLit); }
 
   /** N5 开车模式解析街灯：由 CityEngine 的游戏相机帧驱动（presentDrivingCamera），
-   *  取相机最近 16 盏灯写共享 uniform；夜量随昼夜 tick 的 nightGlow 走。 */
+   *  经注入的通道（Miami 车灯语义随包）取相机最近 16 盏灯写共享 uniform；
+   *  夜量随昼夜 tick 的 nightGlow 走，强度取 STREET_LAMP_BUDGET_FEED 的 N4 锚点。 */
   updateDrivingStreetLamps(camX: number, camZ: number): void {
     const plan = this.nightLights?.plan;
-    if (!plan) return;
-    updateCarStreetLamps(plan, camX, camZ, nightFactor(this.nightGlow));
+    if (!plan || !this.streetLights) return;
+    this.streetLights.update(plan, camX, camZ, nightFactor(this.nightGlow), STREET_LAMP_BUDGET_FEED);
   }
 
   /** 退出开车模式：解析灯清零、贴纸光斑恢复（非开车模式两处都回到从前面貌）。 */
-  clearDrivingStreetLamps(): void { clearCarStreetLamps(); }
+  clearDrivingStreetLamps(): void { this.streetLights?.clear(); }
 
   /** theme 基线 + 夜晚抬升的合成值（theme 切换后由昼夜 tick 重新应用）。 */
   applySelfLit(themeBase: number): void { applySelfLit(this as unknown as NightHost, themeBase); }

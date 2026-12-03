@@ -59,7 +59,7 @@ import type { GameSceneSnapshot } from "./gamePort";
 import type { CameraClearanceQuery, ChaseCameraSafety } from "./gamePort";
 import type { GameSceneLease } from "./gamePort";
 import type { DrivingCameraInjection, DrivingChaseCamera, DrivingChaseControls, DrivingChaseTarget } from "./gamePort";
-import type { GroundSupportProbe, ParkedVehiclePort } from "./gamePort";
+import type { DrivingStreetLightChannel, GroundSupportProbe, ParkedVehiclePort } from "./gamePort";
 import { createSdkViewForCityLayout, type CityLayoutSdkViewV1 } from "./sdk/cityLayoutAdapter";
 import { buildSurfaceIndex } from "./surface/SurfaceIndex";
 import { buildSurfaceRegions } from "./surface/surfaceRegions";
@@ -170,6 +170,9 @@ export type CityEngineOptions = {
   groundSupport: GroundSupportProbe;
   /** 停靠载具造型（机场飞机/地标汽车）；引擎只负责摆放、阴影与拾取命名。 */
   parkedVehicles: ParkedVehiclePort;
+  /** N5 开车模式解析街灯通道：注入面（材质 uniforms/GLSL/求值块/贴纸淡化/每帧选取）
+   *  归注入实现（Miami 车灯语义随 games 包）；引擎消费方只调接口，不 import games。 */
+  streetLights: DrivingStreetLightChannel;
 };
 
 /** 补丁对底层布局的唯一影响是移楼钉子（layoutPinsFor）：钉子相同 → 底层布局相同。 */
@@ -1126,7 +1129,7 @@ export class CityEngine {
     this.pickedDecor = null;
     this.planResult = planResult;
     this.layout = layout;
-    this.parts = new CityParts(model, layout, previousDisplays, this.theme, this.options.parkedVehicles);
+    this.parts = new CityParts(model, layout, previousDisplays, this.theme, this.options.parkedVehicles, this.options.streetLights);
     this.parts.setLabelsVisible(this.labelsVisible);
     this.parts.setBattleClarity(this.modeBattleClarity);
     if (this.assets) this.parts.applyAssets(this.assets);

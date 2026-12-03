@@ -40,12 +40,17 @@ planner 词表，留引擎，登记为 §6.2 后续下沉项——下沉后 `spa
 
 ## 剩余接线项（登记）
 
-1. **drivingStreetLights 随包（SPEC §3.3 #7）**：现状是引擎材质 shader 注入通道
-   （`engine/render/drivingStreetLights` 被 roadSurfaceSystem / terrainSystem /
-   nightLighting / cityParts 四处消费，仅 `cameraOwner === "game"` 激活）。按 SPEC 终态
-   「随 driving 包 + scene.attach 自渲染」需要引擎渲染管线先提供通用游戏自渲染通道
-   （PR-08 前置改造）；本刀不动单源，包内无拷贝，避免双份 GLSL 漂移。`CarVisuals`
-   同因（其消费 drivingStreetLights 的车灯 GLSL）留应用，随该项一并随包。
+1. **~~drivingStreetLights 随包（SPEC §3.3 #7）~~ → PR-08 已随包**：车灯通道自
+   `engine/render/drivingStreetLights` 迁入本包 `src/StreetLights.ts`（蝙蝠翼光度学形状、
+   钠灯 warm-up 曲线、GLSL 求值块、最近灯选取、贴纸交叉淡化；`CarVisuals` 因其消费面
+   就是该通道注出物，同刀迁入 `src/CarVisuals.ts`，app 留同名 shim）。引擎侧收敛为通用
+   注入通道 port（`engine/gamePort.DrivingStreetLightChannel`），引擎消费方
+   （roadSurfaceSystem / terrainSystem / nightLighting / cityParts）只调接口，宿主经
+   `CityEngineOptions.streetLights`（CITY_ENGINE_PORTS）注入本包实现——注入方向
+   宿主→包→接口回填，引擎不 import games、包不 import apps。**强度数值留引擎**：
+   analyticCd 与 warm-up 端点是 N4 预算锚点（标定锚 = 交叉带里被替换的贴纸光斑，
+   `LIGHT_BUDGET.street` 单源），随 `update()` 每帧注入；SPEC 终态的「scene.attach
+   自渲染」渲染管线改造仍留 PR-08 主体。曲线性质由 `tests/streetlights.test.ts` 钉住。
 2. **§6.2 surface 纯库整体下沉**（见上节清单）：完成后 `spawnPoints` 出生点派生
    可随包，`surface.read` 权限面随之闭合。
 3. **storage.game / 安装资产 / UI 组件闭包删除**：随 PR-08 / R5（本包无 stateKeys，

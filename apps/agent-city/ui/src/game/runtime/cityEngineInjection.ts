@@ -17,7 +17,8 @@ import { flightParamsFor } from "../FlightSimulation";
 import { DRIVING_PARAMS } from "../DrivingSimulation";
 import { CAR_DIMENSIONS } from "../carDimensions";
 import { footprintSupport } from "../driving/surfaceFootprint";
-import type { DrivingCameraFactoryContext, DrivingCameraInjection, GroundSupportProbe, ParkedVehiclePort } from "../../engine/gamePort";
+import type { DrivingCameraFactoryContext, DrivingCameraInjection, DrivingStreetLightChannel, GroundSupportProbe, ParkedVehiclePort } from "../../engine/gamePort";
+import { createMiamiStreetLights } from "@oh-agent/miami-driving/StreetLights";
 import { VISUAL_BOOST } from "../../engine/worldScale";
 
 const PARKED_CAR_SCALE = VISUAL_BOOST.parkedCar;
@@ -73,9 +74,16 @@ export const CITY_DRIVING_CAMERA: DrivingCameraInjection = Object.freeze({
 /** 地面接触检查：全车支撑判定沿用驾驶的默认脚印与参数（DRIVING_FOOTPRINT/DEFAULT_FOOTPRINT_PARAMS）。 */
 export const CITY_GROUND_SUPPORT: GroundSupportProbe = (regions, input, regionId) => footprintSupport(regions, input, regionId);
 
+/** N5 解析街灯通道：蝙蝠翼光度学形状、钠灯 warm-up 曲线、GLSL 求值块、最近灯选取与
+ *  贴纸交叉淡化全部随 games/miami-driving 包（PR-08 streetLights 随包，PR-07 登记的
+ *  偏差项）；引擎消费方（roadSurface/terrain/nightLighting/cityParts）只认
+ *  DrivingStreetLightChannel 接口，强度 N4 锚点由引擎随帧注入，不随包漂移。 */
+export const CITY_STREET_LIGHTS: DrivingStreetLightChannel = Object.freeze(createMiamiStreetLights());
+
 /** CityEngine 构造点的统一注入包（CityApp / CityViewport / RemoteCityScene / film.worker）。 */
 export const CITY_ENGINE_PORTS = Object.freeze({
   drivingCamera: CITY_DRIVING_CAMERA,
   groundSupport: CITY_GROUND_SUPPORT,
   parkedVehicles: CITY_PARKED_VEHICLES,
+  streetLights: CITY_STREET_LIGHTS,
 });

@@ -6,7 +6,7 @@ import { m, REAL } from "../worldScale";
 import * as THREE from "three";
 import { battleClarityPresentation } from "../battleClarity";
 import { LIGHT_BUDGET, lampTier, nightFactor, windowRate } from "../cityLightBudget";
-import { CAR_LAMP_FADE_FAR, CAR_LAMP_FADE_NEAR, carPoolFadeUniforms } from "./drivingStreetLights";
+import type { DrivingStreetLightChannel } from "../gamePort";
 import type { CityTheme } from "../cityTheme";
 import { roadPaintPlan } from "../cityRoadPaint";
 import { pavementIndex, renderRoadEdges } from "../cityRoadJunctions";
@@ -48,6 +48,9 @@ export interface NightHost {
   compose(x: number, y: number, z: number, rotationY: number, sx: number, sy: number, sz: number): void;
   makeInstanced(geometry: THREE.BufferGeometry, material: THREE.Material, capacity: number): THREE.InstancedMesh;
   applyNightOverlay(): void;
+  /** N5 解析街灯通道（宿主注入的包内实现）：贴纸光斑的交叉淡化带与 uniforms 从它取；
+   *  null = 宿主不提供，pools 材质保持无淡化注入（uPoolFadeOn 缺省 0，行为同白天）。 */
+  readonly streetLights: DrivingStreetLightChannel | null;
 }
 
 export function setNightHour(host: NightHost, hour: number): void {
@@ -201,11 +204,12 @@ export function buildNightLights(host: NightHost): NightLights {
   }
   const glowTexture = new THREE.CanvasTexture(glow);
   const pools = new THREE.MeshBasicMaterial({ color: "#ff9e4d", map: glowTexture, transparent: true, depthWrite: false, depthTest: true, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12, vertexColors: true, blending: THREE.AdditiveBlending, toneMapped: false });
-  // N5 开车模式交叉淡化：解析街灯在相机周边接管后，贴纸光斑在 FADE_NEAR..FADE_FAR 带内
-  // 按片元到相机距离让位（与解析光的按灯距离淡入互补，总量近似守恒）。非开车模式
-  // uPoolFadeOn 恒 0，材质行为与从前逐位一致。
+  // N5 开车模式交叉淡化：解析街灯在相机周边接管后，贴纸光斑在淡化带内按片元到相机距离
+  // 让位（带端取注入通道的 poolFadeBand，与解析光的按灯距离淡入互补，总量近似守恒）。
+  // 非开车模式 uPoolFadeOn 恒 0，材质行为与从前逐位一致。
+  const lightChannel = host.streetLights;
   pools.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, carPoolFadeUniforms());
+    if (lightChannel) Object.assign(shader.uniforms, lightChannel.poolFadeUniforms());
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vPoolWorld;")
       .replace("#include <project_vertex>", `#include <project_vertex>
@@ -219,8 +223,8 @@ export function buildNightLights(host: NightHost): NightLights {
 varying vec3 vPoolWorld;
 uniform vec3 uPoolFadeCenter;
 uniform float uPoolFadeOn;`)
-      .replace("#include <map_fragment>", `#include <map_fragment>
-  if (uPoolFadeOn > 0.5) { diffuseColor.rgb *= smoothstep(${CAR_LAMP_FADE_NEAR.toFixed(1)}, ${CAR_LAMP_FADE_FAR.toFixed(1)}, distance(vPoolWorld.xz, uPoolFadeCenter.xz)); }`);
+      .replace("#include <map_fragment>", `#include <map_fragment>${lightChannel ? `
+  if (uPoolFadeOn > 0.5) { diffuseColor.rgb *= smoothstep(${lightChannel.poolFadeBand.near.toFixed(1)}, ${lightChannel.poolFadeBand.far.toFixed(1)}, distance(vPoolWorld.xz, uPoolFadeCenter.xz)); }` : ""}`);
   };
   pools.customProgramCacheKey = () => "city-night-pools";
   host.disposables.push(glowTexture);

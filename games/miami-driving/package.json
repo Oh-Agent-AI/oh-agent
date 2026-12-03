@@ -18,6 +18,8 @@
     "./DrivingWorld": "./src/DrivingWorld.ts",
     "./carDimensions": "./src/carDimensions.ts",
     "./CarCamera": "./src/CarCamera.ts",
+    "./StreetLights": "./src/StreetLights.ts",
+    "./CarVisuals": "./src/CarVisuals.ts",
     "./VehicleChaseCamera": "./src/VehicleChaseCamera.ts",
     "./driving/DrivingKernel": "./src/driving/DrivingKernel.ts",
     "./driving/createContinuousDrivingKernel": "./src/driving/createContinuousDrivingKernel.ts",
