@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "templateId": "miami-cinema",
+  "version": "0.1.0",
+  "name": "Miami Cinema",
+  "description": "航拍玩法内容包：切镜节奏、昼夜区间与字卡文案（HUD 通道第一刀）。",
+  "runtime": "code",
+  "genre": "cinema",
+  "tags": ["cinema", "hud"],
+  "license": "MIT"
+}
