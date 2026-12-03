@@ -1,8 +1,2 @@
-import type { ReadyCitySurfaceCapture } from "../../engine/surface/citySurfacePort";
-import type { ReadyCityStaticWorldCapture } from "../../engine/surface/cityStaticWorldPort";
-
-/** One reservation carries a road-neutral static world plus roads only when requested. */
-export type GameSceneSnapshot = Readonly<{
-  staticWorld: ReadyCityStaticWorldCapture;
-  drivingWorld?: ReadyCitySurfaceCapture;
-}>;
+/** PR-03：快照 DTO 单源在 `engine/gamePort.ts`；本文件只做 re-export shim。 */
+export type { GameSceneSnapshot } from "../../engine/gamePort";

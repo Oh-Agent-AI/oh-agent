@@ -76,21 +76,9 @@ export type GameEvent =
   | { type: "exit-began" } // 任意在局状态 → exiting
   | { type: "exited" }; // exiting → data（清理完成后由 exitSettled 触发）
 
-/** 引擎侧相机快照（§8 ReturnState 的相机部分；与 photoView 分开，不共用生命周期）。 */
-export type ReturnCameraView = {
-  position: [number, number, number];
-  target: [number, number, number];
-  up: [number, number, number];
-  fov: number;
-  /** OrbitControls 在进入前被游戏改动的参数，退出时归还。 */
-  controls: {
-    minDistance: number;
-    maxDistance: number;
-    enablePan: boolean;
-    zoomToCursor: boolean;
-    orbitLockedId: string | null;
-  };
-};
+/** PR-03：ReturnCameraView 契约单源在 `engine/gamePort.ts`；这里 re-export 保持兼容。 */
+export type { ReturnCameraView } from "../engine/gamePort";
+import type { ReturnCameraView } from "../engine/gamePort";
 
 /** 进入游戏时保存的返回状态（§8）：相机 + 回放游标/播放 + 选择 + 标签。
  *  面板/侧栏状态由 React 层（useCityExperience）自行保存，不进引擎。 */

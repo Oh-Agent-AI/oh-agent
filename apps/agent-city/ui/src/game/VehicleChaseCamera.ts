@@ -62,14 +62,9 @@ export type ChaseCameraConfig = Readonly<{
 
 /** 环绕状态（拖动查看）。yaw/pitch 是相对于默认追尾位的偏移，zoom 乘距离。 */
 export type ChaseOrbitState = { yaw: number; pitch: number; zoom: number };
-export type CameraClearanceResult = Readonly<{ status: "clear" }>
-  | Readonly<{ status: "blocked"; safeFraction: number }>
-  | Readonly<{ status: "unresolved" }>;
-export type CameraClearanceQuery = (from: Readonly<{ x: number; y: number; z: number }>,
-  to: Readonly<{ x: number; y: number; z: number }>, radius: number) => CameraClearanceResult;
-/** "held"：本帧无可认证相机位（瞬态遮挡/查询未决），保持上一认证位并下一帧重试；
- *  只有 "unresolved"（世界/token 失效，由宿主层判定）才会触发会话暂停。 */
-export type ChaseCameraSafety = "clear" | "shrunk" | "held" | "unresolved";
+// PR-03：净空查询与安全判定契约单源在 `engine/gamePort.ts`；这里 re-export 保持 game 侧导入兼容。
+export type { CameraClearanceQuery, CameraClearanceResult, ChaseCameraSafety } from "../engine/gamePort";
+import type { CameraClearanceQuery, CameraClearanceResult, ChaseCameraSafety } from "../engine/gamePort";
 
 /** 缩放限制：近裁剪面与模型尺寸共同决定，由壳传入。 */
 export const chaseZoomRange = (min: number, max: number) => ({ min, max });
