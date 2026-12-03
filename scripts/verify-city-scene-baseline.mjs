@@ -21,12 +21,15 @@ installCanvasShim();
 globalThis.window ??= globalThis;
 globalThis.devicePixelRatio ??= 1;
 
-const { THREE, buildCityModel, layoutCity, CityParts, MIAMI_COASTAL } = await loadCity({
+const { THREE, buildCityModel, layoutCity, CityParts, MIAMI_COASTAL, CITY_PARKED_VEHICLES } = await loadCity({
   "pkg:three": ["* as THREE"],
   "cityModel.ts": ["buildCityModel"],
   "engine/cityLayout.ts": ["layoutCity"],
   "engine/cityParts.ts": ["CityParts"],
   "engine/citySeaside.ts": ["MIAMI_COASTAL"],
+  // PR-03 后停靠车/飞机构造改为引擎必填注入；harness 注入与真实应用同一份实现（game/runtime/cityEngineInjection），
+  // 保证场景内容与 App 渲染逐字节一致——不能用空壳替身，否则 golden 就不再钉住真实停靠视觉。
+  "game/runtime/cityEngineInjection.ts": ["CITY_PARKED_VEHICLES"],
 });
 const goldenPath = path.join(repo, "golden/city-scene-baseline.json");
 
@@ -55,7 +58,7 @@ function rows(count) {
 function buildScene(count, night) {
   const model = buildCityModel({ rows: rows(count), findings: [], windowStartMs: GENERATED_AT - 30 * 86_400_000, windowEndMs: GENERATED_AT, windowLabel: "30d", totalSessions: count, truncated: false, generatedAt: GENERATED_AT });
   const layout = layoutCity(model, null, undefined, MIAMI_COASTAL);
-  const parts = new CityParts(model, layout, null);
+  const parts = new CityParts(model, layout, null, undefined, CITY_PARKED_VEHICLES);
   parts.setNightGlow(night);
   parts.applySelfLit(0.24);
   return parts;

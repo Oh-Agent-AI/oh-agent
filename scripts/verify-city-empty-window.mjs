@@ -12,10 +12,12 @@ installCanvasShim();
 globalThis.window ??= globalThis;
 globalThis.devicePixelRatio ??= 1;
 
-const { buildCityModel, layoutCity, CityParts, MIAMI_COASTAL, cityScenePresentation } = await loadCity({
+const { buildCityModel, layoutCity, CityParts, MIAMI_COASTAL, cityScenePresentation, CITY_PARKED_VEHICLES } = await loadCity({
   "cityModel.ts": ["buildCityModel"],
   "engine/cityLayout.ts": ["layoutCity"],
   "engine/cityParts.ts": ["CityParts"],
+  // PR-03 后停靠视觉为引擎必填注入；harness 与真实应用同一份实现。
+  "game/runtime/cityEngineInjection.ts": ["CITY_PARKED_VEHICLES"],
   "engine/citySeaside.ts": ["MIAMI_COASTAL"],
   "cityScenePresentation.ts": ["cityScenePresentation"],
 });
@@ -96,7 +98,7 @@ function mount(model, label) {
   assert.equal(layout.scaleTier, 1, `${label}: zero or few sessions stay on tier 1`);
   assert.ok(layout.roadEdges.length > 0, `${label}: the island keeps a road network`);
   for (const edge of ["left", "right", "north", "south"]) assert.ok(Number.isFinite(layout.urbanBounds[edge]), `${label}: camera bounds`);
-  const parts = new CityParts(model, layout, null);
+  const parts = new CityParts(model, layout, null, undefined, CITY_PARKED_VEHICLES);
   try {
     const roads = named(parts, "city-road-surface");
     assert.ok(roads.length > 0, `${label}: road surface is mounted`);

@@ -16,6 +16,8 @@ try {
   await page.goto(new URL("/__driving-world-test", base).href);
   const result = await page.evaluate(async (model) => {
     const { CityEngine } = await import("/src/engine/CityEngine.ts");
+    // PR-03 后相机/地面支撑/停靠视觉为引擎必填注入：与真实应用同一份装配。
+    const { CITY_ENGINE_PORTS } = await import("/src/game/runtime/cityEngineInjection.ts");
     const { captureRenderedSolids } = await import("/src/engine/surface/renderedSolids.ts");
     const { createCityCarSession, createCityCarDiagnosticSession } = await import("/src/game/runtime/createCityCarSession.ts");
     const { GameRuntime } = await import("/src/game/runtime/GameRuntime.ts");
@@ -25,7 +27,7 @@ try {
     let resolveUpgrade;
     const delayed = new Promise(resolve => { resolveUpgrade = resolve; });
     installMechaGlbProvider({ has: role => role === "Assault", peek: () => null, load: () => delayed });
-    const pendingEngine = new CityEngine({ canvas: document.querySelector("canvas"), headless: true });
+    const pendingEngine = new CityEngine({ canvas: document.querySelector("canvas"), headless: true, ...CITY_ENGINE_PORTS });
     try {
       pendingEngine.setSeed(2); pendingEngine.applyModel(model);
       const squad = pendingEngine.parts.group.getObjectByName("city-playable-mecha");
@@ -44,7 +46,7 @@ try {
     await Promise.all(["Assault", "Gunner", "Support"].map(loadMechaGlb));
     const check = (ok, message) => { if (!ok) throw new Error(message); };
     const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
-    const engine = new CityEngine({ canvas: document.querySelector("canvas"), headless: true });
+    const engine = new CityEngine({ canvas: document.querySelector("canvas"), headless: true, ...CITY_ENGINE_PORTS });
     const leases = [];
     const acquire = async () => { const c = await engine.captureDrivingWorld(); check(c.status === "ready", `world lease ready: ${c.reason ?? c.status}`); leases.push(c); return c; };
     const matchActual = (lease) => {

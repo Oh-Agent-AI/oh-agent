@@ -5,8 +5,10 @@ import { loadCity } from "./city-kit/index.mjs";
 import { installCanvasShim } from "./city-kit/scene-hash.mjs";
 installCanvasShim(); globalThis.window ??= globalThis; globalThis.devicePixelRatio ??= 1;
 const { buildCityModel, layoutCity, CityParts, MIAMI_COASTAL, classifyLayoutSites, siteClassesForMesh,
-  decorKindForName, decorDistrictId, describeDecor } = await loadCity({
+  decorKindForName, decorDistrictId, describeDecor, CITY_PARKED_VEHICLES } = await loadCity({
   "cityModel.ts": ["buildCityModel"], "engine/cityLayout.ts": ["layoutCity"], "engine/cityParts.ts": ["CityParts"],
+  // PR-03 后停靠视觉为引擎必填注入；harness 与真实应用同一份实现，保证场景与 App 渲染一致。
+  "game/runtime/cityEngineInjection.ts": ["CITY_PARKED_VEHICLES"],
   "engine/citySeaside.ts": ["MIAMI_COASTAL"], "engine/models/siteClasses.ts": ["classifyLayoutSites", "siteClassesForMesh"],
   "engine/cityDecor.ts": ["decorKindForName", "decorDistrictId", "describeDecor"],
 });
@@ -42,7 +44,7 @@ for (const count of [380, 1600]) {
     counts[row.array] = (counts[row.array] ?? 0) + 1;
   }
   for (const array of ["civics", "gardens", "districtLandmarks", "contextBuildings", "landmarks", "publicSites"]) assert(counts[array] > 0, `${array} must not be vacuous`);
-  const parts = new CityParts(model, layout, null);
+  const parts = new CityParts(model, layout, null, undefined, CITY_PARKED_VEHICLES);
   try {
     for (const night of [0, 1]) {
       parts.setNightGlow(night); parts.applySelfLit(0.24);
@@ -105,7 +107,7 @@ console.log("City site registry scenes: 380/1600 full-backdrop × day/night inst
   const coastal=auto.districts.flatMap(d=>[...d.slots.entries()]).filter(([,slot])=>/^(hotel:|oceandrive:)/.test(slot.blockId));
   assert(coastal.length>0,"fixture must include actual coastal sessions");
   for(const layout of [auto,off]){
-    const parts=new CityParts(model,layout,null);
+    const parts=new CityParts(model,layout,null,undefined,CITY_PARKED_VEHICLES);
     try{
       parts.group.traverse(mesh=>assert(!mesh.name.startsWith("city-ocean-drive-"),"no retired decorative row in any background mode"));
       for(const [id] of coastal){

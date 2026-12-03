@@ -23,13 +23,15 @@ installCanvasShim();
 globalThis.window ??= globalThis;
 globalThis.devicePixelRatio ??= 1;
 
-const { THREE, buildCityModel, layoutCity, CityParts, MIAMI_COASTAL, diagnoseNetwork, terrainSurfaceHeight, CUL_DE_SAC_TOP_LIFT } = await loadCity({
+const { THREE, buildCityModel, layoutCity, CityParts, MIAMI_COASTAL, CITY_PARKED_VEHICLES, diagnoseNetwork, terrainSurfaceHeight, CUL_DE_SAC_TOP_LIFT } = await loadCity({
   "pkg:three": ["* as THREE"],
   "engine/surface/terrainSampling.ts": ["terrainSurfaceHeight"],
   "engine/surface/structureCompiler.ts": ["CUL_DE_SAC_TOP_LIFT"],
   "cityModel.ts": ["buildCityModel"],
   "engine/cityLayout.ts": ["layoutCity"],
   "engine/cityParts.ts": ["CityParts"],
+  // PR-03 后停靠视觉为引擎必填注入；harness 与真实应用同一份实现。
+  "game/runtime/cityEngineInjection.ts": ["CITY_PARKED_VEHICLES"],
   "engine/citySeaside.ts": ["MIAMI_COASTAL"],
   "engine/planner/intent.ts": ["diagnoseNetwork"],
 });
@@ -89,7 +91,7 @@ for (const count of [380, 1600]) {
   const degree = new Map();
   for (const edge of layout.roadEdges) if (!edge.bridge) for (const id of [edge.from, edge.to]) degree.set(id, (degree.get(id) ?? 0) + 1);
   for (const end of ends) assert.equal(degree.get(`${end.x}:${end.z}`), 1, `${count} sessions: cul-de-sac end (${end.x}, ${end.z}) is not a degree-1 non-bridge road end of the final network`);
-  const parts = new CityParts(model, layout, null);
+  const parts = new CityParts(model, layout, null, undefined, CITY_PARKED_VEHICLES);
   const discs = instances(parts, "city-culdesac-bulb-disc");
   const rims = instances(parts, "city-culdesac-bulb-rim");
   if (ends.length > 0) assert.ok(discs.length > 0 && rims.length > 0, `${count} sessions: bulb batches missing from the scene`);

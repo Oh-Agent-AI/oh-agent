@@ -18,9 +18,11 @@ try {
   await page.goto(new URL("/__driving-surface-host-test",base).href);
   const result=await page.evaluate(async(model)=>{
     const {CityEngine}=await import("/src/engine/CityEngine.ts");
+    // PR-03 后相机/地面支撑/停靠视觉为引擎必填注入：与真实应用同一份装配。
+    const {CITY_ENGINE_PORTS}=await import("/src/game/runtime/cityEngineInjection.ts");
     const {emptyPlanPatch,edgeLocked}=await import("/src/engine/planPatch.ts");
     const check=(value,message)=>{if(!value)throw new Error(message);};
-    const engine=new CityEngine({canvas:document.querySelector("canvas"),headless:true});
+    const engine=new CityEngine({canvas:document.querySelector("canvas"),headless:true,...CITY_ENGINE_PORTS});
     const renderedBuffersMatch=(capture)=>{
       const batches=capture.readWorld().surface.renderBatches;
       for(const [name,layers] of [["city-road-surface-base",[0,1]],["city-road-surface",[2,3,4]]]) {
