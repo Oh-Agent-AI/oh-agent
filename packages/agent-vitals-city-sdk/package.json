@@ -66,6 +66,10 @@
       "types": "./dist/types/viewportEngine.d.ts",
       "import": "./dist/viewportEngine.js"
     },
+    "./committed-scene": {
+      "types": "./dist/types/committedScene.d.ts",
+      "import": "./dist/committedScene.js"
+    },
     "./generator-version": {
       "types": "./dist/types/generatorVersion.d.ts",
       "import": "./dist/generatorVersion.js"
