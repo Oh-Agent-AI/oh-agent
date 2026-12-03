@@ -37,7 +37,52 @@ const packageJson = JSON.parse(fs.readFileSync(path.join(packageRoot, "package.j
 };
 const SDK_NAME = "@oh-agent/city-game-sdk";
 const DEFAULT_SDK_ENTRY = path.join(packageRoot, "src", "api", "index.ts");
+const CITY_SDK_PACKAGE_NAME = "@oh-agent/city-sdk";
+const CITY_SDK_ROOT = path.resolve(packageRoot, "../agent-vitals-city-sdk");
 const SKIPPED_DIRECTORIES = new Set(["node_modules", "dist", ".git"]);
+
+/**
+ * Package subpaths resolve to source, mirroring the typecheck authority
+ * (TS source, never a possibly stale dist). The package `exports` map is the
+ * only registry of subpath names — dist file names drift from the key
+ * ("./validate" ships validateEntry) — so every entry declares its own types
+ * path and we derive `src/<name>.ts` from it. Entries whose source is missing
+ * are skipped so the typechecker and bundler report the real gap instead of
+ * the map inventing one. A bare package import maps to the root; esbuild
+ * picks the longest matching alias key, so explicit subpath entries coexist
+ * with the root entry.
+ */
+function packageSourcePaths(packageDir: string, packageName: string, options?: { excludeRoot?: boolean }): Readonly<Record<string, string>> {
+  const paths: Record<string, string> = {};
+  let manifest: { exports?: Record<string, unknown> };
+  try {
+    manifest = JSON.parse(fs.readFileSync(path.join(packageDir, "package.json"), "utf8"));
+  } catch {
+    return paths;
+  }
+  for (const [key, target] of Object.entries(manifest.exports ?? {})) {
+    if (key === "." && options?.excludeRoot) continue;
+    if (typeof target !== "object" || target === null) continue;
+    const types = (target as { types?: unknown }).types;
+    if (typeof types !== "string") continue;
+    const match = /^\.\/dist\/types\/(.+)\.d\.ts$/.exec(types);
+    if (!match) continue;
+    const source = path.join(packageDir, "src", `${match[1]}.ts`);
+    if (!fs.existsSync(source)) continue;
+    paths[key === "." ? packageName : `${packageName}${key.slice(1)}`] = source;
+  }
+  return paths;
+}
+
+function citySdkSourcePaths(): Readonly<Record<string, string>> {
+  return packageSourcePaths(CITY_SDK_ROOT, CITY_SDK_PACKAGE_NAME);
+}
+
+/** Game SDK subpaths ("/surface", "/host", ...) resolve to this package's own
+ * source; the bare root stays on the caller-provided API entry. */
+function gameSdkSourcePaths(): Readonly<Record<string, string>> {
+  return packageSourcePaths(packageRoot, SDK_NAME, { excludeRoot: true });
+}
 
 export type CodeGameBuildOptions = Readonly<{
   workspaceDir: string;
@@ -101,7 +146,8 @@ export async function buildCodeGame(options: CodeGameBuildOptions): Promise<Code
     assets.push({ path: asset.path, bytes: fs.readFileSync(assetPath) });
   }
 
-  const typecheckDiagnostics = typecheckWorkspace(workspaceDir, options.sdkApiEntry ?? DEFAULT_SDK_ENTRY);
+  const sdkPaths = { ...gameSdkSourcePaths(), ...citySdkSourcePaths() };
+  const typecheckDiagnostics = typecheckWorkspace(workspaceDir, options.sdkApiEntry ?? DEFAULT_SDK_ENTRY, sdkPaths);
   if (typecheckDiagnostics.length > 0) {
     return { ok: false, buildId: null, diagnostics: typecheckDiagnostics };
   }
@@ -133,7 +179,7 @@ export async function buildCodeGame(options: CodeGameBuildOptions): Promise<Code
         sourcemap: true,
         metafile: true,
         logLevel: "silent",
-        alias: { [SDK_NAME]: options.sdkApiEntry ?? DEFAULT_SDK_ENTRY },
+        alias: { [SDK_NAME]: options.sdkApiEntry ?? DEFAULT_SDK_ENTRY, ...sdkPaths },
         define: { "process.env.NODE_ENV": '"production"' },
       });
     } catch (error) {
@@ -270,13 +316,21 @@ function normalizeWorkspaceSourceMap(mapPath: string, workspaceDir: string): Buf
   return Buffer.from(JSON.stringify({ ...map, sources }));
 }
 
-function typecheckWorkspace(workspaceDir: string, sdkApiEntry: string): readonly GameDiagnosticV1[] {
+function typecheckWorkspace(
+  workspaceDir: string,
+  sdkApiEntry: string,
+  citySdkPaths: Readonly<Record<string, string>> = {},
+): readonly GameDiagnosticV1[] {
   const tsc = path.join(packageRoot, "node_modules", "typescript", "bin", "tsc");
   if (!fs.existsSync(tsc)) {
     return [diagnostic("game_build_failed", "TypeScript is unavailable; the build cannot type-check the workspace.")];
   }
   const configPath = path.join(workspaceDir, ".code-game-tsconfig.json");
   const relativeSdk = path.relative(workspaceDir, sdkApiEntry).split(path.sep).join("/");
+  const paths: Record<string, string[]> = {
+    "@oh-agent/city-game-sdk": [relativeSdk.startsWith(".") ? relativeSdk : `./${relativeSdk}`],
+  };
+  for (const [name, source] of Object.entries(citySdkPaths)) paths[name] = [source];
   const config = {
     compilerOptions: {
       target: "ES2022",
@@ -287,12 +341,7 @@ function typecheckWorkspace(workspaceDir: string, sdkApiEntry: string): readonly
       skipLibCheck: true,
       types: [],
       allowImportingTsExtensions: true,
-      paths: {
-        "@oh-agent/city-game-sdk": [relativeSdk.startsWith(".") ? relativeSdk : `./${relativeSdk}`],
-        "@oh-agent/city-sdk": [path.join(packageRoot, "../agent-vitals-city-sdk/src/index.ts")],
-        "@oh-agent/city-sdk/contracts": [path.join(packageRoot, "../agent-vitals-city-sdk/src/contracts.ts")],
-        "@oh-agent/city-sdk/testing": [path.join(packageRoot, "../agent-vitals-city-sdk/src/testing.ts")],
-      },
+      paths,
     },
     include: ["src/**/*.ts"],
   };

@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Miami flight package: the deterministic fixed-step flight physics kernel, race course generation and profile port (SPEC PR-06).",
   "scripts": {
-    "build": "node --experimental-transform-types ../../packages/city-game-sdk/scripts/buildGame.ts --workspace . --out dist",
+    "build": "node --experimental-transform-types --import ../../scripts/mecha-ts-register.mjs ../../packages/city-game-sdk/scripts/buildGame.ts --workspace . --out dist",
     "test": "node --experimental-transform-types --import ../../scripts/mecha-ts-register.mjs --test tests/*.test.ts"
   },
   "dependencies": {
