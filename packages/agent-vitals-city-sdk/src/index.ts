@@ -1,6 +1,7 @@
 export * from "./types";
 export * from "./contracts";
 export { hashSeed } from "./hash";
+export { DetMath } from "./detMath";
 export { canonicalDigest, sha256Bytes, sha256Text } from "./digest";
 export {
   CityWorldCompileError, WORLD_COMPILER_V1, compileCityWorld, compileWorld, compileWorldResult,

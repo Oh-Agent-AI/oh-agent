@@ -18,6 +18,7 @@ await build({
     authoring: "src/authoring.ts", validate: "src/validateEntry.ts", testing: "src/testing.ts",
     gate: "src/gate.ts", embeddedGate: "src/embeddedGate.ts", sceneRuntime: "src/sceneRuntime.ts",
     layoutAdapter: "src/layoutAdapter.ts", scale: "src/scale.ts", generatorVersion: "src/generatorVersion.ts",
+    detMath: "src/detMath.ts",
     planPatch: "src/planPatch.ts", viewportEngine: "src/viewportEngine.ts",
     committedScene: "src/committedScene.ts",
     assetRecipe: "src/assetRecipe.ts",

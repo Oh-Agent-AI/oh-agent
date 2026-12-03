@@ -58,6 +58,10 @@
       "types": "./dist/types/scale.d.ts",
       "import": "./dist/scale.js"
     },
+    "./det-math": {
+      "types": "./dist/types/detMath.d.ts",
+      "import": "./dist/detMath.js"
+    },
     "./plan-patch": {
       "types": "./dist/types/planPatch.d.ts",
       "import": "./dist/planPatch.js"
