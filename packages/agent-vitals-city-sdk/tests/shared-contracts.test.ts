@@ -22,10 +22,11 @@ const packageJson = JSON.parse(fs.readFileSync(`${packageRoot}/package.json`, "u
 
 test("package identity and all public entry points expose compatible built artifacts", async () => {
   assert.equal(packageJson.name, "@oh-agent/city-sdk");
-  assert.deepEqual(Object.keys(packageJson.exports).sort(), [".", "./authoring", "./contracts", "./embedded-gate", "./gate", "./generator-version", "./layout-adapter", "./runtime", "./scale", "./scene-runtime", "./testing", "./validate"]);
-  const [rootBuild, contracts, authoring, validation, testing, runtime, gate, embeddedGate, sceneRuntime, layoutAdapter, scale, generatorVersion] = await Promise.all([
+  assert.deepEqual(Object.keys(packageJson.exports).sort(), [".", "./authoring", "./contracts", "./embedded-gate", "./gate", "./generator-version", "./layout-adapter", "./plan-patch", "./runtime", "./scale", "./scene-runtime", "./testing", "./validate", "./viewport-engine"]);
+  const [rootBuild, contracts, authoring, validation, testing, runtime, gate, embeddedGate, sceneRuntime, layoutAdapter, scale, generatorVersion, planPatch, viewportEngine] = await Promise.all([
     import("../dist/index.js"), import("../dist/contracts.js"), import("../dist/authoring.js"),
     import("../dist/validate.js"), import("../dist/testing.js"), import("../dist/runtime.js"), import("../dist/gate.js"), import("../dist/embeddedGate.js"), import("../dist/sceneRuntime.js"), import("../dist/layoutAdapter.js"), import("../dist/scale.js"), import("../dist/generatorVersion.js"),
+    import("../dist/planPatch.js"), import("../dist/viewportEngine.js"),
   ]);
   assert.equal(typeof rootBuild.compileWorld, "function");
   assert.deepEqual(contracts.WORLD_CAPABILITIES_V2, WORLD_CAPABILITIES_V2);
@@ -44,6 +45,8 @@ test("package identity and all public entry points expose compatible built artif
   assert.equal(scale.toMeters(2), 4);
   assert.equal(typeof layoutAdapter.createCityLayoutSdkView, "function");
   assert.equal(generatorVersion.CITY_GENERATOR_VERSION, 7);
+  assert.equal(planPatch.PLAN_PATCH_VERSION, 1);
+  assert.equal(Object.keys(viewportEngine).length, 0, "viewport-engine is a types-only contract entry");
 });
 
 test("legacy runtime imports and root exports retain their V1 surface", () => {

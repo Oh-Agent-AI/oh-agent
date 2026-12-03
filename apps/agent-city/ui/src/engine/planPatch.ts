@@ -38,7 +38,12 @@ import { bridgeChain, buildingRect, clearanceRoads, edgeLocked, parcelIndex, qua
 export type { SiteOp } from "./planSites";
 export type { TerrainOp } from "./surface/terrainOps";
 
-export const PLAN_PATCH_VERSION = 1;
+// 补丁契约（PlanPatchV1 与各类操作日志）单源自 city-sdk/plan-patch，这里 re-export 保持兼容；
+// 套用、宽容校验与重定位等实现仍在本文件、planSites.ts 与 planRemap.ts。
+import { PLAN_PATCH_VERSION } from "@oh-agent/city-sdk/plan-patch";
+import type { HighwayOp, PatchStaleEntry, PlanPatchV1, RoadOp } from "@oh-agent/city-sdk/plan-patch";
+export { PLAN_PATCH_VERSION } from "@oh-agent/city-sdk/plan-patch";
+export type { HighwayOp, PatchStaleEntry, PlanPatchV1, RoadOp } from "@oh-agent/city-sdk/plan-patch";
 
 export { CITY_GENERATOR_VERSION } from "@oh-agent/city-sdk/generator-version";
 
@@ -48,65 +53,6 @@ export const patchGeneratorVersion = (patch: Pick<PlanPatchV1, "generatorVersion
 /** 补丁的 id 是否还对得上当前生成器：档位与生成器版本都一致。不一致时整份不套用，先重定位（planRemap.ts）。 */
 export const patchMatchesLayout = (patch: Pick<PlanPatchV1, "scaleTier" | "generatorVersion">, scaleTier: number): boolean =>
   patch.scaleTier === scaleTier && patchGeneratorVersion(patch) === CITY_GENERATOR_VERSION;
-
-/** 道路操作日志的一项。node/edge 是**执行当时**的当前 id。 */
-export type RoadOp =
-  /** anchor：写下时被引用对象的位置（路段折线中点 / 路口坐标），跨档重定位用（路线图 SPEC P0-2）。旧存档没有，按 id 里的坐标推。 */
-  | { t: "drop"; edge: string; anchor?: Vec2 }
-  | { t: "move"; node: string; to: Vec2; anchor?: Vec2 }
-  /** 新增一段直路。端点吸附规则见 resolveEndpoint：靠近路口 → 接到路口；落在路段中间 → 把该路段拆成两半；否则新建路口。
-   *  purpose=waterfront：滨海大道（与生成器的环岛滨海路同级，沿它铺滨海景观带）。
-   *  起点是一条路的尽头且新路拐弯时，重放会在拐角处自动倒圆（filletAt，SPEC §17.3）。 */
-  /** via：弧线经过点（二次贝塞尔，planGeometry.curvePoints）；缺省是直路。弧线不倒圆、不架桥（过河用直线）。 */
-  | { t: "add"; from: Vec2; to: Vec2; width: number; purpose?: "waterfront"; via?: Vec2 }
-  /** 改已有路段的路型（路线图 P1-4）：宽度 5/8/12 与用途（purpose 缺省 = 普通路，写了 waterfront = 滨海大道）。
-   *  记的是**目标状态**不是增量，重放幂等；同一条路的一整段（run）在编辑器里一步写成几条、同一步撤销。桥面不能改。 */
-  | { t: "restyle"; edge: string; width: number; purpose?: "waterfront"; anchor?: Vec2 };
-
-/**
- * 高架操作日志（SPEC §17.2）。高架（layout.highways）是独立于地面路网的折线：渲染层两端各 90 平滑落地成匝道、
- * 中段架在 8.2 高，桥墩可以立在河里——所以它也是本期唯一能过河的路。
- *   add：一条新高架（≥ 2 点）；首/尾点落在已有高架的开口端附近就接上去，接缝处不会凭空多出两段匝道。
- *   cut：在 at 处切掉一截（最长 VIADUCT_CUT），一条高架断成两条，各自在断口落地成匝道。
- */
-export type HighwayOp = { t: "add"; points: Vec2[] } | { t: "cut"; at: Vec2 };
-
-export type PlanPatchV1 = {
-  version: 1;
-  seed: number;
-  /** 补丁写下时的规模档位。跨档（岛放大、地块与节点重排）后按坐标重定位到新档（planRemap.ts，路线图 SPEC P0-2）；
-   *  未重定位前套用时整份报 tier-changed。 */
-  scaleTier: number;
-  /** 写下时的生成器版本（generatorVersion.ts）。路口/路段/地块 id 是「某版生成器在某档」的产物，版本不符同跨档：
-   *  先重定位再套用。旧存档没有，按 1 读（patchGeneratorVersion）。 */
-  generatorVersion?: number;
-  /** 写下时的岛半径（重定位的缩放比 = 新半径 / 旧半径）。旧存档没有，退回 √(新档/旧档)。 */
-  islandRadius?: number;
-  updatedAt: number;
-  /** 道路操作日志，按顺序重放。 */
-  roadOps: RoadOp[];
-  /** 高架操作日志（可缺省，旧存档没有这一项）。 */
-  highwayOps?: HighwayOp[];
-  /** 设施（公共设施/花园/城区地标/背景楼）操作日志，按顺序重放，带位置校验（docs/…SPEC §14）。 */
-  siteOps: SiteOp[];
-  /** 会话楼 id（session_ref）→ 新地块 id（Parcel.id）。 */
-  buildingMoves: Record<string, string>;
-  /** 移楼目标地块写下时的中心（跨档重定位用）。不进指纹——锚点不影响重放。 */
-  moveAnchors?: Record<string, Vec2>;
-  /** 压制的背景楼 id（"context:<parcelId>"，M3）。 */
-  suppressedContext: string[];
-  /** 玩家土方（docs/CITY_REPAIR_TERRAIN_GRADING_SPEC.md），按顺序叠加；可缺省，旧存档没有这一项。 */
-  terrainOps?: TerrainOp[];
-};
-
-/** 条目无法套用的原因——诚实降级：丢弃 + 上报，绝不猜测替代目标。 */
-export type PatchStaleEntry = {
-  kind: "building-move" | "road-drop" | "road-move" | "road-add" | "road-restyle" | "site-remove" | "site-move" | "context-suppress" | "highway-add" | "highway-cut" | "terrain-op";
-  id: string;
-  reason: "non-standard-width" | "missing-node" | "missing-edge" | "missing-parcel" | "unknown-building" | "missing-context" | "locked-edge" | "parcel-occupied" | "node-collision" | "tier-changed" | "generator-changed" | "edge-exists" | "degenerate" | "unknown-site" | "site-changed" | "missing-target" | "target-occupied" | "site-blocked" | "missing-highway" | "road-in-water"
-    | "terrain-invalid" | "terrain-too-large" | "terrain-ramp-too-short" | "terrain-ramp-too-steep" | "terrain-on-water" | "terrain-too-many";
-  detail: string;
-};
 
 export type PatchedLayout = { layout: CityLayout; stale: PatchStaleEntry[]; patchHash: string };
 

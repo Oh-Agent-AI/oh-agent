@@ -58,6 +58,14 @@
       "types": "./dist/types/scale.d.ts",
       "import": "./dist/scale.js"
     },
+    "./plan-patch": {
+      "types": "./dist/types/planPatch.d.ts",
+      "import": "./dist/planPatch.js"
+    },
+    "./viewport-engine": {
+      "types": "./dist/types/viewportEngine.d.ts",
+      "import": "./dist/viewportEngine.js"
+    },
     "./generator-version": {
       "types": "./dist/types/generatorVersion.d.ts",
       "import": "./dist/generatorVersion.js"

@@ -11,7 +11,8 @@ import type { ProjectSceneView } from "../preview/projectSceneView";
 
 export type PreviewViewportSource = "base" | "draft" | "agent";
 import { CITY_GENERATOR_VERSION } from "@oh-agent/city-sdk/generator-version";
-import type { PlanPatchV1 } from "../../../../../agent-city/ui/src/engine/planPatch";
+// 补丁契约单源自 city-sdk/plan-patch；规划补丁引擎本体仍归 agent-city。
+import type { PlanPatchV1 } from "@oh-agent/city-sdk/plan-patch";
 
 import { SceneTargetPicker } from "./SceneTargetPicker";
 import { committedCityScene, selectCityScene } from "./committedCityScene";

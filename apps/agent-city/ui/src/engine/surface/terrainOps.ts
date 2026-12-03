@@ -13,15 +13,12 @@
  * - 近水 0–SHORE_FADE 的岸线同样淡入（同 roadLandingGrading 的 smooth(raw/0.2)），水线处连续。
  */
 import { DetMath as Math } from "../detMath";
-import type { TerrainField, Vec2 } from "../cityLayout";
+import type { TerrainField } from "../cityLayout";
+// TerrainOp 契约单源自 city-sdk/plan-patch；applyTerrainOps / regrade 等实现仍在本文件。
+import type { TerrainOp } from "@oh-agent/city-sdk/plan-patch";
+export type { TerrainOp, TerrainPadOp, TerrainRampOp } from "@oh-agent/city-sdk/plan-patch";
 
 export const TERRAIN_OPS_VERSION = 1;
-
-/** 平台：圆心 at、半径 radius 内拉到 height，外圈 falloff 内平滑过渡回下层地形。 */
-export type TerrainPadOp = { t: "pad"; at: Vec2; radius: number; falloff: number; height: number };
-/** 坡道：沿 from→to、宽 width 的带子拉成从 from.h 到 to.h 的直线坡，两侧与两端 falloff 内过渡。 */
-export type TerrainRampOp = { t: "ramp"; from: Vec2 & { h: number }; to: Vec2 & { h: number }; width: number; falloff: number };
-export type TerrainOp = TerrainPadOp | TerrainRampOp;
 
 export const TERRAIN_OP_LIMITS = Object.freeze({
   maxOps: 64,

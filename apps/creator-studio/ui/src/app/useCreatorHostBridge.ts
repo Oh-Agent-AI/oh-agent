@@ -40,18 +40,18 @@ import type { AgentApprovalGate, AgentCommit } from "../features/agent/agentAppr
 import type { ApplyProject, CityDiagnosticContext, CityViewOpenResult, CityViewStatus, Project, StudioPanel } from "../contracts/creatorStudio";
 import { estimateVehiclePerformanceV1, validateCityInstance, validateCityInstanceWithSceneOverlay, validateCityLayoutScope, validateMiniGamePack, validateMount, validateSceneDraft, validateVehicleProfileV1, validateWorldPlanPatch, type CityInstanceV1, type CityWorldProfileV1 } from "@oh-agent/city-sdk";
 import { createCreatorLayoutSnapshot, createScopedCreatorLayoutSnapshot } from "@oh-agent/city-sdk/layout-adapter";
-import type { CaptureCameraRequest } from "../../../../agent-city/ui/src/engine/CityEngine";
-import type { CityEngine } from "../../../../agent-city/ui/src/engine/CityEngine";
+// 视口引擎与捕获契约经 city-sdk 的中立宿主 port 引用；真实渲染实现仍归 agent-city。
+import type { CaptureCameraRequest, ViewportEngine } from "@oh-agent/city-sdk/viewport-engine";
 import { CITY_GENERATOR_VERSION } from "@oh-agent/city-sdk/generator-version";
 
 type CreatorHostBridgeOptions = Readonly<{
   projectRef: RefObject<Project | null>;
   applyRef: RefObject<ApplyProject>;
-  studioEngineRef: RefObject<CityEngine | null>;
-  isolatedProjectEngineRef: RefObject<CityEngine | null>;
+  studioEngineRef: RefObject<ViewportEngine | null>;
+  isolatedProjectEngineRef: RefObject<ViewportEngine | null>;
   baseViewportStatusRef: RefObject<CityViewStatus>;
   draftCityViewRef: RefObject<CityInstanceV1 | null>;
-  draftEngineRef: RefObject<CityEngine | null>;
+  draftEngineRef: RefObject<ViewportEngine | null>;
   draftViewStatusRef: RefObject<CityViewStatus>;
   draftViewFailureRef: RefObject<string | undefined>;
   draftDiagnosticsRef: RefObject<CityDiagnosticContext | null>;

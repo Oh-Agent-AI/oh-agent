@@ -69,25 +69,12 @@ import { markPreviewEntityObject, previewEntityMetadata, PreviewDecorRegistry, P
 
 import type { CityEntitySelection } from "@oh-agent/city-sdk/scene-runtime";
 export type { CityEntitySelection } from "@oh-agent/city-sdk/scene-runtime";
+// 视口宿主契约与捕获 DTO 单源自 city-sdk/viewport-engine；CityEngine 以结构兼容满足 ViewportEngine port，
+// 渲染实现仍在本文件。这里 re-export 保持既有导入方兼容。
+import type { CaptureCameraRequest, CaptureFrameResult } from "@oh-agent/city-sdk/viewport-engine";
+export type { CaptureCameraRequest, CaptureFrameResult } from "@oh-agent/city-sdk/viewport-engine";
 
 export type CityCreatorSkinId = CitySkinPackIdV1;
-/** 视口捕获结果：不可用与超预算必须可区分，调用方按 code 映射 MCP 错误。 */
-export type CaptureFrameResult =
-  | { ok: true; dataUrl: string; width: number; height: number; downscaled: boolean;
-      camera: Readonly<{ position: readonly number[]; target: readonly number[] }> }
-  | { ok: false; code: "creator_capture_unavailable" | "creator_capture_budget_exceeded" | "creator_capture_focus_unavailable" };
-/**
- * 捕获时的临时相机（2026-12-01）：只在取帧的这一帧生效，取完恢复原相机，
- * 不劫持用户视口。`focusObjectId` 按对象包围盒对焦（与 UI「定位」同一套几何），
- * `target + distanceM` 用于对准场景里的点；两者互斥。
- */
-export type CaptureCameraRequest = Readonly<{
-  focusObjectId?: string;
-  target?: readonly [number, number, number];
-  distanceM?: number;
-  azimuthDeg?: number;
-  elevationDeg?: number;
-}>;
 export type CityCreatorSkinOverrideToken = Readonly<{
   owner: symbol;
   serial: number;
