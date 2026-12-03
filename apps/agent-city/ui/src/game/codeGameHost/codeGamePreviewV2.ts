@@ -1,11 +1,11 @@
 import type { Object3D } from "three";
-import type { CodeGameManifestV2 } from "../../../../../../packages/city-game-sdk/src/protocol/manifestV2";
-import { createGameAccessV1, type HostGrantV1 } from "../../../../../../packages/city-game-sdk/src/protocol/access";
-import { createSnapshotWorldAPIV2 } from "../../../../../../packages/city-game-sdk/src/host/snapshotWorld";
-import { defineGameV2, type DialogueAPIV1, type StoryEventAPIV1 } from "../../../../../../packages/city-game-sdk/src/api/v2";
+import type { CodeGameManifestV2 } from "@oh-agent/city-game-sdk/protocol";
+import { createGameAccessV1, type HostGrantV1 } from "@oh-agent/city-game-sdk/protocol";
+import { createSnapshotWorldAPIV2 } from "@oh-agent/city-game-sdk/host";
+import { defineGameV2, type DialogueAPIV1, type StoryEventAPIV1 } from "@oh-agent/city-game-sdk";
 import type { CodeGameTelemetryV2 } from "./codeGameSessionV2";
 import { CodeGameRunV2 } from "./codeGameSessionV2";
-import { InstalledGameRegistryV1, InteractionRouter, type GameLaunchRequestV1 } from "../../../../../../packages/agent-vitals-city-game-runtime/src/interaction";
+import { InstalledGameRegistryV1, InteractionRouter, type GameLaunchRequestV1 } from "@agent-vitals/city-game-runtime";
 import { createCitySnapshotV4 } from "./citySnapshot";
 import { citySnapshotExportPayload, shouldExportCitySnapshot, type SnapshotBootV1 } from "./citySnapshotExport";
 import { createThreeCodeGameRender } from "./threeRenderPort";

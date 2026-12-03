@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { Object3D } from "three";
-import type { GameTelemetryV1 } from "../../../../../../packages/city-game-sdk/src/host/types";
-import { isGameDefinitionV1 } from "../../../../../../packages/city-game-sdk/src/api/defineGame";
-import type { CodeGameManifest } from "../../../../../../packages/city-game-sdk/src/protocol/manifestV2";
-import { validateCodeGameManifest } from "../../../../../../packages/city-game-sdk/src/protocol/manifestV2";
+import type { GameTelemetryV1 } from "@oh-agent/city-game-sdk/host";
+import { isGameDefinitionV1 } from "@oh-agent/city-game-sdk";
+import type { CodeGameManifest } from "@oh-agent/city-game-sdk/protocol";
+import { validateCodeGameManifest } from "@oh-agent/city-game-sdk/protocol";
 import { publish } from "../../host";
 import type { CityEngine } from "../../engine/CityEngine";
 import type { CityActivityCoordinator } from "../activity/CityActivityCoordinator";
@@ -13,7 +13,7 @@ import { CodeGameRunV2, type CodeGameTelemetryV2 } from "./codeGameSessionV2";
 import { canExportCitySnapshot, exportCitySnapshotOnce, startCodeGamePreviewV2 } from "./codeGamePreviewV2";
 import { createCitySnapshotV4 } from "./citySnapshot";
 import { previewSnapshotIdentity, type SnapshotBootV1 } from "./citySnapshotExport";
-import type { DialogueAPIV1 } from "../../../../../../packages/city-game-sdk/src/api/v2";
+import type { DialogueAPIV1 } from "@oh-agent/city-game-sdk";
 
 export type CodeGameDialogueStateV1 = Parameters<DialogueAPIV1["open"]>[0];
 import { createThreeCodeGameRender } from "./threeRenderPort";

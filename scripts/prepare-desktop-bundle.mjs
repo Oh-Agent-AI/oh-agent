@@ -39,9 +39,9 @@ runNpm(["--prefix", "apps/desktop/ui-dev", "run", "build:react"], {
   }
 }
 
-// City 插件会把 packages/city-game-sdk 的源码编进 Vite（snapshotWorld.ts）。
-// Node 从该文件所在包向上解析 @oh-agent/city-sdk，不会进入
-// apps/agent-city/ui/node_modules。lockfile 把 file: 依赖装成符号链接，
+// PR-4 解耦后 agent-city 经公开入口消费 city-game-sdk 的 dist（不再把它的源码
+// 编进 Vite），dist 必须在插件构建前存在。Node 从该包向上解析 @oh-agent/city-sdk，
+// 不会进入 apps/agent-city/ui/node_modules；lockfile 把 file: 依赖装成符号链接，
 // 所以 city-sdk 必须已经构建。3fc7e243 的 CI Linux/Windows 包在身份检查
 // 通过后死在这里；同一 SHA 的本地正式包是因为打包前额外执行了
 // `npm ci --prefix packages/city-game-sdk` 才过的。
@@ -49,6 +49,7 @@ runNpm(["--prefix", "apps/desktop/ui-dev", "run", "build:react"], {
   const gameSdk = path.join(repo, "packages/city-game-sdk");
   if (existsSync(path.join(gameSdk, "package.json"))) {
     runNpm(["ci"], { cwd: gameSdk, stdio: "inherit" });
+    runNpm(["run", "build"], { cwd: gameSdk, stdio: "inherit" });
   }
 }
 

@@ -52,7 +52,7 @@ import { ORNITHOPTER_VEHICLE_PRESET_V1 } from "@oh-agent/city-sdk";
 import { createMiamiActivityEntries } from "./game/runtime/miamiActivityEntries";
 import { createMiamiGameRuntimeRegistry } from "./game/runtime/miamiActivityHost";
 import { CityInteractionRuntime } from "./game/runtime/cityInteractionRuntime";
-import type { GameRuntimeHandleV1, GameRuntimeRegistryV1, GameRuntimeTelemetryV1, MiamiActivityIdV1 } from "../../../../packages/agent-vitals-city-game-runtime/src/index";
+import type { GameRuntimeHandleV1, GameRuntimeRegistryV1, GameRuntimeTelemetryV1, MiamiActivityIdV1 } from "@agent-vitals/city-game-runtime";
 import { DrivingHud } from "./game/DrivingHud";
 import type { PlayTarget } from "./engine/render/playableVehicles";
 import { useRoadAudit } from "./game/useRoadAudit";

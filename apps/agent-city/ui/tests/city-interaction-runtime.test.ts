@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { CityInteractionRuntime } from "../src/game/runtime/cityInteractionRuntime";
-import { InteractionRouter, type GameLaunchRequestV1 } from "../../../../packages/agent-vitals-city-game-runtime/src/interaction";
+import { InteractionRouter, type GameLaunchRequestV1 } from "@agent-vitals/city-game-runtime";
 import type { CityLayout } from "../src/engine/cityLayout";
 import type { CityLayoutSdkViewV1 } from "../src/engine/sdk/cityLayoutAdapter";
 

@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
-import type { EntitySnapshotV1 } from "../../../../packages/city-game-sdk/src/api/types.ts";
+import type { EntitySnapshotV1 } from "@oh-agent/city-game-sdk";
 import type { CodeGameCameraPoseV1, CodeGameSceneLeaseV1 } from "../src/game/codeGameHost/codeGameSession.ts";
 import { createThreeCodeGameRender } from "../src/game/codeGameHost/threeRenderPort.ts";
-import { GameSdkError } from "../../../../packages/city-game-sdk/src/protocol/errors.ts";
+import { GameSdkError } from "@oh-agent/city-game-sdk/protocol";
 
 /**
  * The render port is the only Three-aware piece of the code-game host. Its

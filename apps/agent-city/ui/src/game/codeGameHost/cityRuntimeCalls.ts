@@ -1,6 +1,6 @@
 import { invokeHost } from "../../host";
 import type { CityTemporalSnapshotV1 } from "@oh-agent/city-sdk/contracts";
-import type { StoryEventRuleV1 } from "../../../../../../packages/city-game-sdk/src/api/v2";
+import type { StoryEventRuleV1 } from "@oh-agent/city-game-sdk";
 
 type PluginResponse<T> = { version: number; requestId: string; ok: boolean; result?: T; error?: { code: string } };
 export type CityGameRunHandleV1 = Readonly<{ runId: string; cityId: string; gameId: string; storyId?: string; storyRunId?: string; playerScope: Readonly<{ playerId: string; kind: "local-profile" | "preview" }>; status: "active" }>;

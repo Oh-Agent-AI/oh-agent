@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { validateCityWorldSnapshot } from "@oh-agent/city-sdk";
 import { createCitySnapshotV4 } from "../src/game/codeGameHost/citySnapshot";
-import { createSnapshotWorldAPIV2 } from "../../../../packages/city-game-sdk/src/host/snapshotWorld";
+import { createSnapshotWorldAPIV2 } from "@oh-agent/city-game-sdk/host";
 import type { CityLayout } from "../src/engine/cityLayout";
 import { createCityLayoutSdkView, type CityLayoutSdkViewV1 } from "../src/engine/sdk/cityLayoutAdapter";
 

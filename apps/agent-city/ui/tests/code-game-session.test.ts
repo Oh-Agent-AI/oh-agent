@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { defineGame } from "../../../../packages/city-game-sdk/src/api/defineGame.ts";
-import type { GameDefinitionV1 } from "../../../../packages/city-game-sdk/src/api/defineGame.ts";
-import { GameSdkError } from "../../../../packages/city-game-sdk/src/protocol/errors.ts";
-import { createGameTestWorld, createTestManifest } from "../../../../packages/city-game-sdk/src/testing/index.ts";
+import { defineGame } from "@oh-agent/city-game-sdk";
+import type { GameDefinitionV1 } from "@oh-agent/city-game-sdk";
+import { GameSdkError } from "@oh-agent/city-game-sdk/protocol";
+import { createGameTestWorld, createTestManifest } from "@oh-agent/city-game-sdk/testing";
 import {
   CodeGameRunV1,
   type CodeGameActivityCoordinatorV1,

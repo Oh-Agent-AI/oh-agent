@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createCityLayoutWorldSourceV1 } from "../src/game/codeGameHost/cityWorldSource.ts";
-import type { CityLayoutSnapshotV3 } from "../../../../packages/agent-vitals-city-sdk/src/types.ts";
+import type { CityLayoutSnapshotV3 } from "@oh-agent/city-sdk";
 
 /**
  * The layout snapshot is the only trusted topology a published code game has:

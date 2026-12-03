@@ -2,7 +2,7 @@ import type {
   CityAnchorV1,
   CityAnchorLinkV1,
   CityLayoutSnapshotV3,
-} from "../../../../../../packages/agent-vitals-city-sdk/src/types";
+} from "@oh-agent/city-sdk";
 import type {
   RouteV1,
   TerrainSampleV1,
@@ -10,8 +10,8 @@ import type {
   WorldAnchorV1,
   WorldBoundsV1,
   WorldObjectV1,
-} from "../../../../../../packages/city-game-sdk/src/api/types";
-import type { WorldSourceV1 } from "../../../../../../packages/city-game-sdk/src/host/types";
+} from "@oh-agent/city-game-sdk";
+import type { WorldSourceV1 } from "@oh-agent/city-game-sdk/host";
 
 /**
  * Projects a published City layout snapshot into the SDK's WorldSource.

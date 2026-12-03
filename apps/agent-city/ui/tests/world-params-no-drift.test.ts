@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { buildGeographyWithGenerator, validateGeographyBuildOptions } from "../src/engine/planner/geography.ts";
-import { ARID_DUNES_WORLD_V2 } from "../../../../packages/agent-vitals-city-sdk/src/worldParameters.ts";
+import { ARID_DUNES_WORLD_V2 } from "@oh-agent/city-sdk";
 
 // 无漂移锁步（CITY_WORLD_DIVERSIFICATION_SDK_SPEC S1）：世界参数契约落地后，
 // 「省略 diversity」与「v2 全默认」必须与既有沙漠世界逐位一致。这里的黄金哈希

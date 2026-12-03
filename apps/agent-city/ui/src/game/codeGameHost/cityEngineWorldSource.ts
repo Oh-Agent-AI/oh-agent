@@ -5,8 +5,8 @@ import type {
   WorldAnchorV1,
   WorldBoundsV1,
   WorldObjectV1,
-} from "../../../../../../packages/city-game-sdk/src/api/types";
-import type { WorldSourceV1 } from "../../../../../../packages/city-game-sdk/src/host/types";
+} from "@oh-agent/city-game-sdk";
+import type { WorldSourceV1 } from "@oh-agent/city-game-sdk/host";
 import type { CityBlock, RoadEdge, RoadNode, TerrainField } from "../../engine/cityLayout";
 
 /**

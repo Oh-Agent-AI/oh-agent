@@ -1,12 +1,12 @@
-import type { GameDefinitionV1 } from "../../../../../../packages/city-game-sdk/src/api/defineGame";
-import { CodeGameHostV1 } from "../../../../../../packages/city-game-sdk/src/host/codeGameHost";
+import type { GameDefinitionV1 } from "@oh-agent/city-game-sdk";
+import { CodeGameHostV1 } from "@oh-agent/city-game-sdk/host";
 import type {
   GameTelemetryV1,
   RenderPortV1,
   WorldSourceV1,
-} from "../../../../../../packages/city-game-sdk/src/host/types";
-import type { CodeGameManifestV1 } from "../../../../../../packages/city-game-sdk/src/protocol/manifest";
-import { GameSdkError, asGameSdkError } from "../../../../../../packages/city-game-sdk/src/protocol/errors";
+} from "@oh-agent/city-game-sdk/host";
+import type { CodeGameManifestV1 } from "@oh-agent/city-game-sdk/protocol";
+import { GameSdkError, asGameSdkError } from "@oh-agent/city-game-sdk/protocol";
 import { FixedStepClock } from "../runtime/FixedStepClock";
 
 /**

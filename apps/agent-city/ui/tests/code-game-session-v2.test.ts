@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { compileWorldFixtureV1 } from "@oh-agent/city-sdk/testing";
-import { defineGameV2 } from "../../../../packages/city-game-sdk/src/api/v2";
-import { createSnapshotWorldAPIV2 } from "../../../../packages/city-game-sdk/src/host/snapshotWorld";
-import { createGameAccessV1, type HostGrantV1 } from "../../../../packages/city-game-sdk/src/protocol/access";
-import { validateCodeGameManifestV2 } from "../../../../packages/city-game-sdk/src/protocol/manifestV2";
+import { defineGameV2 } from "@oh-agent/city-game-sdk";
+import { createSnapshotWorldAPIV2 } from "@oh-agent/city-game-sdk/host";
+import { createGameAccessV1, type HostGrantV1 } from "@oh-agent/city-game-sdk/protocol";
+import { validateCodeGameManifestV2 } from "@oh-agent/city-game-sdk/protocol";
 import { CodeGameRunV2 } from "../src/game/codeGameHost/codeGameSessionV2";
 import type { CodeGameActivityCoordinatorV1, CodeGameRenderFactoryV1, CodeGameSceneLeaseV1, CodeGameScenePortV1 } from "../src/game/codeGameHost/codeGameSession";
 

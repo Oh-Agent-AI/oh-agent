@@ -12,7 +12,7 @@ import {
   type MiamiLegacyActivityHandleV1,
   type MiamiLegacyActivityHostV1,
   type GameRuntimeResultV1,
-} from "../../../../../../packages/agent-vitals-city-game-runtime/src/index";
+} from "@agent-vitals/city-game-runtime";
 
 export type MiamiActivityEntriesV1 = Readonly<Record<MiamiActivityIdV1,
   () => Promise<GameRuntimeResultV1<MiamiLegacyActivityHandleV1>>>>;

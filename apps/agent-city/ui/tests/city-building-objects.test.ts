@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import { CITY_BUILDING_OBJECT_TYPE, commitCityBuildingObject, importLegacyBuildingOverride, listCityBuildingObjectsByStableRef,
   readCityBuildingObject, type CityBuildingObjectClient } from "../src/data/cityBuildingObjects.ts";
 import { parseKitModel } from "../src/engine/sessionKitConstruction.ts";
+// 深路径留债（解耦边界账本唯一 UI 侧余量）：app-sdk 的 index 依赖
+// src/generated/contracts.js——生成产物在干净 checkout 不存在，且其相对
+// import 用 .js 后缀风格，node/ts-hook 不做 .js→.ts 映射；走公开入口会让
+// 本测试在 CI 的干净检出上挂。等 app-sdk 生成产物进构建序后再改公开入口。
 import { createTypedObjectClient } from "../../../../packages/agent-vitals-app-sdk/src/object-data.ts";
 
 const stableRef = `srp_${"a".repeat(32)}`;

@@ -1,8 +1,8 @@
 import * as THREE from "three";
-import type { EntitySnapshotV1 } from "../../../../../../packages/city-game-sdk/src/api/types";
-import type { RenderPortV1 } from "../../../../../../packages/city-game-sdk/src/host/types";
-import type { CodeGameAssetV1 } from "../../../../../../packages/city-game-sdk/src/protocol/manifest";
-import { GameSdkError } from "../../../../../../packages/city-game-sdk/src/protocol/errors";
+import type { EntitySnapshotV1 } from "@oh-agent/city-game-sdk";
+import type { RenderPortV1 } from "@oh-agent/city-game-sdk/host";
+import type { CodeGameAssetV1 } from "@oh-agent/city-game-sdk/protocol";
+import { GameSdkError } from "@oh-agent/city-game-sdk/protocol";
 import type {
   CodeGameRenderV1,
   CodeGameSceneLeaseV1,

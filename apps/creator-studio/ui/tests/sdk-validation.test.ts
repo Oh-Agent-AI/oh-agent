@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildGameValidation, buildSceneValidation, scopeMismatchEnvelope } from "../src/sdkValidation";
-import { CREATOR_TEMPLATES_V1 } from "../../../../packages/agent-vitals-city-sdk/src/creatorTemplates";
-import { CREATOR_CAPABILITIES_V1 as CAPABILITIES } from "../../../../packages/agent-vitals-city-sdk/src/creatorCapabilities";
+import { CREATOR_TEMPLATES_V1 } from "@oh-agent/city-sdk";
+import { CREATOR_CAPABILITIES_V1 as CAPABILITIES } from "@oh-agent/city-sdk";
 
 /**
  * Studio SDK 预校验信封的单元测试（设计 §5.2，P2 语义搬运）：

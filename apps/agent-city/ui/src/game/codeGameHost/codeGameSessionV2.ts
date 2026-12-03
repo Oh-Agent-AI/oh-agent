@@ -1,9 +1,9 @@
-import type { GameDefinitionV2 } from "../../../../../../packages/city-game-sdk/src/api/v2";
-import type { PlayerScopeV1 } from "../../../../../../packages/agent-vitals-city-sdk/src/contracts";
-import { CodeGameHostV2 } from "../../../../../../packages/city-game-sdk/src/host/codeGameHostV2";
-import type { CodeGameHostOptionsV2, CodeGameHostStatusV2 } from "../../../../../../packages/city-game-sdk/src/host/codeGameHostV2";
-import type { GameTelemetryV1 } from "../../../../../../packages/city-game-sdk/src/host/types";
-import { GameSdkError, asGameSdkError } from "../../../../../../packages/city-game-sdk/src/protocol/errors";
+import type { GameDefinitionV2 } from "@oh-agent/city-game-sdk";
+import type { PlayerScopeV1 } from "@oh-agent/city-sdk/contracts";
+import { CodeGameHostV2 } from "@oh-agent/city-game-sdk/host";
+import type { CodeGameHostOptionsV2, CodeGameHostStatusV2 } from "@oh-agent/city-game-sdk/host";
+import type { GameTelemetryV1 } from "@oh-agent/city-game-sdk/host";
+import { GameSdkError, asGameSdkError } from "@oh-agent/city-game-sdk/protocol";
 import { FixedStepClock } from "../runtime/FixedStepClock";
 import type { CodeGameActivityCoordinatorV1, CodeGameActivityLeaseV1, CodeGameRenderFactoryV1, CodeGameSceneLeaseV1, CodeGameScenePortV1 } from "./codeGameSession";
 

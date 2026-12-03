@@ -1,8 +1,8 @@
 import type { CityTargetRefV1, PlayerScopeV1 } from "@oh-agent/city-sdk/contracts";
-import { validateCodeGameManifestV2, type CodeGameManifestV2 } from "../../../../../../packages/city-game-sdk/src/protocol/manifestV2";
-import { createGameAccessV1, type HostGrantV1 } from "../../../../../../packages/city-game-sdk/src/protocol/access";
-import { InstalledGameRegistryV1, InteractionRouter, type GameLaunchRequestV1 } from "../../../../../../packages/agent-vitals-city-game-runtime/src/interaction";
-import type { CodeGamePresentationV2 } from "../../../../../../packages/city-game-sdk/src/protocol/manifestV2";
+import { validateCodeGameManifestV2, type CodeGameManifestV2 } from "@oh-agent/city-game-sdk/protocol";
+import { createGameAccessV1, type HostGrantV1 } from "@oh-agent/city-game-sdk/protocol";
+import { InstalledGameRegistryV1, InteractionRouter, type GameLaunchRequestV1 } from "@agent-vitals/city-game-runtime";
+import type { CodeGamePresentationV2 } from "@oh-agent/city-game-sdk/protocol";
 import { createCitySnapshotV4 } from "../codeGameHost/citySnapshot";
 import type { CityEngine } from "../../engine/CityEngine";
 
