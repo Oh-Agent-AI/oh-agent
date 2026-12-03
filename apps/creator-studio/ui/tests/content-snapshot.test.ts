@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { inspectInstalledWorld, supportsInstalledWorldGenerator } from "../src/contentSnapshot";
-import { CITY_GENERATOR_VERSION } from "../../../agent-city/ui/src/engine/planPatch";
+import { CITY_GENERATOR_VERSION } from "@oh-agent/city-sdk/generator-version";
 const fixture = JSON.parse(readFileSync(new URL("../../../../fixtures/city-content-v2/integrity-vector.json", import.meta.url), "utf8"));
 const item = { packageId: fixture.manifest.packageId, version: fixture.manifest.version, contentDigest: fixture.manifest.contentDigest, fileCount: 3, byteLength: 100, installedAtMs: 0 };
 test("snapshot checking rejects semantic errors and releases the snapshot", async () => {

@@ -61,7 +61,8 @@ import { useProjectSceneAssets } from "../features/preview/useProjectSceneAssets
 import { useAgentScenePreview } from "../features/preview/useAgentScenePreview";
 import { composeProjectSceneView } from "../features/preview/projectSceneView";
 import { scenePreviewEntityIds, readScenePreviewBaseline } from "../features/preview/scenePreview";
-import { CITY_GENERATOR_VERSION, type PlanPatchV1 } from "../../../../agent-city/ui/src/engine/planPatch";
+import { CITY_GENERATOR_VERSION } from "@oh-agent/city-sdk/generator-version";
+import type { PlanPatchV1 } from "../../../../agent-city/ui/src/engine/planPatch";
 import { SessionSidebar } from "../features/session/SessionSidebar";
 import { useStudioSessions } from "../features/session/useStudioSessions";
 import { useWorkspaceLayout } from "../features/workspace/useWorkspaceLayout";

@@ -1,6 +1,6 @@
 import { inspectContentPackageV2, validateContentPackageManifestV2, validateCityWorldProfile, validateCityProjectAssetCatalog, validateSceneDraft, validateWorldPlanPatch, type ContentPackageManifestV2, type CityWorldProfileV1, type SceneDraftV1, type CityProjectAssetCatalogV1 } from "@oh-agent/city-sdk";
 import type { InstalledContentPackage } from "./installedContent";
-import { CITY_GENERATOR_VERSION } from "../../../agent-city/ui/src/engine/planPatch";
+import { CITY_GENERATOR_VERSION } from "@oh-agent/city-sdk/generator-version";
 
 type Request = (method: string, payload: Record<string, unknown>) => Promise<unknown>;
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);

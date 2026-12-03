@@ -57,6 +57,10 @@
     "./scale": {
       "types": "./dist/types/scale.d.ts",
       "import": "./dist/scale.js"
+    },
+    "./generator-version": {
+      "types": "./dist/types/generatorVersion.d.ts",
+      "import": "./dist/generatorVersion.js"
     }
   },
   "scripts": {

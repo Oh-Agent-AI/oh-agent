@@ -19,7 +19,7 @@ import { cachedPlan, loadCity, repo } from "./city-kit/index.mjs";
 const { createCityPlan: rawPlan, MIAMI_COASTAL, CITY_GENERATOR_VERSION } = await loadCity({
   "engine/cityPlan.ts": ["createCityPlan"],
   "engine/citySeaside.ts": ["MIAMI_COASTAL"],
-  "engine/generatorVersion.ts": ["CITY_GENERATOR_VERSION"],
+  "packages/agent-vitals-city-sdk/src/generatorVersion.ts": ["CITY_GENERATOR_VERSION"],
 });
 const goldenPath = path.join(repo, "golden/city-plan-baseline.json");
 

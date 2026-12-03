@@ -5,7 +5,7 @@ import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "../apps/desktop/ui-dev/node_modules/playwright/index.mjs";
 
-const generatorSource = readFileSync(new URL("../apps/agent-city/ui/src/engine/generatorVersion.ts", import.meta.url), "utf8");
+const generatorSource = readFileSync(new URL("../packages/agent-vitals-city-sdk/src/generatorVersion.ts", import.meta.url), "utf8");
 const generatorVersion = Number(generatorSource.match(/export const CITY_GENERATOR_VERSION = (\d+);/)?.[1]);
 if (!Number.isSafeInteger(generatorVersion)) throw new Error("Current City generator version could not be read");
 

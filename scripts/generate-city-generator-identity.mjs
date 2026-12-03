@@ -5,7 +5,9 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(fileURLToPath(new URL("../apps/agent-city/ui", import.meta.url)));
 const target = path.join(root, "src/engine/generatorIdentity.generated.ts");
-const sources = [path.join(root, "src/engine/cityLayout.ts"), path.join(root, "src/engine/cityPlan.ts"), path.join(root, "src/engine/generatorVersion.ts")];
+const generatorVersionPath = path.join(root, "src/engine/generatorVersion.ts");
+const generatorVersionPackage = path.resolve(root, "../../../packages/agent-vitals-city-sdk/src/generatorVersion.ts");
+const sources = [path.join(root, "src/engine/cityLayout.ts"), path.join(root, "src/engine/cityPlan.ts"), generatorVersionPath];
 function collect(directory) {
   for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
     const full = path.join(directory, entry.name);
@@ -19,7 +21,9 @@ const hash = createHash("sha256");
 for (const source of sources) {
   hash.update(path.relative(root, source).split(path.sep).join("/"));
   hash.update("\0");
-  hash.update(fs.readFileSync(source));
+  // 版本常量已迁入 city-sdk，但摘要标签仍是原引擎路径、内容与原文件一致；
+  // 重定位所有权不得改变生成器身份或使 planner 缓存失效。
+  hash.update(fs.readFileSync(source === generatorVersionPath ? generatorVersionPackage : source));
   hash.update("\0");
 }
 const digest = `sha256:${hash.digest("hex")}`;

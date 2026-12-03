@@ -38,7 +38,7 @@ const inspect = (compiled) => {
 assert.deepEqual(Object.keys(baseline.corrected.fixtures).sort(), ["closed-loop", "wavy-tee"], "only non-flat/closed fixtures may differ from the pre-refactor renderer");
 const kit = await import("./city-kit/index.mjs");
 const { terrainSurfaceHeight, extractMeshBoundaries, ROAD_SURFACE_LIFT, TERRAIN_SEGMENTS, CITY_GENERATOR_VERSION, roadClassSpec } = await kit.loadCity({
-  "engine/surface/terrainSampling.ts": ["terrainSurfaceHeight", "TERRAIN_SEGMENTS"], "engine/generatorVersion.ts": ["CITY_GENERATOR_VERSION"], "engine/roadStandard.ts": ["roadClassSpec"], "engine/surface/meshBoundaries.ts": ["extractMeshBoundaries"], "engine/surface/groundRoadCompiler.ts": ["ROAD_SURFACE_LIFT"] });
+  "engine/surface/terrainSampling.ts": ["terrainSurfaceHeight", "TERRAIN_SEGMENTS"], "packages/agent-vitals-city-sdk/src/generatorVersion.ts": ["CITY_GENERATOR_VERSION"], "engine/roadStandard.ts": ["roadClassSpec"], "engine/surface/meshBoundaries.ts": ["extractMeshBoundaries"], "engine/surface/groundRoadCompiler.ts": ["ROAD_SURFACE_LIFT"] });
 /** Independent of the compiler's own deviation function: dense barycentric samples of every
  * Float32 triangle against the rendered terrain, plus manifold boundaries for every piece. */
 const fitAndTopology = (name, compiled, layout, samples = 5) => {

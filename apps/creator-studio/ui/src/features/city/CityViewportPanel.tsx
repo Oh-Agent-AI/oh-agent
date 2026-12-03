@@ -9,7 +9,8 @@ import { PreviewEntityDiagnosticCard, type PreviewEntityDiagnosticState } from "
 import type { ProjectSceneView } from "../preview/projectSceneView";
 
 export type PreviewViewportSource = "base" | "draft" | "agent";
-import { CITY_GENERATOR_VERSION, type PlanPatchV1 } from "../../../../../agent-city/ui/src/engine/planPatch";
+import { CITY_GENERATOR_VERSION } from "@oh-agent/city-sdk/generator-version";
+import type { PlanPatchV1 } from "../../../../../agent-city/ui/src/engine/planPatch";
 
 import { SceneTargetPicker } from "./SceneTargetPicker";
 import { committedCityScene, selectCityScene } from "./committedCityScene";

@@ -114,6 +114,10 @@ install them.
   Visual boosts and game-specific size policies stay in City Engine.
 - The root entry also exports `hashSeed`, the same FNV-1a function used by
   the City model and layout projections.
+- `@oh-agent/city-sdk/generator-version`: the shared `CITY_GENERATOR_VERSION`
+  compatibility contract used by Studio, Host validation and CityEngine.
+  The generator identity digest still hashes the original engine path label
+  and identical source bytes; moving the constant does not change City identity.
 
 The package is not yet published. Its API is pre-release and may change before
 the first public release. Package validation does not replace manifest digest

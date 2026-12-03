@@ -42,7 +42,7 @@ import { estimateVehiclePerformanceV1, validateCityInstance, validateCityInstanc
 import { createCreatorLayoutSnapshot, createScopedCreatorLayoutSnapshot } from "@oh-agent/city-sdk/layout-adapter";
 import type { CaptureCameraRequest } from "../../../../agent-city/ui/src/engine/CityEngine";
 import type { CityEngine } from "../../../../agent-city/ui/src/engine/CityEngine";
-import { CITY_GENERATOR_VERSION } from "../../../../agent-city/ui/src/engine/planPatch";
+import { CITY_GENERATOR_VERSION } from "@oh-agent/city-sdk/generator-version";
 
 type CreatorHostBridgeOptions = Readonly<{
   projectRef: RefObject<Project | null>;

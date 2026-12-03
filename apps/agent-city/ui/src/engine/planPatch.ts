@@ -29,7 +29,7 @@ import { kindOfWidth, isStandardRoadWidth } from "./roadStandard";
 import { hashSeed, type CityBuilding, type CityModel } from "../cityModel";
 import { clearsHighways, roadNodeId, segmentDistance } from "./cityPlan";
 import type { CityLayout, RoadEdge, RoadNode, Vec2 } from "./cityLayout";
-import { CITY_GENERATOR_VERSION } from "./generatorVersion";
+import { CITY_GENERATOR_VERSION } from "@oh-agent/city-sdk/generator-version";
 import { applySiteOps, type SiteOp } from "./planSites";
 import { regradeRoadLandings } from "./surface/roadLandingGrading";
 import { applyTerrainOps, TERRAIN_OP_LIMITS, terrainOpProblem, terrainOpsTouch, type TerrainOp } from "./surface/terrainOps";
@@ -40,7 +40,7 @@ export type { TerrainOp } from "./surface/terrainOps";
 
 export const PLAN_PATCH_VERSION = 1;
 
-export { CITY_GENERATOR_VERSION } from "./generatorVersion";
+export { CITY_GENERATOR_VERSION } from "@oh-agent/city-sdk/generator-version";
 
 /** 补丁写下时的生成器版本。旧存档没有这一项——它们都写于引入版本戳之前的同一代生成器，按 1 读。 */
 export const patchGeneratorVersion = (patch: Pick<PlanPatchV1, "generatorVersion">): number => patch.generatorVersion ?? 1;
