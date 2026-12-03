@@ -36,5 +36,8 @@
     "./driving/CollisionIndex": "./src/driving/CollisionIndex.ts",
     "./driving/staticSolidContracts": "./src/driving/staticSolidContracts.ts",
     "./driving/audit/contracts": "./src/driving/audit/contracts.ts"
+  },
+  "devDependencies": {
+    "@types/three": "^0.186.0"
   }
 }
