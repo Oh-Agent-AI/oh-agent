@@ -116,6 +116,23 @@ mecha legacy 三件（`monsters/legacy.ts` 等，行为适配非纯转发）；
    ModelView 的 `dev/assetStage` 边已从 app→app 中消除。
    范围外（守卫不扫，登记为债）：scripts/ 顶层验证脚本（工具层）、Rust↔TS 双实现契约
    （§1.2）、`src-tauri/code-game/` 内嵌拷贝（vendored）。
+4. **agent-city 深路径改声明依赖（PR-4，SPEC PR-02 §8.4）**：61 条 `city-game-sdk` /
+   `city-game-runtime` / `city-sdk` 深路径 import 全部改走公开入口
+   （`@oh-agent/city-game-sdk[/host|/protocol|/testing]`、`@agent-vitals/city-game-runtime`、
+   `@oh-agent/city-sdk[/contracts]`），package.json 补声明 `@agent-vitals/city-game-runtime`
+   与 `@oh-agent/city-game-sdk` 两个 file: 依赖——`npm ls` 首次能看见真实依赖面（此前
+   agent-city 的 typecheck 要靠 city-game-sdk 自己的 node_modules 才能过，见 §6 首轮失败）。
+   两个 SDK **零新增导出**（既有 exports 已覆盖全部消费符号）。`file:` 依赖为符号链接，
+   dist 改动实时生效；prepare-desktop-bundle 的 gameSdk 块补 `npm run build`（此前 vite
+   编源码、不需要 dist，切公开入口后必须先建 dist）。留债 5 条（不计入收缩目标）：
+   `mcp/*.mjs` 3 条——bare specifier 解析需要 node_modules 祖先而 `apps/agent-city/mcp`
+   没有（app 级 package.json 或目录迁移后另清）；`ui/scripts/prepare-code-game-preview.ts`
+   1 条——city-game-sdk `files` 白名单不含 scripts/，无法经包入口导入；
+   `tests/city-building-objects.test.ts` 1 条——app-sdk 的 index 依赖 node 环境下必须存在
+   的生成产物 `src/generated/contracts.js`（相对 import 是 `.js` 后缀风格，ts-hook 不映射
+   packages/ 下的 `.js`→`.ts`），走公开入口会在干净检出挂，等 app-sdk 生成产物进构建序后再改。
+   守卫顺带修复一处分类 bug：bare 子路径 `/host` 与 exports 键 `./host` 未归一，公开子路径
+   被误判 internal。台账 130 → 59 条（app→package-internal 66 → 5）。
 
 ## 5. 更新后的迁移执行计划（后续 PR 清单与阻塞项）
 
@@ -128,8 +145,7 @@ mecha legacy 三件（`monsters/legacy.ts` 等，行为适配非纯转发）；
 | PR-1 | 本分支 | asset-runtime 包 + ModelView 修复 + 边界守卫 + 本文档 | 无 | §6 全绿 |
 | PR-2 | studio 消费面收敛第一批 | `cityPlanPreflight` / `contentSnapshot` / `SceneTargetPicker` 的纯计算面下沉 city-sdk（或复用既有导出）；消 app→app 约 8 条 | city-sdk 导出面评审 | 边界 app→app 计数下降；city golden 四组不变 |
 | PR-3 | studio 视口消费收敛 | `CityViewportPanel` / `citySceneCandidateController` / `committedCityScene` 改走 city-engine 候选接口（W05 的 `worldSceneCandidateLayer` 正式化为 city-sdk 导出，非空壳：随本 PR 迁真实代码） | RFC §3.1 依赖方向核对 | Studio 165 测试 + world 系列测试 |
-| PR-4 | agent-city 深路径改声明依赖 | 61 条 `city-game-sdk` / `city-game-runtime` 深路径 → package.json 声明 + 公开入口（city-game-sdk 需补导出 `host/api/protocol` 内 agent-city 实际使用的符号） | PR-2 无关，可并行 | `npm ls` 可见真实依赖；边界 app→package-internal 清零 |
-| PR-5 | runtime 去 Miami 化 | `builtin.ts` / `adapters.ts` 的 Miami 目录与 ornithopter 原型迁回应用侧注册（迁移 SPEC PR-08 的前置） | PR-4 | runtime 零 Miami 标识符（GR-03 等价） |
+| PR-4 ✅ 已落地 | agent-city 深路径改声明依赖（本分支第二批，§4.4；既有 exports 全覆盖、零新增导出） | 61 条 `city-game-sdk` / `city-game-runtime` 深路径 → package.json 声明 + 公开入口（city-game-sdk 需补导出 `host/api/protocol` 内 agent-city 实际使用的符号） | PR-2 无关，可并行 | `npm ls` 可见真实依赖；边界 app→package-internal 66 → 5（余为论证留债） || PR-5 | runtime 去 Miami 化 | `builtin.ts` / `adapters.ts` 的 Miami 目录与 ornithopter 原型迁回应用侧注册（迁移 SPEC PR-08 的前置） | PR-4 | runtime 零 Miami 标识符（GR-03 等价） |
 | PR-6 | desktop 构建期解耦 | embedded gate 的 ENTRY/锁机制参数化（`plugin_host.rs` "creator-studio" 特判一并参数化） | PR-3 | 桌面发布契约 + 嵌入锁步全绿 |
 | PR-7+ | SPEC PR-03（引擎剪 `../game/*`）→ PR-04~07（四游戏外置）→ PR-08（预置安装+删 Miami）→ PR-S（拆仓） | 按既有 SPEC | 各自 SPEC 前置 | GR-01~04 先落库（初始红），逐项转绿 |
 
@@ -160,6 +176,13 @@ R5：在途 preview 隔离 PR 先合入。
 node_modules 未安装即被 tsc 顺着深路径跟进，恰是 §1.1② 「未声明依赖」脆弱性的实证；②
 renderCanvas 批量改写的第一版模式漏掉 `./` 与 `../../` 两种相对形式、且当时的残留检查用了同一
 缺陷模式而未报，改为覆盖全部形式的模式后以穷举 grep 复验归零。
+
+PR-4（第二批）链路：typecheck×2、codeGameHost/runtime 全部消费方测试（13 个测试文件）、
+Studio 全量测试、双 vite 构建、嵌入闸 `--check`、city fast 守卫、四组整城场景 golden
+（逐字节一致）、`verify-city-game-session`、`verify-asset-stage`、边界守卫（59 条账本，
+0 新增）全绿 ✅。过程中一次失败如实记录：`city-building-objects.test.ts` 改走 app-sdk
+公开入口后挂于 `src/generated/contracts.js` 缺失（干净检出无该生成产物，ts-hook 不映射
+packages/ 下 `.js`→`.ts`），回退为深路径留债（§4.4）。
 
 ## 7. 基线全量回归（指令任务 01，独立于本分支）
 
