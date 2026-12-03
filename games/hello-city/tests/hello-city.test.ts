@@ -5,9 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildCodeGame } from "../../../packages/city-game-sdk/scripts/buildGame.ts";
-import { createGameTestWorld } from "../../../packages/city-game-sdk/src/testing/index.ts";
-import type { GameDefinitionV1 } from "../../../packages/city-game-sdk/src/api/defineGame.ts";
-import type { RouteV1 } from "../../../packages/city-game-sdk/src/api/types.ts";
+import { createGameTestWorld } from "@oh-agent/city-game-sdk/testing";
+import type { GameDefinitionV1 } from "@oh-agent/city-game-sdk";
+import type { RouteV1 } from "@oh-agent/city-game-sdk";
 
 const gameDir = fileURLToPath(new URL("../", import.meta.url));
 const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "hello-city-build-"));

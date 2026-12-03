@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 // 对照语义权威:直接 import city-sdk 的 runtime.ts 源文件(经 mecha-ts-hook 解析),
 // 不复制任何 runtime 语义 —— V2 评估器只与它对照,不替代它。
-import { compileRules, createRun, runHeadless } from "../../agent-vitals-city-sdk/src/runtime";
+import { compileRules, createRun, runHeadless } from "@oh-agent/city-sdk/runtime";
 import type { CityGameMountV1, CityLayoutV1, HeadlessTraceStepV1, MiniGamePackV1, PlayerRuleInputV1 } from "@oh-agent/city-sdk";
 import { evaluateRuleAstV2, fromLegacyRuleGraphV1 } from "../src/protocol/ruleAstV2";
 import type { ConditionV2, GameEffectV2, RuleEvalContextV2, RuleTraceStepV2, RuleV2 } from "../src/protocol/ruleAstV2";
