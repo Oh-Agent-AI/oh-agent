@@ -1,6 +1,6 @@
 {
-  "updatedAt": "2026-12-03T03:24:16.774Z",
-  "head": "77b0d678ba54b38e0c252b7e7182fbd1e767482a",
+  "updatedAt": "2026-12-03T03:56:54.526Z",
+  "head": "c46f1fc93219f89eaead31753b1f0e81d6f43b5f",
   "edges": {
     "app->package-internal": [
       "apps/agent-city/mcp/city-game-mcp.mjs -> packages/agent-vitals-city-sdk/src/vehicleProfile.ts",
@@ -40,37 +40,13 @@
       "apps/desktop/src-tauri/tests/remote_gateway_projection_fixture.mjs -> apps/agent-city/ui/src/game/mecha/matchFromSite.ts",
       "apps/desktop/src-tauri/tests/remote_gateway_projection_fixture.mjs -> apps/agent-city/ui/src/game/mecha/rules.ts"
     ],
-    "package->package-internal": [
-      "games/hello-city/tests/hello-city.test.ts -> packages/city-game-sdk/scripts/buildGame.ts",
-      "games/hello-city/tests/hello-city.test.ts -> packages/city-game-sdk/src/api/defineGame.ts",
-      "games/hello-city/tests/hello-city.test.ts -> packages/city-game-sdk/src/api/types.ts",
-      "games/hello-city/tests/hello-city.test.ts -> packages/city-game-sdk/src/testing/index.ts",
-      "packages/agent-vitals-city-game-runtime/src/adapters.ts -> packages/agent-vitals-city-sdk/src/index.ts",
-      "packages/agent-vitals-city-game-runtime/src/builtin.ts -> packages/agent-vitals-city-sdk/src/index.ts",
-      "packages/agent-vitals-city-game-runtime/src/interaction.ts -> packages/agent-vitals-city-sdk/src/contracts.ts",
-      "packages/agent-vitals-city-game-runtime/src/interaction.ts -> packages/agent-vitals-city-sdk/src/package.ts",
-      "packages/agent-vitals-city-game-runtime/src/interaction.ts -> packages/city-game-sdk/src/protocol/access.ts",
-      "packages/agent-vitals-city-game-runtime/src/interaction.ts -> packages/city-game-sdk/src/protocol/installedGame.ts",
-      "packages/agent-vitals-city-game-runtime/src/interaction.ts -> packages/city-game-sdk/src/protocol/manifestV2.ts",
-      "packages/agent-vitals-city-game-runtime/src/registry.ts -> packages/agent-vitals-city-sdk/src/index.ts",
-      "packages/agent-vitals-city-game-runtime/src/types.ts -> packages/agent-vitals-city-sdk/src/index.ts",
-      "packages/agent-vitals-city-game-runtime/tests/adapters.test.ts -> packages/agent-vitals-city-sdk/src/index.ts",
-      "packages/agent-vitals-city-game-runtime/tests/interaction.test.ts -> packages/city-game-sdk/src/protocol/access.ts",
-      "packages/agent-vitals-city-game-runtime/tests/interaction.test.ts -> packages/city-game-sdk/src/protocol/installedGame.ts",
-      "packages/agent-vitals-city-game-runtime/tests/interaction.test.ts -> packages/city-game-sdk/src/protocol/manifestV2.ts",
-      "packages/city-game-sdk/tests/rule-ast-v2.test.ts -> packages/agent-vitals-city-sdk/src/runtime.ts"
-    ],
     "package->package-undeclared": [
       "packages/city-game-sdk/tests/build-artifact.test.ts -> @oh-agent/city-game-sdk",
       "packages/city-game-sdk/tests/scenario.test.ts -> @oh-agent/city-game-sdk"
     ],
-    "game->package-undeclared": [
-      "games/tower-defense/src/index.ts -> @oh-agent/city-game-sdk"
-    ],
-    "game->package-internal": [
-      "games/tower-defense/tests/tower-defense.test.ts -> packages/city-game-sdk/scripts/buildGame.ts",
-      "games/tower-defense/tests/tower-defense.test.ts -> packages/city-game-sdk/src/api/defineGame.ts",
-      "games/tower-defense/tests/tower-defense.test.ts -> packages/city-game-sdk/src/testing/index.ts"
+    "package->package-internal": [
+      "games/hello-city/tests/hello-city.test.ts -> packages/city-game-sdk/scripts/buildGame.ts",
+      "games/tower-defense/tests/tower-defense.test.ts -> packages/city-game-sdk/scripts/buildGame.ts"
     ]
   }
 }
