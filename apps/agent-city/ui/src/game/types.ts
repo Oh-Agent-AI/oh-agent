@@ -48,18 +48,9 @@ export type EnterRefusal =
   | "already-in-game"; // 重复进入：合并为无操作
 
 /** 纯输入状态（§3.1）：按 KeyboardEvent.code 映射的持续按住状态。 */
-export type FlightInputState = {
-  throttleUp: boolean; // W：加速
-  throttleDown: boolean; // S：减速
-  turnLeft: boolean; // A：左转
-  turnRight: boolean; // D：右转
-  pitchUp: boolean; // ArrowUp：爬升
-  pitchDown: boolean; // ArrowDown：下降
-};
-
-export const EMPTY_INPUT: FlightInputState = {
-  throttleUp: false, throttleDown: false, turnLeft: false, turnRight: false, pitchUp: false, pitchDown: false,
-};
+// 飞行输入词表已外置 @oh-agent/miami-flight（SPEC PR-06）；此 re-export 保持消费方零改动。
+export type { FlightInputState } from "@oh-agent/miami-flight/types";
+export { EMPTY_INPUT } from "@oh-agent/miami-flight/types";
 
 /** 控制器对外的事件流：HUD 与引擎层据此做副作用（本模块自身零副作用）。 */
 export type GameEvent =

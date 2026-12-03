@@ -11,7 +11,10 @@ import type { CollisionIndex, SolidInput } from "./driving/CollisionIndex";
 import { createCameraCollisionQuery, combineCameraClearance } from "./driving/cameraCollisionQuery";
 import type { CameraClearanceQuery } from "./VehicleChaseCamera";
 
-export type ObstacleBox = { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number };
+// 飞行世界 port 数据已外置 @oh-agent/miami-flight/world（SPEC PR-06）；类体为本 port 的真实实现。
+import type { FlightWorldPortV1 } from "@oh-agent/miami-flight/world";
+export type { FlightBounds, ObstacleBox } from "@oh-agent/miami-flight/world";
+import { FlightBounds, ObstacleBox } from "@oh-agent/miami-flight/world";
 
 export type FlightWorldInput = {
   layout: CityLayout;
@@ -27,16 +30,7 @@ export type FlightWorldInput = {
   staticCoverage?: string;
 };
 
-export type FlightBounds = {
-  centerX: number;
-  centerZ: number;
-  /** 软边界：越过即提示返航。 */
-  softRadius: number;
-  /** 硬边界：触发安全重置。 */
-  hardRadius: number;
-  minY: number;
-  maxY: number;
-};
+
 
 export type SpawnPoint = { x: number; y: number; z: number; heading: number };
 export type CameraSweepResult = Readonly<{ status: "clear" } | { status: "blocked"; safeFraction: number } | { status: "unresolved" }>;
@@ -49,7 +43,7 @@ const LANDMARK_HEIGHT: Record<string, number> = {
   arch: 18, pagoda: 16, lighthouse: 16, "sail-opera": 12, "suspension-bridge": 14, "villa-complex": 9, "islet-mansion": 12, "islet-grounds": 10,
 };
 
-export class FlightWorld {
+export class FlightWorld implements FlightWorldPortV1 {
   readonly boxes: readonly ObstacleBox[];
   readonly staticContentRevision: string | null;
   readonly solidCompilerVersion: number | null;

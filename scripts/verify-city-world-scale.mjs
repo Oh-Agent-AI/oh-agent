@@ -10,7 +10,7 @@ import { loadCity } from "./city-kit/index.mjs";
 import { installCanvasShim } from "./city-kit/scene-hash.mjs";
 
 installCanvasShim();
-const { THREE, LANDMARK_BUILDERS, buildAirport, createMaterialFactory, SIZE_POLICY, toMeters, m, REAL, VISUAL_BOOST, CAR_DIMENSIONS, CarVisuals, FlightVisuals, flightParamsFor, parkedCar, parkedPlane, parkedMechaSquad, roadWidthFor } = await loadCity({
+const { THREE, LANDMARK_BUILDERS, buildAirport, createMaterialFactory, SIZE_POLICY, toMeters, m, REAL, VISUAL_BOOST, CAR_DIMENSIONS, CarVisuals, FlightVisuals, flightParamsFor, CITY_PARKED_VEHICLES, parkedMechaSquad, roadWidthFor } = await loadCity({
   "pkg:three": ["* as THREE"],
   "engine/render/landmarkMaterials.ts": ["createMaterialFactory"],
   "engine/render/landmarkBuilders.ts": ["LANDMARK_BUILDERS"],
@@ -21,7 +21,9 @@ const { THREE, LANDMARK_BUILDERS, buildAirport, createMaterialFactory, SIZE_POLI
   "game/CarVisuals.ts": ["CarVisuals"],
   "game/FlightVisuals.ts": ["FlightVisuals"],
   "game/FlightSimulation.ts": ["flightParamsFor"],
-  "engine/render/playableVehicles.ts": ["parkedCar", "parkedPlane", "parkedMechaSquad"],
+  "engine/render/playableVehicles.ts": ["parkedMechaSquad"],
+  // PR-03 后停靠车/飞机构造经注入装配提供（与真实应用同一份实现）。
+  "game/runtime/cityEngineInjection.ts": ["CITY_PARKED_VEHICLES"],
 });
 const report = process.argv.includes("--report");
 
@@ -78,8 +80,8 @@ for (const diagonal of [100, 5000]) {
   if (report) console.log(`plane r=${params.planeRadius}  翼展 ${toMeters(span).toFixed(1)} m  ×${boost.toFixed(2)}（登记 ×${VISUAL_BOOST.plane.range.join("–")}）`);
 }
 // 停着的车 / 飞机：按登记的缩放摆放。
-near(sizeOf(parkedCar("d", "#ffffff", [])).z, car.x * VISUAL_BOOST.parkedCar, 0.01, "停车场的车长（车头朝 +z、朝街）");
-near(sizeOf(parkedPlane(5000, [])).z, 4.2 * flightParamsFor(5000).planeRadius * VISUAL_BOOST.parkedPlane, 0.01, "机坪飞机翼展");
+near(sizeOf(CITY_PARKED_VEHICLES.car("d", "#ffffff", [])).z, car.x * VISUAL_BOOST.parkedCar, 0.01, "停车场的车长（车头朝 +z、朝街）");
+near(sizeOf(CITY_PARKED_VEHICLES.plane(5000, [])).z, 4.2 * flightParamsFor(5000).planeRadius * VISUAL_BOOST.parkedPlane, 0.01, "机坪飞机翼展");
 const squad = parkedMechaSquad([]);
 if (squad.children.length !== 3) failures.push(`机坪机甲应是三台，实际 ${squad.children.length}`);
 for (const mech of squad.children) near(mech.scale.x, VISUAL_BOOST.parkedMecha, 1e-9, `机坪机甲 ${mech.name} 缩放`);

@@ -48,7 +48,8 @@
     "mp4-muxer": "5.2.2",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
-    "three": "^0.186.1"
+    "three": "^0.186.1",
+    "@oh-agent/miami-flight": "file:../../../games/miami-flight"
   },
   "devDependencies": {
     "@babel/parser": "7.29.9",
