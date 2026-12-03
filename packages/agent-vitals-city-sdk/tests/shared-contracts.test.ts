@@ -45,7 +45,8 @@ test("package identity and all public entry points expose compatible built artif
   assert.equal(scale.m(4), 2);
   assert.equal(scale.toMeters(2), 4);
   assert.equal(typeof layoutAdapter.createCityLayoutSdkView, "function");
-  assert.equal(generatorVersion.CITY_GENERATOR_VERSION, 7);
+  // 版本随 coastal 恢复账务递增（8，见 generatorVersion.ts 注记）；断言跟随常量本身而不是字面值。
+  assert.equal(generatorVersion.CITY_GENERATOR_VERSION, 8);
   assert.equal(planPatch.PLAN_PATCH_VERSION, 1);
   assert.equal(typeof committedScene.committedCityScene, "function");
   assert.equal(typeof committedScene.selectCityScene, "function");
