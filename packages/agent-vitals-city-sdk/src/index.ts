@@ -51,3 +51,13 @@ export * from "./sceneV2";
 export * from "./citySceneCandidate";
 export * from "./citySceneOverlay";
 export { OFFICIAL_ASSET_FACTORIES_V1, resolveSceneAssetFactoryV1, validateSceneFactoryBindingsV2, type CreatorAssetFactoryV1 } from "./creatorAssetFactories";
+// PROC-01 程序化资产合同（RFC §3）：Recipe / Build / Part + 参数校验 + Generator Registry + Scene V2 工厂引用适配。
+export {
+  ASSET_RECIPE_V1_LIMITS, buildDigestV1, createGeneratorRegistryV1, factoryRefToRecipeV1,
+  findGeneratorV1, listGeneratorsV1, recipeDigestV1, recipeToFactoryAssetRefV1,
+  registerGeneratorV1, validateBuiltAssetManifestV1, validateGeneratorDescriptorV1,
+  validateProceduralAssetRecipeV1,
+  type AssetRecipeParameterRuleV1, type BuiltAssetManifestV1, type GeneratorDescriptorV1,
+  type GeneratorRegistryV1, type PartDeclarationV1, type PartDescriptorV1,
+  type ProceduralAssetRecipeV1, type SceneFactoryAssetRefV2,
+} from "./assetRecipe";

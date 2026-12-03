@@ -20,6 +20,7 @@ await build({
     layoutAdapter: "src/layoutAdapter.ts", scale: "src/scale.ts", generatorVersion: "src/generatorVersion.ts",
     planPatch: "src/planPatch.ts", viewportEngine: "src/viewportEngine.ts",
     committedScene: "src/committedScene.ts",
+    assetRecipe: "src/assetRecipe.ts",
   },
   outdir: "dist",
   bundle: true,
