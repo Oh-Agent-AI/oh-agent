@@ -3,13 +3,24 @@ import { validateWorldPlanPatch, type CityInstanceV1, type CityProjectAssetCatal
 import type { CityViewStatus, CityWorldSnapshot, Project, ProjectCityState } from "../../contracts/creatorStudio";
 // 视口与 City 插件共享同一份引擎与装配管线，保证 Studio 看到的是同一座城市。
 import { CityViewport, type PreparedCityBase, type WorldSceneCandidateProps } from "../../../../../agent-city/ui/src/viewport/CityViewport";
-import type { CityEngine } from "../../../../../agent-city/ui/src/engine/CityEngine";
+// 视口引擎契约单源自 city-sdk/viewport-engine；Layout/Model/Backdrop 经 PreparedCityBase 的
+// 默认实例取真实引擎类型，叠加层对象与真实引擎一致（THREE.Object3D），Studio 不再 import
+// engine/CityEngine，渲染实现仍归 CityViewport/真实引擎。
+import type { ViewportEngine } from "@oh-agent/city-sdk/viewport-engine";
+import type { Object3D } from "three";
 import type { CityEntitySelection } from "@oh-agent/city-sdk/scene-runtime";
 import type { EntityVerificationLevel, PreviewEntityReference, PreviewEntityReferenceStatus } from "../../contracts/previewContext";
 import { PreviewEntityDiagnosticCard, type PreviewEntityDiagnosticState } from "../preview/PreviewEntityContext";
 import type { ProjectSceneView } from "../preview/projectSceneView";
 
 export type PreviewViewportSource = "base" | "draft" | "agent";
+/**
+ * Studio 侧的视口引擎实例化：泛型以真实引擎类型实例化（见上方 import 注释），保住
+ * 预览基线（readScenePreviewBaseline → PreparedCityBase）、SceneTargetPicker 拾取 face
+ * 与 collider overlay（useColliderViewport）的保真链路，不以 unknown 伪造。
+ */
+export type StudioViewportEngine = ViewportEngine<
+  PreparedCityBase["layout"], PreparedCityBase["model"], PreparedCityBase["backdrop"], Object3D>;
 import { CITY_GENERATOR_VERSION } from "@oh-agent/city-sdk/generator-version";
 // 补丁契约单源自 city-sdk/plan-patch；规划补丁引擎本体仍归 agent-city。
 import type { PlanPatchV1 } from "@oh-agent/city-sdk/plan-patch";
@@ -26,7 +37,7 @@ export type AgentCityPreview = {
   worldSceneCandidate?: WorldSceneCandidateProps;
   seed: number;
   worldRevision: string;
-  baseEngine: CityEngine | null;
+  baseEngine: StudioViewportEngine | null;
   isolated: boolean;
   profile: CityWorldProfileV1;
 };
@@ -34,7 +45,7 @@ export type AgentCityPreview = {
 export function CityViewportPanel(props: Readonly<{
   agentFeedback?: string | null;
   selectionScope: string;
-  getProjectEngine: () => CityEngine | null;
+  getProjectEngine: () => StudioViewportEngine | null;
   onSelectTarget: (target: string) => void;
   onEntitySelect: (selection: CityEntitySelection | null, source: PreviewViewportSource) => void;
   /** 关闭对象 Inspector；只清 UI 选区，不碰任何 Preview/任务状态。 */
@@ -48,7 +59,7 @@ export function CityViewportPanel(props: Readonly<{
   installedWorldView: CityWorldSnapshot | null;
   draftCityView: CityInstanceV1 | null;
   draftCityViewRef: RefObject<CityInstanceV1 | null>;
-  draftEngineRef: RefObject<CityEngine | null>;
+  draftEngineRef: RefObject<StudioViewportEngine | null>;
   draftViewStatusRef: RefObject<CityViewStatus>;
   draftViewFailureRef: RefObject<string | undefined>;
   recordCityDiagnostic: (city: CityInstanceV1, event: string, code?: string) => Promise<void>;
@@ -75,8 +86,8 @@ export function CityViewportPanel(props: Readonly<{
   onOpenProject: () => void;
   onExportCitySource: () => void;
   onMessage: (message: string) => void;
-  setBaseEngine: (engine: CityEngine | null, isolated?: boolean) => void;
-  setAgentEngine: (engine: CityEngine | null) => void;
+  setBaseEngine: (engine: StudioViewportEngine | null, isolated?: boolean) => void;
+  setAgentEngine: (engine: StudioViewportEngine | null) => void;
   setBaseStatus: (status: CityViewStatus) => void;
   commitPatchRef: RefObject<(patch: PlanPatchV1) => void>;
   onAgentViewportStatus: (status: CityViewStatus, code?: string) => void;
@@ -108,8 +119,8 @@ export function CityViewportPanel(props: Readonly<{
   }, [projectCity]);
   const draftScene = draftCityView ? selectCityScene(draftCityView, committedDraft, citySceneCandidate) : undefined;
   const projectWorldScene = projectCity?.city ? selectCityScene(projectCity.city, committedProject, citySceneCandidate) : undefined;
-  const comparisonEngine = useRef<CityEngine | null>(null);
-  const initializedComparison = useRef<CityEngine | null>(null);
+  const comparisonEngine = useRef<StudioViewportEngine | null>(null);
+  const initializedComparison = useRef<StudioViewportEngine | null>(null);
   const [baseForPreview, setBaseForPreview] = useState<string | null>(null);
   useEffect(() => { setBaseForPreview(null); }, [props.agentRevealSignal]);
   const showBase = !!agentPreviewId && baseForPreview === agentPreviewId;
