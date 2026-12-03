@@ -1,16 +1,16 @@
 {
   "schemaVersion": 1,
   "bundle": "city-sdk-gate.iife.js",
-  "bundleSha256": "2bf3cdae997959ff6aa392a46b503b6fb37ea70bec36d8428622f5ec05d74a2f",
-  "bundleBytes": 150618,
+  "bundleSha256": "fe9171db04da320fa049ba03748147c6d6678c3c2778d25a3d9c44b301ce1470",
+  "bundleBytes": 110550,
   "gateVersion": 1,
   "sdkPackage": "@oh-agent/city-sdk",
   "sdkVersion": "0.1.0",
   "engine": "rquickjs (Bellard QuickJS, embedded in agent-vitals-menubar)",
   "entrySources": {
-    "embeddedGate.ts": "888e8885a2c7b89639ebfe0f08bd11a6c284315113bd93915553e85e4ea69ac5",
-    "sdkValidation.ts": "984d0402ce1b32f3d6a26f294d0075bd3a1fd12b85c0e5e13e659134cac23772",
-    "cityWorldOperations.ts": "9e2214efd26c65e30ddeb341ce36c67472b4c0364496a74490e5d7dce7a12240"
+    "embeddedGate.ts": "a306de5e698d7f929f261299171fb1b8301ae23892a4ebdf07cce5d8afd0de1c",
+    "sdkValidation.ts": "613761b59c3ac65e21c6525a2332e4820893dca009a73eef0ccf54f7ca0fb69b",
+    "cityWorldOperations.ts": "36f9094244e49028308c72cef1a951c3dfce5ff26a62c58004a503576d5454d6"
   },
   "regenerate": "node apps/desktop/src-tauri/embedded_city_sdk/build.mjs"
 }

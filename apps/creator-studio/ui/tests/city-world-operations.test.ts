@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyCityWorldOperations } from "../src/cityWorldOperations";
+import { applyCityWorldOperations } from "@oh-agent/city-sdk/gate";
 import { validateCityWorldProfile, type CityWorldProfileV1 } from "@oh-agent/city-sdk";
 
 /**

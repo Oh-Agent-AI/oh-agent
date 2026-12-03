@@ -13,7 +13,7 @@
  * 每次调用一个全新 Runtime/Context，调用结束整体销毁，无跨调用句柄）。
  */
 import { applySceneOperationsV2, computeSceneDigestV2, estimateVehiclePerformanceV1, validateCityInstance, validateCityInstanceWithSceneOverlay, validateMiniGamePack, validateSceneDraft, validateSceneDraftV2, validateSceneFactoryBindingsV2,
-  validateVehicleProfileV1, validateWorldParametersV1, type DiagnosticV1, type Result, type SceneDraftV2, type VehicleProfileV1 } from "@oh-agent/city-sdk";
+  validateVehicleProfileV1, validateWorldParametersV1, type DiagnosticV1, type Result, type SceneDraftV2, type VehicleProfileV1 } from "./index";
 import { normalizeVehicleProfileInput } from "./sdkValidation";
 import { applyCityWorldOperations } from "./cityWorldOperations";
 

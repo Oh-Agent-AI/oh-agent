@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 锁步向量生成器（E5 验收：同一输入，SDK-TS 原生路径与嵌入式路径诊断逐字节一致）。
 //
-// 本脚本在 Node/V8 下通过 Studio 适配器同一条 import 链执行 gate 入口
+// 本脚本在 Node/V8 下通过 city-sdk 的公开 embedded-gate 子路径执行入口
 // （embeddedGate → sdkValidation / cityWorldOperations → city-sdk），把每个向量
 // 的 citySdkGate.invoke() 返回字符串**原样**写入
 // apps/desktop/src-tauri/embedded_city_sdk/lockstep-vectors.json。Rust 侧
@@ -21,7 +21,7 @@ import { createHash } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ARID_DUNES_WORLD_V2, computeSceneDigestV2, FIXED_WING_VEHICLE_PRESET_V1, OFFICIAL_ASSET_FACTORIES_V1, ORNITHOPTER_VEHICLE_PRESET_V1 } from "@oh-agent/city-sdk";
-import { citySdkGate } from "../src/embeddedGate.ts";
+import { citySdkGate } from "@oh-agent/city-sdk/embedded-gate";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT_DIR = resolve(HERE, "../../../desktop/src-tauri/embedded_city_sdk");

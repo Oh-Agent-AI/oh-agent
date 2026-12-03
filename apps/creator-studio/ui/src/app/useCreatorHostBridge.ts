@@ -1,11 +1,11 @@
 import { useEffect, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { connectHostCalls, observeHealth } from "@agent-vitals/app-sdk/ui-host";
-import { applyCityWorldOperations } from "../cityWorldOperations";
+import { applyCityWorldOperations } from "@oh-agent/city-sdk/gate";
 import { assertCityPlanPlayable } from "../cityPlanPreflight";
 import { inspectInstalledWorld, supportsInstalledWorldGenerator } from "../contentSnapshot";
 import { parseInstalledPackages } from "../installedContent";
 import { resolveSceneCaptureRevision } from "../publicationSync";
-import { buildGameValidation, buildSceneValidation, buildVehicleValidation, normalizeVehicleProfileInput, scopeMismatchEnvelope } from "../sdkValidation";
+import { buildGameValidation, buildSceneValidation, buildVehicleValidation, normalizeVehicleProfileInput, scopeMismatchEnvelope } from "@oh-agent/city-sdk/gate";
 import { colliderPreviewOperations, type AgentColliderPreview } from "../features/preview/sceneColliderPreview";
 import { isSceneObjectPreviewOperations } from "../features/preview/scenePreview";
 import { creatorRequest } from "../adapters/creatorHost";

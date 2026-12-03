@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // 产物构建（E5，spec §8.4 路径 2 / §11）：把嵌入式语义闸入口打成 IIFE 交给宿主的
-// QuickJS（rquickjs）eval。校验逻辑单源不变——bundle 的输入就是 Studio webview 运行的
-// 同一批 TS 模块（embeddedGate → sdkValidation / cityWorldOperations → @agent-vitals/
-// city-sdk），没有任何源码复制或打包期改写（W1 spike 的 `\-` 补丁已随 city-sdk 上游
+// QuickJS（rquickjs）eval。校验逻辑单源不变——入口与 Studio webview 现在都经
+// `@oh-agent/city-sdk/gate` 使用同一批 TS 模块；桌面不再直读 Studio 应用源码，
+// 也没有任何源码复制或打包期改写（W1 spike 的 `\-` 补丁已随 city-sdk 上游
 // 修复而移除，见 spike §2 的预告）。
 //
 // 产物契约（写进 bundle.lock.json，Rust 侧守卫测试钉住）：
@@ -21,7 +21,7 @@ import { createRequire } from "node:module";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "../../../..");
-const ENTRY = resolve(REPO_ROOT, "apps/creator-studio/ui/src/embeddedGate.ts");
+const ENTRY = resolve(REPO_ROOT, "packages/agent-vitals-city-sdk/src/embeddedGate.ts");
 const OUT = resolve(HERE, "city-sdk-gate.iife.js");
 const LOCK = resolve(HERE, "bundle.lock.json");
 const SDK_PACKAGE = resolve(REPO_ROOT, "packages/agent-vitals-city-sdk/package.json");
@@ -66,8 +66,8 @@ if (!bundle.includes("citySdkGate")) {
 
 const entrySources = {
   "embeddedGate.ts": sha256Hex(readFileSync(ENTRY)),
-  "sdkValidation.ts": sha256Hex(readFileSync(resolve(REPO_ROOT, "apps/creator-studio/ui/src/sdkValidation.ts"))),
-  "cityWorldOperations.ts": sha256Hex(readFileSync(resolve(REPO_ROOT, "apps/creator-studio/ui/src/cityWorldOperations.ts"))),
+  "sdkValidation.ts": sha256Hex(readFileSync(resolve(REPO_ROOT, "packages/agent-vitals-city-sdk/src/sdkValidation.ts"))),
+  "cityWorldOperations.ts": sha256Hex(readFileSync(resolve(REPO_ROOT, "packages/agent-vitals-city-sdk/src/cityWorldOperations.ts"))),
 };
 const sdk = JSON.parse(readFileSync(SDK_PACKAGE, "utf8"));
 const lock = {

@@ -1,8 +1,8 @@
 //! 嵌入式 city-sdk 语义闸（E5 全量，spec §8.4 路径 2 / §11.6）。
 //!
 //! 语义权威是 city-sdk 的版本化产物，不是 Studio 这个 app——本模块只是给同一份
-//! 校验逻辑换了运行载体：`embedded_city_sdk/city-sdk-gate.iife.js` 由 Studio
-//! 适配器同一条 import 链（embeddedGate → sdkValidation / cityWorldOperations →
+//! 校验逻辑换了运行载体：`embedded_city_sdk/city-sdk-gate.iife.js` 由 city-sdk
+//! 的公开 gate 模块（embeddedGate → sdkValidation / cityWorldOperations →
 //! city-sdk）打包而来（构建与锁文件见 embedded_city_sdk/build.mjs），在宿主进程内
 //! 的 QuickJS 里执行。桥协议：JSON 字符串进、JSON 字符串出，对象永不跨桥。
 //!

@@ -97,6 +97,11 @@ install them.
   variation, and cross-run compiler evidence.
 - `@oh-agent/city-sdk/runtime`: the unchanged legacy rule compilation, run
   creation, and headless playtests.
+- `@oh-agent/city-sdk/gate`: Creator preview validation envelopes, vehicle
+  normalization, and deterministic `world.set` operations shared with Studio.
+- `@oh-agent/city-sdk/embedded-gate`: the same-source QuickJS bridge used by
+  the desktop host. Importing it registers `globalThis.citySdkGate`; normal
+  Studio validation consumers should use `./gate` and do not get this side effect.
 
 The package is not yet published. Its API is pre-release and may change before
 the first public release. Package validation does not replace manifest digest

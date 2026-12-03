@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { resolveProjectCity } from "../src/projectCityScope.ts";
 import { computeSceneDigestV2 } from "@oh-agent/city-sdk";
-import { gateApplyWorldEdit } from "../src/embeddedGate";
+import { gateApplyWorldEdit } from "@oh-agent/city-sdk/embedded-gate";
 
 test("independent projects only render their exact City identity, revision and seed", () => {
   const city = { schemaVersion: 1, cityId: "city-desert", revision: 2, name: "沙海之门", seed: 42,

@@ -37,6 +37,14 @@
     "./testing": {
       "types": "./dist/types/testing.d.ts",
       "import": "./dist/testing.js"
+    },
+    "./embedded-gate": {
+      "types": "./dist/types/embeddedGate.d.ts",
+      "import": "./dist/embeddedGate.js"
+    },
+    "./gate": {
+      "types": "./dist/types/gate.d.ts",
+      "import": "./dist/gate.js"
     }
   },
   "scripts": {

@@ -10,7 +10,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { citySdkGate } from "../src/embeddedGate";
+import { citySdkGate } from "@oh-agent/city-sdk/embedded-gate";
 
 const FIXTURE = new URL("../../../desktop/src-tauri/embedded_city_sdk/lockstep-vectors.json", import.meta.url);
 

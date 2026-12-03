@@ -4,7 +4,7 @@ import type { AgentColliderPreview } from "../features/preview/sceneColliderPrev
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { connect, publishToolbar } from "@agent-vitals/app-sdk/ui-host";
 import { canonicalJson, completionThresholdOverrides, validateCityInstance, validateCityInstanceWithSceneOverlay, validateCityLayoutSnapshot, validateMiniGamePack, validateMount, validateWorldPlanPatch, type CityGameMountV1, type CityInstanceV1 } from "@oh-agent/city-sdk";
-import { buildGameValidation, buildSceneValidation, describeError } from "../sdkValidation";
+import { buildGameValidation, buildSceneValidation, describeError } from "@oh-agent/city-sdk/gate";
 import { loadStudioAtStartup } from "../startupLoad";
 import { forgetStudioProject, projectIdAfterStudioReload, readStoredStudioProject, rememberStudioProject } from "../studioRestore";
 import { releaseIdForOpenRevision, type ProjectPublicationV1 } from "../publicationSync";

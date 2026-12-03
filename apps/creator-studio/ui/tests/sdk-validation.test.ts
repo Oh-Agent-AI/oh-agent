@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildGameValidation, buildSceneValidation, scopeMismatchEnvelope } from "../src/sdkValidation";
+import { buildGameValidation, buildSceneValidation, scopeMismatchEnvelope } from "@oh-agent/city-sdk/gate";
 import { CREATOR_TEMPLATES_V1 } from "@oh-agent/city-sdk";
 import { CREATOR_CAPABILITIES_V1 as CAPABILITIES } from "@oh-agent/city-sdk";
 

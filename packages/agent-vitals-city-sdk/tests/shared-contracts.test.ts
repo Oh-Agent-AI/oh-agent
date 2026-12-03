@@ -22,10 +22,10 @@ const packageJson = JSON.parse(fs.readFileSync(`${packageRoot}/package.json`, "u
 
 test("package identity and all public entry points expose compatible built artifacts", async () => {
   assert.equal(packageJson.name, "@oh-agent/city-sdk");
-  assert.deepEqual(Object.keys(packageJson.exports).sort(), [".", "./authoring", "./contracts", "./runtime", "./testing", "./validate"]);
-  const [rootBuild, contracts, authoring, validation, testing, runtime] = await Promise.all([
+  assert.deepEqual(Object.keys(packageJson.exports).sort(), [".", "./authoring", "./contracts", "./embedded-gate", "./gate", "./runtime", "./testing", "./validate"]);
+  const [rootBuild, contracts, authoring, validation, testing, runtime, gate, embeddedGate] = await Promise.all([
     import("../dist/index.js"), import("../dist/contracts.js"), import("../dist/authoring.js"),
-    import("../dist/validate.js"), import("../dist/testing.js"), import("../dist/runtime.js"),
+    import("../dist/validate.js"), import("../dist/testing.js"), import("../dist/runtime.js"), import("../dist/gate.js"), import("../dist/embeddedGate.js"),
   ]);
   assert.equal(typeof rootBuild.compileWorld, "function");
   assert.deepEqual(contracts.WORLD_CAPABILITIES_V2, WORLD_CAPABILITIES_V2);
@@ -35,6 +35,9 @@ test("package identity and all public entry points expose compatible built artif
   assert.equal(testing.compileWorldFixtureV1().header.snapshotDigest, compileWorldFixtureV1().header.snapshotDigest);
   assert.equal(typeof runtime.compileRules, "function");
   assert.equal("canInvoke" in runtime, false);
+  assert.equal(typeof embeddedGate.citySdkGate.invoke, "function");
+  assert.equal(embeddedGate.citySdkGate.version, 1);
+  assert.equal(typeof gate.applyCityWorldOperations, "function");
 });
 
 test("legacy runtime imports and root exports retain their V1 surface", () => {
