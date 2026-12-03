@@ -8,7 +8,7 @@
 
 - 解耦最大主体已量化：审计时 creator-studio → agent-city 有 26 条源码级 import 边（不含已消除的
   ModelView 边），集中消费 CityEngine / planPatch / CityViewport / worldSceneCandidateLayer /
-  worldSceneReconciler / planRoadRules；候选 DTO 正式化后**现存 22 条**。
+  worldSceneReconciler / planRoadRules；候选 DTO 与布局/单位转换正式化后**现存 20 条**。
 - `apps/agent-city/ui` 对 `city-game-sdk` / `city-game-runtime` 的真实依赖面原为 **61 条深路径边**，
   其中多条在 package.json **未声明依赖**——`npm ls` 与审计工具对此完全失明（本文 §5.2 有实证）；
   现已改为声明依赖 + 公开入口，仅保留 5 条带论证留债。
@@ -17,7 +17,7 @@
   desktop 嵌入闸改为从 city-sdk 构建，不再直读 creator-studio（§4.6）。`plugin_host.rs` 的
   Studio 权限/生命周期特判不是构建耦合，仍保留为显式债项。
 - 本分支已落地：`@oh-agent/asset-runtime`、ModelView 修复、依赖边界守卫、深路径公开入口化、
-  runtime 去 Miami、嵌入闸与候选 DTO 进 city-sdk。守卫账本 **130 → 35 条，0 新增**，并接 CI。
+  runtime 去 Miami、嵌入闸、候选 DTO 与布局/单位转换进 city-sdk。守卫账本 **130 → 33 条，0 新增**，并接 CI。
 
 ## 1. 依赖审计（对应指令任务 1/2）
 
@@ -168,6 +168,16 @@ mecha legacy 三件（`monsters/legacy.ts` 等，行为适配非纯转发）；
    `committedCityScene` 共 4 条跨应用类型边改走包公开入口。守卫台账 39 → 35 条
    （app→app 29 → 25）。`committed-city-scene.test.ts` 仍有 3 条对真实渲染实现的
    集成测试引用，留待 PR-3 的引擎宿主包边界处理，不以类型迁移冒充渲染解耦。
+8. **布局转换与单位纯计算口（PR-3 第一刀，第六批）**：新增
+   `@oh-agent/city-sdk/layout-adapter`（原 `engine/sdk/cityLayoutAdapter.ts` 的
+   `createCityLayoutSdkView` / `createCreatorLayoutSnapshot` /
+   `createScopedCreatorLayoutSnapshot` / `selectCheckpointRaceCourse` 及 DTO）与
+   `@oh-agent/city-sdk/scale`（仅 `METERS_PER_UNIT` / `m` / `toMeters` /
+   `METER_MODEL_SCALE`）。`CityRoadNodeV1` / `CityRoadEdgeV1` 是最小可序列化投影，
+   不含 planner 状态。`createSdkViewForCityLayout(CityLayout)` 因依赖 Terrain 留引擎；
+   `REAL` / `VISUAL_BOOST` / `SIZE_POLICY` 视觉政策也留引擎。`hashSeed` 的 FNV-1a
+   单源迁入 city-sdk 根导出，`cityModel` 保持同名导出。Studio 的 layoutAdapter 与
+   worldScale 两条边改走公开包入口；账本 35 → 33（app→app 25 → 23）。
 
 ## 5. 更新后的迁移执行计划（后续 PR 清单与阻塞项）
 
@@ -186,7 +196,8 @@ mecha legacy 三件（`monsters/legacy.ts` 等，行为适配非纯转发）；
 | --- | --- | --- | --- | --- |
 | PR-1 | 本分支 | asset-runtime 包 + ModelView 修复 + 边界守卫 + 本文档 | 无 | §6 全绿 |
 | PR-2 ✅ 第一刀已落地 | 候选场景中立 DTO 正式化（本分支第五批，§4.7；planner 本体不搬） | `SceneRuntimeScope` / `SceneRenderReceipt` / `WorldSceneCandidateProps` 等纯类型进入 city-sdk `scene-runtime`，Studio 改走包入口 | city-sdk 导出面评审 | app→app 29 → 25；city golden 四组不变 |
-| PR-3 | studio 视口/引擎消费收敛 | `CityViewportPanel` / `citySceneCandidateController` / `committedCityScene` 改走中立引擎宿主接口；真实渲染实现仍归 City Engine，不把渲染代码放进 city-sdk；集成测试的 3 条引擎引用随接口收敛 | RFC §3.1 依赖方向核对 | Studio 测试 + world 系列测试 + 候选渲染证据 |
+| PR-3 ✅ 第一刀已落地 | 布局转换与单位纯计算口（本分支第六批，§4.8；渲染接口不搬） | `cityLayoutAdapter` 的路网投影/快照/赛道选择下沉 city-sdk `layout-adapter`；通用单位换算进 `scale`；`createSdkViewForCityLayout` 与视觉政策留引擎 | RFC §3.1 依赖方向核对 | app→app 25 → 23；布局适配器测试 + golden |
+| PR-3b | studio 视口/引擎宿主接口收敛 | `CityViewportPanel` / `citySceneCandidateController` / `committedCityScene` 改走中立引擎宿主接口；真实渲染实现仍归 City Engine，不把渲染代码放进 city-sdk；集成测试的 3 条引擎引用随接口收敛 | PR-3 | Studio 测试 + world 系列测试 + 候选渲染证据 |
 | PR-4 ✅ 已落地 | agent-city 深路径改声明依赖（本分支第二批，§4.4；既有 exports 全覆盖、零新增导出） | 61 条 `city-game-sdk` / `city-game-runtime` 深路径 → package.json 声明 + 公开入口（city-game-sdk 需补导出 `host/api/protocol` 内 agent-city 实际使用的符号） | PR-2 无关，可并行 | `npm ls` 可见真实依赖；边界 app→package-internal 66 → 5（余为论证留债） |
 | PR-5 ✅ 已落地 | runtime 去 Miami 化（本分支第三批，§4.5；Miami 内容迁回应用侧） | `builtin.ts` / `adapters.ts` 的 Miami 目录与 ornithopter 原型迁回应用侧注册（迁移 SPEC PR-08 的前置） | PR-4 | runtime 零 Miami 内容描述符（GR-03 等价） |
 | PR-6 ✅ 已落地 | desktop 构建期解耦（本分支第四批，§4.6；宿主 `"creator-studio"` 权限特判保留为后续债项） | embedded gate 三源文件迁入 city-sdk，新增 `gate` / `embedded-gate` 公开入口；桌面不再直读 Studio 源码 | PR-3 | QuickJS 9/9 + 34 向量逐字节一致；桌面发布契约 + 嵌入锁步全绿 |
@@ -254,6 +265,14 @@ typecheck、双 vite 构建、嵌入闸 `--check`、city fast 守卫、四组整
 `verify-city-game-session`、`verify-asset-stage`、边界守卫（35 条账本，0 新增）全绿 ✅。
 迁移中途 `ReconcileRequest` 只重导出未本地导入造成一次 typecheck 失败，补齐后复跑通过。
 `npm pack --dry-run` 已含 `dist/sceneRuntime.js` 与声明文件。
+
+PR-3 第一刀（第六批）链路：city-sdk **187/187**、布局/检查点/Creator/世界/战棋等直接消费方
+测试 **98/98**、Studio **167/167**、agent-city/Studio typecheck、双 vite 构建、嵌入闸 `--check`、
+city fast 守卫、四组整城场景 golden（逐字节一致）、`verify-city-game-session`、
+`verify-asset-stage`、games 纵向切片 **4/4**、边界守卫（33 条账本，0 新增）全绿 ✅。
+`npm pack --dry-run` 已含 `layoutAdapter` / `scale` 及声明文件。迁移中途 cityModel 的 `hashSeed`
+由函数改为只重导出、缺少本地引用造成一次 typecheck 失败，改为顶部 import + 同名导出后复跑通过；
+`hashSeed("abc")` 的既有 FNV-1a 数值由 `shared-contracts.test.ts` 钉住。
 
 ## 7. 基线全量回归（指令任务 01，独立于本分支）
 
