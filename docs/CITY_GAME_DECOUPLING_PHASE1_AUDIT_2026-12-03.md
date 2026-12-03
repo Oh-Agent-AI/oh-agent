@@ -232,6 +232,22 @@ mecha legacy 三件（`monsters/legacy.ts` 等，行为适配非纯转发）；
    同时按执行顺序 03 在两份 11-19 SPEC 与 RFC v1.1 末尾追加带日期的状态对照
    （落地事实、planPatch 876 行等勘误、阻塞项、三条既有守卫问题），原文零删改。
    合并后账本 **22 → 17（app→app 13 → 8）**，`--update` 由合并者执行。
+15. **GLB 资源池第二切片、PROC-01 契约与 WORKSPACE RFC 导入（第十二批，三个并行代理）**：
+   ① `engine/world/gltfAssetPool.ts`（188 行）逐行迁入 asset-runtime（import 闭包仅
+   three + city-sdk 已声明依赖，无需注入改造；池内 crypto.subtle 异步 SHA-256 助手改为
+   复用 city-sdk 同步 `sha256Bytes`，逐字节同结果），两个池子用例随迁包内测试，原路径
+   re-export，审计 §2 归属表 Asset Runtime 两片全部落位；② 按 PROC RFC §3/§11（可独立
+   实现）落地 `city-sdk/asset-recipe` 入口：`ProceduralAssetRecipeV1` /
+   `BuiltAssetManifestV1`（buildDigest 实算不落字段）/ `PartDescriptorV1` /
+   `GeneratorRegistryV1`（排序无关 digest、同 id+version 冲突受控）与
+   `validateProceduralAssetRecipeV1` 受控拒绝链，工厂引用↔配方双向回写（seed≠0 拒绝
+   不静默丢、GLB 不谎称可逆），city-sdk 189 → 194 项；③ 用户提供的
+   `OH_AGENT_LOCAL_CODING_WORKSPACE_WATCHER_ARCHITECTURE_RFC_2026-11-30.md`（基线
+   `5f688dac`）逐字入库并追加状态对照：§1 代码事实（watcher 去抖参数/拓扑校验/CAS
+   候选/ACP proposal-only）在当前 HEAD 全部成立，唯一语义演进是 COMM-02.1 tool-driven
+   模式已落地（默认仍 proposal），全仓零 WORKSPACE 实现痕迹，PR WS01 边界可照做。
+   本批边界账本不变（17 条 = baseline，0 新增）；GLB 池迁移同时是 Engine Core 包化
+   （RFC W07 门槛）的依赖消除前置。
 
 ## 5. 更新后的迁移执行计划（后续 PR 清单与阻塞项）
 
@@ -373,6 +389,17 @@ agent-city 定向 **14/14**（world 13 + 迁入的渲染半场 1）、双 typech
 `npm pack --dry-run`、边界守卫（**17 条账本，0 新增**）全绿 ✅。
 三个并行分支的账本/baseline/审计文档均未越权修改（diff 复核），合并顺序 A → C → B，
 `--update` 与本文档回填由合并者一次完成。
+
+第十二批（GLB 池 + PROC-01 + WORKSPACE RFC 导入，三个隔离工作树并行实现、串行合并）
+链路：city-sdk **194/194**（含 asset-recipe 5 项）、消费方 city-game-sdk **87/87** /
+runtime **12/12**、asset-runtime **3/3**、Studio **166/166**、agent-city 定向 **18/18**
+（world 13 + lifecycle 2 + 迁入渲染半场 1 + factory 2 归并计数）、双 typecheck、双 vite
+构建、city fast（34 项）、四组整城 golden（逐字节一致）、嵌入闸 `--check`、
+`verify-city-game-session`、`verify-asset-stage`（WebGL 五视角）、`npm pack --dry-run`、
+边界守卫（17 条账本不变，0 新增）全绿 ✅。第二批代理因账号 5 小时用量上限中断一次
+（WORKSPACE RFC 状态对照由合并者接手完成），其余两代理与全链未受影响。
+PROC-02（内核 MVP）依赖本批契约；PR WS01（WorkspaceRegistry + 只读 git status）按
+WORKSPACE RFC §10/§14 可作为独立实现分支启动。
 
 ## 7. 基线全量回归（指令任务 01，独立于本分支）
 
