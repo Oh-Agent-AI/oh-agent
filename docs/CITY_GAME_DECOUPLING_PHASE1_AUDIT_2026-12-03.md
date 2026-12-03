@@ -425,6 +425,32 @@ Studio **166/166**、双 typecheck、双 vite 构建、`npm pack --dry-run` 全�
 `verify-creator-city-navigation` 仍红于「agent 三维预览在合成宿主流未构建」一节
 （证据已记录于 §4.16⑤），两道真实布局缺陷已修复并有几何取证。
 
+第十四波（PR-04 + 导航守卫全闭）链路：`verify-creator-city-navigation` **全绿**
+（四段走查含模型页签）、games/miami-cinema **5/5**、agent-city 迁移与守卫定向
+**25/25**（parity + 内容源 + world 系列迁入用例）、city-sdk **194/194**、
+asset-runtime **16/16**、city-game-sdk **87/87**、runtime **12/12**、Studio **166/166**、
+双 typecheck、双 vite 构建、city fast（34 项）、四组整城 golden（逐字节一致）、
+飞行会话守卫、Asset Stage WebGL、`npm pack --dry-run`、边界守卫（17 条不变，
+0 新增）全绿 ✅。一条环境失效模式入册：应用打包的 city-sdk dist 落后源码时，
+依赖版本常量的守卫会以「预览未构建」形态误红——复跑守卫族前先重建 SDK dist。
+
+## 7. 基线全量回归（指令任务 01，独立于本分支）
+17. **PR-04 miami-cinema 包迁移与导航守卫全闭（第十四波，两个并行代理，B 完成后合并者
+   接手 A 的收尾）**：① **`verify-creator-city-navigation` 全绿**——临时 instrumentation
+   实测 `agentCityPreview` memo 全部条件为否，此前老红门是环境陈旧依赖（应用打包的
+   city-sdk 落后于源码版本 8，`validateWorldPlanPatch` 必然失败）；真正过期的是守卫的
+   四页签断言（模型视图 08edadef 后为五页签），改为按名断言五页签并新增「模型」页签
+   走查，产品零改动（763e2d15）。② **PR-04 落地**：`games/miami-cinema` 包
+   （hello-city 形态，manifest V2，5 项测试钉 canonical 内容 digest）；引擎侧
+   `cityCinematicData` 纯数据 leaf（昼夜区间/速度剖面/短切节奏/字卡文案，与
+   cityWorldProfileData 同模式），`CityEngine` 昼夜区间与 `cityCinematic` 短切节奏改从
+   leaf 取数（机制与插值留引擎），GR-04 等价性以固定城市+固定步的 `planCinematic`
+   完整输出 digest 钉住 `12a8a397` 前引擎（65a7f05e；字卡文案含「 tokens」结尾逐字节
+   保持）。剩余接线（sealed build / HUD 通道取数）按 SPEC 归 PR-08，登记于包 README。
+   `verify-creator-city-navigation`、边界守卫（17 条不变）、city fast、四组 golden、
+   双构建、WebGL、city-sdk 194 / asset-runtime 16 / city-game-sdk 87 / runtime 12 全绿。
+   三个官方游戏包（PR-05 mecha / PR-06 flight / PR-07 driving）前置已全部就绪。
+
 ## 7. 基线全量回归（指令任务 01，独立于本分支）
 
 对 `dev@3928ee49` 干净 worktree 的全量回归（镜像 verify.yml 全部本机 job + 上次被中断的
