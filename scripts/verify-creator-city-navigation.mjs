@@ -150,12 +150,17 @@ try {
   console.log("Creator Studio synthetic browser: City navigation and patch confirmation passed.");
 
   const tabs = page.getByRole("tablist", { name: "作品工作区" });
-  if (await tabs.getByRole("tab").count() !== 4) throw new Error("Expected one four-tab workspace navigation");
+  // 模型视图（08edadef）加入后工作区是五页签：城市/模型/玩法/剧情/测试。按名字断言，
+  // 再混入或重复页签时给出可见差异，而不是只对数量猜。
+  const tabLabels = await tabs.getByRole("tab").allTextContents();
+  if (tabLabels.join("|") !== "城市|模型|玩法|剧情|测试") throw new Error(`Expected one five-tab workspace navigation, got: ${tabLabels.join("|")}`);
   await tabs.getByRole("tab", { name: "剧情", exact: true }).click();
   await page.getByRole("region", { name: "作品内容" }).getByRole("button", { name: "关闭内容" }).waitFor();
   if (await page.getByRole("navigation", { name: "编辑工具" }).count()) throw new Error("Content drawer repeats workspace tabs");
   await tabs.getByRole("tab", { name: "测试", exact: true }).click();
   await tabs.getByRole("tab", { name: "测试", exact: true, selected: true }).waitFor();
+  await tabs.getByRole("tab", { name: "模型", exact: true }).click();
+  await page.getByRole("region", { name: "模型视图" }).waitFor();
   await tabs.getByRole("tab", { name: "城市", exact: true }).click();
   await page.getByRole("button", { name: "关闭内容" }).click();
   console.log("Creator Studio synthetic browser: workspace tab navigation passed.");
