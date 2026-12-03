@@ -1,14 +1,9 @@
 import * as THREE from "three";
+import type { PreviewEntityScene } from "@oh-agent/city-sdk/scene-runtime";
+export type { PreviewEntityScene } from "@oh-agent/city-sdk/scene-runtime";
 
 export type PreviewEntityObjectKind = "scene-model" | "scene-collider" | "scene-anchor";
 /** Which live Scene V2 view produced a pickable entity, and which candidate revision. */
-export type PreviewEntityScene = Readonly<{
-  viewRole: "base" | "candidate";
-  candidateId?: string;
-  candidateRevision?: number;
-  baseRevision?: number;
-  hostPreviewId?: string;
-}>;
 export type PreviewEntityMetadata = Readonly<{
   entityId: string;
   label: string;

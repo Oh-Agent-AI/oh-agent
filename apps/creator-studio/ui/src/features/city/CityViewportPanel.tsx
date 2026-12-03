@@ -3,7 +3,8 @@ import { validateWorldPlanPatch, type CityInstanceV1, type CityProjectAssetCatal
 import type { CityViewStatus, CityWorldSnapshot, Project, ProjectCityState } from "../../contracts/creatorStudio";
 // 视口与 City 插件共享同一份引擎与装配管线，保证 Studio 看到的是同一座城市。
 import { CityViewport, type PreparedCityBase, type WorldSceneCandidateProps } from "../../../../../agent-city/ui/src/viewport/CityViewport";
-import type { CityEngine, CityEntitySelection } from "../../../../../agent-city/ui/src/engine/CityEngine";
+import type { CityEngine } from "../../../../../agent-city/ui/src/engine/CityEngine";
+import type { CityEntitySelection } from "@oh-agent/city-sdk/scene-runtime";
 import type { EntityVerificationLevel, PreviewEntityReference, PreviewEntityReferenceStatus } from "../../contracts/previewContext";
 import { PreviewEntityDiagnosticCard, type PreviewEntityDiagnosticState } from "../preview/PreviewEntityContext";
 import type { ProjectSceneView } from "../preview/projectSceneView";

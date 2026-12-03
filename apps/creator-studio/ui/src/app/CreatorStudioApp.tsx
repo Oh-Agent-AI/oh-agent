@@ -53,7 +53,8 @@ import { canAcceptCandidate, parseProjectCandidate, type ProjectCandidate } from
 import { normalizeStudioGoal } from "../contracts/studioTask";
 import { STUDIO_NAVIGATION, STUDIO_PROJECTS_ROUTE, STUDIO_WORKSPACE_ROUTE, studioRouteTitle, type StudioRoute } from "./studioRoute";
 import { readCityAppearancePreference } from "../../../../agent-city/ui/src/engine/cityWorldProfile";
-import type { CityEngine, CityEntitySelection } from "../../../../agent-city/ui/src/engine/CityEngine";
+import type { CityEngine } from "../../../../agent-city/ui/src/engine/CityEngine";
+import type { CityEntitySelection } from "@oh-agent/city-sdk/scene-runtime";
 import { attachPreviewEntitySupport, entityVerificationLevel, parsePreviewEntityReference, previewEntityReferenceStatus, type PreviewEntityReference, type PreviewEntityScope } from "../contracts/previewContext";
 import { parseGroundInspection } from "../features/evidence/evidenceCenterModel";
 import { idlePreviewEntityDiagnostic, type PreviewEntityDiagnosticState } from "../features/preview/PreviewEntityContext";

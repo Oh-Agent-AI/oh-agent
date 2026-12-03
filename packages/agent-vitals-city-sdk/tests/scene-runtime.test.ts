@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { SceneRenderReceipt, WorldSceneCandidateProps } from "../src/sceneRuntime";
+import type { SceneRenderReceipt, WorldSceneCandidateProps, CityEntitySelection } from "../src/sceneRuntime";
 import { OFFICIAL_ASSET_FACTORIES_V1 } from "../src/index";
 
 // 契约消费形状钉住：Studio 与引擎共享的 candidate DTO 不再各自声明。
@@ -23,4 +23,14 @@ test("scene-runtime candidate DTOs compose with the existing city-sdk asset cont
     renderedEntityIds: [factory.id], errors: [],
   };
   assert.equal(receipt.renderedEntityIds[0], factory.id);
+});
+
+test("selection DTO keeps base and candidate scene identity without engine imports", () => {
+  const selection: CityEntitySelection = {
+    entityId: "plane-1", label: "Plane 1", kind: "scene-model",
+    pose: { x: 1, y: 2, z: 3, heading: 0.5 },
+    scene: { viewRole: "candidate", candidateId: "candidate-1", candidateRevision: 4, baseRevision: 2, hostPreviewId: "preview-1" },
+  };
+  assert.equal(selection.scene?.viewRole, "candidate");
+  assert.equal(selection.scene?.candidateRevision, 4);
 });

@@ -67,14 +67,8 @@ import { buildSurfaceRegions } from "./surface/surfaceRegions";
 import { footprintSupport } from "../game/driving/surfaceFootprint";
 import { markPreviewEntityObject, previewEntityMetadata, PreviewDecorRegistry, PreviewEntityRegistry, type PreviewEntityScene } from "./previewEntityRegistry";
 
-export type CityEntitySelection = Readonly<{
-  entityId: string;
-  label: string;
-  kind: "scene-model" | "scene-collider" | "scene-anchor" | "city-building" | "city-decor";
-  pose: Readonly<{ x: number; y: number; z: number; heading: number }>;
-  /** Present for W05 pickable entities; absent for legacy City buildings/decor. */
-  scene?: PreviewEntityScene;
-}>;
+import type { CityEntitySelection } from "@oh-agent/city-sdk/scene-runtime";
+export type { CityEntitySelection } from "@oh-agent/city-sdk/scene-runtime";
 
 export type CityCreatorSkinId = CitySkinPackIdV1;
 /** 视口捕获结果：不可用与超预算必须可区分，调用方按 code 映射 MCP 错误。 */

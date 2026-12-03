@@ -1,12 +1,17 @@
 import { validateSceneDraft, type SceneDraftV1 } from "@oh-agent/city-sdk";
-import type { CityEngine } from "../../../../../agent-city/ui/src/engine/CityEngine";
 
 const object = (value: unknown): Record<string, unknown> | null => value && typeof value === "object" && !Array.isArray(value)
   ? value as Record<string, unknown> : null;
 
-type SceneBaselineEngine = Pick<CityEngine, "currentSeed" | "currentModel" | "currentLayout" | "currentBackdrop" | "getCitySdkLayoutView">;
+type SceneBaselineEngine<Model, Layout extends Readonly<{ seed: number }>, Backdrop> = Readonly<{
+  currentSeed: number | null;
+  currentModel: Model | null;
+  currentLayout: Layout | null;
+  currentBackdrop: Backdrop;
+  getCitySdkLayoutView(): Readonly<{ worldRevision: string }> | null;
+}>;
 
-export function readScenePreviewBaseline(engine: SceneBaselineEngine | null, seed: number, pinnedRevision: string, independent: boolean) {
+export function readScenePreviewBaseline<Model, Layout extends Readonly<{ seed: number }>, Backdrop>(engine: SceneBaselineEngine<Model, Layout, Backdrop> | null, seed: number, pinnedRevision: string, independent: boolean) {
   if (!engine || engine.currentSeed !== seed || engine.currentLayout?.seed !== seed || !engine.currentModel) return null;
   const worldRevision = engine.getCitySdkLayoutView()?.worldRevision;
   if (!worldRevision || (independent && worldRevision !== pinnedRevision)) return null;

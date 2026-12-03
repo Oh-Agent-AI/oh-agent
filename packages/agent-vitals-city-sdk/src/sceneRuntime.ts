@@ -44,6 +44,23 @@ export type SceneRenderReceipt = Readonly<{
   errors: readonly string[];
 }>;
 
+export type PreviewEntityScene = Readonly<{
+  viewRole: "base" | "candidate";
+  candidateId?: string;
+  candidateRevision?: number;
+  baseRevision?: number;
+  hostPreviewId?: string;
+}>;
+
+export type CityEntitySelection = Readonly<{
+  entityId: string;
+  label: string;
+  kind: "scene-model" | "scene-collider" | "scene-anchor" | "city-building" | "city-decor";
+  pose: Readonly<{ x: number; y: number; z: number; heading: number }>;
+  /** Present for W05 pickable entities; absent for legacy City buildings/decor. */
+  scene?: PreviewEntityScene;
+}>;
+
 export type WorldSceneCandidateStatus = "rendered" | "failed" | "stale";
 
 export type WorldSceneCandidateProps = Readonly<{

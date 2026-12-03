@@ -104,7 +104,8 @@ install them.
   Studio validation consumers should use `./gate` and do not get this side effect.
 - `@oh-agent/city-sdk/scene-runtime`: neutral candidate-scene DTOs
   (`SceneRuntimeScope`, `SceneRenderReceipt`, `ReconcileRequest`,
-  `WorldSceneCandidateProps`). These are shared data shapes only; Three.js,
+  `WorldSceneCandidateProps`) and selection data (`PreviewEntityScene`,
+  `CityEntitySelection`). These are shared data shapes only; Three.js,
   asset leases, and the Reconciler implementation stay in City Engine.
 - `@oh-agent/city-sdk/layout-adapter`: deterministic road-fact projection,
   Creator layout snapshots, checkpoint-course selection, and nearest-road
