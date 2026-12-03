@@ -15,6 +15,7 @@ import { DetMath as Math } from "./detMath"; // 跨引擎确定性：见 detMath
 import { COASTAL_PROFILE_ID_V1 } from "@oh-agent/city-sdk";
 import { hashSeed } from "../cityModel";
 import type { Vec2 } from "./cityLayout";
+import { MIAMI_COASTAL_PROFILE_DATA_V1 } from "./cityWorldProfileData";
 
 export type CoastalConfig = {
   profile: typeof COASTAL_PROFILE_ID_V1;
@@ -46,33 +47,9 @@ export type CoastalConfig = {
   bayShift: number;
 };
 
-export const MIAMI_COASTAL: CoastalConfig = {
-  profile: COASTAL_PROFILE_ID_V1,
-  version: 3,
-  biome: "tropical",
-  // 海滩朝 +x：开湾后 +x 一侧是窄的东岛，海滩铺在它背向海湾的外岸（Ocean Beach 的位置）。
-  // 曾朝 +z（π/2），海滩落在整岛的南端，与海湾、东西两岛的构图无关。
-  preferredAzimuth: 0,
-  azimuthTolerance: 1.2,
-  segmentArc: (85 * Math.PI) / 180,
-  // 海滨休闲带按 South Beach 的断面放宽（用户反馈「沙滩景观带不够宽」）：
-  // 湿沙 0–8 → 干沙 8–40（遮阳伞/沙排场）→ 棕榈公园 40–62（草坪 + 三排错落棕榈，natureSystem 种）
-  // → 步道 62 → 滨海大道 74 → 酒店线 92。曾是干沙到 20、步道紧贴在 24，沙滩和大道之间没有公园。
-  wetSandWidth: 8,
-  drySandWidth: 40,
-  promenadeOffset: 62,
-  boulevardOffset: 74,
-  hotelOffset: 92,
-  bandOuter: 108,
-  maxCoastalSlope: 0.9,
-  maxCoastalHeight: 6,
-  riverMargin: 26,
-  siteMargin: 14,
-  minValidRatio: 0.6,
-  // 比例照 Vice City 地图：西岛 ~45%、海湾 ~25%、东岛 ~20%（东岛最窄处约 0.4 个岛半宽）。
-  bayHalfWidth: 0.22,
-  bayShift: 0.33,
-};
+/** Miami 海岸剖面参数：数值单源在 cityWorldProfileData.ts（PR-03 数据外置）；
+ *  这里保留 MIAMI_COASTAL 既有名字，生成器与其余消费方不改导入。 */
+export const MIAMI_COASTAL: CoastalConfig = MIAMI_COASTAL_PROFILE_DATA_V1;
 
 export type SeasideSample = {
   azimuth: number;

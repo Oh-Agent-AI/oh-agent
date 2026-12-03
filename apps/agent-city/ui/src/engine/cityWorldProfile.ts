@@ -1,4 +1,5 @@
-import { MIAMI_COASTAL, type CoastalConfig } from "./citySeaside";
+import type { CoastalConfig } from "./citySeaside";
+import { MIAMI_CITY_WORLD_V1, type MiamiCityWorldProfileV1 } from "./cityWorldProfileData";
 import type { Shape } from "./cityShape";
 import { COASTAL_PROFILE_ID_V1, isCityThemeIdV1, validateCitySkinPack, validateCityWorldProfile, type CitySkinPackV1, type CityThemeIdV1, type CityWorldProfileV1 } from "@oh-agent/city-sdk";
 import {
@@ -11,25 +12,14 @@ import {
 
 /** Public versioned world contract is owned by the SDK; generation remains in City. */
 export type { CityWorldProfileV1 };
-export type MiamiCityWorldProfileV1 = Extract<CityWorldProfileV1, { geography: { generator: "coastal-islands-v1" } }>;
+// Miami 数据（MIAMI_CITY_WORLD_V1 及其剖面参数）单源在 cityWorldProfileData.ts（PR-03 外置）；
+// 这里 re-export 保持既有导入兼容。
+export type { MiamiCityWorldProfileV1 };
+export { MIAMI_CITY_WORLD_V1 };
 export type AridDunesCityWorldProfileV1 = Extract<CityWorldProfileV1, { geography: { generator: "arid-dunes-v1" } }>;
 
 export type CityGeographyProfileV1 = CityWorldProfileV1["geography"];
 export type CityWorldBiomeV1 = CityWorldProfileV1["biome"];
-
-const MIAMI_GENERATION = Object.freeze({ ...MIAMI_COASTAL });
-
-export const MIAMI_CITY_WORLD_V1: MiamiCityWorldProfileV1 = Object.freeze({
-  schemaVersion: 1,
-  id: "miami-islands",
-  version: 1,
-  biome: "tropical",
-  geography: Object.freeze({
-    generator: "coastal-islands-v1",
-    parameters: Object.freeze({ coastal: MIAMI_GENERATION }),
-  }),
-  visuals: Object.freeze({ themeId: "miami" }),
-});
 
 export const ARID_DUNES_CITY_WORLD_V1: AridDunesCityWorldProfileV1 = Object.freeze({
   schemaVersion: 1,
