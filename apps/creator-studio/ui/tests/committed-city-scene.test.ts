@@ -2,10 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { computeSceneDigestV2, OFFICIAL_ASSET_FACTORIES_V1, type SceneDraftV2 } from "@oh-agent/city-sdk";
 import { committedCityScene, selectCityScene } from "../src/features/city/committedCityScene";
-import * as THREE from "three";
-import { AssetInstanceManager } from "../../../agent-city/ui/src/engine/world/assetInstanceManager";
-import { WorldSceneCandidateLayer } from "../../../agent-city/ui/src/viewport/worldSceneCandidateLayer";
-import type { WorldPreviewSession } from "../../../agent-city/ui/src/engine/world/worldPreviewSession";
+
+// 契约半场：已提交场景投影与基线/候选选择是纯函数（单源 @oh-agent/city-sdk/committed-scene，
+// Studio 本地路径 re-export 保持兼容），纯数据断言留在 Studio。渲染半场（资产实例管理器 /
+// 候选场景层 / 世界预览会话）已迁 agent-city/ui/tests/committed-city-scene-render.test.ts，
+// 本文件不再引用引擎实现。
 
 const factory = OFFICIAL_ASSET_FACTORIES_V1.find(item => item.id === "official.aircraft.biplane")!;
 const scene: SceneDraftV2 = { schemaVersion: 2, paths: [], objects: [0, 1, 2].map(index => ({
@@ -35,31 +36,4 @@ test("reopening restores the exact validated City-owned scene and isolates stale
   assert.throws(() => committedCityScene(corrupt), /city_scene_overlay_invalid/);
   const { sceneOverlay: _, ...legacy } = city;
   assert.equal(committedCityScene(legacy), undefined);
-});
-
-test("restored entities attach to the world frame loop and continue without a game", async () => {
-  const restored = committedCityScene(JSON.parse(JSON.stringify(city)))!;
-  const root = new THREE.Group();
-  const models: THREE.Group[] = [];
-  let session: WorldPreviewSession | undefined;
-  const manager = new AssetInstanceManager(async () => {
-    const model = new THREE.Group(); models.push(model);
-    return { root: model, release: () => model.removeFromParent() };
-  });
-  const layer = new WorldSceneCandidateLayer({ addOverlay: object => root.add(object), removeOverlay: object => root.remove(object),
-    attachWorldPreviewSession: value => { session = value; return () => { session = undefined; }; } }, restored.assets, restored.files,
-  { scope: restored.scope, createManager: () => manager });
-  const pending = layer.reconcile(restored);
-  await new Promise(resolve => setTimeout(resolve, 0));
-  session!.tick(0); session!.presented();
-  await new Promise(resolve => setTimeout(resolve, 0));
-  session!.tick(0); session!.presented();
-  assert.equal((await pending).status, "rendered");
-  assert.equal(manager.stats().live, 3);
-  const before = models.map(model => model.getWorldPosition(new THREE.Vector3()).clone());
-  session!.tick(1); session!.presented();
-  assert.ok(models.every((model, index) => model.getWorldPosition(new THREE.Vector3()).distanceTo(before[index]!) > 0.1));
-  layer.dispose();
-  assert.equal(root.children.length, 0);
-  assert.equal(manager.stats().live, 0);
 });
