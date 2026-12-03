@@ -23,7 +23,10 @@ const load = (file, extraGlobals = {}) => {
     // 曾无此项——游戏声音提交（6f2437ec）后本守卫在构建阶段就失败，main 上同样红。
     bundle: true, write: false, format: "cjs", platform: "node", loader: { ".m4a": "empty" } }).outputFiles[0].text;
   const mod = { exports: {} };
+  // TextEncoder/TextDecoder：city-sdk 的 sha256 摘要助手经 asset-runtime（createAircraftModel
+  // 等源的传递依赖，含 PROC-02 内核）进入 bundle；与上面 m4a 空模块同类——沙箱白名单跟上运行时依赖。
   vm.runInNewContext(code, { module: mod, exports: mod.exports, console, AbortController, Date, Math, Map, Set, Number, String, Array, Object, JSON,
+    TextEncoder, TextDecoder,
     performance: { now: () => Date.now() }, ...extraGlobals });
   return mod.exports;
 };
