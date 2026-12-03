@@ -1,6 +1,6 @@
 {
-  "updatedAt": "2026-12-03T07:08:07.230Z",
-  "head": "66ef09217568f3a1936c49324608d9f02b422bd8",
+  "updatedAt": "2026-12-03T07:48:21.317Z",
+  "head": "a28b3bf5e58547b17163458a20dfccfa807cf5a4",
   "edges": {
     "app->package-internal": [
       "apps/agent-city/mcp/city-game-mcp.mjs -> packages/agent-vitals-city-sdk/src/vehicleProfile.ts",
@@ -20,7 +20,6 @@
       "apps/creator-studio/ui/src/features/city/CityViewportPanel.tsx -> apps/agent-city/ui/src/engine/CityEngine.ts",
       "apps/creator-studio/ui/src/features/city/CityViewportPanel.tsx -> apps/agent-city/ui/src/engine/planPatch.ts",
       "apps/creator-studio/ui/src/features/city/CityViewportPanel.tsx -> apps/agent-city/ui/src/viewport/CityViewport.tsx",
-      "apps/creator-studio/ui/src/features/preview/scenePreview.ts -> apps/agent-city/ui/src/engine/CityEngine.ts",
       "apps/creator-studio/ui/tests/committed-city-scene.test.ts -> apps/agent-city/ui/src/engine/world/assetInstanceManager.ts",
       "apps/creator-studio/ui/tests/committed-city-scene.test.ts -> apps/agent-city/ui/src/engine/world/worldPreviewSession.ts",
       "apps/creator-studio/ui/tests/committed-city-scene.test.ts -> apps/agent-city/ui/src/viewport/worldSceneCandidateLayer.ts",
