@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { validateVehicleProfileV1, validateGameTypeDescriptorV1, FIXED_WING_VEHICLE_PRESET_V1, ORNITHOPTER_VEHICLE_PRESET_V1 } from "@oh-agent/city-sdk";
-import { createGameRuntimeRegistry, DEPRECATED_GAME_TYPE_IDS_V1, FLIGHT_CHECKPOINT_GAME_TYPE_V1, ORNITHOPTER_GAME_TYPE_V1,
+import { createGameRuntimeRegistry, FLIGHT_CHECKPOINT_GAME_TYPE_V1,
   validateTemplateLink } from "../src/index.ts";
 import { GameRuntimeError } from "../src/errors.ts";
 import type { GameRuntimeHandleV1, GameRuntimeV1 } from "../src/index.ts";
@@ -42,13 +42,15 @@ test("creator.flight-checkpoint-v1 registers against a city-flight-generic adapt
     (error: unknown) => error instanceof GameRuntimeError && error.code === "game_type_version_mismatch");
 });
 
-test("the deprecated ornithopter alias stays unregistrable and is marked preset-backed", () => {
-  assert.equal(ORNITHOPTER_GAME_TYPE_V1.id, DEPRECATED_GAME_TYPE_IDS_V1.flightOrnithopter);
-  assert.equal(ORNITHOPTER_GAME_TYPE_V1.templateCatalog, "planned");
-  assert.match(validateTemplateLink(ORNITHOPTER_GAME_TYPE_V1) ?? "", /planned template/);
-  assert.equal(validateGameTypeDescriptorV1(ORNITHOPTER_GAME_TYPE_V1).ok, true);
+test("the planned ornithopter alias stays unregistrable and is marked preset-backed", () => {
+  // ORNITHOPTER_GAME_TYPE_V1 now lives in the app (miamiCatalog.ts), not in this
+  // runtime package. The registry rejects planned templates by templateCatalog;
+  // validateTemplateLink still enforces that rule for any app-supplied descriptor.
+  const planned = { ...FLIGHT_CHECKPOINT_GAME_TYPE_V1, id: "creator.planned-test-v1", templateCatalog: "planned" };
+  assert.equal(validateTemplateLink(planned), `Game type creator.planned-test-v1 uses a planned template and cannot be registered yet.`);
+  assert.equal(validateGameTypeDescriptorV1(planned).ok, true);
   const registry = createGameRuntimeRegistry();
-  assert.throws(() => registry.register(ORNITHOPTER_GAME_TYPE_V1, fakeRuntime("city-flight-ornithopter")),
+  assert.throws(() => registry.register(planned, fakeRuntime("city-flight-ornithopter")),
     (error: unknown) => error instanceof GameRuntimeError && error.code === "game_type_template_mismatch");
 });
 

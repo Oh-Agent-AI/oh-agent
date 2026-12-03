@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MIAMI_ACTIVITY_CATALOG_V1, ORNITHOPTER_GAME_TYPE_V1, ORNITHOPTER_PROTOTYPE_GAME_TYPE_V1 } from "../src/index.ts";
-import { CREATOR_GAME_TYPES_V1 } from "../../agent-vitals-city-sdk/src/index";
-import { createMiamiLegacyRegistry, type MiamiActivityIdV1, type MiamiLegacyActivityHostV1 } from "../src/index.ts";
+import { MIAMI_ACTIVITY_CATALOG_V1, ORNITHOPTER_GAME_TYPE_V1, ORNITHOPTER_PROTOTYPE_GAME_TYPE_V1 } from "../src/game/runtime/miamiCatalog.ts";
+import { CREATOR_GAME_TYPES_V1 } from "@oh-agent/city-sdk";
+import { createMiamiLegacyRegistry, type MiamiActivityIdV1, type MiamiLegacyActivityHostV1 } from "../src/game/runtime/miamiLegacyAdapters.ts";
 
 function host(): { host: MiamiLegacyActivityHostV1; calls: MiamiActivityIdV1[]; disposed: number } {
   const calls: MiamiActivityIdV1[] = [];

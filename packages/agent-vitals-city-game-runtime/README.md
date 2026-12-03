@@ -16,27 +16,29 @@ separate from `@oh-agent/city-sdk`:
   unknown types and version drift with stable codes.
 - `GameRuntimeV1` / `GameRuntimeHandleV1` interfaces.
 - Ports: scene, input, audio, clock, activity.
-- `MIAMI_ACTIVITY_CATALOG_V1`: descriptors for the four built-in Miami
-  activities (flight/driving/mecha/cinema). **Descriptors only** — existing
-  app implementations must be wrapped as adapters before registration.
+- `BUILTIN_ACTIVITY_TEMPLATE_IDS`: the shared allowlist of built-in template IDs.
+  The Miami catalog descriptors live in the app (`apps/agent-city/ui/src/game/runtime/miamiCatalog.ts`),
+  not in this package; only the template IDs used by registry validation remain here.
+- `FLIGHT_CHECKPOINT_GAME_TYPE_V1`: the generic Creator flight game type descriptor
+  (creator.flight-checkpoint-v1 / city-flight-generic).
 - `templateCatalog` lockstep: `creator` templates must exist in
   `CREATOR_TEMPLATES_V1`, `builtin` templates must exist in
   `BUILTIN_ACTIVITY_TEMPLATE_IDS`, and `planned` descriptors are rejected by
   the registry until their template lands.
-- `ORNITHOPTER_PROTOTYPE_GAME_TYPE_V1`: Phase-1 flight prototype reusing the
-  mature `miami.flight` runtime/template. It has no flap physics; do not confuse
-  it with the planned `city-flight-ornithopter`.
-- `ORNITHOPTER_GAME_TYPE_V1`: the planned Creator flight game type.
-- `createMiamiLegacyRegistry(host)`: registers the four Miami activities as
-  host-driven adapters delegating to `MiamiLegacyActivityHostV1.enter`. The SDK
-  never double-steps them. The app-side host wiring and real Miami golden-script
-  regression are the next step.
+
+## App-side content (migrated out 2026-12-03)
+
+- `miamiCatalog.ts`: Miami activity descriptors (flight/driving/mecha/cinema),
+  ornithopter prototype/planned descriptors, and the deprecated alias.
+- `miamiLegacyAdapters.ts`: `createMiamiLegacyRegistry(host)` wraps the four
+  Miami activities as host-driven adapters delegating to
+  `MiamiLegacyActivityHostV1.enter`. The SDK never double-steps them.
 
 ## Not implemented yet
 
-Miami adapters, extracted flight/driving/mecha kernels, Creator templates,
-capability publication and actual runtime registration. Those are the next
-migration slices; none of them may change Miami behavior without golden tests.
+Extracted flight/driving/mecha kernels, Creator templates, capability
+publication and actual runtime registration. Those are the next migration
+slices; none of them may change Miami behavior without golden tests.
 
 ## Migration sequence
 

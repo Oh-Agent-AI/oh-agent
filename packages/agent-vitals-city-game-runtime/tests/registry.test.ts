@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { validateGameTypeDescriptorV1 } from "@oh-agent/city-sdk";
-import { createGameRuntimeRegistry, GameRuntimeError, MIAMI_ACTIVITY_CATALOG_V1, ORNITHOPTER_GAME_TYPE_V1, validateTemplateLink } from "../src/index.ts";
+import { createGameRuntimeRegistry, GameRuntimeError, validateTemplateLink, BUILTIN_ACTIVITY_TEMPLATE_IDS } from "../src/index.ts";
 import type { GameRuntimeHandleV1, GameRuntimeV1 } from "../src/index.ts";
 
 const descriptor = {
@@ -60,15 +60,11 @@ test("rejects implementation/descriptor mismatches and unbounded descriptors", (
   assert.throws(() => registry.register({ ...descriptor, code: "run()" }, fakeRuntime()), (error: unknown) => error instanceof GameRuntimeError && error.code === "game_type_invalid");
 });
 
-test("built-in catalog and the planned ornithopter descriptor are valid data-only contracts", () => {
-  assert.equal(MIAMI_ACTIVITY_CATALOG_V1.length, 4);
-  for (const item of [...MIAMI_ACTIVITY_CATALOG_V1, ORNITHOPTER_GAME_TYPE_V1]) {
-    assert.equal(validateGameTypeDescriptorV1(item).ok, true, item.id);
+test("template validation accepts builtin template IDs and rejects planned templates", () => {
+  for (const template of Object.values(BUILTIN_ACTIVITY_TEMPLATE_IDS)) {
+    const builtIn = { ...descriptor, id: `creator.builtin-${template}`, templateCatalog: "builtin", template };
+    assert.equal(validateTemplateLink(builtIn), null);
   }
-  for (const item of MIAMI_ACTIVITY_CATALOG_V1) {
-    assert.equal(item.templateCatalog, "builtin");
-    assert.equal(validateTemplateLink(item), null);
-  }
-  assert.equal(ORNITHOPTER_GAME_TYPE_V1.templateCatalog, "planned");
-  assert.match(validateTemplateLink(ORNITHOPTER_GAME_TYPE_V1) ?? "", /planned template/);
+  const planned = { ...descriptor, id: "creator.planned-test-v1", templateCatalog: "planned" };
+  assert.match(validateTemplateLink(planned) ?? "", /planned template/);
 });

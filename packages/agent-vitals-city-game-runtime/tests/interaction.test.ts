@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { InstalledGameRegistryV1, InteractionRouter } from "../src/interaction";
-import type { InstalledGameV1 } from "../../city-game-sdk/src/protocol/installedGame";
-import { createGameAccessV1, type HostGrantV1 } from "../../city-game-sdk/src/protocol/access";
-import { validateCodeGameManifestV2 } from "../../city-game-sdk/src/protocol/manifestV2";
+import type { InstalledGameV1 } from "@oh-agent/city-game-sdk/protocol";
+import { createGameAccessV1, type HostGrantV1 } from "@oh-agent/city-game-sdk/protocol";
+import { validateCodeGameManifestV2 } from "@oh-agent/city-game-sdk/protocol";
 import type { GameLaunchAdapterV1, GameLaunchRequestV1 } from "../src/interaction";
 
 const playerScope = { playerId: "player-1", kind: "local-profile" } as const;

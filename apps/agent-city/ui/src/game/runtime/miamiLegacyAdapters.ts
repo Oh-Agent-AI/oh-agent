@@ -1,7 +1,7 @@
-import type { GameTypeDescriptorV1 } from "../../agent-vitals-city-sdk/src/index";
-import { createGameRuntimeRegistry, type GameRuntimeRegistryV1 } from "./registry";
-import { MIAMI_ACTIVITY_CATALOG_V1, ORNITHOPTER_PROTOTYPE_GAME_TYPE_V1 } from "./builtin";
-import type { GameRuntimeResultV1, GameRuntimeTelemetryV1, GameRuntimeV1 } from "./types";
+import type { GameTypeDescriptorV1 } from "@oh-agent/city-sdk";
+import { createGameRuntimeRegistry } from "@agent-vitals/city-game-runtime";
+import { MIAMI_ACTIVITY_CATALOG_V1, ORNITHOPTER_PROTOTYPE_GAME_TYPE_V1 } from "./miamiCatalog";
+import type { GameRuntimeResultV1, GameRuntimeTelemetryV1, GameRuntimeV1, GameRuntimeRegistryV1 } from "@agent-vitals/city-game-runtime";
 
 /** The four existing Miami activities. They remain host-owned: the adapter
  * does not extract or reimplement their React/engine lifecycle. */

@@ -6,13 +6,15 @@
  * their behavior.
  */
 import {
-  createMiamiLegacyRegistry,
   type GameRuntimeRegistryV1,
+  type GameRuntimeResultV1,
+} from "@agent-vitals/city-game-runtime";
+import {
+  createMiamiLegacyRegistry,
   type MiamiActivityIdV1,
   type MiamiLegacyActivityHandleV1,
   type MiamiLegacyActivityHostV1,
-  type GameRuntimeResultV1,
-} from "@agent-vitals/city-game-runtime";
+} from "./miamiLegacyAdapters";
 
 export type MiamiActivityEntriesV1 = Readonly<Record<MiamiActivityIdV1,
   () => Promise<GameRuntimeResultV1<MiamiLegacyActivityHandleV1>>>>;

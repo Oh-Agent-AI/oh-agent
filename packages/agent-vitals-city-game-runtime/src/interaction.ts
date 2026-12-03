@@ -2,16 +2,16 @@ import type {
   CityInteractionDescriptorV1,
   CityTargetRefV1,
   PlayerScopeV1,
-} from "../../agent-vitals-city-sdk/src/contracts";
-import { canonicalJson } from "../../agent-vitals-city-sdk/src/package";
+} from "@oh-agent/city-sdk/contracts";
+import { canonicalJson } from "@oh-agent/city-sdk";
 import {
   createGameAccessV1,
   evaluateGameInvocation,
   type GameAccessV1,
   type HostGrantV1,
-} from "../../city-game-sdk/src/protocol/access";
-import type { InstalledGameV1 } from "../../city-game-sdk/src/protocol/installedGame";
-import type { CodeGameManifestV2 } from "../../city-game-sdk/src/protocol/manifestV2";
+} from "@oh-agent/city-game-sdk/protocol";
+import type { InstalledGameV1 } from "@oh-agent/city-game-sdk/protocol";
+import type { CodeGameManifestV2 } from "@oh-agent/city-game-sdk/protocol";
 import { GameRuntimeError } from "./errors";
 
 export type GameLaunchRequestV1 = Readonly<{

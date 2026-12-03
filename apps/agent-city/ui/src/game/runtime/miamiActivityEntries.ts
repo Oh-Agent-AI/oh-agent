@@ -7,9 +7,11 @@
 import type {
   GameRuntimeResultV1,
   GameRuntimeTelemetryV1,
+} from "@agent-vitals/city-game-runtime";
+import type {
   MiamiActivityIdV1,
   MiamiLegacyActivityHandleV1,
-} from "@agent-vitals/city-game-runtime";
+} from "./miamiLegacyAdapters";
 import type { MiamiActivityEntriesV1 } from "./miamiActivityHost";
 
 export type MiamiActivityCommandV1 = Readonly<{

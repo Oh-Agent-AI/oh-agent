@@ -1,0 +1,14 @@
+{
+  "name": "@oh-agent/tower-defense",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Tower defense Code Game vertical slice: turret placement, wave combat, trusted host replay.",
+  "scripts": {
+    "build": "node --experimental-transform-types ../../packages/city-game-sdk/scripts/buildGame.ts --workspace . --out dist",
+    "test": "node --experimental-transform-types --import ../../scripts/mecha-ts-register.mjs --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@oh-agent/city-game-sdk": "file:../../packages/city-game-sdk"
+  }
+}
