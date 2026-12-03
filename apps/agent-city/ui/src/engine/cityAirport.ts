@@ -5,7 +5,8 @@
  */
 import * as THREE from "three";
 import type { Vec2 } from "./cityLayout";
-import { parkedMechaSquad, parkedPlane } from "./render/playableVehicles";
+import { parkedMechaSquad } from "./render/playableVehicles";
+import type { ParkedVehiclePort } from "./gamePort";
 
 export { AIRPORT_PLATFORM, airportCausewayEnd, planAirport, roadSamples, type AirportPlan } from "./airportPlan";
 import { AIRPORT_PLATFORM, type AirportPlan } from "./airportPlan";
@@ -14,7 +15,7 @@ import { AIRPORT_PLATFORM, type AirportPlan } from "./airportPlan";
  *  （cityLayout 加进 roadEdges，普通桥梁渲染器画桥面 / 护栏 / 桥墩），这里只画岛。
  *  跑道、滑行道、标线是贴在平台顶面的薄层（标记 cityDrivingNonSolid）：平台是可行驶的地标平台，车从上面开过。 */
 export function buildAirport(plan: AirportPlan, disposables: Array<{ dispose: () => void }>, nightHead: THREE.Material | null,
-  planeScaleDiagonal?: number): THREE.Group {
+  planeScaleDiagonal: number | undefined, parkedVehicles: ParkedVehiclePort): THREE.Group {
   const group = new THREE.Group();
   group.name = "city-landmark-airport";
   const mat = (color: string) => { const m = new THREE.MeshLambertMaterial({ color }); disposables.push(m); return m; };
@@ -55,7 +56,7 @@ export function buildAirport(plan: AirportPlan, disposables: Array<{ dispose: ()
   // 机坪上停着一架可以开的飞机（2026-10-22，用户：「把飞机游戏的建模放到机场，用户点击以后可以开始玩开飞机」）：
   // 滑行道与航站楼之间、指廊西侧，机头顺跑道；落在平台顶面（TOP）上。机场岛是驾驶地标根，停着的飞机开车时也是障碍物。点它从跑道西端顺跑道方向起飞（runway 标记点给出世界位姿，CityEngine.playableAt）。
   if (planeScaleDiagonal !== undefined) {
-    const plane = parkedPlane(planeScaleDiagonal, disposables);
+    const plane = parkedVehicles.plane(planeScaleDiagonal, disposables);
     plane.position.set(-62, TOP, 14);
     island.add(plane);
     const runway = new THREE.Object3D(); runway.name = "city-playable-plane-runway";

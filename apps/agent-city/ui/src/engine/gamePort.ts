@@ -1,0 +1,326 @@
+/**
+ * 引擎中立的 game scene 契约（PR-03 §10 引擎反向依赖剪断）。
+ *
+ * 这里是宿主（CityEngine）与游戏模式（game/、remote/）之间的单一 seam：
+ * 场景租约 port、场景快照 DTO、返回视角与相机安全类型，以及 HostGameScenePort
+ * 租约机器（SPEC §6.1：实现侧归引擎）。本模块只允许依赖 engine 自身
+ * （surface 捕获 DTO、three 类型），禁止依赖 `../game/*`——game 侧经
+ * `game/runtime/*` 与 `game/types` 的 re-export shim 保持既有导入兼容。
+ * 将来 GameScenePortV2（§6.1 SDK 契约）落 SDK 后，纯类型从这里平移。
+ */
+import type * as THREE from "three";
+import type { SurfaceRegionsBuild } from "./surface/surfaceRegions";
+import type { ReadyCitySurfaceCapture } from "./surface/citySurfacePort";
+import type { ReadyCityStaticWorldCapture } from "./surface/cityStaticWorldPort";
+
+/** 场景租约的游戏入口选择（宿主据此决定捕获哪类世界）。 */
+export type GameSelection =
+  | Readonly<{ vehicle: "plane"; activity: "practice" | "race" }>
+  | Readonly<{ vehicle: "car"; activity: "free" }>
+  /** Code Game（Agent 写的 TS 游戏）。静态世界 + 场景独占 + 相机，不捕获车辆路面图。 */
+  | Readonly<{ vehicle: "game"; activity: "code" }>;
+export type CameraPose = Readonly<{
+  position: readonly [number, number, number];
+  target: readonly [number, number, number];
+  up: readonly [number, number, number];
+  fov: number;
+}>;
+export interface RuntimeSceneLease {
+  readonly revision: string;
+  isCurrent(): boolean;
+  setFrameHook(callback: ((dt: number) => void) | null): void;
+  release(): void;
+}
+export interface GameSceneLease<Snapshot, VisualObject> extends RuntimeSceneLease {
+  readonly token: symbol;
+  readonly hostEpoch: number;
+  readonly selection: GameSelection;
+  readonly runId: number;
+  readonly snapshot: Snapshot;
+  attach(objects: readonly VisualObject[]): void;
+  detach(objects: readonly VisualObject[]): void;
+  setCamera(pose: CameraPose): void;
+  setAmbientCarsVisible(visible: boolean): void;
+  /** Token-checked and idempotent; restores ReturnState and releases the static pin. */
+  release(): void;
+}
+export interface GameScenePort<Snapshot, VisualObject> {
+  acquire(selection: GameSelection, runId: number, signal: AbortSignal): Promise<GameSceneLease<Snapshot, VisualObject>>;
+  acquireResult(selection: GameSelection, runId: number, signal: AbortSignal): Promise<GameSceneAcquisition<Snapshot, VisualObject>>;
+}
+export type GameSceneAcquisition<Snapshot, VisualObject> =
+  | Readonly<{ status: "ready"; lease: GameSceneLease<Snapshot, VisualObject> }>
+  | Readonly<{ status: "busy" | "cancelled" | "unavailable"; reason: string }>;
+export interface VehicleAdapter<Input = unknown> {
+  readonly revision: string;
+  isCurrent(): boolean;
+  prepare(signal: AbortSignal): void | Promise<void>;
+  /** false ends this frame's catch-up at an activity boundary (e.g. countdown). */
+  fixedStep(input: Readonly<Input>, dt: number): void | boolean;
+  present(alpha: number, frameSeconds: number): void;
+  settle(): void;
+  reset(): void;
+  dispose(): void;
+}
+
+/** One reservation carries a road-neutral static world plus roads only when requested. */
+export type GameSceneSnapshot = Readonly<{
+  staticWorld: ReadyCityStaticWorldCapture;
+  drivingWorld?: ReadyCitySurfaceCapture;
+}>;
+
+/** 引擎侧相机快照（§8 ReturnState 的相机部分；与 photoView 分开，不共用生命周期）。 */
+export type ReturnCameraView = {
+  position: [number, number, number];
+  target: [number, number, number];
+  up: [number, number, number];
+  fov: number;
+  /** OrbitControls 在进入前被游戏改动的参数，退出时归还。 */
+  controls: {
+    minDistance: number;
+    maxDistance: number;
+    enablePan: boolean;
+    zoomToCursor: boolean;
+    orbitLockedId: string | null;
+  };
+};
+
+/** 追逐相机的净空查询与安全判定（原 VehicleChaseCamera 契约，宿主与游戏共用）。 */
+export type CameraClearanceResult = Readonly<{ status: "clear" }>
+  | Readonly<{ status: "blocked"; safeFraction: number }>
+  | Readonly<{ status: "unresolved" }>;
+export type CameraClearanceQuery = (from: Readonly<{ x: number; y: number; z: number }>,
+  to: Readonly<{ x: number; y: number; z: number }>, radius: number) => CameraClearanceResult;
+/** "held"：本帧无可认证相机位（瞬态遮挡/查询未决），保持上一认证位并下一帧重试；
+ *  只有 "unresolved"（世界/token 失效，由宿主层判定）才会触发会话暂停。 */
+export type ChaseCameraSafety = "clear" | "shrunk" | "held" | "unresolved";
+
+export type CapturedStaticScene<Snapshot> = Readonly<{
+  revision: string;
+  snapshot: Snapshot;
+  isCurrent(): boolean;
+  verifyCurrent?(): boolean;
+  release(): void;
+}>;
+export type HostCaptureResult<Snapshot> =
+  | Readonly<{ status: "ready"; capture: CapturedStaticScene<Snapshot> }>
+  | Readonly<{ status: "cancelled" | "unavailable"; reason?: string }>;
+export type HostAvailability = true | false | Readonly<{ status: "busy" | "unavailable"; reason: string }>;
+export type HostReturnState = unknown;
+export type HostGameScenePortOptions<Snapshot, VisualObject> = Readonly<{
+  epoch(): number;
+  isAlive(): boolean;
+  canAcquire(selection: GameSelection): HostAvailability;
+  capture(selection: GameSelection, signal: AbortSignal): Promise<HostCaptureResult<Snapshot>>;
+  captureReturnState(): HostReturnState;
+  takeOwnership(token: symbol): boolean;
+  restoreReturnState(token: symbol, state: HostReturnState): void;
+  setFrameHook(token: symbol, hook: ((dt: number) => void) | null): void;
+  attach(token: symbol, objects: readonly VisualObject[]): void;
+  detach(token: symbol, objects: readonly VisualObject[]): void;
+  setCamera(token: symbol, pose: CameraPose): void;
+  setAmbientCarsVisible(token: symbol, visible: boolean): void;
+  onReleased?(token: symbol): void;
+}>;
+
+type Active<Snapshot, VisualObject> = {
+  token: symbol; epoch: number; selection: GameSelection; runId: number;
+  returned: HostReturnState; capture: CapturedStaticScene<Snapshot> | null;
+  released: boolean; tookOwnership: boolean; attached: Set<VisualObject>;
+};
+
+/** A synchronous exclusive reservation around an asynchronous static-world capture. */
+export class HostGameScenePort<Snapshot, VisualObject> implements GameScenePort<Snapshot, VisualObject> {
+  private active: Active<Snapshot, VisualObject> | null = null;
+  constructor(private readonly host: HostGameScenePortOptions<Snapshot, VisualObject>) {}
+
+  async acquire(selection: GameSelection, runId: number, signal: AbortSignal): Promise<GameSceneLease<Snapshot, VisualObject>> {
+    const result = await this.acquireResult(selection, runId, signal);
+    if (result.status === "ready") return result.lease;
+    throw new Error(result.reason);
+  }
+
+  async acquireResult(selection: GameSelection, runId: number, signal: AbortSignal): Promise<GameSceneAcquisition<Snapshot, VisualObject>> {
+    if (signal.aborted) return Object.freeze({ status: "cancelled", reason: "cancelled" });
+    try { if (!this.host.isAlive()) return Object.freeze({ status: "unavailable", reason: "host-disposed" }); }
+    catch { return Object.freeze({ status: "unavailable", reason: "host-unavailable" }); }
+    if (this.active) return Object.freeze({ status: "busy", reason: "scene-already-leased" });
+    let availability: HostAvailability;
+    try { availability = this.host.canAcquire(selection); }
+    catch { return Object.freeze({ status: "unavailable", reason: "host-availability-failed" }); }
+    if (availability !== true) return Object.freeze(typeof availability === "object" ? availability : { status: "busy", reason: "host-busy" });
+    let returned: HostReturnState, epoch: number;
+    try { returned = this.host.captureReturnState(); epoch = this.host.epoch(); }
+    catch { return Object.freeze({ status: "unavailable", reason: "host-state-unavailable" }); }
+    const token = Symbol(`game-scene-${runId}`);
+    const state: Active<Snapshot, VisualObject> = { token, epoch, selection, runId, returned, capture: null, released: false, tookOwnership: false, attached: new Set<VisualObject>() };
+    this.active = state; // Reserve before the first await; preparing is exclusive too.
+    if (signal.aborted) { this.releaseState(state); return Object.freeze({ status: "cancelled", reason: "cancelled" }); }
+    const abort = () => this.releaseState(state);
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+      const captured = await this.host.capture(selection, signal);
+      if (captured.status !== "ready") {
+        this.releaseState(state);
+        return Object.freeze({ status: captured.status, reason: boundedReason(captured.reason ?? captured.status) });
+      }
+      const capture = captured.capture;
+      if (state.released) { capture.release(); return Object.freeze({ status: "cancelled", reason: "cancelled" }); }
+      state.capture = capture;
+      this.assertCurrent(state, signal);
+      if (!capture.isCurrent() || (capture.verifyCurrent && !capture.verifyCurrent())) throw new Error("stale-game-world");
+      if (!this.host.takeOwnership(token)) throw new Error("host-ownership-refused");
+      state.tookOwnership = true;
+      this.assertCurrent(state, signal);
+      return Object.freeze({ status: "ready", lease: this.makeLease(state, capture) });
+    } catch (error) {
+      this.releaseState(state);
+      return Object.freeze({ status: signal.aborted ? "cancelled" : "unavailable", reason: boundedReason(error) });
+    } finally {
+      signal.removeEventListener("abort", abort);
+    }
+  }
+
+  invalidate(): void { const state = this.active; if (state) this.releaseState(state); }
+  private current(state: Active<Snapshot, VisualObject>): boolean {
+    return !state.released && this.active === state && this.host.isAlive() && this.host.epoch() === state.epoch &&
+      !!state.capture?.isCurrent();
+  }
+  private assertCurrent(state: Active<Snapshot, VisualObject>, signal: AbortSignal): void {
+    if (signal.aborted) throw new Error("cancelled");
+    if (this.active !== state || state.released) throw new Error("stale-game-scene");
+    if (!this.host.isAlive()) throw new Error("host-disposed");
+    if (this.host.epoch() !== state.epoch) throw new Error("stale-game-world");
+  }
+  private makeLease(state: Active<Snapshot, VisualObject>, capture: CapturedStaticScene<Snapshot>): GameSceneLease<Snapshot, VisualObject> {
+    const host = this.host;
+    const isCurrent = () => this.current(state);
+    const requireCurrent = () => { if (!isCurrent()) throw new Error("stale-game-scene"); };
+    return Object.freeze({
+      token: state.token, hostEpoch: state.epoch, selection: state.selection, runId: state.runId,
+      revision: capture.revision, snapshot: capture.snapshot, isCurrent,
+      setFrameHook: (hook: ((dt: number) => void) | null) => {
+        if (hook === null) { if (this.active === state && !state.released) host.setFrameHook(state.token, null); return; }
+        requireCurrent(); host.setFrameHook(state.token, (dt) => { if (isCurrent()) hook(dt); });
+      },
+      attach: (objects: readonly VisualObject[]) => {
+        requireCurrent();
+        objects.forEach((object) => state.attached.add(object));
+        try { host.attach(state.token, objects); }
+        catch (error) {
+          // A host callback may partially attach before throwing. Clean only this
+          // lease's objects, and retain their ownership record if cleanup fails
+          // so terminal release can retry the detach.
+          if (this.active === state && !state.released) {
+            try {
+              host.detach(state.token, objects);
+              objects.forEach((object) => state.attached.delete(object));
+            } catch { /* preserve attach failure; release retries */ }
+          }
+          throw error;
+        }
+      },
+      detach: (objects: readonly VisualObject[]) => {
+        // Old leases may only remove objects they attached, and after release they are no-ops.
+        if (this.active === state && !state.released) {
+          const owned = objects.filter((object) => state.attached.has(object));
+          if (owned.length) host.detach(state.token, owned);
+          owned.forEach((object) => state.attached.delete(object));
+        }
+      },
+      setCamera: (pose: CameraPose) => { requireCurrent(); validatePose(pose); host.setCamera(state.token, pose); },
+      setAmbientCarsVisible: (visible: boolean) => { requireCurrent(); host.setAmbientCarsVisible(state.token, visible); },
+      release: () => this.releaseState(state),
+    });
+  }
+  private releaseState(state: Active<Snapshot, VisualObject>): void {
+    if (state.released) return;
+    state.released = true;
+    const ownsSlot = this.active === state;
+    if (ownsSlot) this.active = null;
+    if (ownsSlot) {
+      try { this.host.setFrameHook(state.token, null); } catch { /* continue cleanup */ }
+      if (state.attached.size) { try { this.host.detach(state.token, [...state.attached]); } catch { /* continue cleanup */ } state.attached.clear(); }
+      try { this.host.onReleased?.(state.token); } catch { /* continue cleanup */ }
+      if (state.tookOwnership) { try { this.host.restoreReturnState(state.token, state.returned); } catch { /* continue cleanup */ } }
+    }
+    try { state.capture?.release(); } catch { /* continue cleanup */ }
+  }
+}
+
+function boundedReason(error: unknown): string {
+  const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "capture-failed";
+  return raw.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 120) || "capture-failed";
+}
+
+function validatePose(pose: CameraPose): void {
+  if (![...pose.position, ...pose.target, ...pose.up, pose.fov].every(Number.isFinite) || pose.fov <= 0 || pose.fov >= 180) {
+    throw new Error("invalid-camera-pose");
+  }
+  const direction = pose.target.map((value, index) => value - pose.position[index]);
+  const upLength = Math.hypot(...pose.up), directionLength = Math.hypot(...direction);
+  if (upLength < 1e-8 || directionLength < 1e-8) throw new Error("invalid-camera-pose");
+  const cross = [pose.up[1] * direction[2] - pose.up[2] * direction[1],
+    pose.up[2] * direction[0] - pose.up[0] * direction[2], pose.up[0] * direction[1] - pose.up[1] * direction[0]];
+  if (Math.hypot(...cross) <= upLength * directionLength * 1e-8) throw new Error("invalid-camera-pose");
+}
+
+/** ── §6.1 相机策略 port：引擎只认接口，CarCamera/FlightCameraControls 等实现
+ *  由游戏侧经 CityEngineOptions.drivingCamera 注入（引擎不 import 相机实现）。── */
+
+/** 引擎投给追逐相机的每帧目标（引擎负责 token 授权、dt 夹取与位姿读回）。 */
+export type DrivingChaseTarget = Readonly<{
+  x: number; y: number; z: number; heading: number; speed: number;
+  /** 载具极速：距离随 speed/maxSpeed 拉远。 */
+  maxSpeed: number;
+  /** 净空扫掠起点抬升（y 传支撑面高度时必须传半高，否则包络与车下实体重叠假报）。 */
+  sweepLift: number;
+}>;
+export interface DrivingChaseCamera {
+  reset(target: DrivingChaseTarget): void;
+  update(dt: number, target: DrivingChaseTarget, queries: {
+    terrain: (x: number, z: number) => number;
+    cameraSweep: CameraClearanceQuery;
+  }): ChaseCameraSafety;
+  dispose(): void;
+}
+/** 画布环绕/缩放输入（拖动 = 环绕、滚轮 = 缩放、双击 = 复位）。 */
+export interface DrivingChaseControls {
+  attach(): void;
+  detach(): void;
+}
+export type DrivingCameraFactoryContext = Readonly<{
+  /** 引擎相机的克隆：追逐相机驱动它，引擎每帧读回位姿写入场景租约。 */
+  scratch: THREE.PerspectiveCamera;
+  reducedMotion: boolean;
+  /** 非 DOM 画布（headless/worker）为 null：注入实现此时不得挂输入监听。 */
+  canvas: HTMLElement | null;
+  /** 当前是否接受视角输入（场景租约活着且未暂停）。 */
+  isActive: () => boolean;
+}>;
+export type DrivingCameraInjection = Readonly<{
+  /** 载具尺度参数：极速（target.maxSpeed）与半高（target.sweepLift）。 */
+  tuning: Readonly<{ maxSpeed: number; sweepLift: number }>;
+  /** 惰性构造：引擎只在驾驶首帧调用一次；null = 该宿主不提供追逐相机。 */
+  create(context: DrivingCameraFactoryContext): { camera: DrivingChaseCamera; controls: DrivingChaseControls | null } | null;
+}>;
+
+/** ── 地面接触检查的载具支撑探针（inspectGroundContact；支撑语义归游戏注入）── */
+export type GroundSupportInput = Readonly<{ x: number; z: number; heading: number; y?: number }>;
+export type GroundSupportResult =
+  | Readonly<{ ok: true; layerId: string; y: number; pitch: number; roll: number;
+      /** front-left, front-right, rear-left, rear-right。 */
+      wheels: readonly [number, number, number, number];
+      normal: Readonly<{ x: number; y: number; z: number }> }>
+  | Readonly<{ ok: false; reason: string; detail: string }>;
+export type GroundSupportProbe = (
+  regions: SurfaceRegionsBuild, input: GroundSupportInput, regionId: string) => GroundSupportResult;
+
+/** ── 停靠载具造型 port：造型归游戏（CarVisuals/FlightVisuals），引擎只摆位、
+ *  登记可拾取名字与阴影开关。机甲停靠用 app render 模型（parkedMechaSquad），不走此口。── */
+export interface ParkedVehiclePort {
+  /** 地标停车场的可开走汽车（城区配色，车头朝局部 +z）。 */
+  car(districtId: string, color: string, disposables: Array<{ dispose: () => void }>): THREE.Group;
+  /** 机坪上的可开走飞机；diagonal = 城区对角线（与飞行游戏同一份尺度）。 */
+  plane(diagonal: number, disposables: Array<{ dispose: () => void }>): THREE.Group;
+}

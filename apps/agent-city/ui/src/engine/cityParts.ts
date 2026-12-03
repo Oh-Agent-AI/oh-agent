@@ -39,7 +39,8 @@ import { buildRoadSurface, type RoadSurfaceHost } from "./systems/roadSurfaceSys
 import { compileGroundRoadSurface, type CompiledGroundRoadSurface } from "./surface/groundRoadCompiler";
 import type { CitySurfaceSource } from "./surface/citySurfacePort";
 import type { RenderedSolidSource } from "./surface/renderedSolidTypes";
-import type { SolidInput } from "../game/driving/CollisionIndex";
+import type { SolidInput } from "./surface/collisionIndex";
+import type { ParkedVehiclePort } from "./gamePort";
 import { collectSceneSolids } from "./surface/sceneSolids";
 import { buildInfrastructure, buildCulDeSacBulbs, buildJunctionIslands, buildChannelizedJunctions, buildDistrictExpressways, buildHighwayRamps, buildTrussBridges, type RoadHost } from "./systems/roadSystem";
 import { urbanPromenadeSegments, buildPromenade, buildBeachFurniture, buildBeachRibbon, buildMarina, buildLifeguardTowers, type SeasideHost } from "./systems/seasideSystem";
@@ -211,7 +212,7 @@ export class CityParts {
   selectedId: string | null = null;
 
   constructor(private model: CityModel, private layout: CityLayout, previousDisplays: Map<string, number> | null = null,
-    private readonly theme: CityTheme = activeTheme()) {
+    private readonly theme: CityTheme = activeTheme(), readonly parkedVehicles: ParkedVehiclePort) {
     CityParts.constructCount += 1;
     this.previousDisplays = previousDisplays;
     const total = model.buildings.length;
@@ -248,7 +249,8 @@ export class CityParts {
         const airport = this.layout.airport;
         if (airport) this.registerDrivingRoots("landmark", () => this.group.add(buildAirport(airport, this.disposables, this.nightLights?.heads ?? null,
           // 机坪上那架飞机与飞行游戏同一尺度（GameSession：flightParamsFor(城区对角线)）。
-          Math.hypot(this.layout.urbanBounds.right - this.layout.urbanBounds.left, this.layout.urbanBounds.south - this.layout.urbanBounds.north))));
+          Math.hypot(this.layout.urbanBounds.right - this.layout.urbanBounds.left, this.layout.urbanBounds.south - this.layout.urbanBounds.north),
+          this.parkedVehicles)));
       }
       this.registerDrivingRoots("civic", () => this.buildCivics());
       this.registerDrivingRoots("landmark", () => this.buildLandmarks());

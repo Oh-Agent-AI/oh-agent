@@ -11,8 +11,8 @@ import { checkStructureGeometry, type StructureCheckOptions, type StructureCheck
 import { buildSurfaceIndex, type SurfaceIndexBuild, type SurfacePointQuery, type SurfaceQueryResult } from "./SurfaceIndex";
 import { checkLandingSeams, type LandingSeamOptions, type LandingSeamReport } from "./landingSeams";
 import { assertRenderedSolidBudget, copyRenderedSolids, type RenderedSolid, type RenderedSolidSource } from "./renderedSolidTypes";
-import type { SolidInput } from "../../game/driving/CollisionIndex";
-import { isValidMountableHeight } from "../../game/driving/staticSolidContracts";
+import type { SolidInput } from "./collisionIndex";
+import { isValidMountableHeight } from "./staticSolidContracts";
 
 export type CitySurfaceSource = Readonly<{ layout: CityLayout; ground: CompiledGroundRoadSurface; rendered?: RenderedSolidSource; solids?: () => readonly SolidInput[];
   /** Optional O(1) lease check when scene solids are already frozen by their host. */ solidsCurrent?: () => boolean;

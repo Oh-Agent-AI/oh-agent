@@ -6,6 +6,7 @@ import { citySceneFailureMessage, classifyCitySceneFailure, type CitySceneFailur
 import { cityScenePresentation } from "./cityScenePresentation";
 import { readCityAppearancePreference, type CityWorldProfileV1 } from "./engine/cityWorldProfile";
 import { createCityWorldProfileCallHandlers } from "./engine/cityWorldProfileCalls";
+import { CITY_ENGINE_PORTS } from "./game/runtime/cityEngineInjection";
 import { CityEngine } from "./engine/CityEngine";
 import { tauriCityDataProvider, cityDataProtocol, readBuildingOverrides, stableAssetRefsForProjection, reportCityScene, reportCitySceneFailure, type CityProjectionV1 } from "./data/provider";
 import { createCityBuildingCallHandlers } from "./data/cityBuildingCalls";
@@ -767,7 +768,7 @@ function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; o
     let engine: CityEngine;
     setFirstModelFrame(false);
     try {
-      engine = new CityEngine({ canvas, worldProfile, ...experience.callbacks, onPlay: (target) => playRef.current(target), onFirstFrame: () => { if (!boot) setFirstModelFrame(true); }, onCinematic: (_elapsed, _plan, ended) => {
+      engine = new CityEngine({ canvas, worldProfile, ...experience.callbacks, ...CITY_ENGINE_PORTS, onPlay: (target) => playRef.current(target), onFirstFrame: () => { if (!boot) setFirstModelFrame(true); }, onCinematic: (_elapsed, _plan, ended) => {
         experience.callbacks.onCinematic(_elapsed, _plan, ended);
         if (ended) { setCinema(false); }
       } });
