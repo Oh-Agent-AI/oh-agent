@@ -1,6 +1,6 @@
 {
-  "updatedAt": "2026-12-03T03:56:54.526Z",
-  "head": "c46f1fc93219f89eaead31753b1f0e81d6f43b5f",
+  "updatedAt": "2026-12-03T05:53:03.389Z",
+  "head": "b8a7fa3ada74b960cf0a120e47ba9d00bee39908",
   "edges": {
     "app->package-internal": [
       "apps/agent-city/mcp/city-game-mcp.mjs -> packages/agent-vitals-city-sdk/src/vehicleProfile.ts",
@@ -13,7 +13,6 @@
       "apps/creator-studio/ui/src/app/CreatorStudioApp.tsx -> apps/agent-city/ui/src/engine/CityEngine.ts",
       "apps/creator-studio/ui/src/app/CreatorStudioApp.tsx -> apps/agent-city/ui/src/engine/cityWorldProfile.ts",
       "apps/creator-studio/ui/src/app/CreatorStudioApp.tsx -> apps/agent-city/ui/src/engine/planPatch.ts",
-      "apps/creator-studio/ui/src/app/CreatorStudioApp.tsx -> apps/agent-city/ui/src/viewport/worldSceneCandidateLayer.ts",
       "apps/creator-studio/ui/src/app/useCreatorHostBridge.ts -> apps/agent-city/ui/src/engine/CityEngine.ts",
       "apps/creator-studio/ui/src/app/useCreatorHostBridge.ts -> apps/agent-city/ui/src/engine/planPatch.ts",
       "apps/creator-studio/ui/src/app/useCreatorHostBridge.ts -> apps/agent-city/ui/src/engine/sdk/cityLayoutAdapter.ts",
@@ -26,9 +25,6 @@
       "apps/creator-studio/ui/src/features/city/CityViewportPanel.tsx -> apps/agent-city/ui/src/viewport/CityViewport.tsx",
       "apps/creator-studio/ui/src/features/city/SceneTargetPicker.tsx -> apps/agent-city/ui/src/engine/CityEngine.ts",
       "apps/creator-studio/ui/src/features/city/SceneTargetPicker.tsx -> apps/agent-city/ui/src/engine/planRoadRules.ts",
-      "apps/creator-studio/ui/src/features/city/citySceneCandidateController.ts -> apps/agent-city/ui/src/engine/world/worldSceneReconciler.ts",
-      "apps/creator-studio/ui/src/features/city/citySceneCandidateController.ts -> apps/agent-city/ui/src/viewport/worldSceneCandidateLayer.ts",
-      "apps/creator-studio/ui/src/features/city/committedCityScene.ts -> apps/agent-city/ui/src/viewport/worldSceneCandidateLayer.ts",
       "apps/creator-studio/ui/src/features/preview/scenePreview.ts -> apps/agent-city/ui/src/engine/CityEngine.ts",
       "apps/creator-studio/ui/src/features/preview/useColliderViewport.ts -> apps/agent-city/ui/src/engine/CityEngine.ts",
       "apps/creator-studio/ui/src/features/preview/useColliderViewport.ts -> apps/agent-city/ui/src/engine/worldScale.ts",
