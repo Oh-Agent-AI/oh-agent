@@ -424,6 +424,17 @@ empty-window / culdesac-bulbs / driving-world-browser（真实 WebGL）/ surface
 Studio **166/166**、双 typecheck、双 vite 构建、`npm pack --dry-run` 全绿 ✅。
 `verify-creator-city-navigation` 仍红于「agent 三维预览在合成宿主流未构建」一节
 （证据已记录于 §4.16⑤），两道真实布局缺陷已修复并有几何取证。
+第十四波补记：`verify-creator-city-navigation` 已于第十四波全绿（见 §4.17①）。
+
+第十五波（PR-05 mecha，54 模块迁移）链路：games/miami-mecha **11/11**（GR-04 digest
++ manifest V2 + GLB 预算 + storage port）、既有 mecha 套件 **1034/1034**（453+251+88+
+77+165）、world 系列 **96/96**、双 typecheck、Studio **166/166**、边界守卫（17 条不变，
+0 新增）、飞行会话守卫、city fast（34 项）、四组整城 golden（逐字节一致）、
+Asset Stage WebGL、双 vite 构建、导航守卫全绿、city-sdk 194 / asset-runtime 16 /
+city-game-sdk 87 / runtime 12 不退化全绿 ✅。合并后需在应用侧补一次 npm install
+生成包链接（克隆早于包创建的工作树共性，非代码问题）。
+
+## 7. 基线全量回归（指令任务 01，独立于本分支）
 
 第十四波（PR-04 + 导航守卫全闭）链路：`verify-creator-city-navigation` **全绿**
 （四段走查含模型页签）、games/miami-cinema **5/5**、agent-city 迁移与守卫定向
@@ -450,6 +461,24 @@ asset-runtime **16/16**、city-game-sdk **87/87**、runtime **12/12**、Studio *
    `verify-creator-city-navigation`、边界守卫（17 条不变）、city fast、四组 golden、
    双构建、WebGL、city-sdk 194 / asset-runtime 16 / city-game-sdk 87 / runtime 12 全绿。
    三个官方游戏包（PR-05 mecha / PR-06 flight / PR-07 driving）前置已全部就绪。
+18. **PR-05 miami-mecha 包迁移（第十五波，并行代理，54 模块一刀完成）**：战棋规则内核
+   （board/combat/rules/deployment/planning/ai、v1.5 命令流回合状态机、contracts、
+   monsters 契约与目录、技能/单位/状态纯模块）逐字节迁入 `games/miami-mecha`
+   （59 个显式 exports 子路径，依赖仅 city-game-sdk）；应用侧 45 个 re-export shim
+   保住约 150 个消费文件相对路径不变，9 个 internal-only 文件删除。**GR-04**：固定
+   配置 + 14 步固定命令脚本（含 1 条故意非法命令）经 SequentialController 逐 tick +
+   plan 评价双 doctrine + 证据恢复与整档案重放，29 个观测点 canonical JSON sha256
+   硬等于基线（基线抽自 `git show a26312ae:` 原实现）。**远程对战全家按 SPEC 留宿主**；
+   storage 以 port/注入表达（CheckpointBackend + parseCheckpoint fail-closed，
+   plugin.state 适配器留应用侧）；GLB 预算按 R4 定案方案二（7 件共 6,124,829 字节超宿主
+   预览预算 5,000,000 → GLB 为安装期按需资产，预览 build 只带规则内核）并以清单==实际
+   字节的测试钉住。既有 mecha 套件 **1034 项全绿**（verify:mecha 453 + monsters 251 +
+   clarity 88 + m3 77 + m456 165），verify-mecha-layers「内核只 import 自身」不变量按
+   新坐标等强度改写。环境注记：合并后需在 apps/agent-city/ui 补 `npm install` 生成
+   `@oh-agent/miami-mecha` 链接（工作树克隆早于包创建）；`games/*` 的 buildGame 存在
+   预存 extensionless 解析失败（hello-city 同样，非本刀引入）。剩余接线（storage.game
+   宿主实现、GLB 安装资产、UI 组件闭包删除、远程外置 RFC）登记于包 README，均属
+   PR-08 / R1 / R5 范畴。
 
 ## 7. 基线全量回归（指令任务 01，独立于本分支）
 
