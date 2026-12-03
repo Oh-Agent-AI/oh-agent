@@ -1,6 +1,6 @@
 {
-  "updatedAt": "2026-12-03T06:03:13.897Z",
-  "head": "e60fdcba19f064fda3288d9265f9b3af86a19b76",
+  "updatedAt": "2026-12-03T06:21:06.833Z",
+  "head": "f7c08062ea863fe925f52b64ada260f15ff96f7d",
   "edges": {
     "app->package-internal": [
       "apps/agent-city/mcp/city-game-mcp.mjs -> packages/agent-vitals-city-sdk/src/vehicleProfile.ts",
@@ -22,10 +22,7 @@
       "apps/creator-studio/ui/src/features/city/CityViewportPanel.tsx -> apps/agent-city/ui/src/engine/CityEngine.ts",
       "apps/creator-studio/ui/src/features/city/CityViewportPanel.tsx -> apps/agent-city/ui/src/engine/planPatch.ts",
       "apps/creator-studio/ui/src/features/city/CityViewportPanel.tsx -> apps/agent-city/ui/src/viewport/CityViewport.tsx",
-      "apps/creator-studio/ui/src/features/city/SceneTargetPicker.tsx -> apps/agent-city/ui/src/engine/CityEngine.ts",
-      "apps/creator-studio/ui/src/features/city/SceneTargetPicker.tsx -> apps/agent-city/ui/src/engine/planRoadRules.ts",
       "apps/creator-studio/ui/src/features/preview/scenePreview.ts -> apps/agent-city/ui/src/engine/CityEngine.ts",
-      "apps/creator-studio/ui/src/features/preview/useColliderViewport.ts -> apps/agent-city/ui/src/engine/CityEngine.ts",
       "apps/creator-studio/ui/tests/committed-city-scene.test.ts -> apps/agent-city/ui/src/engine/world/assetInstanceManager.ts",
       "apps/creator-studio/ui/tests/committed-city-scene.test.ts -> apps/agent-city/ui/src/engine/world/worldPreviewSession.ts",
       "apps/creator-studio/ui/tests/committed-city-scene.test.ts -> apps/agent-city/ui/src/viewport/worldSceneCandidateLayer.ts",
