@@ -85,15 +85,10 @@ export type ReturnCameraView = {
   };
 };
 
-/** 追逐相机的净空查询与安全判定（原 VehicleChaseCamera 契约，宿主与游戏共用）。 */
-export type CameraClearanceResult = Readonly<{ status: "clear" }>
-  | Readonly<{ status: "blocked"; safeFraction: number }>
-  | Readonly<{ status: "unresolved" }>;
-export type CameraClearanceQuery = (from: Readonly<{ x: number; y: number; z: number }>,
-  to: Readonly<{ x: number; y: number; z: number }>, radius: number) => CameraClearanceResult;
-/** "held"：本帧无可认证相机位（瞬态遮挡/查询未决），保持上一认证位并下一帧重试；
- *  只有 "unresolved"（世界/token 失效，由宿主层判定）才会触发会话暂停。 */
-export type ChaseCameraSafety = "clear" | "shrunk" | "held" | "unresolved";
+/** PR-07（迁移 SPEC §6.1/§6.2 首片）：追逐相机净空契约单源下沉 @oh-agent/city-game-sdk/surface；
+ * 宿主与游戏包从 SDK 取同一份类型，这里 re-export 保持引擎内既有导入兼容。 */
+import type { CameraClearanceResult, CameraClearanceQuery, ChaseCameraSafety } from "@oh-agent/city-game-sdk/surface";
+export type { CameraClearanceResult, CameraClearanceQuery, ChaseCameraSafety };
 
 export type CapturedStaticScene<Snapshot> = Readonly<{
   revision: string;

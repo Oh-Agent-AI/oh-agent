@@ -21,6 +21,10 @@
       "types": "./dist/types/protocol/index.d.ts",
       "import": "./dist/protocol/index.js"
     },
+    "./surface": {
+      "types": "./dist/types/surface/index.d.ts",
+      "import": "./dist/surface/index.js"
+    },
     "./testing": {
       "types": "./dist/types/testing/index.d.ts",
       "import": "./dist/testing/index.js"

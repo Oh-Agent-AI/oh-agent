@@ -20,6 +20,7 @@ await build({
     "api/index": "src/api/index.ts",
     "host/index": "src/host/index.ts",
     "protocol/index": "src/protocol/index.ts",
+    "surface/index": "src/surface/index.ts",
     "testing/index": "src/testing/index.ts",
   },
   outdir: "dist",

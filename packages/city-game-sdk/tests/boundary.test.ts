@@ -76,9 +76,22 @@ test("the protocol layer depends on neither the API nor the host", () => {
   }
 });
 
-test("the package exposes the four documented entry points", () => {
+test("the package exposes the five documented entry points", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(packageRoot, "package.json"), "utf8")) as {
     exports?: Record<string, unknown>;
   };
-  assert.deepEqual(Object.keys(manifest.exports ?? {}).sort(), [".", "./host", "./protocol", "./testing"]);
+  assert.deepEqual(Object.keys(manifest.exports ?? {}).sort(), [".", "./host", "./protocol", "./surface", "./testing"]);
+});
+
+test("the surface entry stays a CPU-only pure library (PR-07 §6.2 slice)", async () => {
+  const surface = await import("../src/surface/index.ts");
+  // Version identities that both the engine compiler and the driving package pin.
+  assert.equal(surface.COLLISION_RULES_VERSION, 2);
+  assert.equal(surface.CITY_SOLID_COMPILER_VERSION, 6);
+  assert.equal(surface.SURFACE_REGION_RULES_VERSION, 4);
+  assert.equal(typeof surface.buildCollisionIndex, "function");
+  assert.equal(typeof surface.buildSurfaceIndex, "function");
+  assert.equal(typeof surface.buildSurfaceRegions, "function");
+  // Camera-clearance contract is types-only; nothing executable leaks from it.
+  assert.equal("ChaseCameraSafety" in surface, false);
 });
