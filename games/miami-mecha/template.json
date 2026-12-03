@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "templateId": "miami-mecha",
+  "version": "0.1.0",
+  "name": "Miami Mecha",
+  "description": "回合战棋规则包：棋盘/战斗结算/v1.5 命令流回合状态机与计划评分（可确定性重放的规则内核）。",
+  "runtime": "code",
+  "genre": "tactics",
+  "tags": ["mecha", "tactics", "turn-based"],
+  "license": "MIT"
+}
