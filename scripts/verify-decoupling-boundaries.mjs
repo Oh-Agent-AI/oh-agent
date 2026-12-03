@@ -126,7 +126,10 @@ for (const u of units) {
           const hit = [...registry.entries()].find(([name]) => spec === name || spec.startsWith(name + "/"));
           if (!hit) continue;
           const [name, pkg] = hit;
-          const subpath = spec.slice(name.length);
+          // 子路径规范化：bare specifier 的子路径形如 "/host"，而 exports 键是 "./host"，
+          // 不归一就会把公开子路径误判成 internal（2026-12-03 首版实锤）。
+          const raw = spec.slice(name.length);
+          const subpath = raw === "" ? "" : "./" + raw.replace(/^\//, "");
           const isPublic = subpath === "" || pkg.exports.includes(subpath);
           const isDeclared = (u.kind === "app"
             ? nearestPackageJson(file)
