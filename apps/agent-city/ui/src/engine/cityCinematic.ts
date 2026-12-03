@@ -13,6 +13,7 @@
 import * as THREE from "three";
 import type { CityModel } from "../cityModel";
 import type { CityLayout } from "./cityLayout";
+import { MIAMI_CINEMA_CONTENT_V1 } from "./cityCinematicData";
 
 export type CinematicCard = { atSec: number; untilSec: number; kind: "title" | "district" | "finale"; text: string; detail?: string };
 
@@ -38,19 +39,42 @@ function smootherstep(x: number): number {
 
 export type CinematicCut = "full" | "short";
 
-/** cut="short"：只飞最高楼附近约 125° 的一段弧线（开场推近 → 绕向最高楼 → 拉升），适合分享的 30–45 秒版。 */
-/** 短版片长上限：分享片 30–45 秒，最长不超过 ~52 秒（守卫 18–55）。 */
-const SHORT_MAX_SECONDS = 52;
-// 2000 栋的 1 档大岛航线更长：再给两档更窄的弧，短片仍压在 52s 内。
-const SHORT_SWEEPS = [1.4, 1.2, 1.0, 0.85, 0.7, 0.55];
+/** 城区停靠点（按飞行顺序）：机位到达时刻与该区展示数据。 */
+export type CinematicDistrictStopV1 = { label: string; sessionCount: number; atSec: number };
 
+/** 字卡计划输入：标题字卡文案与城区停靠序列（纯数据，测试可用 fixture 直接驱动）。 */
+export type CinematicCardSourceV1 = {
+  durationSec: number;
+  title: { text: string; detail: string };
+  stops: ReadonlyArray<CinematicDistrictStopV1>;
+};
+
+/**
+ * 字卡计划（通用机制）：标题卡在片头窗口，城区卡围绕机位到达时刻前后展开，
+ * 片尾卡压着结尾。窗口/提前量来自注入的 rhythm（Miami 内容），机制留引擎——
+ * games/miami-cinema 接入 HUD 通道后复用同一形状（迁移 SPEC §6.4）。
+ */
+export function planCinematicCards(source: CinematicCardSourceV1, rhythm: typeof MIAMI_CINEMA_CONTENT_V1.cardRhythm): CinematicCard[] {
+  const cards: CinematicCard[] = [
+    { atSec: rhythm.titleAtSec, untilSec: rhythm.titleUntilSec, kind: "title", text: source.title.text, detail: source.title.detail },
+  ];
+  source.stops.forEach((stop) => {
+    cards.push({ atSec: stop.atSec - rhythm.districtLeadSec, untilSec: stop.atSec + rhythm.districtTailSec, kind: "district", text: stop.label, detail: `${stop.sessionCount}` });
+  });
+  cards.push({ atSec: source.durationSec - rhythm.finaleLeadSec, untilSec: source.durationSec + rhythm.finaleTailSec, kind: "finale", text: "", detail: "" });
+  return cards;
+}
+
+/** cut="short"：只飞最高楼附近约 125° 的一段弧线（开场推近 → 绕向最高楼 → 拉升），适合分享的 30–45 秒版。 */
 export function planCinematic(layout: CityLayout, model: CityModel, heights: Map<string, { x: number; z: number; height: number; ground: number }>, options: { cut?: CinematicCut } = {}): CinematicPlan {
   if (options.cut !== "short") return planRoute(layout, model, heights, options, Math.PI * 2);
   // 短版：弧线里落进一个城区停靠点会让航线绕远（seed 42 港口贴岸后布局微移，短片从 40s 涨到 60s）。
   // 不靠压缩时间（会把视觉速度推过 0.7 rad/s），而是收窄弧线重排，直到片长落进上限。
-  let plan = planRoute(layout, model, heights, options, SHORT_SWEEPS[0]);
-  for (let index = 1; index < SHORT_SWEEPS.length && plan.durationSec > SHORT_MAX_SECONDS; index += 1) {
-    plan = planRoute(layout, model, heights, options, SHORT_SWEEPS[index]);
+  // 弧线档位与片长上限是 Miami 内容（cityCinematicData / games/miami-cinema），收窄机制留引擎。
+  const sweeps = MIAMI_CINEMA_CONTENT_V1.shortCut.sweeps;
+  let plan = planRoute(layout, model, heights, options, sweeps[0]);
+  for (let index = 1; index < sweeps.length && plan.durationSec > MIAMI_CINEMA_CONTENT_V1.shortCut.maxSeconds; index += 1) {
+    plan = planRoute(layout, model, heights, options, sweeps[index]);
   }
   return plan;
 }
@@ -246,11 +270,13 @@ function planRoute(layout: CityLayout, model: CityModel, heights: Map<string, { 
     const point = positionCurve.getPointAt(Math.min(1, Math.max(0, u)));
     return Math.max(12, point.y - groundAt(point.x, point.z));
   };
-  // 短版略快（0.61 rad/s）：分享片 30–45 秒；留出跨种子地形与采样误差余量，低于守卫的 0.7 上限。
-  const OMEGA = Number((globalThis as { __CITY_CINE_OMEGA__?: number }).__CITY_CINE_OMEGA__ ?? (short ? 0.61 : 0.55));
-  const MIN_SPEED = 9; // 单位/秒：起落之外最慢也在动
-  const MAX_SPEED = 120; // 高空全景也不允许飞得比这快
-  const RAMP_SECONDS = 3; // 起飞/降落各自的加减速时长（按距离折算）
+  // 短版略快：分享片 30–45 秒；留出跨种子地形与采样误差余量，低于守卫的 0.7 上限。
+  // 速度剖面数值是 Miami 内容（cityCinematicData / games/miami-cinema），弧长→时间的机制留引擎。
+  const speedProfile = MIAMI_CINEMA_CONTENT_V1.speed;
+  const OMEGA = Number((globalThis as { __CITY_CINE_OMEGA__?: number }).__CITY_CINE_OMEGA__ ?? (short ? speedProfile.omegaShort : speedProfile.omegaFull));
+  const MIN_SPEED = speedProfile.min; // 单位/秒：起落之外最慢也在动
+  const MAX_SPEED = speedProfile.max; // 高空全景也不允许飞得比这快
+  const RAMP_SECONDS = speedProfile.rampSeconds; // 起飞/降落各自的加减速时长（按距离折算）
   const segment = totalLength / SAMPLES;
   const raw = new Float64Array(SAMPLES);
   for (let index = 0; index < SAMPLES; index += 1) raw[index] = Math.min(MAX_SPEED, Math.max(MIN_SPEED, OMEGA * altitudeAtU((index + 0.5) / SAMPLES)));
@@ -313,19 +339,21 @@ function planRoute(layout: CityLayout, model: CityModel, heights: Map<string, { 
 
   const start = model.windowStartMs;
   const end = model.windowEndMs;
-  const growthSeconds = durationSec * 0.7;
+  const growthSeconds = durationSec * MIAMI_CINEMA_CONTENT_V1.cardRhythm.growthFraction;
 
-  const cards: CinematicCard[] = [
-    { atSec: 0.6, untilSec: 5.2, kind: "title", text: model.windowLabel, detail: `${model.stats.totalSessions}` },
-  ];
+  // 字卡：窗口/提前量是 Miami 内容（cityCinematicData / games/miami-cinema），
+  // 「围绕机位时间放卡」的机制在 planCinematicCards（纯函数，等价性 golden 钉住）。
+  const cardStops: CinematicDistrictStopV1[] = [];
   keys.forEach((key, index) => {
     if (key.card === undefined) return;
     const district = ordered[key.card];
-    const at = keySeconds(index);
-    // 字卡以机位为中心：提前 2s 出现（镜头正在降近），飞过后再留 2.2s。
-    cards.push({ atSec: at - 2, untilSec: at + 2.2, kind: "district", text: district.data!.label, detail: `${district.data!.sessionCount}` });
+    cardStops.push({ label: district.data!.label, sessionCount: district.data!.sessionCount, atSec: keySeconds(index) });
   });
-  cards.push({ atSec: durationSec - 5, untilSec: durationSec + 60, kind: "finale", text: "", detail: "" });
+  const cards = planCinematicCards({
+    durationSec,
+    title: { text: model.windowLabel, detail: `${model.stats.totalSessions}` },
+    stops: cardStops,
+  }, MIAMI_CINEMA_CONTENT_V1.cardRhythm);
 
   return {
     durationSec,
