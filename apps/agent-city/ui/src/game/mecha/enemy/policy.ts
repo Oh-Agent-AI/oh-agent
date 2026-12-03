@@ -1,7 +1,5 @@
-import { scriptedEnemyPlanner } from "./planner";
-import { baupEnemyPlanner } from "./plannerV2";
-import type { EnemyPlanner, EnemyPolicy } from "./contracts";
-
-export function enemyPlannerFor(policy: EnemyPolicy): EnemyPlanner {
-  return policy === "baup" ? baupEnemyPlanner : scriptedEnemyPlanner;
-}
+/** Re-export shim: the mecha rule kernel lives in @oh-agent/miami-mecha (SPEC PR-05).
+ *  GR-04 equivalence is pinned by the package tests and the app mecha suite.
+ *  Remote battle (R1) and host storage adapters stay in apps; nothing here adds behavior.
+ */
+export * from "@oh-agent/miami-mecha/enemy/policy";

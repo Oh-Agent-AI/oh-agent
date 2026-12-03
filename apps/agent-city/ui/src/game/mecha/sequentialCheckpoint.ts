@@ -1,4 +1,7 @@
-/** Versioned local checkpoint adapter. No raw City data is persisted. */
+/** Versioned local checkpoint adapter. No raw City data is persisted.
+ *  The checkpoint port and its schema contract live in the game package
+ *  (SPEC §6.3); this adapter owns only the host transports (plugin.state,
+ *  IndexedDB, legacy reads) and injects them as a CheckpointBackend. */
 import type { CityMechaSite } from "./citySite";
 import type { DeployPlacement } from "./deployment";
 import type { MatchState } from "./board";
@@ -6,28 +9,19 @@ import type { SequentialDurableStore } from "./sequentialDurable";
 import type { SequentialRecord } from "./sequentialTurn";
 import type { EnemyPolicy } from "./enemy/contracts";
 import { createSequentialReplayBundle, restoreSequentialReplayBundle } from "./sequentialReplayBundle";
+import {
+  CHECKPOINT_KEY,
+  parseCheckpoint as validate,
+  parseStoredCheckpoint as storedCheckpoint,
+  validRaw,
+  validRevision,
+  type Checkpoint,
+  type CheckpointBackend,
+  type StoredCheckpoint,
+} from "@oh-agent/miami-mecha/storage";
+export type { Checkpoint, CheckpointBackend };
 
-export type Checkpoint = { revision: number; raw: string | null };
-export type CheckpointBackend = { read(): Promise<Checkpoint>; write(revision: number, raw: string | null): Promise<number> };
-const validRevision = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const fail = (): never => { throw new Error("checkpoint_unavailable"); };
-function validRaw(raw: unknown): raw is string {
-  if (typeof raw !== "string" || new TextEncoder().encode(raw).length > 41_024) return false;
-  try {
-    const v = JSON.parse(raw);
-    return !!v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 3 && v.schema === "mecha-sequential-replay-entry:v1" &&
-      typeof v.savedAt === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v.savedAt) &&
-      typeof v.archive === "string" && new TextEncoder().encode(v.archive).length <= 40_000;
-  } catch { return false; }
-}
-function validate(value: unknown): Checkpoint {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return fail();
-  const v = value as Record<string, unknown>;
-  if (!validRevision(v.revision) || !(v.raw === null || validRaw(v.raw))) return fail();
-  return { revision: v.revision, raw: v.raw } as Checkpoint;
-}
-const CHECKPOINT_KEY = "mecha-checkpoint:v1";
-type StoredCheckpoint = { schemaVersion: 1; revision: number; raw: string | null };
 async function stateRequest(method: "plugin.state.read" | "plugin.state.write", payload: object) {
   const { invokeHost } = await import("../../host");
   const instanceId = window.__AV_PLUGIN_INSTANCE__;
@@ -40,14 +34,6 @@ async function stateRequest(method: "plugin.state.read" | "plugin.state.write", 
     throw new Error(response.error?.code ?? "checkpoint_unavailable");
   }
   return response.result;
-}
-function storedCheckpoint(value: unknown): Checkpoint | null {
-  if (value === null || value === undefined) return null;
-  if (!value || typeof value !== "object" || Array.isArray(value)) return fail();
-  const state = value as Record<string, unknown>;
-  if (Object.keys(state).length !== 3 || state.schemaVersion !== 1 || !validRevision(state.revision)
-      || !(state.raw === null || validRaw(state.raw))) return fail();
-  return { revision: state.revision, raw: state.raw };
 }
 async function genericCheckpoint() {
   const state = await stateRequest("plugin.state.read", { key: CHECKPOINT_KEY });

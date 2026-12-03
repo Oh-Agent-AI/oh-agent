@@ -1,12 +1,5 @@
-import { applyDeployPlan } from "../deployment";
-import { playTurn, type MatchState } from "../rules";
-import type { MatchRuleAdapter } from "../contracts/match";
-
-/** Shared authoritative PvE turn boundary; transport/session concerns stay outside. */
-export const pveRules: MatchRuleAdapter<MatchState> = {
-  ruleset: "mecha-v1.4",
-  deploy: applyDeployPlan,
-  activeSide: (state) => state.phase === "player_plan" && !state.outcome ? "A" : null,
-  playTurn,
-  isFinished: (state) => Boolean(state.outcome) || state.phase === "finished",
-};
+/** Re-export shim: the mecha rule kernel lives in @oh-agent/miami-mecha (SPEC PR-05).
+ *  GR-04 equivalence is pinned by the package tests and the app mecha suite.
+ *  Remote battle (R1) and host storage adapters stay in apps; nothing here adds behavior.
+ */
+export * from "@oh-agent/miami-mecha/rules/pve";

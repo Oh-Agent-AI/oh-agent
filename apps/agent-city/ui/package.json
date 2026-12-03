@@ -44,6 +44,7 @@
     "@oh-agent/asset-runtime": "file:../../../packages/agent-vitals-asset-runtime",
     "@oh-agent/city-game-sdk": "file:../../../packages/city-game-sdk",
     "@oh-agent/city-sdk": "file:../../../packages/agent-vitals-city-sdk",
+    "@oh-agent/miami-mecha": "file:../../../games/miami-mecha",
     "mp4-muxer": "5.2.2",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",

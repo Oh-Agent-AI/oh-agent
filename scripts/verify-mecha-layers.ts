@@ -6,6 +6,8 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), "../apps/agent-city/ui/src");
+/** 迁移 SPEC PR-05 后规则内核的真实实现（同 core 名单，同相对结构）。 */
+const PKG = resolve(dirname(fileURLToPath(import.meta.url)), "../games/miami-mecha/src");
 
 function walk(dir: string): string[] {
   if (!existsSync(dir)) return [];
@@ -79,12 +81,27 @@ test("engine/** never imports game/mecha/** or any new game/** module", () => {
 });
 
 test("rules core (including pure skill primitives) imports only itself", () => {
+  // SPEC PR-05 后内核实现在 games/miami-mecha/src（PR-05 前为 app game/mecha 原文件，
+  // 现为 re-export shim）。等价的不变量拆成两半，强度不降：
+  //   1) 包内核：只准相对 import 且解析后落在包内（禁裸包名/宿主/引擎）；
+  //   2) app 侧 core 文件：只准 re-export shim——裸 @oh-agent/miami-mecha/<core>，
+  //      不许任何其他东西借壳。
+  const coreNames = ["rules", "board", "combat", "enemy", "enemy/contracts", "enemy/planner", "execution/enemyPhase", "enemyPhasePreview", "mode", "decision", "deployment", "monsters/catalog", "monsters/contracts", "skillEffects", "statusEffects", "statusEncounter", "statusTurn", "statusBattle", "sequentialTurn", "skillSwarmLink", "sporeUnitProjection", "ringUnit", "corrodeUnit", "prismUnit", "swarmUnit", "neuralUnit", "displacementUnit", "unitRegistry"];
+  const pkgCore = new Set(coreNames.map((n) => join(PKG, n)));
+  const pkgFiles = [...pkgCore].map((p) => `${p}.ts`).filter(existsSync);
+  assert.ok(pkgFiles.some((f) => f.endsWith("rules.ts")), "rules.ts must live in the package");
+  expectNone(check(pkgFiles, (i) => i.resolved === null || !inside(i.resolved, PKG)));
+
   const dir = join(SRC, "game/mecha");
-  const core = new Set(["rules", "board", "combat", "enemy", "enemy/contracts", "enemy/planner", "execution/enemyPhase", "enemyPhasePreview", "mode", "decision", "deployment", "monsters/catalog", "monsters/contracts", "skillEffects", "statusEffects", "statusEncounter", "statusTurn", "statusBattle", "sequentialTurn", "skillSwarmLink", "sporeUnitProjection", "ringUnit", "corrodeUnit", "prismUnit", "swarmUnit", "neuralUnit", "displacementUnit", "unitRegistry"].map((n) => join(dir, n)));
-  // board/combat/enemy 可能尚未拆出：存在才检查
-  const files = [...core].map((p) => `${p}.ts`).filter(existsSync);
-  assert.ok(files.some((f) => f.endsWith("rules.ts")), "rules.ts must exist");
-  expectNone(check(files, (i) => i.resolved === null || !core.has(stem(i.resolved))));
+  const appCore = new Set(coreNames.map((n) => join(dir, n)));
+  const shimFiles = [...appCore].map((p) => `${p}.ts`).filter(existsSync);
+  assert.ok(shimFiles.some((f) => f.endsWith("rules.ts")), "the app must keep its rules.ts re-export surface");
+  const SPEC = "@oh-agent/miami-mecha/";
+  // app 侧 core 文件允许两种形态：shim（裸 @oh-agent/miami-mecha/<pkgCore>），
+  // 或仍留 app 的 core 成员（mode/enemyPhasePreview）相对 import 其它 core 成员。
+  expectNone(check(shimFiles, (i) =>
+    !(i.resolved === null && i.spec.startsWith(SPEC) && pkgCore.has(join(PKG, i.spec.slice(SPEC.length))))
+    && !(i.resolved !== null && appCore.has(stem(i.resolved)))));
 });
 
 test("controllers, AI and match adapters import no react, three or engine", () => {

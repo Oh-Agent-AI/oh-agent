@@ -1,13 +1,5 @@
-import { nextCommand } from "./commandPolicy";
-import { nextCoordinatedCommand } from "./coordinatedPolicy";
-import { nextBeamCommand } from "./beamPolicy";
-import type { SequentialPolicy } from "./policy";
-
-export type AiDifficulty = "greedy" | "coordinated" | "beam";
-export const AI_DIFFICULTIES: readonly AiDifficulty[] = ["greedy", "coordinated", "beam"];
-
-export function policyFor(difficulty: AiDifficulty): SequentialPolicy {
-  if (difficulty === "greedy") return nextCommand;
-  if (difficulty === "coordinated") return nextCoordinatedCommand;
-  return nextBeamCommand;
-}
+/** Re-export shim: the mecha rule kernel lives in @oh-agent/miami-mecha (SPEC PR-05).
+ *  GR-04 equivalence is pinned by the package tests and the app mecha suite.
+ *  Remote battle (R1) and host storage adapters stay in apps; nothing here adds behavior.
+ */
+export * from "@oh-agent/miami-mecha/ai/difficulty";

@@ -1,5 +1,5 @@
-import type { SequentialTurn } from "../sequentialTurn";
-import type { CommandIntent } from "./commandPolicy";
-
-/** A squad policy observes the authoritative command engine and returns one command. */
-export type SequentialPolicy = (authority: SequentialTurn) => CommandIntent;
+/** Re-export shim: the mecha rule kernel lives in @oh-agent/miami-mecha (SPEC PR-05).
+ *  GR-04 equivalence is pinned by the package tests and the app mecha suite.
+ *  Remote battle (R1) and host storage adapters stay in apps; nothing here adds behavior.
+ */
+export * from "@oh-agent/miami-mecha/ai/policy";
