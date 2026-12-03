@@ -1,6 +1,6 @@
 {
-  "updatedAt": "2026-12-03T06:21:06.833Z",
-  "head": "f7c08062ea863fe925f52b64ada260f15ff96f7d",
+  "updatedAt": "2026-12-03T07:08:07.230Z",
+  "head": "66ef09217568f3a1936c49324608d9f02b422bd8",
   "edges": {
     "app->package-internal": [
       "apps/agent-city/mcp/city-game-mcp.mjs -> packages/agent-vitals-city-sdk/src/vehicleProfile.ts",
@@ -14,11 +14,9 @@
       "apps/creator-studio/ui/src/app/CreatorStudioApp.tsx -> apps/agent-city/ui/src/engine/cityWorldProfile.ts",
       "apps/creator-studio/ui/src/app/CreatorStudioApp.tsx -> apps/agent-city/ui/src/engine/planPatch.ts",
       "apps/creator-studio/ui/src/app/useCreatorHostBridge.ts -> apps/agent-city/ui/src/engine/CityEngine.ts",
-      "apps/creator-studio/ui/src/app/useCreatorHostBridge.ts -> apps/agent-city/ui/src/engine/planPatch.ts",
       "apps/creator-studio/ui/src/cityPlanPreflight.ts -> apps/agent-city/ui/src/engine/cityLayout.ts",
       "apps/creator-studio/ui/src/cityPlanPreflight.ts -> apps/agent-city/ui/src/engine/cityShape.ts",
       "apps/creator-studio/ui/src/cityPlanPreflight.ts -> apps/agent-city/ui/src/engine/cityWorldProfile.ts",
-      "apps/creator-studio/ui/src/contentSnapshot.ts -> apps/agent-city/ui/src/engine/planPatch.ts",
       "apps/creator-studio/ui/src/features/city/CityViewportPanel.tsx -> apps/agent-city/ui/src/engine/CityEngine.ts",
       "apps/creator-studio/ui/src/features/city/CityViewportPanel.tsx -> apps/agent-city/ui/src/engine/planPatch.ts",
       "apps/creator-studio/ui/src/features/city/CityViewportPanel.tsx -> apps/agent-city/ui/src/viewport/CityViewport.tsx",
@@ -26,7 +24,6 @@
       "apps/creator-studio/ui/tests/committed-city-scene.test.ts -> apps/agent-city/ui/src/engine/world/assetInstanceManager.ts",
       "apps/creator-studio/ui/tests/committed-city-scene.test.ts -> apps/agent-city/ui/src/engine/world/worldPreviewSession.ts",
       "apps/creator-studio/ui/tests/committed-city-scene.test.ts -> apps/agent-city/ui/src/viewport/worldSceneCandidateLayer.ts",
-      "apps/creator-studio/ui/tests/content-snapshot.test.ts -> apps/agent-city/ui/src/engine/planPatch.ts",
       "apps/desktop/src-tauri/tests/remote_gateway_projection_fixture.mjs -> apps/agent-city/ui/src/game/mecha/contracts/arena.ts",
       "apps/desktop/src-tauri/tests/remote_gateway_projection_fixture.mjs -> apps/agent-city/ui/src/game/mecha/matchFromSite.ts",
       "apps/desktop/src-tauri/tests/remote_gateway_projection_fixture.mjs -> apps/agent-city/ui/src/game/mecha/rules.ts"
