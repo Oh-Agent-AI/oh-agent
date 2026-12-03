@@ -13,7 +13,7 @@
 | 官方应用 | Agent City WebView + 引擎 + 玩法运行时 | `apps/agent-city/ui`（另有 `mcp/`、`relay/`） |
 | 世界配方权威 | `MIAMI_CITY_WORLD_V1`（`miami-islands` v1） | `apps/agent-city/ui/src/engine/cityWorldProfile.ts` |
 | 海湾地理参数 | `MIAMI_COASTAL`（`miami-coastal` 配方 v3） | `apps/agent-city/ui/src/engine/citySeaside.ts` |
-| 生成器版本 | `CITY_GENERATOR_VERSION = 7` | `apps/agent-city/ui/src/engine/generatorVersion.ts` |
+| 生成器版本 | `CITY_GENERATOR_VERSION = 8`（2026-12-03 重核：1bfe2219 恢复 coastal-islands 分区输入后，本世界规划输出与泛化前一致，world.json 无需变更；见 generatorVersion.ts 版本 8 注记） | `apps/agent-city/ui/src/engine/generatorVersion.ts` |
 | 发行默认 seed | **74031**（`CityExperience` 初始值；用户偏好可覆盖——不把用户当前值当官方默认） | `apps/agent-city/ui/src/CityExperience.tsx` |
 | 皮肤目录 | `miami-vice`（themeId `miami`）、`desert-evening`（themeId `desert`） | `BUILTIN_CITY_SKINS_V1` + SDK 描述符锁步测试 |
 | SDK 内容模板 | `init --generator coastal-islands-v1` → `miami-islands` 配方 | `packages/agent-vitals-city-sdk/bin/oh-agent-sdk.mjs` |

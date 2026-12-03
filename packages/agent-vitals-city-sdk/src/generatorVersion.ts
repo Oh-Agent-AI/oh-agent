@@ -22,4 +22,8 @@
 // 版本 7：滨水分区泛化收口（ac64abc4 的配套基线递增）——waterfront 判定从 coastDistance 改为
 //         「有已声明地表水 && waterClearance < 90」，为无水世界（arid）铺路；blocks 分区随之重排，
 //         用户补丁引用的用地/街区 id 可能失配，编辑器按坐标锚点重定位。
-export const CITY_GENERATOR_VERSION = 7;
+// 版本 8：账务修复——1bfe2219 把 coastal-islands-v1 的分区输入恢复为外海岸线距离（有意行为变更，
+//         四组整城场景回到恢复前基线），但当时未递增版本，verify-city-baseline 的 30/30 岛 blocks
+//         差异被卡在「改了规划不许 --update」上。本版只补记账：pinned seeds 的 plan digest 与
+//         aa9e110b（泛化）之前的 v6 代输出一致，v7 窗口期的用户补丁按坐标锚点重定位。
+export const CITY_GENERATOR_VERSION = 8;

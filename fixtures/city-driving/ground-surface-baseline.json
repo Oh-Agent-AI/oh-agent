@@ -84,8 +84,8 @@
     "sourceCommit": "48381b955d9625d59d0d0fb02240ea5fef927f42",
     "sidewalk": 1.8,
     "terrainSegments": 384,
-    "generatorVersion": 7,
-    "reason": "The intentional sidewalk widening in 48381b95 (merged via 8c647cf2) changed only layer 0 of the nine synthetic fixtures. Recompiling with 1.2 reproduces every historical fixture digest exactly. Road carriageway/junction layers remain byte-identical. Generated plans are pinned separately to generator v6; historical v1 plan digests above remain unchanged. Generator version stamped 7 (aa9e110b waterfront generalization, ac64abc4 收口，coastal-islands 恢复由 1bfe2219 记录)：re-running this guard at v7 reproduces every fixture and generated-plan digest byte-identically — only the stale version assertion needed the stamp.",
+    "generatorVersion": 8,
+    "reason": "The intentional sidewalk widening in 48381b95 (merged via 8c647cf2) changed only layer 0 of the nine synthetic fixtures. Recompiling with 1.2 reproduces every historical fixture digest exactly. Road carriageway/junction layers remain byte-identical. Generated plans are pinned separately to generator v6; historical v1 plan digests above remain unchanged. Generator version stamped 8（版本 8 为 1bfe2219 恢复海岸判定的账务补记，见 generatorVersion.ts；此前曾短暂戳 7）:re-running this guard at v7 reproduces every fixture and generated-plan digest byte-identically — only the stale version assertion needed the stamp.",
     "fixtures": {
       "empty": "f63626a3d18b001b1994e47287dd39790f43e3dd896e1aec20865e766060417c",
       "straight": "5df8cb02b6d49c75aa32e331f09d9ebff5741213d6f89bca993540071e70714f",

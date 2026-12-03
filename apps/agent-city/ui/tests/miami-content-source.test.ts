@@ -31,5 +31,7 @@ test("official identity stays reserved against the custom-world import path", as
 
 test("migration baseline pins the generator version recorded in design/migration-baseline.md", () => {
   // 生成器有意变更（递增 CITY_GENERATOR_VERSION）时，必须重新核对 worlds/miami 并更新基线。
-  assert.equal(CITY_GENERATOR_VERSION, 7);
+  // 版本 8（账务修复，见 generatorVersion.ts）：coastal-islands 判定已在 1bfe2219 恢复，
+  //  worlds/miami 内容源按「恢复后 == 泛化前」重核，无需改 world.json。
+  assert.equal(CITY_GENERATOR_VERSION, 8);
 });
