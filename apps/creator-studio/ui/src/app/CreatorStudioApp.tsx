@@ -32,7 +32,9 @@ import { layoutSelectionKey, type CityDiagnosticContext, type CityRow, type City
 import { browserPreview, creatorRequest } from "../adapters/creatorHost";
 import { digest, errorCode } from "../adapters/creatorHostUtils";
 import { CityGameLibraryPanel } from "../features/library/CityGameLibraryPanel";
-import { CityViewportPanel, type PreviewViewportSource } from "../features/city/CityViewportPanel";
+// 视口引擎经 panel 导出的 SDK port 实例化引用（Layout/Model/Backdrop 取真实引擎类型），
+// Studio 不再 import engine/CityEngine；渲染实现仍归 agent-city 的 CityViewport。
+import { CityViewportPanel, type PreviewViewportSource, type StudioViewportEngine } from "../features/city/CityViewportPanel";
 import { CityDraftPanel } from "../features/city/CityDraftPanel";
 import { CitySceneCandidateController, scopedCitySceneAssetSource } from "../features/city/citySceneCandidateController";
 import { changedCitySceneObjectIds } from "../features/city/citySceneCandidate";
@@ -53,7 +55,6 @@ import { canAcceptCandidate, parseProjectCandidate, type ProjectCandidate } from
 import { normalizeStudioGoal } from "../contracts/studioTask";
 import { STUDIO_NAVIGATION, STUDIO_PROJECTS_ROUTE, STUDIO_WORKSPACE_ROUTE, studioRouteTitle, type StudioRoute } from "./studioRoute";
 import { readCityAppearancePreference } from "../../../../agent-city/ui/src/engine/cityWorldProfile";
-import type { CityEngine } from "../../../../agent-city/ui/src/engine/CityEngine";
 import type { CityEntitySelection } from "@oh-agent/city-sdk/scene-runtime";
 import { attachPreviewEntitySupport, entityVerificationLevel, parsePreviewEntityReference, previewEntityReferenceStatus, type PreviewEntityReference, type PreviewEntityScope } from "../contracts/previewContext";
 import { parseGroundInspection } from "../features/evidence/evidenceCenterModel";
@@ -141,7 +142,7 @@ export function CreatorStudioApp() {
       : null;
   const draftCityViewRef = useRef<CityInstanceV1 | null>(null);
   const cityOpenRequest = useRef(0);
-  const draftEngineRef = useRef<CityEngine | null>(null);
+  const draftEngineRef = useRef<StudioViewportEngine | null>(null);
   const draftViewStatusRef = useRef<CityViewStatus>("loading");
   const draftViewFailureRef = useRef<string | undefined>(undefined);
   const draftDiagnosticsRef = useRef<CityDiagnosticContext | null>(null);
@@ -297,7 +298,7 @@ export function CreatorStudioApp() {
   selectionRef.current = selection;
   const selectedEntitySource = useRef<PreviewViewportSource>("base");
   const [entityDiagnostic, setEntityDiagnostic] = useState<PreviewEntityDiagnosticState>(idlePreviewEntityDiagnostic);
-  const agentPreviewEngineRef = useRef<CityEngine | null>(null);
+  const agentPreviewEngineRef = useRef<StudioViewportEngine | null>(null);
   const selectedEntity = selection?.scope === selectionScope ? selection.reference ?? null : null;
   useEffect(() => { setSelection(null); setEntityDiagnostic(idlePreviewEntityDiagnostic); }, [selectionScope, route.section, installedWorldView]);
   // 单一任务控制器按活动工件切换 scope：Story 工具打开时整条链路（订阅、任务、
@@ -408,11 +409,11 @@ export function CreatorStudioApp() {
   applyRef.current = applyProject;
   // 视口引擎实例（creator.scene.capture 从这里取帧）；projectRef 供宿主转发的
   // 处理器读取当前 revision（handlers effect 的闭包是空依赖，拿不到新 state）。
-  const studioEngineRef = useRef<CityEngine | null>(null);
-  const [baseViewport, setBaseViewport] = useState<{ engine: CityEngine | null; layout: CityEngine["currentLayout"]; status: CityViewStatus }>({ engine: null, layout: null, status: "loading" });
-  const isolatedProjectEngineRef = useRef<CityEngine | null>(null);
+  const studioEngineRef = useRef<StudioViewportEngine | null>(null);
+  const [baseViewport, setBaseViewport] = useState<{ engine: StudioViewportEngine | null; layout: StudioViewportEngine["currentLayout"]; status: CityViewStatus }>({ engine: null, layout: null, status: "loading" });
+  const isolatedProjectEngineRef = useRef<StudioViewportEngine | null>(null);
   const baseViewportStatusRef = useRef<"loading" | "ready" | "failed">("loading");
-  const setBaseEngine = (engine: CityEngine | null, isolated = false) => {
+  const setBaseEngine = (engine: StudioViewportEngine | null, isolated = false) => {
     isolatedProjectEngineRef.current = isolated ? engine : null;
     baseViewportStatusRef.current = "loading";
     studioEngineRef.current = engine;
@@ -1239,7 +1240,7 @@ export function CreatorStudioApp() {
   }, [activePreview, agentScenePreview.plan, agentScenePreview.state, project, hasUncommittedProjectEdits, draftCityView, viewportSeed, projectCityKey, projectCity, baseViewport, sceneBaseline]);
   const agentViewportPreviewId = activePreview?.sceneOperations ? activePreview.previewId : agentCommit?.previewId;
   // 预览就绪后自动把镜头带到第一个改动对象；同一 Preview 只定位一次（手动“查看改动”仍可重定位）。
-  const autoFocusPreviewRef = useRef<{ id: string; engine: CityEngine } | null>(null);
+  const autoFocusPreviewRef = useRef<{ id: string; engine: StudioViewportEngine } | null>(null);
   useEffect(() => {
     const engine = agentPreviewEngineRef.current;
     if (!activePreview?.sceneOperations || !agentCityPreview || agentPreviewStatus?.context !== agentCityPreview
@@ -1441,7 +1442,7 @@ export function CreatorStudioApp() {
     hasMounts={!!project?.mounts.length} publishedReleaseId={publishedReleaseId} onCreate={() => void createCandidate()} onTest={() => void startCandidatePlaytest()}
     onAccept={() => void acceptCandidate()} onPlaytestRelease={() => void startPlaytest()} onDirectPublish={() => void publish()}
     onRemixRelease={() => publishedReleaseId && void remixRelease(publishedReleaseId)} />;
-  const entityEngineFor = (source: PreviewViewportSource): CityEngine | null => source === "agent" ? agentPreviewEngineRef.current : source === "draft" ? draftEngineRef.current : studioEngineRef.current;
+  const entityEngineFor = (source: PreviewViewportSource): StudioViewportEngine | null => source === "agent" ? agentPreviewEngineRef.current : source === "draft" ? draftEngineRef.current : studioEngineRef.current;
   const entityScopeFor = (source: PreviewViewportSource): PreviewEntityScope | null => {
     const current = projectRef.current;
     if (!current?.cityId || current.cityRevision === undefined) return null;

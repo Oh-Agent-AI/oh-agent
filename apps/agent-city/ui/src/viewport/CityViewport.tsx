@@ -73,10 +73,17 @@ type ViewportLoadState = Readonly<{ stage: "data" | "model" | "planning" | "moun
  * 暂停/恢复沿用引擎已注册的宿主 __AV_PLUGIN_SUSPENDED__/RESUMED__ 事件与
  * visibilitychange，销毁入口就是组件卸载时的 engine.dispose()。
  */
-export type PreparedCityBase = Readonly<{
-  model: NonNullable<CityEngine["currentModel"]>;
-  layout: NonNullable<CityEngine["currentLayout"]>;
-  backdrop: CityEngine["currentBackdrop"];
+// 泛型默认实例取自真实引擎的索引类型：Studio 经本别名引用真实 CityModel/CityLayout/
+// BackdropMode 而无需 import engine/CityEngine，readScenePreviewBaseline 的推断与
+// preparedBase 传参因此保留保真链路所需的真实类型。
+export type PreparedCityBase<
+  Model = NonNullable<CityEngine["currentModel"]>,
+  Layout = NonNullable<CityEngine["currentLayout"]>,
+  Backdrop = CityEngine["currentBackdrop"],
+> = Readonly<{
+  model: Model;
+  layout: Layout;
+  backdrop: Backdrop;
 }>;
 
 export function CityViewport({ seed, preparedBase, windowDays, worldProfile, onEngineChange, editable = false, focusSignal = 0, projectPatch = null, isolatedDraft = false, isolatedProjectPatch = null, worldScene, worldScenePreview = false, worldSceneCandidate, previewPatch, registerProbe = true, onViewportStatus, onEntitySelect, onPatchCommit }: CityViewportProps) {
