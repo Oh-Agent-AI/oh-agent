@@ -102,6 +102,10 @@ install them.
 - `@oh-agent/city-sdk/embedded-gate`: the same-source QuickJS bridge used by
   the desktop host. Importing it registers `globalThis.citySdkGate`; normal
   Studio validation consumers should use `./gate` and do not get this side effect.
+- `@oh-agent/city-sdk/scene-runtime`: neutral candidate-scene DTOs
+  (`SceneRuntimeScope`, `SceneRenderReceipt`, `ReconcileRequest`,
+  `WorldSceneCandidateProps`). These are shared data shapes only; Three.js,
+  asset leases, and the Reconciler implementation stay in City Engine.
 
 The package is not yet published. Its API is pre-release and may change before
 the first public release. Package validation does not replace manifest digest

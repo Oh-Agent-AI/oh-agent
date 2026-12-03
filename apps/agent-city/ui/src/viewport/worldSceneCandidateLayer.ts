@@ -10,7 +10,8 @@ import type { CityProjectAssetCatalogV1, SceneDraftV2 } from "@oh-agent/city-sdk
 import { AssetInstanceManager } from "../engine/world/assetInstanceManager";
 import { createAssetResolver, createProjectAssetSources } from "../engine/world/assetSources";
 import { WorldPreviewSession } from "../engine/world/worldPreviewSession";
-import type { PickAdapter, ReconcileRequest, ReconcileResult, SceneRenderReceipt, SceneRuntimeScope } from "../engine/world/worldSceneReconciler";
+import type { PickAdapter, ReconcileRequest, ReconcileResult } from "../engine/world/worldSceneReconciler";
+import type { SceneRenderReceipt, SceneRuntimeScope, WorldSceneCandidateProps as CandidateProps } from "@oh-agent/city-sdk/scene-runtime";
 import { markPreviewEntityObject, previewEntityMetadata, type PreviewEntityScene, type PreviewEntityObjectKind } from "../engine/previewEntityRegistry";
 
 export type WorldScenePickKind = "model" | "collider" | "anchor";
@@ -25,19 +26,7 @@ export interface WorldSceneFrameHost {
   requestWorldPreviewFrame?(): void;
 }
 
-export type WorldSceneCandidateProps = Readonly<{
-  scope: SceneRuntimeScope;
-  definition: SceneDraftV2;
-  sceneDigest: string;
-  baseRevision: number;
-  candidateRevision: number;
-  /** Host-issued W03 preview handle for this exact revision (not the candidateId). */
-  hostPreviewId?: string;
-  assets: CityProjectAssetCatalogV1;
-  files: ReadonlyMap<string, Uint8Array>;
-  onReceipt?: (receipt: SceneRenderReceipt) => void;
-  onStatus?: (status: ReconcileResult["status"], code?: string) => void;
-}>;
+export type WorldSceneCandidateProps = CandidateProps;
 
 export type WorldSceneCandidateLayerOptions = Readonly<{
   scope: SceneRuntimeScope;

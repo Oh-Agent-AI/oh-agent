@@ -1,5 +1,5 @@
 import { validateCityInstanceWithSceneOverlay, type CityProjectAssetCatalogV1 } from "@oh-agent/city-sdk";
-import type { WorldSceneCandidateProps } from "../../../../../agent-city/ui/src/viewport/worldSceneCandidateLayer";
+import type { WorldSceneCandidateProps } from "@oh-agent/city-sdk/scene-runtime";
 
 const emptyAssets: CityProjectAssetCatalogV1 = { schemaVersion: 1, entries: [] };
 const emptyFiles: ReadonlyMap<string, Uint8Array> = new Map();

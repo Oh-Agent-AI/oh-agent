@@ -26,43 +26,8 @@ import { diffWorldScenes, type DiffSummary, type ReconcilePlan } from "./sceneDi
 import type { AssetInstance, AssetInstanceLease, AssetInstanceManager } from "./assetInstanceManager";
 import { m, METER_MODEL_SCALE } from "../worldScale";
 
-export type ViewRole = "base" | "candidate" | "asset-stage";
-
-export type SceneRuntimeScope = Readonly<{
-  cityId: string;
-  editorSessionId: string;
-  viewRole: ViewRole;
-  /** 精确候选身份；不用于 React key（key 用 cityId + session + role）。 */
-  previewId?: string;
-}>;
-
-export type ReconcileRequest = Readonly<{
-  scope: SceneRuntimeScope;
-  baseRevision: string;
-  candidateRevision: string;
-  sceneDigest: string;
-  definition: SceneDraftV2;
-}>;
-
-export type SceneDiagnostic = Readonly<{
-  code: string;
-  path: string;
-  message: string;
-  severity: "error" | "warning";
-}>;
-
-export type SceneRenderReceipt = Readonly<{
-  cityId: string;
-  previewId: string | null;
-  baseRevision: string;
-  candidateRevision: string;
-  sceneDigest: string;
-  generation: number;
-  frameId: number;
-  status: "rendered" | "failed";
-  renderedEntityIds: readonly string[];
-  errors: readonly string[];
-}>;
+import type { ReconcileRequest, SceneDiagnostic, SceneRenderReceipt, SceneRuntimeScope } from "@oh-agent/city-sdk/scene-runtime";
+export type { ReconcileRequest, SceneDiagnostic, SceneRenderReceipt, SceneRuntimeScope, ViewRole } from "@oh-agent/city-sdk/scene-runtime";
 
 export type ReconcileResult = Readonly<{
   generation: number;

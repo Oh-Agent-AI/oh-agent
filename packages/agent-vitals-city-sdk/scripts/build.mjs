@@ -16,7 +16,7 @@ await build({
   entryPoints: {
     index: "src/index.ts", runtime: "src/runtime.ts", contracts: "src/contracts.ts",
     authoring: "src/authoring.ts", validate: "src/validateEntry.ts", testing: "src/testing.ts",
-    gate: "src/gate.ts", embeddedGate: "src/embeddedGate.ts",
+    gate: "src/gate.ts", embeddedGate: "src/embeddedGate.ts", sceneRuntime: "src/sceneRuntime.ts",
   },
   outdir: "dist",
   bundle: true,

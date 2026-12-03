@@ -9,8 +9,7 @@
  */
 import type { CityProjectAssetCatalogV1 } from "@oh-agent/city-sdk";
 import type { CreatorRequest } from "../../adapters/creatorHost";
-import type { SceneRenderReceipt } from "../../../../../agent-city/ui/src/engine/world/worldSceneReconciler";
-import type { WorldSceneCandidateProps } from "../../../../../agent-city/ui/src/viewport/worldSceneCandidateLayer";
+import type { SceneRenderReceipt, WorldSceneCandidateProps } from "@oh-agent/city-sdk/scene-runtime";
 import { buildCitySceneCandidateBundle } from "./citySceneCandidate";
 import type { CityScenePreviewResultV1, CitySceneReadResultV1, CitySceneRenderReceiptV1 } from "./citySceneContracts";
 

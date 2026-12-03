@@ -36,7 +36,7 @@ import { CityViewportPanel, type PreviewViewportSource } from "../features/city/
 import { CityDraftPanel } from "../features/city/CityDraftPanel";
 import { CitySceneCandidateController, scopedCitySceneAssetSource } from "../features/city/citySceneCandidateController";
 import { changedCitySceneObjectIds } from "../features/city/citySceneCandidate";
-import type { WorldSceneCandidateProps } from "../../../../agent-city/ui/src/viewport/worldSceneCandidateLayer";
+import type { WorldSceneCandidateProps } from "@oh-agent/city-sdk/scene-runtime";
 import { CityArchivePanel } from "../features/city/CityArchivePanel";
 import { canCommitArchive, cityDraftValidation, DRAFT_CITY_PROFILE, parseArchivePreview, parseArchivedCities, parseCityDraft, type ArchivedCity, type CityArchivePreview, type CityDraft } from "../contracts/cityLifecycle";
 import { GameEditorPanel, type EditorFocusTarget } from "../features/project/GameEditorPanel";
