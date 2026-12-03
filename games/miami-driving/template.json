@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "templateId": "miami-driving",
+  "version": "0.1.0",
+  "name": "Miami Driving",
+  "description": "驾车玩法内容包：确定性固定步街机物理内核、连续扫掠碰撞环境、VTOL 物理、追逐相机安全核心与 surface/固体 port 契约（SPEC PR-07）。",
+  "runtime": "code",
+  "genre": "driving",
+  "tags": ["driving", "physics"],
+  "license": "MIT"
+}

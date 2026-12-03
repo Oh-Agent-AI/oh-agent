@@ -1,0 +1,40 @@
+{
+  "name": "@oh-agent/miami-driving",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Miami driving package: the deterministic fixed-step arcade driving kernel, continuous swept-collision environment, VTOL physics, chase-camera safety core and surface/solid port contracts (SPEC PR-07).",
+  "scripts": {
+    "build": "node --experimental-transform-types ../../packages/city-game-sdk/scripts/buildGame.ts --workspace . --out dist",
+    "test": "node --experimental-transform-types --import ../../scripts/mecha-ts-register.mjs --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@oh-agent/city-game-sdk": "file:../../packages/city-game-sdk",
+    "three": "^0.186.1"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./DrivingSimulation": "./src/DrivingSimulation.ts",
+    "./DrivingWorld": "./src/DrivingWorld.ts",
+    "./carDimensions": "./src/carDimensions.ts",
+    "./CarCamera": "./src/CarCamera.ts",
+    "./VehicleChaseCamera": "./src/VehicleChaseCamera.ts",
+    "./driving/DrivingKernel": "./src/driving/DrivingKernel.ts",
+    "./driving/createContinuousDrivingKernel": "./src/driving/createContinuousDrivingKernel.ts",
+    "./driving/vtolDriving": "./src/driving/vtolDriving.ts",
+    "./driving/DrivingCollision": "./src/driving/DrivingCollision.ts",
+    "./driving/DrivingCollisionSolver": "./src/driving/DrivingCollisionSolver.ts",
+    "./driving/ContinuousDrivingEnvironment": "./src/driving/ContinuousDrivingEnvironment.ts",
+    "./driving/VtolDrivingEnvironment": "./src/driving/VtolDrivingEnvironment.ts",
+    "./driving/SurfaceDrivingWorld": "./src/driving/SurfaceDrivingWorld.ts",
+    "./driving/SafeRecovery": "./src/driving/SafeRecovery.ts",
+    "./driving/ContinuousWorldValidator": "./src/driving/ContinuousWorldValidator.ts",
+    "./driving/surfaceFootprint": "./src/driving/surfaceFootprint.ts",
+    "./driving/vehicleFootprint": "./src/driving/vehicleFootprint.ts",
+    "./driving/citySolids": "./src/driving/citySolids.ts",
+    "./driving/cameraCollisionQuery": "./src/driving/cameraCollisionQuery.ts",
+    "./driving/CollisionIndex": "./src/driving/CollisionIndex.ts",
+    "./driving/staticSolidContracts": "./src/driving/staticSolidContracts.ts",
+    "./driving/audit/contracts": "./src/driving/audit/contracts.ts"
+  }
+}

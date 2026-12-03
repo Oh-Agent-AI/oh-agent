@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 2,
+  "kind": "code-game",
+  "gameId": "miami.driving",
+  "displayName": "Miami Driving",
+  "version": "0.1.0",
+  "entry": "src/index.ts",
+  "sdk": { "name": "@oh-agent/city-game-sdk", "apiMajor": 2 },
+  "world": { "requiredCapabilities": ["world.snapshot", "roads.graph"], "binding": "capability-based" },
+  "render": { "compatibleProfiles": ["city-render-v1"] },
+  "presentation": { "supported": ["exclusive", "overlay"], "default": "exclusive" },
+  "permissions": ["world.read", "roads.read", "surface.read", "scene.attach", "scene.camera", "input.read", "ui.hud", "audio.play.assets"],
+  "entries": [{ "id": "driving-preview", "export": "default", "presentation": ["exclusive"] }],
+  "limits": { "maxEntities": 1, "maxProjectiles": 0 },
+  "assets": []
+}
