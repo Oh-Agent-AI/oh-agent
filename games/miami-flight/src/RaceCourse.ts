@@ -7,11 +7,15 @@
  * 新策略：从 FlightWorld 障碍盒中选取城市内部的高价值路径点（地标/高楼/桥梁附近
  * 的净空位置），串联成蛇形路径，环高度贴天际线（障碍顶+环半径）而非高空均匀层。
  * 生成失败时降级为城外海面弧线（仍走同一走廊验证）。
+ *
+ * 迁移说明（SPEC PR-06）：自 apps/agent-city/ui/src/game/ 逐字节迁入游戏包；世界快照
+ * 经结构化 port（./world），确定性种子单源改读 city-sdk 的 hashSeed（与引擎同一实现），
+ * DetMath 同源；运行时代码未动，GR-04 等价性由 tests/gr04-equivalence.test.ts 钉死。
  */
-import type { FlightWorld, ObstacleBox } from "./FlightWorld";
+import { hashSeed } from "@oh-agent/city-sdk";
+import { DetMath as Math } from "@oh-agent/city-sdk/det-math";
 import type { FlightParams } from "./FlightSimulation";
-import { DetMath as Math } from "../engine/detMath";
-import { hashSeed } from "../cityModel";
+import type { FlightWorldPortV1, ObstacleBox } from "./world";
 
 // v3（2026-10-12）：环法线改取相邻弦的角平分线 + 走廊验证加转弯可飞性；同一组环心在 v2/v3
 // 下法线不同，courseId 只摘要环心，所以必须升版本，否则旧成绩会挂到几何已变的路线上。
@@ -45,7 +49,8 @@ export type RaceCourse = {
 };
 
 export type CourseRequest = {
-  world: FlightWorld;
+  /** Frozen flight world snapshot (structural port; app-side FlightWorld satisfies it). */
+  world: FlightWorldPortV1;
   params: FlightParams;
   citySeed: number;
   physicsVersion: number;
@@ -116,7 +121,7 @@ export function createCreatorGateCourse(request: CourseRequest & Readonly<{ gate
  * 路径点（在障碍侧方 clearance 距离处，高度=障碍顶+ringRadius）。蛇形穿越。
  */
 function pickCityWaypoints(
-  world: FlightWorld,
+  world: FlightWorldPortV1,
   citySeed: number,
   physicsVersion: number,
   variant: number,
@@ -202,7 +207,7 @@ function buildSnakeOrder(sectorCount: number, citySeed: number, physicsVersion: 
 }
 
 /** 降级路线：城外海面弧线（不穿城）。 */
-function generateSeaArc(world: FlightWorld, params: FlightParams, ringRadius: number, clearance: number): { rings: CourseRing[] } | null {
+function generateSeaArc(world: FlightWorldPortV1, params: FlightParams, ringRadius: number, clearance: number): { rings: CourseRing[] } | null {
   const { bounds } = world;
   const radius = Math.min(bounds.softRadius * 0.9, Math.max(world.islandRadius * 1.25, bounds.softRadius * 0.72));
   const phase = hashSeed(`${world.islandRadius}:fallback`) * Math.PI * 2;
@@ -315,7 +320,7 @@ function placeRings(path: PathPoint[], ringRadius: number, params: FlightParams)
 }
 
 /** 整条安全走廊验证。 */
-function validateCorridor(world: FlightWorld, rings: CourseRing[], params: FlightParams, clearance: number): boolean {
+function validateCorridor(world: FlightWorldPortV1, rings: CourseRing[], params: FlightParams, clearance: number): boolean {
   const bounds = world.bounds;
   if (!courseTurnFeasible(rings, params)) return false;
   for (let index = 0; index < rings.length; index += 1) {

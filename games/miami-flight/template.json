@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "templateId": "miami-flight",
+  "version": "0.1.0",
+  "name": "Miami Flight",
+  "description": "飞行玩法内容包：确定性固定步物理内核、穿环赛道生成与档案端口（SPEC PR-06）。",
+  "runtime": "code",
+  "genre": "flight",
+  "tags": ["flight", "physics"],
+  "license": "MIT"
+}

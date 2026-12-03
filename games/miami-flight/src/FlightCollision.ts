@@ -2,8 +2,12 @@
  * FlightCollision（§6.3）：飞机包围球对前后位置的扫掠检测——不只测当前点。
  * 楼体走「外扩 r 的 AABB 线段滑动测试」（空间网格窗口），地形按段步进（步距 ≤ r/2），
  * 水面并入地形（地面 = max(0, terrain)）。碰撞不终止模拟，由会话层做温和重置。
+ *
+ * 迁移说明（SPEC PR-06）：自 apps/agent-city/ui/src/game/ 逐字节迁入游戏包；世界快照
+ * 改经结构化 port（./world 的 FlightWorldPortV1——冻结快照的构造仍归应用侧 FlightWorld），
+ * 运行时代码未动；GR-04 等价性由 tests/gr04-equivalence.test.ts 钉死。
  */
-import type { FlightWorld, ObstacleBox } from "./FlightWorld";
+import type { FlightWorldPortV1, ObstacleBox } from "./world";
 
 export type SweepPoint = { x: number; y: number; z: number };
 
@@ -38,7 +42,7 @@ function segmentBox(from: SweepPoint, to: SweepPoint, box: ObstacleBox, radius: 
 }
 
 /** 一步物理（from→to）的扫掠碰撞检测；无碰撞返回 null。 */
-export function sweepFlight(world: FlightWorld, from: SweepPoint, to: SweepPoint, radius: number): CollisionHit | null {
+export function sweepFlight(world: FlightWorldPortV1, from: SweepPoint, to: SweepPoint, radius: number): CollisionHit | null {
   const bounds = world.bounds;
   let best: CollisionHit | null = null;
   const consider = (hit: CollisionHit) => {

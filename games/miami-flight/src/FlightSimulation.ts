@@ -6,12 +6,16 @@
  * 驱动 `vehicleFlightParams`，fixed-wing 与 flapping 走不同气动分支；无 profile 时
  * 保持既有 flightParamsFor(diagonal) 行为逐位不变。
  * 本模块不依赖 three/DOM：同输入同输出，30/60/120 Hz 渲染帧率不影响轨迹（守卫脚本验证）。
+ *
+ * 迁移说明（SPEC PR-06）：自 apps/agent-city/ui/src/game/ 逐字节迁入游戏包；仅 import
+ * 解析面改为平台契约（DetMath/比例尺单源 city-sdk），运行时代码未动。GR-04 等价性由
+ * tests/gr04-equivalence.test.ts 以迁移前基线 digest 钉死。
  */
 import type { VehicleFlightModelV1, VehicleProfileV1 } from "@oh-agent/city-sdk";
 import { VEHICLE_PERFORMANCE_DERIVATION_V1 } from "@oh-agent/city-sdk";
+import { DetMath as Math } from "@oh-agent/city-sdk/det-math";
+import { METERS_PER_UNIT } from "@oh-agent/city-sdk/scale";
 import type { FlightInputState } from "./types";
-import { DetMath as Math } from "../engine/detMath";
-import { METERS_PER_UNIT } from "../engine/worldScale";
 
 /** 版本化首轮参数（§6.1）：以布局对角线 D 为尺度；试飞校准前不得静默改值。 */
 export const PHYSICS_VERSION = 1;

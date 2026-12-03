@@ -1,0 +1,24 @@
+{
+  "name": "@oh-agent/miami-flight",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Miami flight package: the deterministic fixed-step flight physics kernel, race course generation and profile port (SPEC PR-06).",
+  "scripts": {
+    "build": "node --experimental-transform-types ../../packages/city-game-sdk/scripts/buildGame.ts --workspace . --out dist",
+    "test": "node --experimental-transform-types --import ../../scripts/mecha-ts-register.mjs --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@oh-agent/city-game-sdk": "file:../../packages/city-game-sdk",
+    "@oh-agent/city-sdk": "file:../../packages/agent-vitals-city-sdk"
+  },
+  "exports": {
+    "./FlightSimulation": "./src/FlightSimulation.ts",
+    "./FlightCollision": "./src/FlightCollision.ts",
+    "./RaceCourse": "./src/RaceCourse.ts",
+    "./RaceMission": "./src/RaceMission.ts",
+    "./types": "./src/types.ts",
+    "./world": "./src/world.ts",
+    "./profilePort": "./src/profilePort.ts"
+  }
+}
