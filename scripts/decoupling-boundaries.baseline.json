@@ -1,6 +1,6 @@
 {
-  "updatedAt": "2026-12-03T13:10:40.950Z",
-  "head": "23330afced08f31f7ce2565feb7213f7d4c43f90",
+  "updatedAt": "2026-12-03T13:33:22.179Z",
+  "head": "36602102637eee9e01dfed861d7ebc9b9fd8d2f9",
   "edges": {
     "app->package-internal": [
       "apps/agent-city/mcp/city-game-mcp.mjs -> packages/agent-vitals-city-sdk/src/vehicleProfile.ts",
@@ -10,16 +10,11 @@
       "apps/agent-city/ui/tests/city-building-objects.test.ts -> packages/agent-vitals-app-sdk/src/object-data.ts"
     ],
     "app->app": [
-      "apps/creator-studio/ui/src/app/CreatorStudioApp.tsx -> apps/agent-city/ui/src/engine/CityEngine.ts",
       "apps/creator-studio/ui/src/app/CreatorStudioApp.tsx -> apps/agent-city/ui/src/engine/cityWorldProfile.ts",
       "apps/creator-studio/ui/src/cityPlanPreflight.ts -> apps/agent-city/ui/src/engine/cityLayout.ts",
       "apps/creator-studio/ui/src/cityPlanPreflight.ts -> apps/agent-city/ui/src/engine/cityShape.ts",
       "apps/creator-studio/ui/src/cityPlanPreflight.ts -> apps/agent-city/ui/src/engine/cityWorldProfile.ts",
-      "apps/creator-studio/ui/src/features/city/CityViewportPanel.tsx -> apps/agent-city/ui/src/engine/CityEngine.ts",
       "apps/creator-studio/ui/src/features/city/CityViewportPanel.tsx -> apps/agent-city/ui/src/viewport/CityViewport.tsx",
-      "apps/creator-studio/ui/tests/committed-city-scene.test.ts -> apps/agent-city/ui/src/engine/world/assetInstanceManager.ts",
-      "apps/creator-studio/ui/tests/committed-city-scene.test.ts -> apps/agent-city/ui/src/engine/world/worldPreviewSession.ts",
-      "apps/creator-studio/ui/tests/committed-city-scene.test.ts -> apps/agent-city/ui/src/viewport/worldSceneCandidateLayer.ts",
       "apps/desktop/src-tauri/tests/remote_gateway_projection_fixture.mjs -> apps/agent-city/ui/src/game/mecha/contracts/arena.ts",
       "apps/desktop/src-tauri/tests/remote_gateway_projection_fixture.mjs -> apps/agent-city/ui/src/game/mecha/matchFromSite.ts",
       "apps/desktop/src-tauri/tests/remote_gateway_projection_fixture.mjs -> apps/agent-city/ui/src/game/mecha/rules.ts"
