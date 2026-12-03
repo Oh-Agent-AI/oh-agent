@@ -1,11 +1,17 @@
 import { useEffect } from "react";
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial } from "three";
 import { validateSceneDraft } from "@oh-agent/city-sdk";
-import type { CityEngine } from "../../../../../agent-city/ui/src/engine/CityEngine";
 import { m } from "@oh-agent/city-sdk/scale";
 import type { AgentColliderPreview } from "./sceneColliderPreview";
 
-export function useColliderViewport(engine: CityEngine | null, savedScene: unknown, preview: AgentColliderPreview | null) {
+/** 视口 overlay 与对焦的最小宿主口；CityEngine 以结构类型满足。 */
+export type ColliderViewportEnginePort = Readonly<{
+  addOverlay(object: Group): void;
+  removeOverlay(object: Group): void;
+  focusPoint(x: number, z: number): void;
+}>;
+
+export function useColliderViewport(engine: ColliderViewportEnginePort | null, savedScene: unknown, preview: AgentColliderPreview | null) {
   useEffect(() => {
     if (!engine) return;
     const checked = validateSceneDraft(savedScene);

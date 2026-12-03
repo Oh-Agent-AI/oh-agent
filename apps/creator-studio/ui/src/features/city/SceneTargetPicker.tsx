@@ -1,13 +1,31 @@
 import { useEffect, useRef, useState } from "react";
-import type { CityEngine } from "../../../../../agent-city/ui/src/engine/CityEngine";
-import { nearestRoadTarget } from "../../../../../agent-city/ui/src/engine/planRoadRules";
+import { nearestRoadTarget, type CityRoadLayoutV1 } from "@oh-agent/city-sdk/layout-adapter";
+
+/** Studio 需要的最小拾取宿主口；CityEngine 以结构类型满足，不 import 引擎类。 */
+type SceneTargetClick = Readonly<{
+  pickedId: string | null;
+  ground: Readonly<{ x: number; z: number }> | null;
+  ray: Readonly<{
+    origin: Readonly<{ x: number; y: number; z: number }>;
+    direction: Readonly<{ x: number; y: number; z: number }>;
+  }>;
+}>;
+type SceneTargetRepairHook = Readonly<{
+  onSecondary(): void;
+  onClick(click: SceneTargetClick): void;
+}>;
+export type SceneTargetEnginePort = Readonly<{
+  currentLayout: CityRoadLayoutV1 | null;
+  setCursor(cursor: string): void;
+  setRepairHook(hook: SceneTargetRepairHook | null): void;
+}>;
 
 /** Mounted only for an isolated, generated authoring scene. */
 export function SceneTargetPicker({ getEngine, onSelect }: {
-  getEngine: () => CityEngine | null;
+  getEngine: () => SceneTargetEnginePort | null;
   onSelect: (target: string) => void;
 }) {
-  const [engine, setEngine] = useState<CityEngine | null>(null);
+  const [engine, setEngine] = useState<SceneTargetEnginePort | null>(null);
   const [hint, setHint] = useState("");
   const select = useRef(onSelect);
   select.current = onSelect;

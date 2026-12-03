@@ -22,6 +22,10 @@ import { CHANNEL_T_GAP } from "./cityRoadPaint";
 import { listSites, siteBox } from "./planSites";
 import { frontEntrance, segmentPolygonDistance, worldOverhead, type Polygon } from "./planFootprint";
 
+import { cityRoadDistanceToPolyline as distanceToPolyline } from "@oh-agent/city-sdk/layout-adapter";
+export { nearestRoadTarget } from "@oh-agent/city-sdk/layout-adapter";
+export type { RoadTarget } from "@oh-agent/city-sdk/layout-adapter";
+
 export type RoadVerdict = { blockers: string[]; warnings: string[] };
 
 /** 编辑造出的路口夹角下限（2026-10-21，用户拍板「拦」）：< 50° 的三岔口渲染层会做渠化喇叭口（cityRoadPaint.CHANNEL_T_GAP），
@@ -36,18 +40,6 @@ const SAMPLE_STEP = 4;
 const ARTERIAL_WIDTH = 12;      // 主干道：宽 ≥ 12（擦它只提示，不再拒绝）
 
 const quantize = (p: Vec2): Vec2 => ({ x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100 });
-
-/** 点到折线的最近距离。 */
-function distanceToPolyline(p: Vec2, points: readonly Vec2[]): number {
-  let best = Infinity;
-  for (let i = 1; i < points.length; i += 1) {
-    const a = points[i - 1]; const b = points[i];
-    const dx = b.x - a.x; const dz = b.z - a.z; const l2 = dx * dx + dz * dz || 1;
-    const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / l2));
-    best = Math.min(best, Math.hypot(p.x - a.x - dx * t, p.z - a.z - dz * t));
-  }
-  return best;
-}
 
 /** 某节点处是否存在 < SHARP_LIMIT 的相邻路夹角（≥3 路才算，同 channelizedTPlan 的测角）。 */
 function hasAcuteAt(edges: readonly RoadEdge[], nodeId: string, at: Vec2): boolean {
@@ -318,28 +310,6 @@ export function validateEdgeDrop(layout: CityLayout, model: CityModel, edgeId: s
   for (const other of remaining) if (!other.bridge) for (const id of [other.from, other.to]) degree.set(id, (degree.get(id) ?? 0) + 1);
   if (chain.flatMap((dead) => [dead.from, dead.to]).some((id) => degree.get(id) === 1)) warnings.push("creates-dead-end");
   return { blockers, warnings };
-}
-
-export type RoadTarget = { kind: "node" | "edge"; id: string; locked: boolean };
-
-/** 点击地面一点最近的路口/路段：6 以内取路口，否则取路面带（半宽 + 3）内最近的路段。 */
-export function nearestRoadTarget(layout: CityLayout, x: number, z: number): RoadTarget | null {
-  const p = { x, z };
-  let node: { id: string; d: number } | null = null;
-  for (const candidate of layout.roadNodes) {
-    const d = Math.hypot(candidate.x - x, candidate.z - z);
-    if (d <= 6 && (!node || d < node.d)) node = { id: candidate.id, d };
-  }
-  if (node) {
-    const locked = layout.roadEdges.some((edge) => (edge.from === node!.id || edge.to === node!.id) && edgeLocked(edge));
-    return { kind: "node", id: node.id, locked };
-  }
-  let edge: { edge: RoadEdge; d: number } | null = null;
-  for (const candidate of layout.roadEdges) {
-    const d = distanceToPolyline(p, candidate.points);
-    if (d <= candidate.width / 2 + 3 && (!edge || d < edge.d)) edge = { edge: candidate, d };
-  }
-  return edge ? { kind: "edge", id: edge.edge.id, locked: edgeLocked(edge.edge) } : null;
 }
 
 // ── 画路 / 橡皮擦 ─────────────────────────────────────────────────────────────

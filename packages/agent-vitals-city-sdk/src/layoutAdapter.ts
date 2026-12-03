@@ -15,6 +15,52 @@ export type CityRoadEdgeV1 = Readonly<{
 type RoadNode = CityRoadNodeV1;
 type RoadEdge = CityRoadEdgeV1;
 
+export type CityRoadLayoutV1 = Readonly<{
+  roadNodes: readonly CityRoadNodeV1[];
+  roadEdges: readonly CityRoadEdgeV1[];
+}>;
+
+export type RoadTarget = { kind: "node" | "edge"; id: string; locked: boolean };
+
+/** 锁定口径与 planGeometry 一致：只锁桥面/桥 deck。 */
+export function cityRoadEdgeLocked(edge: CityRoadEdgeV1): boolean {
+  return edge.bridge === true || edge.structure === "deck";
+}
+
+/** 点到折线的最近距离，供拾取与道路编辑共用同一份实现。 */
+export function cityRoadDistanceToPolyline(point: Readonly<{ x: number; z: number }>, points: readonly Readonly<{ x: number; z: number }>[]): number {
+  let best = Infinity;
+  for (let index = 1; index < points.length; index += 1) {
+    const a = points[index - 1]; const b = points[index];
+    const dx = b.x - a.x; const dz = b.z - a.z;
+    const lengthSquared = dx * dx + dz * dz || 1;
+    const t = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.z - a.z) * dz) / lengthSquared));
+    best = Math.min(best, Math.hypot(point.x - a.x - dx * t, point.z - a.z - dz * t));
+  }
+  return best;
+}
+
+/** 点击地面一点最近的路口/路段：6 以内取路口，否则取路面带（半宽 + 3）内最近的路段。 */
+export function nearestRoadTarget(layout: CityRoadLayoutV1, x: number, z: number): RoadTarget | null {
+  const point = { x, z };
+  let node: { id: string; distance: number } | null = null;
+  for (const candidate of layout.roadNodes) {
+    const distance = Math.hypot(candidate.x - x, candidate.z - z);
+    if (distance <= 6 && (!node || distance < node.distance)) node = { id: candidate.id, distance };
+  }
+  if (node) {
+    const locked = layout.roadEdges.some(edge => (edge.from === node.id || edge.to === node.id) && cityRoadEdgeLocked(edge));
+    return { kind: "node", id: node.id, locked };
+  }
+  let nearest: { edge: CityRoadEdgeV1; distance: number } | null = null;
+  for (const candidate of layout.roadEdges) {
+    const distance = cityRoadDistanceToPolyline(point, candidate.points);
+    if (distance <= candidate.width / 2 + 3 && (!nearest || distance < nearest.distance)) nearest = { edge: candidate, distance };
+  }
+  return nearest ? { kind: "edge", id: nearest.edge.id, locked: cityRoadEdgeLocked(nearest.edge) } : null;
+}
+
+
 const MAX_SDK_ANCHORS = 20_000;
 
 export type CityLayoutSdkViewV1 = Readonly<{
