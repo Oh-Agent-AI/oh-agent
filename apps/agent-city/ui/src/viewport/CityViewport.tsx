@@ -4,6 +4,7 @@ import { buildIndependentCityModel } from "./independentCityModel";
 import { prepareCityWorldLayout } from "../engine/cityLayout";
 import { readCityAppearancePreference, type CityWorldProfileV1 } from "../engine/cityWorldProfile";
 import { CityEngine, type CityEntitySelection } from "../engine/CityEngine";
+import { CITY_ENGINE_PORTS } from "../game/runtime/cityEngineInjection";
 import { tauriCityDataProvider, type CityProjectionV1 } from "../data/provider";
 import { cityPlanPatchStore } from "../data/planPatch";
 import { cityProjectionErrorCode } from "../data/projectionRetry";
@@ -201,7 +202,7 @@ export function CityViewport({ seed, preparedBase, windowDays, worldProfile, onE
     if (!canvas) return;
     let engine: CityEngine;
     try {
-      engine = new CityEngine({ canvas, worldProfile: profile, onFirstFrame: () => setFirstModelFrame(true), onEntitySelect: selection => entitySelectRef.current?.(selection), onSelect: (id) => {
+      engine = new CityEngine({ canvas, worldProfile: profile, ...CITY_ENGINE_PORTS, onFirstFrame: () => setFirstModelFrame(true), onEntitySelect: selection => entitySelectRef.current?.(selection), onSelect: (id) => {
         if (!editableRef.current || !id) { setSelection(null); return; }
         selectRef.current(id);
       } });

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CityEngine } from "../../engine/CityEngine";
+import { CITY_ENGINE_PORTS } from "../../game/runtime/cityEngineInjection";
 import type { CityModel } from "../../cityModel";
 import { CityMechaWorld, type CityMechaView, type CityMechaWorldHandle } from "../../game/CityMechaWorld";
 import type { GameLocale } from "../../game/gameCopy";
@@ -60,7 +61,7 @@ function RemoteCitySceneContent({ snapshot, battle, palettes, heroBuildingId, di
     const element = canvas.current;
     if (!element) return;
     try {
-      engine.current = new CityEngine({ canvas: element, onSelect: setSelectedId });
+      engine.current = new CityEngine({ canvas: element, onSelect: setSelectedId, ...CITY_ENGINE_PORTS });
       setWorldEngine(engine.current);
       engine.current.setQualityMode("eco");
       return () => { engine.current?.dispose(); engine.current = null; setWorldEngine(null); };

@@ -8,6 +8,8 @@
  * `game/runtime/*` 与 `game/types` 的 re-export shim 保持既有导入兼容。
  * 将来 GameScenePortV2（§6.1 SDK 契约）落 SDK 后，纯类型从这里平移。
  */
+import type * as THREE from "three";
+import type { SurfaceRegionsBuild } from "./surface/surfaceRegions";
 import type { ReadyCitySurfaceCapture } from "./surface/citySurfacePort";
 import type { ReadyCityStaticWorldCapture } from "./surface/cityStaticWorldPort";
 
@@ -261,4 +263,64 @@ function validatePose(pose: CameraPose): void {
   const cross = [pose.up[1] * direction[2] - pose.up[2] * direction[1],
     pose.up[2] * direction[0] - pose.up[0] * direction[2], pose.up[0] * direction[1] - pose.up[1] * direction[0]];
   if (Math.hypot(...cross) <= upLength * directionLength * 1e-8) throw new Error("invalid-camera-pose");
+}
+
+/** ── §6.1 相机策略 port：引擎只认接口，CarCamera/FlightCameraControls 等实现
+ *  由游戏侧经 CityEngineOptions.drivingCamera 注入（引擎不 import 相机实现）。── */
+
+/** 引擎投给追逐相机的每帧目标（引擎负责 token 授权、dt 夹取与位姿读回）。 */
+export type DrivingChaseTarget = Readonly<{
+  x: number; y: number; z: number; heading: number; speed: number;
+  /** 载具极速：距离随 speed/maxSpeed 拉远。 */
+  maxSpeed: number;
+  /** 净空扫掠起点抬升（y 传支撑面高度时必须传半高，否则包络与车下实体重叠假报）。 */
+  sweepLift: number;
+}>;
+export interface DrivingChaseCamera {
+  reset(target: DrivingChaseTarget): void;
+  update(dt: number, target: DrivingChaseTarget, queries: {
+    terrain: (x: number, z: number) => number;
+    cameraSweep: CameraClearanceQuery;
+  }): ChaseCameraSafety;
+  dispose(): void;
+}
+/** 画布环绕/缩放输入（拖动 = 环绕、滚轮 = 缩放、双击 = 复位）。 */
+export interface DrivingChaseControls {
+  attach(): void;
+  detach(): void;
+}
+export type DrivingCameraFactoryContext = Readonly<{
+  /** 引擎相机的克隆：追逐相机驱动它，引擎每帧读回位姿写入场景租约。 */
+  scratch: THREE.PerspectiveCamera;
+  reducedMotion: boolean;
+  /** 非 DOM 画布（headless/worker）为 null：注入实现此时不得挂输入监听。 */
+  canvas: HTMLElement | null;
+  /** 当前是否接受视角输入（场景租约活着且未暂停）。 */
+  isActive: () => boolean;
+}>;
+export type DrivingCameraInjection = Readonly<{
+  /** 载具尺度参数：极速（target.maxSpeed）与半高（target.sweepLift）。 */
+  tuning: Readonly<{ maxSpeed: number; sweepLift: number }>;
+  /** 惰性构造：引擎只在驾驶首帧调用一次；null = 该宿主不提供追逐相机。 */
+  create(context: DrivingCameraFactoryContext): { camera: DrivingChaseCamera; controls: DrivingChaseControls | null } | null;
+}>;
+
+/** ── 地面接触检查的载具支撑探针（inspectGroundContact；支撑语义归游戏注入）── */
+export type GroundSupportInput = Readonly<{ x: number; z: number; heading: number; y?: number }>;
+export type GroundSupportResult =
+  | Readonly<{ ok: true; layerId: string; y: number; pitch: number; roll: number;
+      /** front-left, front-right, rear-left, rear-right。 */
+      wheels: readonly [number, number, number, number];
+      normal: Readonly<{ x: number; y: number; z: number }> }>
+  | Readonly<{ ok: false; reason: string; detail: string }>;
+export type GroundSupportProbe = (
+  regions: SurfaceRegionsBuild, input: GroundSupportInput, regionId: string) => GroundSupportResult;
+
+/** ── 停靠载具造型 port：造型归游戏（CarVisuals/FlightVisuals），引擎只摆位、
+ *  登记可拾取名字与阴影开关。机甲停靠用 app render 模型（parkedMechaSquad），不走此口。── */
+export interface ParkedVehiclePort {
+  /** 地标停车场的可开走汽车（城区配色，车头朝局部 +z）。 */
+  car(districtId: string, color: string, disposables: Array<{ dispose: () => void }>): THREE.Group;
+  /** 机坪上的可开走飞机；diagonal = 城区对角线（与飞行游戏同一份尺度）。 */
+  plane(diagonal: number, disposables: Array<{ dispose: () => void }>): THREE.Group;
 }

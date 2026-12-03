@@ -42,13 +42,9 @@ import { CityAurora } from "./cityAurora";
 import { CityAmbient } from "./cityAmbient";
 import { CityWildlife } from "./cityWildlife";
 import { LIGHT_BUDGET, nightFactor } from "./cityLightBudget";
-import { DRIVING_PARAMS } from "../game/DrivingSimulation";
-import { CAR_DIMENSIONS } from "../game/carDimensions";
 import { PLAYABLE_CAR_PREFIX, PLAYABLE_MECHA_NAME, PLAYABLE_PLANE_NAME, playableKind, type PlayTarget } from "./render/playableVehicles";
 import { claimParkedMechaClick, parkedMechaPickBoxes } from "./render/mechaPick";
 import { paletteFor, paletteForDistrict } from "./cityTextures";
-import { CarCamera } from "../game/CarCamera";
-import { FlightCameraControls } from "../game/FlightCameraControls";
 import { RainbowArch, RainOverlay } from "./cityWeather";
 import { CityEnvironment, type CityEnvironmentSnapshot } from "./environment/CityEnvironment";
 import { createRenderCanvas, renderContext2D, type RenderCanvas } from "@oh-agent/asset-runtime";
@@ -61,10 +57,11 @@ import type { CameraPose, GameSelection } from "./gamePort";
 import type { GameSceneSnapshot } from "./gamePort";
 import type { CameraClearanceQuery, ChaseCameraSafety } from "./gamePort";
 import type { GameSceneLease } from "./gamePort";
+import type { DrivingCameraInjection, DrivingChaseCamera, DrivingChaseControls, DrivingChaseTarget } from "./gamePort";
+import type { GroundSupportProbe, ParkedVehiclePort } from "./gamePort";
 import { createSdkViewForCityLayout, type CityLayoutSdkViewV1 } from "./sdk/cityLayoutAdapter";
 import { buildSurfaceIndex } from "./surface/SurfaceIndex";
 import { buildSurfaceRegions } from "./surface/surfaceRegions";
-import { footprintSupport } from "../game/driving/surfaceFootprint";
 import { markPreviewEntityObject, previewEntityMetadata, PreviewDecorRegistry, PreviewEntityRegistry, type PreviewEntityScene } from "./previewEntityRegistry";
 
 import type { CityEntitySelection } from "@oh-agent/city-sdk/scene-runtime";
@@ -170,6 +167,12 @@ export type CityEngineOptions = {
   /** 航拍进度（秒）；ended=true 表示片子放完或被打断。 */
   onCinematic?: (elapsedSec: number, plan: CinematicPlan, ended: boolean) => void;
   onFirstFrame?: () => void;
+  /** §6.1 相机策略 port：驾驶追逐相机（CarCamera 等）由游戏注入；引擎不 import 相机实现。 */
+  drivingCamera: DrivingCameraInjection;
+  /** 地面接触检查（证据中心地面体检）的载具支撑探针；驾驶支撑语义归游戏注入。 */
+  groundSupport: GroundSupportProbe;
+  /** 停靠载具造型（机场飞机/地标汽车）；引擎只负责摆放、阴影与拾取命名。 */
+  parkedVehicles: ParkedVehiclePort;
 };
 
 /** 补丁对底层布局的唯一影响是移楼钉子（layoutPinsFor）：钉子相同 → 底层布局相同。 */
@@ -223,9 +226,9 @@ export class CityEngine {
   private readonly drivingWorldPort = new CitySurfacePort();
   private drivingWorldFrame: { token: symbol; run: (dt: number) => void } | null = null;
   private drivingCameraInitialized = false;
-  private drivingCamera: CarCamera | null = null;
+  private drivingCamera: DrivingChaseCamera | null = null;
   private drivingCameraScratch: THREE.PerspectiveCamera | null = null;
-  private drivingControls: FlightCameraControls | null = null;
+  private drivingControls: DrivingChaseControls | null = null;
   private drivingShakeUntil = 0;
   /** layoutCity 的原始产物，下一轮 `previous`（刷新不搬家）只能读它：补丁每次重建后重新套，不能叠套。 */
   private baseLayout: CityLayout | null = null;
@@ -1126,7 +1129,7 @@ export class CityEngine {
     this.pickedDecor = null;
     this.planResult = planResult;
     this.layout = layout;
-    this.parts = new CityParts(model, layout, previousDisplays, this.theme);
+    this.parts = new CityParts(model, layout, previousDisplays, this.theme, this.options.parkedVehicles);
     this.parts.setLabelsVisible(this.labelsVisible);
     this.parts.setBattleClarity(this.modeBattleClarity);
     if (this.assets) this.parts.applyAssets(this.assets);
@@ -1867,27 +1870,30 @@ export class CityEngine {
   }
 
   /** Car presentation shares the leased frame loop; no independent camera timer.
-   * 与演练场同一套 VehicleChaseCamera 内核（阻尼 15/20）：手动 lerp(5/10) 版本存在
-   * ~2.7 单位稳态滞后，驾驶中的转动与变向会持续糊。环绕/缩放由挂在该帧上的
-   * FlightCameraControls 驱动。每次写相机都用活动场景 token 授权。 */
+   * 追逐相机经 options.drivingCamera 注入（§6.1 相机策略 port）：引擎只做 token
+   * 授权、dt 夹取、目标投影与位姿读回，相机内核与画布环绕输入由游戏侧实现。
+   * 每次写相机都用活动场景 token 授权。 */
   presentDrivingCamera(pose: Readonly<{ x: number; y: number; z: number; heading: number; speed?: number }>, dt = 1 / 60,
     cameraSweep?: CameraClearanceQuery, sceneLease?: Pick<GameSceneLease<unknown, THREE.Object3D>, "token" | "isCurrent" | "setCamera">): ChaseCameraSafety {
     const token = this.gameSceneToken;
     if (!token || !sceneLease || sceneLease.token !== token || !sceneLease.isCurrent() || ![pose.x, pose.y, pose.z, pose.heading].every(Number.isFinite)) return "unresolved";
     if (!this.drivingCamera) {
       const reducedMotion = typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-      this.drivingCameraScratch = this.camera.clone();
-      this.drivingCamera = new CarCamera(this.drivingCameraScratch, reducedMotion);
-      if (!this.options.headless && this.options.canvas instanceof HTMLElement) {
-        this.drivingControls = new FlightCameraControls({ canvas: this.options.canvas, camera: () => this.drivingCamera,
-          isActive: () => this.gameSceneToken === token && sceneLease.isCurrent() });
-        this.drivingControls.attach();
-      }
+      const scratch = this.camera.clone();
+      const canvas = !this.options.headless && this.options.canvas instanceof HTMLElement ? this.options.canvas : null;
+      const created = this.options.drivingCamera.create({ scratch, reducedMotion, canvas,
+        isActive: () => this.gameSceneToken === token && sceneLease.isCurrent() });
+      if (!created) return "unresolved";
+      this.drivingCameraScratch = scratch;
+      this.drivingCamera = created.camera;
+      this.drivingControls = created.controls;
+      this.drivingControls?.attach();
     }
     const safeDt = Number.isFinite(dt) ? Math.max(0, Math.min(0.1, dt)) : 0;
     // y 是支撑面高度：车停在桥面板/岛缘等实体上时，相机包络必须从车身中心出发
     // （sweepLift=半高），否则包络立方体与车下实体重叠 → 假「无法确认净空」暂停。
-    const target = { x: pose.x, y: pose.y, z: pose.z, heading: pose.heading, speed: pose.speed ?? 0, maxSpeed: DRIVING_PARAMS.maxForward, sweepLift: CAR_DIMENSIONS.height / 2 };
+    const target: DrivingChaseTarget = { x: pose.x, y: pose.y, z: pose.z, heading: pose.heading, speed: pose.speed ?? 0,
+      maxSpeed: this.options.drivingCamera.tuning.maxSpeed, sweepLift: this.options.drivingCamera.tuning.sweepLift };
     if (!this.drivingCameraInitialized) { this.drivingCameraInitialized = true; this.drivingCamera.reset(target); }
     const failClosedSweep: CameraClearanceQuery = cameraSweep ?? (() => ({ status: "unresolved" }));
     const safety = this.drivingCamera.update(safeDt, target, { terrain: (x: number, z: number) => this.layout?.terrain.height(x, z) ?? 0, cameraSweep: failClosedSweep });
@@ -2246,7 +2252,7 @@ export class CityEngine {
       const classified = regions.classify(input.x,input.z,"ground");
       const regionId = input.regionId ?? (classified.status === "drivable" ? classified.regionId : "");
       if (!regionId) return { status:"unsupported",code:classified.status === "blocked" ? classified.cause : "region_required" };
-      const support = footprintSupport(regions,input,regionId);
+      const support = this.options.groundSupport(regions,input,regionId);
       if (!support.ok) return { status:"unsupported",code:support.reason,reason:support.detail,regionId,
         worldRevision:capture.worldRevision,surfaceRevision:capture.revision };
       return { status:"ready",regionId,layerId:support.layerId,y:support.y,pitch:support.pitch,roll:support.roll,

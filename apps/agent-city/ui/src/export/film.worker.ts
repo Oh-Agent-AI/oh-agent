@@ -1,4 +1,5 @@
 import { CityEngine } from "../engine/CityEngine";
+import { CITY_ENGINE_PORTS } from "../game/runtime/cityEngineInjection";
 import { cinematicCopy } from "../engine/cinematicCopy";
 import type { FilmJob, FilmWorkerMessage } from "./filmProtocol";
 
@@ -32,7 +33,7 @@ self.onmessage = async (event: MessageEvent<{ type: "start"; job: FilmJob } | { 
     // actual output dimensions (no misleading 1080p upscaling) to keep UI viable.
     if (software && (job.width > 640 || job.height > 360)) { job.width = 640; job.height = 360; canvas.width = 640; canvas.height = 360; }
     send({ type: "profile", width: job.width, height: job.height, software });
-    engine = new CityEngine({ canvas, headless: true });
+    engine = new CityEngine({ canvas, headless: true, ...CITY_ENGINE_PORTS });
     engine.setBackdrop(job.backdrop ?? "off");
     engine.setSeed(job.seed);
     // Independent eco renderer limits shared-GPU pressure. UI quality/camera changes

@@ -16,7 +16,7 @@ import { DISTRICT_LANDMARK_RENDER_GEOMETRY } from "../models/layoutPlacementGeom
 import { groundRoadClearance } from "../surface/roadClearance";
 import { landmarkSite } from "../models/districtLandmarkFootprint";
 import { buildDistrictLandmarkSite } from "../render/landmarks/districtLandmarkSite";
-import { parkedCar } from "../render/playableVehicles";
+import type { ParkedVehiclePort } from "../gamePort";
 import { m, REAL } from "../worldScale";
 
 export interface LandmarkSystemHost {
@@ -25,6 +25,8 @@ export interface LandmarkSystemHost {
   theme: CityTheme;
   group: THREE.Group;
   disposables: Array<{ dispose: () => void }>;
+  /** 停靠载具造型（PR-03 注入 port）：地标停车场那辆可开走的车由游戏侧实现。 */
+  parkedVehicles: ParkedVehiclePort;
   nightLights: NightLights | null;
   landmarkSpinners: Array<{ object: THREE.Object3D; axis: "x" | "y" | "z"; speed: number }>;
   landmarkWindows: Array<{ material: THREE.MeshLambertMaterial; day: THREE.Texture; lit: THREE.Texture; dayEmissive: THREE.Color }>;
@@ -148,7 +150,7 @@ export function buildDistrictLandmarks(host: LandmarkSystemHost): void {
     group.add(built.group);
     // 停车场里那辆可以开走的车：城区 harness 楼同色（palette.accent），点它从这座地标出发开车。
     if (built.heroStall) {
-      const car = parkedCar(spot.districtId, palette.accent, host.disposables);
+      const car = host.parkedVehicles.car(spot.districtId, palette.accent, host.disposables);
       car.position.set(built.heroStall.x, built.heroStall.y, built.heroStall.z);
       built.group.add(car);
     }
