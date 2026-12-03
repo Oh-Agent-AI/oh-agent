@@ -133,6 +133,19 @@ mecha legacy 三件（`monsters/legacy.ts` 等，行为适配非纯转发）；
    packages/ 下的 `.js`→`.ts`），走公开入口会在干净检出挂，等 app-sdk 生成产物进构建序后再改。
    守卫顺带修复一处分类 bug：bare 子路径 `/host` 与 exports 键 `./host` 未归一，公开子路径
    被误判 internal。台账 130 → 59 条（app→package-internal 66 → 5）。
+5. **runtime 去 Miami 化（PR-5，迁移 SPEC PR-08 前置）**：`MIAMI_ACTIVITY_CATALOG_V1`、
+   `ORNITHOPTER_GAME_TYPE_V1`、`ORNITHOPTER_PROTOTYPE_GAME_TYPE_V1`、`DEPRECATED_GAME_TYPE_IDS_V1`、
+   `createMiamiLegacyRegistry` / `createMiamiLegacyRuntime` / `MiamiActivityIdV1` 等全部从
+   `@agent-vitals/city-game-runtime` 迁回应用侧——`miamiCatalog.ts` + `miamiLegacyAdapters.ts`
+   （原 builtin.ts / adapters.ts 经 git mv 迁入 agent-city 的 `game/runtime/`）。runtime 包内
+   只保留 `BUILTIN_ACTIVITY_TEMPLATE_IDS`（模板 allowlist 常量，registry 校验仍需）与
+   `FLIGHT_CHECKPOINT_GAME_TYPE_V1`（Creator 平台游戏类型）。runtime 包内 src/tests 对
+   city-sdk / city-game-sdk 的深路径全部改走公开入口（`@oh-agent/city-sdk[/contracts]`、
+   `@oh-agent/city-game-sdk/protocol`）。games/ 测试对 city-game-sdk 的深路径同样改走公开
+   入口（`@oh-agent/city-game-sdk[/testing]`）。games/tower-defense 补 `package.json`（与
+   hello-city 同构：file: 依赖 city-game-sdk + build/test 脚本），此前无 package.json 导致
+   bare specifier 在 node 解析中不可达。守卫台账 59 → 39 条（package→package-internal
+   24 → 2，game→package-internal 3 → 0，game→package-undeclared 1 → 0）。
 
 ## 5. 更新后的迁移执行计划（后续 PR 清单与阻塞项）
 
@@ -145,7 +158,8 @@ mecha legacy 三件（`monsters/legacy.ts` 等，行为适配非纯转发）；
 | PR-1 | 本分支 | asset-runtime 包 + ModelView 修复 + 边界守卫 + 本文档 | 无 | §6 全绿 |
 | PR-2 | studio 消费面收敛第一批 | `cityPlanPreflight` / `contentSnapshot` / `SceneTargetPicker` 的纯计算面下沉 city-sdk（或复用既有导出）；消 app→app 约 8 条 | city-sdk 导出面评审 | 边界 app→app 计数下降；city golden 四组不变 |
 | PR-3 | studio 视口消费收敛 | `CityViewportPanel` / `citySceneCandidateController` / `committedCityScene` 改走 city-engine 候选接口（W05 的 `worldSceneCandidateLayer` 正式化为 city-sdk 导出，非空壳：随本 PR 迁真实代码） | RFC §3.1 依赖方向核对 | Studio 165 测试 + world 系列测试 |
-| PR-4 ✅ 已落地 | agent-city 深路径改声明依赖（本分支第二批，§4.4；既有 exports 全覆盖、零新增导出） | 61 条 `city-game-sdk` / `city-game-runtime` 深路径 → package.json 声明 + 公开入口（city-game-sdk 需补导出 `host/api/protocol` 内 agent-city 实际使用的符号） | PR-2 无关，可并行 | `npm ls` 可见真实依赖；边界 app→package-internal 66 → 5（余为论证留债） || PR-5 | runtime 去 Miami 化 | `builtin.ts` / `adapters.ts` 的 Miami 目录与 ornithopter 原型迁回应用侧注册（迁移 SPEC PR-08 的前置） | PR-4 | runtime 零 Miami 标识符（GR-03 等价） |
+| PR-4 ✅ 已落地 | agent-city 深路径改声明依赖（本分支第二批，§4.4；既有 exports 全覆盖、零新增导出） | 61 条 `city-game-sdk` / `city-game-runtime` 深路径 → package.json 声明 + 公开入口（city-game-sdk 需补导出 `host/api/protocol` 内 agent-city 实际使用的符号） | PR-2 无关，可并行 | `npm ls` 可见真实依赖；边界 app→package-internal 66 → 5（余为论证留债） |
+| PR-5 ✅ 已落地 | runtime 去 Miami 化（本分支第三批，§4.5；Miami 内容迁回应用侧） | `builtin.ts` / `adapters.ts` 的 Miami 目录与 ornithopter 原型迁回应用侧注册（迁移 SPEC PR-08 的前置） | PR-4 | runtime 零 Miami 内容描述符（GR-03 等价） |
 | PR-6 | desktop 构建期解耦 | embedded gate 的 ENTRY/锁机制参数化（`plugin_host.rs` "creator-studio" 特判一并参数化） | PR-3 | 桌面发布契约 + 嵌入锁步全绿 |
 | PR-7+ | SPEC PR-03（引擎剪 `../game/*`）→ PR-04~07（四游戏外置）→ PR-08（预置安装+删 Miami）→ PR-S（拆仓） | 按既有 SPEC | 各自 SPEC 前置 | GR-01~04 先落库（初始红），逐项转绿 |
 
@@ -183,6 +197,16 @@ Studio 全量测试、双 vite 构建、嵌入闸 `--check`、city fast 守卫�
 0 新增）全绿 ✅。过程中一次失败如实记录：`city-building-objects.test.ts` 改走 app-sdk
 公开入口后挂于 `src/generated/contracts.js` 缺失（干净检出无该生成产物，ts-hook 不映射
 packages/ 下 `.js`→`.ts`），回退为深路径留债（§4.4）。
+
+PR-5（第三批）链路：runtime 包 typecheck+test（16/16）、agent-city typecheck、creator-studio
+typecheck、agent-city 全部 runtime/game 消费方测试（15 个测试文件）、Studio 全量测试、
+双 vite 构建、嵌入闸 `--check`、city fast 守卫、四组整城场景 golden（逐字节一致）、
+`verify-city-game-session`、`verify-asset-stage`、games/hello-city + tower-defense 纵向切片
+（4/4）、city-game-sdk 全量测试（87/87）、边界守卫（39 条账本，0 新增）全绿 ✅。
+过程中三次失败如实记录：① registry.test.ts 的 `const descriptor` 遮蔽外层变量（TDZ）；②
+miamiLegacyAdapters.ts 的 `GameRuntimeRegistryV1` 重复导入；③ hello-city/tower-defense 的
+bare specifier 在 node 解析中不可达——hello-city 有 package.json 但 node_modules 未安装、
+tower-defense 无 package.json，均补齐后通过。
 
 ## 7. 基线全量回归（指令任务 01，独立于本分支）
 
