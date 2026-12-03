@@ -39,7 +39,7 @@ import type { AgentActivityItem } from "../features/agent/useAgentActivity";
 import type { AgentApprovalGate, AgentCommit } from "../features/agent/agentApproval";
 import type { ApplyProject, CityDiagnosticContext, CityViewOpenResult, CityViewStatus, Project, StudioPanel } from "../contracts/creatorStudio";
 import { estimateVehiclePerformanceV1, validateCityInstance, validateCityInstanceWithSceneOverlay, validateCityLayoutScope, validateMiniGamePack, validateMount, validateSceneDraft, validateVehicleProfileV1, validateWorldPlanPatch, type CityInstanceV1, type CityWorldProfileV1 } from "@oh-agent/city-sdk";
-import { createCreatorLayoutSnapshot, createScopedCreatorLayoutSnapshot } from "../../../../agent-city/ui/src/engine/sdk/cityLayoutAdapter";
+import { createCreatorLayoutSnapshot, createScopedCreatorLayoutSnapshot } from "@oh-agent/city-sdk/layout-adapter";
 import type { CaptureCameraRequest } from "../../../../agent-city/ui/src/engine/CityEngine";
 import type { CityEngine } from "../../../../agent-city/ui/src/engine/CityEngine";
 import { CITY_GENERATOR_VERSION } from "../../../../agent-city/ui/src/engine/planPatch";

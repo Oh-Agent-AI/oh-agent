@@ -106,6 +106,13 @@ install them.
   (`SceneRuntimeScope`, `SceneRenderReceipt`, `ReconcileRequest`,
   `WorldSceneCandidateProps`). These are shared data shapes only; Three.js,
   asset leases, and the Reconciler implementation stay in City Engine.
+- `@oh-agent/city-sdk/layout-adapter`: deterministic road-fact projection,
+  Creator layout snapshots, and checkpoint-course selection. The engine's
+  `CityLayout`/Terrain adapter stays in City Engine.
+- `@oh-agent/city-sdk/scale`: the shared 1-unit = 2 m conversion helpers.
+  Visual boosts and game-specific size policies stay in City Engine.
+- The root entry also exports `hashSeed`, the same FNV-1a function used by
+  the City model and layout projections.
 
 The package is not yet published. Its API is pre-release and may change before
 the first public release. Package validation does not replace manifest digest

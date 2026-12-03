@@ -17,6 +17,7 @@ await build({
     index: "src/index.ts", runtime: "src/runtime.ts", contracts: "src/contracts.ts",
     authoring: "src/authoring.ts", validate: "src/validateEntry.ts", testing: "src/testing.ts",
     gate: "src/gate.ts", embeddedGate: "src/embeddedGate.ts", sceneRuntime: "src/sceneRuntime.ts",
+    layoutAdapter: "src/layoutAdapter.ts", scale: "src/scale.ts",
   },
   outdir: "dist",
   bundle: true,

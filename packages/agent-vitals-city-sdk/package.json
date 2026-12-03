@@ -49,6 +49,14 @@
     "./scene-runtime": {
       "types": "./dist/types/sceneRuntime.d.ts",
       "import": "./dist/sceneRuntime.js"
+    },
+    "./layout-adapter": {
+      "types": "./dist/types/layoutAdapter.d.ts",
+      "import": "./dist/layoutAdapter.js"
+    },
+    "./scale": {
+      "types": "./dist/types/scale.d.ts",
+      "import": "./dist/scale.js"
     }
   },
   "scripts": {

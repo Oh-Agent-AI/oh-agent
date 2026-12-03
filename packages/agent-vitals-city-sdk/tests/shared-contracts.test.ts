@@ -22,10 +22,10 @@ const packageJson = JSON.parse(fs.readFileSync(`${packageRoot}/package.json`, "u
 
 test("package identity and all public entry points expose compatible built artifacts", async () => {
   assert.equal(packageJson.name, "@oh-agent/city-sdk");
-  assert.deepEqual(Object.keys(packageJson.exports).sort(), [".", "./authoring", "./contracts", "./embedded-gate", "./gate", "./runtime", "./scene-runtime", "./testing", "./validate"]);
-  const [rootBuild, contracts, authoring, validation, testing, runtime, gate, embeddedGate, sceneRuntime] = await Promise.all([
+  assert.deepEqual(Object.keys(packageJson.exports).sort(), [".", "./authoring", "./contracts", "./embedded-gate", "./gate", "./layout-adapter", "./runtime", "./scale", "./scene-runtime", "./testing", "./validate"]);
+  const [rootBuild, contracts, authoring, validation, testing, runtime, gate, embeddedGate, sceneRuntime, layoutAdapter, scale] = await Promise.all([
     import("../dist/index.js"), import("../dist/contracts.js"), import("../dist/authoring.js"),
-    import("../dist/validate.js"), import("../dist/testing.js"), import("../dist/runtime.js"), import("../dist/gate.js"), import("../dist/embeddedGate.js"), import("../dist/sceneRuntime.js"),
+    import("../dist/validate.js"), import("../dist/testing.js"), import("../dist/runtime.js"), import("../dist/gate.js"), import("../dist/embeddedGate.js"), import("../dist/sceneRuntime.js"), import("../dist/layoutAdapter.js"), import("../dist/scale.js"),
   ]);
   assert.equal(typeof rootBuild.compileWorld, "function");
   assert.deepEqual(contracts.WORLD_CAPABILITIES_V2, WORLD_CAPABILITIES_V2);
@@ -39,6 +39,10 @@ test("package identity and all public entry points expose compatible built artif
   assert.equal(embeddedGate.citySdkGate.version, 1);
   assert.equal(typeof gate.applyCityWorldOperations, "function");
   assert.equal("citySdkGate" in sceneRuntime, false);
+  assert.equal(rootBuild.hashSeed("abc"), 440920331 / 0x1_0000_0000);
+  assert.equal(scale.m(4), 2);
+  assert.equal(scale.toMeters(2), 4);
+  assert.equal(typeof layoutAdapter.createCityLayoutSdkView, "function");
 });
 
 test("legacy runtime imports and root exports retain their V1 surface", () => {

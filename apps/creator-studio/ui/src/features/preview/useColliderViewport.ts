@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial } from "three";
 import { validateSceneDraft } from "@oh-agent/city-sdk";
 import type { CityEngine } from "../../../../../agent-city/ui/src/engine/CityEngine";
-import { m } from "../../../../../agent-city/ui/src/engine/worldScale";
+import { m } from "@oh-agent/city-sdk/scale";
 import type { AgentColliderPreview } from "./sceneColliderPreview";
 
 export function useColliderViewport(engine: CityEngine | null, savedScene: unknown, preview: AgentColliderPreview | null) {

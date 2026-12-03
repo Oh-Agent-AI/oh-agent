@@ -11,23 +11,13 @@
  * 或直接用下面 REAL 表里的参考值——不要再手写世界单位的魔数。纯常量模块：不依赖 three，规划层与渲染层都可引用。
  */
 
-/** 1 世界单位对应的米数。 */
-export const METERS_PER_UNIT = 2;
+export { METERS_PER_UNIT, m, toMeters, METER_MODEL_SCALE } from "@oh-agent/city-sdk/scale";
 
 /**
  * 会话地块模数，规划层与机甲战棋共用。沿街面宽 7.2、进深 8（14.4 × 16 m）。
  * 战棋的一格就是这一块，10×10 是从这套地块里开的一扇窗，不再另铺方格。
  */
 export const LOT = { width: 7.2, depth: 8 } as const;
-
-/** 米 → 世界单位。 */
-export const m = (meters: number): number => meters / METERS_PER_UNIT;
-
-/** 世界单位 → 米（标注、调试、测量报告用）。 */
-export const toMeters = (units: number): number => units * METERS_PER_UNIT;
-
-/** 按 1 单位 = 1 米建模的几何（老模型、外部素材）整体乘这个系数即可换算到当前比例尺。 */
-export const METER_MODEL_SCALE = 1 / METERS_PER_UNIT;
 
 /**
  * 真实世界参考尺寸（米）。新物体先在这里找参考值；没有的就按同样的口径补一行，带上依据。

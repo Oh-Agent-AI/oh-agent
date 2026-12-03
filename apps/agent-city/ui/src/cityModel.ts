@@ -1,4 +1,5 @@
 import { DetMath as Math } from "./engine/detMath"; // 跨引擎确定性：见 engine/detMath.ts
+import { hashSeed } from "@oh-agent/city-sdk";
 import type { HarnessPaletteEntry } from "./engine/cityTheme";
 /**
  * City 模型层：把 Agent Vitals 的业务数据（Session / Harness / Token / Finding / 时间）
@@ -148,15 +149,8 @@ export type CityModel = {
   rows: Map<string, CitySessionRow>;
 };
 
-/** FNV-1a：稳定、无依赖。 */
-export function hashSeed(text: string): number {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < text.length; index += 1) {
-    hash ^= text.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return (hash >>> 0) / 0x1_0000_0000;
-}
+/** FNV-1a：稳定、无依赖。单源实现位于 city-sdk，保持原导出供模型层消费。 */
+export { hashSeed };
 
 const FAMILY_MATCHERS: Array<[RegExp, string]> = [
   [/claude|anthropic/i, "anthropic"],
