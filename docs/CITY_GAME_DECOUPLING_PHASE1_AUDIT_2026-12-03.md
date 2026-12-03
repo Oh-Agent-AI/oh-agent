@@ -8,7 +8,7 @@
 
 - 解耦最大主体已量化：审计时 creator-studio → agent-city 有 26 条源码级 import 边（不含已消除的
   ModelView 边），集中消费 CityEngine / planPatch / CityViewport / worldSceneCandidateLayer /
-  worldSceneReconciler / planRoadRules；候选 DTO、布局/单位、拾取与生成器版本正式化后**现存 14 条**。
+  worldSceneReconciler / planRoadRules；候选 DTO、布局/单位、拾取、生成器版本与视口基线 port 正式化后**现存 13 条**。
 - `apps/agent-city/ui` 对 `city-game-sdk` / `city-game-runtime` 的真实依赖面原为 **61 条深路径边**，
   其中多条在 package.json **未声明依赖**——`npm ls` 与审计工具对此完全失明（本文 §5.2 有实证）；
   现已改为声明依赖 + 公开入口，仅保留 5 条带论证留债。
@@ -17,7 +17,7 @@
   desktop 嵌入闸改为从 city-sdk 构建，不再直读 creator-studio（§4.6）。`plugin_host.rs` 的
   Studio 权限/生命周期特判不是构建耦合，仍保留为显式债项。
 - 本分支已落地：`@oh-agent/asset-runtime`、ModelView 修复、依赖边界守卫、深路径公开入口化、
-  runtime 去 Miami、嵌入闸、候选 DTO、布局/单位/拾取与生成器版本进 city-sdk。守卫账本 **130 → 27 条，0 新增**，并接 CI。
+  runtime 去 Miami、嵌入闸、候选 DTO、布局/单位/拾取、生成器版本与视口基线 port 进 city-sdk。守卫账本 **130 → 26 条，0 新增**，并接 CI。
 
 ## 1. 依赖审计（对应指令任务 1/2）
 
@@ -195,6 +195,14 @@ mecha legacy 三件（`monsters/legacy.ts` 等，行为适配非纯转发）；
    `city-kit` 只新增 `packages/` 路径解析，规划基线/地表/浏览器守卫改为读取包内版本源。
    `readCityAppearancePreference` 依赖 localStorage 与主题表，明确留引擎。
    账本 30 → 27（app→app 20 → 17）。
+11. **视口基线泛型 port 与选择 DTO（PR-3d 第一刀，第九批）**：`scenePreview` 的
+   `SceneBaselineEngine<Model, Layout, Backdrop>` 以泛型保留真实 CityModel/CityLayout/
+   BackdropMode，替代 `Pick<CityEngine, …>`，不用 `unknown`。`PreviewEntityScene` 与
+   `CityEntitySelection` 单源迁入 `scene-runtime`，`CityEngine` / `previewEntityRegistry`
+   保持原导出，Studio 的 `CreatorStudioApp` / `CityViewportPanel` 改从 SDK 引用选择类型。
+   `scenePreview` 的一条引擎边消除；账本 27 → 26（app→app 17 → 16）。
+   `CityViewportPanel` 的 `copyOrbitViewFrom` 小 port 在 setter 参数逆变上不能同时保住
+   父组件完整引擎类型，已撤回而未强用类型断言；真实视口宿主接口留待后续 PR。
 
 ## 5. 更新后的迁移执行计划（后续 PR 清单与阻塞项）
 
@@ -216,7 +224,8 @@ mecha legacy 三件（`monsters/legacy.ts` 等，行为适配非纯转发）；
 | PR-3 ✅ 第一刀已落地 | 布局转换与单位纯计算口（本分支第六批，§4.8；渲染接口不搬） | `cityLayoutAdapter` 的路网投影/快照/赛道选择下沉 city-sdk `layout-adapter`；通用单位换算进 `scale`；`createSdkViewForCityLayout` 与视觉政策留引擎 | RFC §3.1 依赖方向核对 | app→app 25 → 23；布局适配器测试 + golden |
 | PR-3b ✅ 第一刀已落地 | Studio 引擎宿主小端口（本分支第七批，§4.9） | `nearestRoadTarget` 及距离/锁定谓词进 `layout-adapter`；Picker/Collider 改结构化 port，真实 CityEngine 直接满足 | PR-3 | app→app 23 → 20；道路规则守卫 + 候选渲染证据 |
 | PR-3c ✅ 第一刀已落地 | 生成器版本契约下沉（本分支第八批，§4.10） | `CITY_GENERATOR_VERSION` 进 city-sdk `generator-version`；原路径摘要标签与字节不变，规划身份不漂移 | PR-3b | app→app 20 → 17；生成器身份/规划基线/地表/Studio 浏览器守卫 |
-| PR-3d | studio 视口/引擎宿主接口收敛 | `CityViewportPanel` / `citySceneCandidateController` / `committedCityScene` 改走中立引擎宿主接口；真实渲染实现仍归 City Engine，不把渲染代码放进 city-sdk；集成测试的 3 条引擎引用随接口收敛 | PR-3c | Studio 测试 + world 系列测试 + 候选渲染证据 |
+| PR-3d ✅ 第一刀已落地 | 视口基线泛型 port 与选择 DTO（本分支第九批，§4.11） | `SceneBaselineEngine` 泛型保留真实模型/布局/背景类型；`PreviewEntityScene` / `CityEntitySelection` 进 `scene-runtime`；panel 的 copyOrbitViewFrom 小 port 因 setter 逆变撤回 | PR-3c | app→app 17 → 16；Studio 测试 + 候选渲染证据 |
+| PR-3e | studio 视口/引擎宿主接口收敛 | `CityViewportPanel` / `citySceneCandidateController` / `committedCityScene` 改走中立引擎宿主接口；真实渲染实现仍归 City Engine，不把渲染代码放进 city-sdk；集成测试的 3 条引擎引用随接口收敛 | PR-3d | Studio 测试 + world 系列测试 + 候选渲染证据 |
 | PR-4 ✅ 已落地 | agent-city 深路径改声明依赖（本分支第二批，§4.4；既有 exports 全覆盖、零新增导出） | 61 条 `city-game-sdk` / `city-game-runtime` 深路径 → package.json 声明 + 公开入口（city-game-sdk 需补导出 `host/api/protocol` 内 agent-city 实际使用的符号） | PR-2 无关，可并行 | `npm ls` 可见真实依赖；边界 app→package-internal 66 → 5（余为论证留债） |
 | PR-5 ✅ 已落地 | runtime 去 Miami 化（本分支第三批，§4.5；Miami 内容迁回应用侧） | `builtin.ts` / `adapters.ts` 的 Miami 目录与 ornithopter 原型迁回应用侧注册（迁移 SPEC PR-08 的前置） | PR-4 | runtime 零 Miami 内容描述符（GR-03 等价） |
 | PR-6 ✅ 已落地 | desktop 构建期解耦（本分支第四批，§4.6；宿主 `"creator-studio"` 权限特判保留为后续债项） | embedded gate 三源文件迁入 city-sdk，新增 `gate` / `embedded-gate` 公开入口；桌面不再直读 Studio 源码 | PR-3 | QuickJS 9/9 + 34 向量逐字节一致；桌面发布契约 + 嵌入锁步全绿 |
@@ -311,6 +320,13 @@ PR-3c 第一刀（第八批）补充对照：`generatorIdentity.generated.ts --c
 Studio **167/167**、双 vite 构建、嵌入闸 `--check`、city fast 守卫、四组整城场景 golden
 （逐字节一致）、`verify-city-game-session`、`verify-asset-stage`、games 纵向切片 **4/4**、
 边界守卫（27 条账本，0 新增）全绿 ✅。
+
+PR-3d 第一刀（第九批）链路：city-sdk **189/189**（含选择 DTO）、直接消费方测试 **93/93**、
+Studio **167/167**、agent-city/Studio typecheck（泛型 `SceneBaselineEngine` 接受真实 CityEngine）、
+双 vite 构建、嵌入闸 `--check`、city fast 守卫、四组整城场景 golden（逐字节一致）、
+`verify-city-game-session`、`verify-asset-stage`、games 纵向切片 **4/4**、边界守卫
+（26 条账本，0 新增）全绿 ✅。`copyOrbitViewFrom` 小 port 的逆变失败已撤回，不以类型断言
+掩盖；`npm pack --dry-run` 通过。
 
 ## 7. 基线全量回归（指令任务 01，独立于本分支）
 
