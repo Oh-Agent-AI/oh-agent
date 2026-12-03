@@ -1,6 +1,6 @@
 {
-  "updatedAt": "2026-12-03T07:48:21.317Z",
-  "head": "a28b3bf5e58547b17163458a20dfccfa807cf5a4",
+  "updatedAt": "2026-12-03T13:10:40.950Z",
+  "head": "23330afced08f31f7ce2565feb7213f7d4c43f90",
   "edges": {
     "app->package-internal": [
       "apps/agent-city/mcp/city-game-mcp.mjs -> packages/agent-vitals-city-sdk/src/vehicleProfile.ts",
@@ -12,13 +12,10 @@
     "app->app": [
       "apps/creator-studio/ui/src/app/CreatorStudioApp.tsx -> apps/agent-city/ui/src/engine/CityEngine.ts",
       "apps/creator-studio/ui/src/app/CreatorStudioApp.tsx -> apps/agent-city/ui/src/engine/cityWorldProfile.ts",
-      "apps/creator-studio/ui/src/app/CreatorStudioApp.tsx -> apps/agent-city/ui/src/engine/planPatch.ts",
-      "apps/creator-studio/ui/src/app/useCreatorHostBridge.ts -> apps/agent-city/ui/src/engine/CityEngine.ts",
       "apps/creator-studio/ui/src/cityPlanPreflight.ts -> apps/agent-city/ui/src/engine/cityLayout.ts",
       "apps/creator-studio/ui/src/cityPlanPreflight.ts -> apps/agent-city/ui/src/engine/cityShape.ts",
       "apps/creator-studio/ui/src/cityPlanPreflight.ts -> apps/agent-city/ui/src/engine/cityWorldProfile.ts",
       "apps/creator-studio/ui/src/features/city/CityViewportPanel.tsx -> apps/agent-city/ui/src/engine/CityEngine.ts",
-      "apps/creator-studio/ui/src/features/city/CityViewportPanel.tsx -> apps/agent-city/ui/src/engine/planPatch.ts",
       "apps/creator-studio/ui/src/features/city/CityViewportPanel.tsx -> apps/agent-city/ui/src/viewport/CityViewport.tsx",
       "apps/creator-studio/ui/tests/committed-city-scene.test.ts -> apps/agent-city/ui/src/engine/world/assetInstanceManager.ts",
       "apps/creator-studio/ui/tests/committed-city-scene.test.ts -> apps/agent-city/ui/src/engine/world/worldPreviewSession.ts",
