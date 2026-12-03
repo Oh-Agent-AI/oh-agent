@@ -11,6 +11,14 @@ City/Game 解耦第一阶段的共享资产运行时（对应 `docs/CITY_GAME_DE
   W02 验收的 factory digest 契约不变。
 - **canvas 原语**（`renderCanvas.ts`）：DOM-free canvas 创建。它原被 city 引擎
   texture 烘焙（13 处）与飞机工厂共用；单一归属在本包，city 引擎经包导入。
+- **程序化建模内核**（`procedural/`，RFC PROC-02）：确定性 Build 入口
+  `buildProceduralAssetV1`（输入 PROC-01 的 Recipe + Generator 合同，输出
+  `PartDescriptorV1` 部件集 + 0.1 mm 格点顶点数组）、原语（box/cylinder/plane、
+  transform、linear array、受限 sweep/loft）与最小邮轮样例生成器
+  （`official.ship.cruise@2.0.0`：hull loft / deck / window / railing / helipad）。
+  内核是纯数学数据层：digest 对自产整数数组 canonical JSON 求 sha256（复用 city-sdk
+  canonicalJson/sha256），不依赖 three 序列化；three 桥接单列 `procedural/threeAdapter.ts`。
+  golden（RFC §12 E01/E02/E03 数据层）在本包 `tests/golden/`。
 
 边界约定：本包**不得** import 任何 `apps/*`（依赖边界守卫
 `scripts/verify-decoupling-boundaries.mjs` 强制）；`three` 与 `@oh-agent/city-sdk`
