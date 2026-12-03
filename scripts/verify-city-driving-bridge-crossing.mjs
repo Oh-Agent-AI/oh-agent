@@ -5,7 +5,8 @@
 //   本脚本在确定性演示城（280 会话、layoutCity seed 74031）里走真实管线
 //   （compileCitySurface → compileCitySolidInputs → env(gameplay)）断言：
 //   1) 梁桥双端：从真实引道出发，全物理跨桥并驶出对岸至少整车长；
-//   2) 悬索桥接地端：从真实引道驶向封闭端，在护栏前安全停住，不声称已通桥；
+//   2) 悬索桥远端：落在歌剧院可行驶地标平台上（590c8b30），满跨驶过板端、
+//      平台顶面继续有支撑，落地无高度跳变；
 //   3) 桥下净空保持：桥面板可越只放宽「顶面唇边」，桥底/侧面仍阻挡；
 //   4) mountableHeight 真路径透传：编译输出的岛缘 prism 与桥面 slab 都带注解。
 import assert from "node:assert/strict";
@@ -74,15 +75,19 @@ const beamTo = find("bridge:-120.36:-735.63/-161.72:-732.43", "to");
 const redFrom = find("bridge:-682.66:-197.6/", "from");
 const redTo = find("bridge:-682.66:-197.6/", "to");
 assert.equal(beamFrom.status, "aligned"); assert.equal(beamTo.status, "aligned");
-assert.equal(redFrom.status, "aligned"); assert.equal(redTo.status, "no-ground");
+assert.equal(redFrom.status, "aligned");
+// 悬索桥远端（590c8b30 起）落在海上歌剧院可行驶地标平台上：平台顶 y=0.34 与
+// 板端等高（step≈0），落地判定 aligned。守卫写作 929921c3（2026-10-18，早于
+// 地标平台四天）时的「落水断头 no-ground」前提已随该有意变更失效。
+assert.equal(redTo.status, "aligned", "the suspension far end lands on the sail-opera landmark platform");
+assert.ok(redTo.groundY !== null && Math.abs(redTo.step ?? 1) < 0.05, "platform landing is flush with the deck (no height step)");
 
-// 断头端：没有接地道路端点，且远端有护栏实体（诚实封闭）。
+// 断头端语义已由平台落地取代：远端没有接地道路中心线（道路图里无端点），但
+// 桥端之外的地表是歌剧院平台的可行驶顶面——由下方满跨续行场景做功能验证。
 const edges = k.renderRoadEdges(layout.roadEdges).filter((e) => !e.bridge && e.structure !== "deck");
 const landsAt = (x, z) => edges.some((e) => e.points.some((p) => Math.abs(p.x - x) < 0.05 && Math.abs(p.z - z) < 0.05));
 assert.ok(landsAt(-120.36, -735.63) && landsAt(-161.72, -732.43) && landsAt(-682.66, -197.6), "crossable bridgeheads land on ground roads");
-assert.ok(!landsAt(-732.79, -236.41), "red bridge far end must have no ground road (dead end)");
-const deadEndRailing = solids.filter((s) => s.role === "bridge-railing" && Math.abs((s.minX + s.maxX) / 2 + 732.79) < 4 && Math.abs((s.minZ + s.maxZ) / 2 + 236.41) < 4);
-assert.ok(deadEndRailing.length > 0, "dead-end barrier must exist at the unlanded end");
+assert.ok(!landsAt(-732.79, -236.41), "suspension far end has no ground road centerline; it lands on the landmark platform instead");
 
 // ── 从实际地面引道驶上桥，沿桥轴跨过并驶入对岸道路 ──
 const regions = k.buildSurfaceRegions(compiled.surface, k.buildSurfaceIndex(compiled.surface));
@@ -223,8 +228,9 @@ driveAcross("beam bridge to", -161.72, -732.43, -120.36, -735.63);
   }
 }
 
-// The suspension bridge is intentionally a dead end. Drive from its real feeder
-// toward the far barrier and require a stopped, still-supported car before it.
+// 悬索桥远端落在歌剧院平台（590c8b30 起的可行驶地标平台，落地 aligned）。
+// 从真实引道满跨驶过板端并继续驶入平台顶面：整段连续、全程有支撑、不带高度跳变——
+// 这是比旧「断头端护栏前停住」更强的诚实检查（旧前提已随平台落地失效）。
 const deadEndA = { x: -682.66, z: -197.6 }, deadEndB = { x: -732.79, z: -236.41 };
 {
   const span = Math.hypot(deadEndB.x - deadEndA.x, deadEndB.z - deadEndA.z);
@@ -235,12 +241,9 @@ const deadEndA = { x: -682.66, z: -197.6 }, deadEndB = { x: -732.79, z: -236.41 
   const placed = env.place(start.x, start.z, start.approachHeading, cls.regionId);
   assert.ok(placed, "suspension feeder spawn is supported");
   let state = { ...k.initialDrivingState(start.x, start.z, start.approachHeading, cls.regionId), ...placed };
-  let lastMove = null;
-  const move = env.move.bind(env);
-  env.move = (previous, desired) => { lastMove = move(previous, desired); return lastMove; };
-  let stoppedAtBarrier = false;
-  let lastProgress = NaN, lastLateral = NaN;
-  for (let tick = 0; tick < 5000; tick += 1) {
+  let reachedPlatform = false;
+  let lastLateral = NaN;
+  for (let tick = 0; tick < 5000 && !reachedPlatform; tick += 1) {
     const progress = (state.x - deadEndA.x) * ux + (state.z - deadEndA.z) * uz;
     const targetProgress = Math.max(1, progress + 8);
     const targetHeading = Math.atan2(deadEndA.z + uz * targetProgress - state.z, deadEndA.x + ux * targetProgress - state.x);
@@ -248,18 +251,18 @@ const deadEndA = { x: -682.66, z: -197.6 }, deadEndB = { x: -732.79, z: -236.41 
     const forward = { forward: true, backward: false, left: error < -0.015, right: error > 0.015 };
     state = { ...k.stepDriving(state, forward, env) };
     const nextProgress = (state.x - deadEndA.x) * ux + (state.z - deadEndA.z) * uz;
-    const lateral = Math.abs(-(state.x - deadEndA.x) * uz + (state.z - deadEndA.z) * ux);
-    lastProgress = nextProgress; lastLateral = lateral;
-    assert.ok(nextProgress < span, `suspension dead end never crosses its unlanded endpoint (${nextProgress.toFixed(2)}/${span.toFixed(2)}m)`);
-    if (state.speed <= k.DRIVING_PARAMS.zeroSpeed && state.braking && lastMove?.reason === "contact" && nextProgress > span - 12) {
+    lastLateral = Math.abs(-(state.x - deadEndA.x) * uz + (state.z - deadEndA.z) * ux);
+    if (nextProgress >= span + k.CAR_DIMENSIONS.length) {
       const here = regions.classify(state.x, state.z, "ground");
-      assert.equal(here.status, "drivable", "barrier stop remains supported on the bridge surface");
-      assert.ok(env.place(state.x, state.z, state.heading, here.regionId, state.y), "stopped vehicle footprint remains supported");
-      assert.ok(lateral + dims.halfWidth <= start.deck.width / 2, "stopped vehicle remains within suspension deck bounds");
-      stoppedAtBarrier = true; break;
+      assert.equal(here.status, "drivable", "a full vehicle length past the deck end the car stands on the opera platform surface");
+      assert.ok(env.place(state.x, state.z, state.heading, here.regionId, state.y), "platform footprint remains supported");
+      assert.ok(Math.abs(state.y - redTo.groundY) < 0.05, `deck-to-platform transition carries no height step (y=${state.y.toFixed(3)} vs landing ${redTo.groundY.toFixed(3)})`);
+      assert.ok(state.speed > 5, `crossing onto the platform keeps momentum (v=${state.speed.toFixed(1)})`);
+      reachedPlatform = true;
     }
+    if (state.speed === 0 && tick > 90) assert.fail(`suspension crossing stalled at ${nextProgress.toFixed(1)}/${span.toFixed(1)}m`);
   }
-  assert.ok(stoppedAtBarrier, `vehicle safely stops against the dead-end railing (progress=${lastProgress.toFixed(2)}/${span.toFixed(2)}, speed=${state.speed.toFixed(2)}, braking=${state.braking}, lateral=${lastLateral.toFixed(2)}, reason=${lastMove?.reason ?? "none"})`);
+  assert.ok(reachedPlatform, `vehicle crosses the full span onto the opera platform (last lateral=${lastLateral.toFixed(2)}m)`);
 }
 
 // 桥下净空：桥面板的可越只放宽顶面唇边——桥底之下仍须阻挡。
@@ -318,4 +321,4 @@ assert.equal(under.status, "hit", `a body under the deck must still be stopped b
   assert.ok(recovered === "clear" || recovered === "shrunk", `camera recovers after the transient passes (${recovered})`);
   core.dispose();
 }
-console.log(`Bridge crossing: beam both ends reached the far road under power, suspension dead end stopped on support at its railing (${deadEndRailing.length} barrier solids), under-deck body blocked by slab (top ${deckTopAt.toFixed(2)}), on-deck camera clearance certified (strict/support-level repro blocked, lifted/gameplay clear), mountable passthrough locked (${islandMountable.length} island + ${decks.length} deck solids).`);
+console.log(`Bridge crossing: beam both ends reached the far road under power, suspension far end crossed onto the opera platform (flush landing, no height step), under-deck body blocked by slab (top ${deckTopAt.toFixed(2)}), on-deck camera clearance certified (strict/support-level repro blocked, lifted/gameplay clear), mountable passthrough locked (${islandMountable.length} island + ${decks.length} deck solids).`);
