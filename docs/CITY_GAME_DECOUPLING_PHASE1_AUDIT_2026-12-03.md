@@ -436,6 +436,16 @@ city-game-sdk 87 / runtime 12 不退化全绿 ✅。合并后需在应用侧补�
 
 ## 7. 基线全量回归（指令任务 01，独立于本分支）
 
+第十六波（PR-06 flight，合并者接手）链路：games/miami-flight **3/3**（GR-04 digest
++ manifest V2 + profile port）、city-sdk **194/194**（det-math 入口登记）、
+`verify-city-game-flight` / `verify-city-game-race` / `verify-city-game-session` /
+`verify-city-world-scale` / `verify-creator-city-navigation` 五守卫全绿、
+`verify-mecha` **453/453**、Studio **166/166**、双 typecheck、双 vite 构建、city fast
+（34 项）、四组整城 golden（逐字节一致）、Asset Stage WebGL、边界守卫（17 条不变，
+0 新增）全绿 ✅。合并后需重建 city-sdk dist + 应用侧补 npm install（工作树克隆共性）。
+
+## 7. 基线全量回归（指令任务 01，独立于本分支）
+
 第十四波（PR-04 + 导航守卫全闭）链路：`verify-creator-city-navigation` **全绿**
 （四段走查含模型页签）、games/miami-cinema **5/5**、agent-city 迁移与守卫定向
 **25/25**（parity + 内容源 + world 系列迁入用例）、city-sdk **194/194**、
@@ -479,6 +489,20 @@ asset-runtime **16/16**、city-game-sdk **87/87**、runtime **12/12**、Studio *
    预存 extensionless 解析失败（hello-city 同样，非本刀引入）。剩余接线（storage.game
    宿主实现、GLB 安装资产、UI 组件闭包删除、远程外置 RFC）登记于包 README，均属
    PR-08 / R1 / R5 范畴。
+19. **PR-06 miami-flight 包迁移（第十六波，代理配额中断后由合并者接手）**：确定性飞行
+   物理内核（FlightSimulation/FlightCollision/RaceCourse/RaceMission 四模块逐字节
+   迁入 `games/miami-flight`，GR-04：固定参数 + 6 相位输入脚本 + dt=1/60×900 tick 的
+   30 采样行 sha256 `cd12142d…` 实测等于 `git show cd1e954a:` 原件）；**det-math
+   下沉 city-sdk**（engine/detMath 改 shim，新公开入口 `./det-math`）；FlightWorld
+   port 数据（FlightWorldPortV1/ObstacleBox/FlightBounds）与 ProfilePort 契约
+   （§6.3：parseProfile fail-closed / mergeRecord 三级降级契约）单源入包，真实
+   FlightWorld 类与 plugin.state 适配器留应用侧；ornithopter 原型按 §7.2 留应用侧
+   legacy adapter（PR-08 降级 planned 或 Creator 重建，包内零 Miami 别名，README 登记）。
+   app 四文件改 re-export shim；`verify-city-world-scale` 守卫改经
+   `CITY_PARKED_VEHICLES` 注入消费（PR-03 连带，与 §4.16 同类）。SDK 入口测试登记
+   `./det-math`。剩余接线同前（storage.game 宿主/安装资产/闭包删除随 PR-08/R5）。
+   环境注记：工作树克隆漏拷 `apps/desktop/ui-dev/node_modules`（esbuild）导致 W00
+   守卫假红，补拷后全绿——克隆校验需按包逐一核对。
 
 ## 7. 基线全量回归（指令任务 01，独立于本分支）
 
