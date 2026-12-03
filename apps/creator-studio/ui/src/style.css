@@ -36,7 +36,9 @@ button.secondary { color: #dce8e8; background: #1c2a2e; border-color: #486064; }
 .composition .muted { line-height: 1.5; }
 .anchor-catalog { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .anchor-catalog code { color: #b6d8d2; background: #1a2c2d; border: 1px solid #30494a; border-radius: 6px; padding: 4px 7px; font-size: 11px; }
-.viewport { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 14px; gap: 10px; }
+.viewport { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 14px; gap: 10px;
+  /* 定位上下文：viewport-savebar（导出/返回等操作条）按画布左下角 absolute 浮动，锚点必须是本容器。 */
+  position: relative; }
 .viewport-head { display: flex; align-items: center; justify-content: space-between; }
 .viewport-frame { flex: 1; min-height: 0; border: 1px solid #30464a; border-radius: 12px; overflow: hidden; background: #0a1321; }
 .viewport-frame .city-app { border-radius: 12px; }

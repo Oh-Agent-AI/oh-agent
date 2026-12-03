@@ -9,6 +9,10 @@
 .workspace-preview-heading span { padding: 4px 8px; border-radius: 20px; background: #e6f2eb; font-size: 12px; }
 .workspace-preview-canvas { display: flex; flex: 1; min-height: 0; }
 .workspace-preview-canvas > .viewport { width: 100%; }
+/* 工作流包装层（CreatorStudioApp 传入的内联 height:100% 块级 div）里的视口要显式填满，
+ * 否则塌缩到内容高度：2026-12-03 导航守卫实测 1440×900 下只读预览视口仅 43px 高，
+ * 操作条与头部按钮重叠、「导出城市源码」被遮挡不可点。 */
+.workspace-preview-canvas .viewport { height: 100%; }
 .workspace-preview-dock { border-top: 1px solid #d6e4dc; }
 .workspace-preview-dock button { color: #254c40; background: #fff; border-color: #c7dad0; font-size: 12px; padding: 6px 10px; }
 .workspace-preview-dock button[aria-expanded="true"] { color: #fff; background: #17483b; border-color: #17483b; }
