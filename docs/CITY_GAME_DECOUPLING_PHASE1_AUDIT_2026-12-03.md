@@ -248,6 +248,20 @@ mecha legacy 三件（`monsters/legacy.ts` 等，行为适配非纯转发）；
    模式已落地（默认仍 proposal），全仓零 WORKSPACE 实现痕迹，PR WS01 边界可照做。
    本批边界账本不变（17 条 = baseline，0 新增）；GLB 池迁移同时是 Engine Core 包化
    （RFC W07 门槛）的依赖消除前置。
+16. **三条既有红守卫收口与两个真实产品缺陷修复（第十三批，代理配额中断后由合并者接手）**：
+   ① `verify-city-game-session` 沙箱补 TextEncoder/TextDecoder（city-sdk 摘要助手经
+   asset-runtime 传递进 bundle，同类先例见守卫内 m4a 注记）；② 地表守卫 fixture 戳随
+   生成器版本更新；③ `verify-city-baseline` 30/30 blocks 归因铁证——1bfe2219 有意恢复
+   coastal 分区输入但未递增版本，重生成的 plan digest 与 aa9e110b^（泛化前）逐字节一致，
+   按守卫自身契约递增 **CITY_GENERATOR_VERSION = 8**（账务补记）并同 commit `--update`，
+   同步身份文件/miami pin/迁移基线文档/SDK 入口测试 pin；④ PR-03 的必填注入揭出六个
+   city-kit harness 直构点未接线（tsc 盲区），全部改用真实 `CITY_ENGINE_PORTS`，场景
+   golden 逐字节不变；⑤ **两个真实产品缺陷**：工作流预览视口塌缩到内容高度（1440×900
+   实测 43px，导出按钮被视口头部遮挡不可点）与 savebar 定位锚点缺失，均以几何探针取证
+   后修复（`.viewport` 补定位上下文 + 工作流视口显式填满）。`verify-creator-city-navigation`
+   因此从遮挡卡点推进到审批深处的下一道门：合成宿主流中 `agentCityPreview` 为 null
+   （区域提示「无法显示该城市修改：请打开对应项目、等待基准布局就绪…」），三维预览
+   状态机需要单独调试，守卫在该门仍为红——如实记录，不以断言掩盖。
 
 ## 5. 更新后的迁移执行计划（后续 PR 清单与阻塞项）
 
@@ -400,6 +414,16 @@ runtime **12/12**、asset-runtime **3/3**、Studio **166/166**、agent-city 定�
 （WORKSPACE RFC 状态对照由合并者接手完成），其余两代理与全链未受影响。
 PROC-02（内核 MVP）依赖本批契约；PR WS01（WorkspaceRegistry + 只读 git status）按
 WORKSPACE RFC §10/§14 可作为独立实现分支启动。
+
+第十三批（守卫收口，合并者串行接手）链路：city fast（34 项）、四组整城 golden
+（逐字节一致）、`verify-city-ground-surface` / `verify-city-baseline`（版本 8 账务后
+双双转绿）、`verify-city-game-session`（沙箱修复后转绿）、六个 city-kit harness 接线
+后 `verify-city-scene-baseline`（golden 逐字节不变）/ site-registry-scene /
+empty-window / culdesac-bulbs / driving-world-browser（真实 WebGL）/ surface-host-browser
+全部转绿；city-sdk **194/194**、asset-runtime **16/16**、agent-city 定向 **22/22**、
+Studio **166/166**、双 typecheck、双 vite 构建、`npm pack --dry-run` 全绿 ✅。
+`verify-creator-city-navigation` 仍红于「agent 三维预览在合成宿主流未构建」一节
+（证据已记录于 §4.16⑤），两道真实布局缺陷已修复并有几何取证。
 
 ## 7. 基线全量回归（指令任务 01，独立于本分支）
 
