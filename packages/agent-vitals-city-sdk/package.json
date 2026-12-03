@@ -73,6 +73,10 @@
     "./generator-version": {
       "types": "./dist/types/generatorVersion.d.ts",
       "import": "./dist/generatorVersion.js"
+    },
+    "./asset-recipe": {
+      "types": "./dist/types/assetRecipe.d.ts",
+      "import": "./dist/assetRecipe.js"
     }
   },
   "scripts": {
