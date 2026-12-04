@@ -1202,6 +1202,7 @@
         "mecha-replay-library:v1",
         "mecha-checkpoint:v1"
       ],
+      "gameStorage": true,
       "allowLocalExports": true,
       "navigationTargets": [
         "session"

@@ -160,6 +160,8 @@ struct PluginDefinition { id: String, name: String, entry: String, command_names
     #[serde(default)] navigation_targets: Vec<String>,
     /// 允许的 plugin.state.* 键（如 flight-profile:v1）；描述表声明即边界（游戏模式 §9）。
     #[serde(default)] state_keys: Vec<String>,
+    /// 游戏作用域 KV（plugin.storage.game.*，迁移 SPEC §6.3）；描述表声明即边界。
+    #[serde(default)] game_storage: bool,
     /// 活动插件可接收的通用宿主事件通道。未声明则不投递，不按插件 id 判断。
     #[serde(default)] host_events: Vec<String>,
     /// 本机 request/reply 能力白名单。Host 只转发 opaque payload，不解释业务字段。
@@ -1743,7 +1745,7 @@ fn studio_creator_dispatch_denial(current: Option<&Instance>, instance_id: &str)
 
 #[tauri::command]
 pub async fn plugin_request(app: tauri::AppHandle, webview: Webview, state: tauri::State<'_, PluginHost>, request: PluginRequestV1) -> Result<PluginResponseV1, String> {
-    let (allowed, navigation, state_keys, typed_data_grants, legacy_data_grants, object_grants, scope_grants, remote_capabilities, local_calls, plugin_id) = {
+    let (allowed, navigation, state_keys, game_storage, typed_data_grants, legacy_data_grants, object_grants, scope_grants, remote_capabilities, local_calls, plugin_id) = {
         let host = state.0.lock().unwrap();
         let i = host.current.as_ref().ok_or("plugin_instance_unavailable")?;
         if i.id != webview.label() || i.failed.is_some() || i.suspended || request.instance_id != i.id {
@@ -1758,7 +1760,7 @@ pub async fn plugin_request(app: tauri::AppHandle, webview: Webview, state: taur
             return Ok(plugin_request_error(request.request_id, code, false));
         }
         let definition = definitions().iter().find(|p| p.id == i.plugin_id).ok_or("plugin_unknown")?;
-        (definition.data_projections.clone(), definition.navigation_targets.clone(), definition.state_keys.clone(), definition.typed_data_grants.clone(), definition.legacy_data_grants.clone(), definition.object_grants.clone(), definition.scope_grants.clone(), definition.remote_capabilities.clone(), definition.local_calls.clone(), i.plugin_id.clone())
+        (definition.data_projections.clone(), definition.navigation_targets.clone(), definition.state_keys.clone(), definition.game_storage, definition.typed_data_grants.clone(), definition.legacy_data_grants.clone(), definition.object_grants.clone(), definition.scope_grants.clone(), definition.remote_capabilities.clone(), definition.local_calls.clone(), i.plugin_id.clone())
     };
     begin_activity(&state, &request.instance_id);
     let _activity = ActivityGuard { app: app.clone(), id: request.instance_id.clone() };
@@ -2270,6 +2272,22 @@ pub async fn plugin_request(app: tauri::AppHandle, webview: Webview, state: taur
         return Ok(match result {
             Ok(value) => PluginResponseV1 { version: 1, request_id: request.request_id, ok: true, result: Some(value), error: None },
             Err(code) => plugin_request_error(request.request_id, code, matches!(code, "state_unavailable" | "revision_conflict")),
+        });
+    }
+    // 游戏作用域 KV（迁移 SPEC §6.3 / R5）：文件操作在阻塞线程执行，响应送达前复验实例。
+    // CAS 冲突 fail-closed（revision_conflict），当前 revision 由调用方 get 重读取得。
+    if method.starts_with("plugin.storage.game.") {
+        if !game_storage { return Ok(plugin_request_error(request.request_id, "permission_denied", false)); }
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            crate::game_storage::handle(true, &crate::overview::data_home(), &method, &payload)
+        }).await.map_err(|_| "plugin_query_failed".to_string())?;
+        let host = state.0.lock().unwrap();
+        if !host.current.as_ref().is_some_and(|i| i.id == request.instance_id && i.failed.is_none() && !i.suspended) {
+            return Err("plugin_instance_mismatch".into());
+        }
+        return Ok(match result {
+            Ok(value) => PluginResponseV1 { version: 1, request_id: request.request_id, ok: true, result: Some(value), error: None },
+            Err(code) => plugin_request_error(request.request_id, code, matches!(code, "storage_unavailable" | "revision_conflict")),
         });
     }
     if method == "typed-data.read" {

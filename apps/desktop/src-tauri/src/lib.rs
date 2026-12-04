@@ -14,6 +14,8 @@ mod plugin_host;
 mod plugin_webview_layout;
 mod plugin_projections;
 mod plugin_state;
+/// 游戏作用域 KV（迁移 SPEC §6.3 / R5）：GameStorageAPIV1 的宿主实现。
+mod game_storage;
 mod creator_projects;
 /// 真机/本地验收走查的 City face 外部入口（本地进程限定）：玩家面方法经与
 /// City UI 相同的 dispatch_city_runtime 管线。MCP/邮箱面不暴露此入口。
