@@ -1,0 +1,432 @@
+{
+  "schemaVersion": 1,
+  "kind": "builtin-games-registry",
+  "generatedBy": "scripts/build-builtin-games-registry.mjs",
+  "digestFormat": "city-sdk canonical sha256 (packages/city-game-sdk/scripts/buildArtifact.ts: canonicalJson + sha256:<hex>)",
+  "registryDigest": "sha256:ef54e4421c4a441ceaed28a01964600233cf42f3d96f0da60ee97bbc89b5173c",
+  "entries": [
+    {
+      "gameId": "community.hello-city",
+      "displayName": "Hello City",
+      "packageDir": "games/hello-city",
+      "manifest": {
+        "assets": [
+          {
+            "id": "cube",
+            "path": "assets/cube.glb",
+            "type": "model/glb"
+          }
+        ],
+        "displayName": "Hello City",
+        "entry": "src/index.ts",
+        "gameId": "community.hello-city",
+        "kind": "code-game",
+        "limits": {
+          "maxEntities": 16,
+          "maxProjectiles": 0
+        },
+        "permissions": [
+          "world.read",
+          "roads.read",
+          "entities.write.owned",
+          "ui.hud"
+        ],
+        "schemaVersion": 1,
+        "sdk": {
+          "apiMajor": 1,
+          "name": "@oh-agent/city-game-sdk"
+        },
+        "version": "0.1.0",
+        "world": {
+          "requiredCapabilities": [
+            "world.read",
+            "roads.read"
+          ]
+        }
+      },
+      "buildId": "f7a1884e6d8cf044a9f189cae2b9b3c57a6c7ec127b9c5e7fbf55f7c18226b2f",
+      "bundlePath": "games/hello-city/dist/f7a1884e6d8cf044a9f189cae2b9b3c57a6c7ec127b9c5e7fbf55f7c18226b2f/game.js",
+      "bundleDigest": "sha256:a87caadc0fa9910d4947f3d37106f23dcd1259cda7f35b80feb80600dafc4920",
+      "sourceMapDigest": "sha256:f0795e3f7b9ed2a4e9d1558a373ca22123da470d8ac98305597b6e010fa22ee1",
+      "manifestDigest": "sha256:9926ad2d962a6036cce0086ceb04209d7dfb8f1cd2cb2f98809d7b86733e815b",
+      "contentDigest": "sha256:ea41a22d0cbf80e5fb3d200fe378103b5845fecf5fb0c93f85a284beb5a11017",
+      "assetDigests": {
+        "assets/cube.glb": "sha256:a543306b73731d1354706cedfd4ee279f2b58df52955cbf2f7f54217aec133c1"
+      },
+      "byteLength": 3844,
+      "sourceRevision": "sha256:b37c925f7095ea58297d6e123949a9a11abacfc7f4d74ba42cc1a1981e4de9c2",
+      "sdkVersion": "0.1.0",
+      "toolchainVersion": "esbuild@0.25.12;typescript@7.0.2;target=es2022;format=esm;platform=browser",
+      "sealed": true
+    },
+    {
+      "gameId": "community.tower-defense",
+      "displayName": "City Tower Defense",
+      "packageDir": "games/tower-defense",
+      "manifest": {
+        "assets": [
+          {
+            "id": "cube",
+            "path": "assets/cube.glb",
+            "type": "model/glb"
+          }
+        ],
+        "displayName": "City Tower Defense",
+        "entry": "src/index.ts",
+        "gameId": "community.tower-defense",
+        "kind": "code-game",
+        "limits": {
+          "maxEntities": 16,
+          "maxProjectiles": 0
+        },
+        "permissions": [
+          "world.read",
+          "roads.read",
+          "entities.write.owned",
+          "ui.hud"
+        ],
+        "schemaVersion": 1,
+        "sdk": {
+          "apiMajor": 1,
+          "name": "@oh-agent/city-game-sdk"
+        },
+        "version": "0.1.0",
+        "world": {
+          "requiredCapabilities": [
+            "world.read",
+            "roads.read"
+          ]
+        }
+      },
+      "buildId": "13cd399e6fbca57c41ec4914b2f78477fc02c97506c506aaac95eba86691e7ac",
+      "bundlePath": "games/tower-defense/dist/13cd399e6fbca57c41ec4914b2f78477fc02c97506c506aaac95eba86691e7ac/game.js",
+      "bundleDigest": "sha256:a2f545a90948e7b7dd81fcab8c9123c191cee0968cd3773702a1c14b21470d4a",
+      "sourceMapDigest": "sha256:41e0e855954d7bfc9419d62bf4a3e295f248e78caebb99620e1c60a09d7cbb2b",
+      "manifestDigest": "sha256:e0e92a7d602a18a36aeba02ad60dcd8931b178e5e76f4ba180af6412be62b8d2",
+      "contentDigest": "sha256:533a10b658ca6ef1cd129ebb8f030a21d834faf5653772533c924a4966a14509",
+      "assetDigests": {
+        "assets/cube.glb": "sha256:a543306b73731d1354706cedfd4ee279f2b58df52955cbf2f7f54217aec133c1"
+      },
+      "byteLength": 6480,
+      "sourceRevision": "sha256:8847c796064518271e84e9b2a6070175aea33e97c5b3aa2fc79778acacd66673",
+      "sdkVersion": "0.1.0",
+      "toolchainVersion": "esbuild@0.25.12;typescript@7.0.2;target=es2022;format=esm;platform=browser",
+      "sealed": true
+    },
+    {
+      "gameId": "miami.cinema",
+      "displayName": "Miami Cinema",
+      "packageDir": "games/miami-cinema",
+      "manifest": {
+        "assets": [],
+        "citySdk": {
+          "name": "@oh-agent/city-sdk",
+          "schemaMajor": 2
+        },
+        "displayName": "Miami Cinema",
+        "entries": [
+          {
+            "export": "default",
+            "id": "cinema-preview",
+            "presentation": [
+              "exclusive"
+            ]
+          }
+        ],
+        "entry": "src/index.ts",
+        "gameId": "miami.cinema",
+        "kind": "code-game",
+        "limits": {
+          "maxEntities": 1,
+          "maxProjectiles": 0
+        },
+        "permissions": [
+          "world.read",
+          "ui.hud"
+        ],
+        "presentation": {
+          "default": "exclusive",
+          "supported": [
+            "exclusive",
+            "overlay"
+          ]
+        },
+        "render": {
+          "compatibleProfiles": [
+            "city-render-v1"
+          ]
+        },
+        "schemaVersion": 2,
+        "sdk": {
+          "apiMajor": 2,
+          "name": "@oh-agent/city-game-sdk"
+        },
+        "version": "0.1.0",
+        "world": {
+          "binding": "capability-based",
+          "requiredCapabilities": [
+            "world.snapshot"
+          ]
+        }
+      },
+      "buildId": "bcfd600bcdd7f06049b99b4d784598a363cd3cc438f90392ee97454596605e9d",
+      "bundlePath": "games/miami-cinema/dist/bcfd600bcdd7f06049b99b4d784598a363cd3cc438f90392ee97454596605e9d/game.js",
+      "bundleDigest": "sha256:7d02f893a73653fc5ce6dd6fd416dce54927a1082c59effb194f4e60f623ac85",
+      "sourceMapDigest": "sha256:3fed3f10b724d237b59dc56b432aa6899ace8bead1c55286b2b20b80e938b706",
+      "manifestDigest": "sha256:80adf3f5220ebc2bfa94384a09c601b5fce92034e926558088452c4119ca0285",
+      "contentDigest": "sha256:a758bd0823d8ee526bf8db4e139252d982eeaf3162efc4a333ebc717083f0aad",
+      "assetDigests": {},
+      "byteLength": 2236,
+      "sourceRevision": "sha256:4e17a3fe5adee9249c978f3632b617b8b2e9cfba879338a0f5bf710ca0f5593a",
+      "sdkVersion": "0.1.0",
+      "toolchainVersion": "esbuild@0.25.12;typescript@7.0.2;target=es2022;format=esm;platform=browser",
+      "sealed": true,
+      "binding": {
+        "descriptorId": "miami.cinema-v1",
+        "gameId": "miami.cinema",
+        "templateId": "miami-cinema",
+        "runtimeId": "miami.cinema",
+        "runtimeContractVersion": 1
+      }
+    },
+    {
+      "gameId": "miami.driving",
+      "displayName": "Miami Driving",
+      "packageDir": "games/miami-driving",
+      "manifest": {
+        "assets": [],
+        "citySdk": {
+          "name": "@oh-agent/city-sdk",
+          "schemaMajor": 2
+        },
+        "displayName": "Miami Driving",
+        "entries": [
+          {
+            "export": "default",
+            "id": "driving-preview",
+            "presentation": [
+              "exclusive"
+            ]
+          }
+        ],
+        "entry": "src/index.ts",
+        "gameId": "miami.driving",
+        "kind": "code-game",
+        "limits": {
+          "maxEntities": 1,
+          "maxProjectiles": 0
+        },
+        "permissions": [
+          "world.read",
+          "roads.read",
+          "surface.read",
+          "scene.attach",
+          "scene.camera",
+          "input.read",
+          "ui.hud",
+          "audio.play.assets"
+        ],
+        "presentation": {
+          "default": "exclusive",
+          "supported": [
+            "exclusive",
+            "overlay"
+          ]
+        },
+        "render": {
+          "compatibleProfiles": [
+            "city-render-v1"
+          ]
+        },
+        "schemaVersion": 2,
+        "sdk": {
+          "apiMajor": 2,
+          "name": "@oh-agent/city-game-sdk"
+        },
+        "version": "0.1.0",
+        "world": {
+          "binding": "capability-based",
+          "requiredCapabilities": [
+            "world.snapshot",
+            "roads.graph"
+          ]
+        }
+      },
+      "buildId": "efbc1e8e93a5778297a5e48425f47697bd52ec9a08cf5bbc646c403d98b9d953",
+      "bundlePath": "games/miami-driving/dist/efbc1e8e93a5778297a5e48425f47697bd52ec9a08cf5bbc646c403d98b9d953/game.js",
+      "bundleDigest": "sha256:7edfc313f04d2d296be888b9dba7ce557223304d35bd5be886e7d17685806cc7",
+      "sourceMapDigest": "sha256:8152cae75023c89a6ba07f66bf0c1f4e8d83c917eb5144c2435aea4725b76d86",
+      "manifestDigest": "sha256:04c4be145525e75c60792e94852969a916358427a58f9a4d7042fa38a201293b",
+      "contentDigest": "sha256:678d3437baf3ca7187966c744ce6adf0b308a78ee1a3a4963ee9231344e18753",
+      "assetDigests": {},
+      "byteLength": 645082,
+      "sourceRevision": "sha256:661defc9d06eedf0de3cab08ef4c6299be3da0d74b35b6dd926f606527a07533",
+      "sdkVersion": "0.1.0",
+      "toolchainVersion": "esbuild@0.25.12;typescript@7.0.2;target=es2022;format=esm;platform=browser",
+      "sealed": true,
+      "binding": {
+        "descriptorId": "miami.driving-v1",
+        "gameId": "miami.driving",
+        "templateId": "miami-driving",
+        "runtimeId": "miami.driving",
+        "runtimeContractVersion": 1
+      }
+    },
+    {
+      "gameId": "miami.flight",
+      "displayName": "Miami Flight",
+      "packageDir": "games/miami-flight",
+      "manifest": {
+        "assets": [],
+        "citySdk": {
+          "name": "@oh-agent/city-sdk",
+          "schemaMajor": 2
+        },
+        "displayName": "Miami Flight",
+        "entries": [
+          {
+            "export": "default",
+            "id": "flight-preview",
+            "presentation": [
+              "exclusive"
+            ]
+          }
+        ],
+        "entry": "src/index.ts",
+        "gameId": "miami.flight",
+        "kind": "code-game",
+        "limits": {
+          "maxEntities": 1,
+          "maxProjectiles": 0
+        },
+        "permissions": [
+          "world.read",
+          "input.read",
+          "ui.hud",
+          "storage.game"
+        ],
+        "presentation": {
+          "default": "exclusive",
+          "supported": [
+            "exclusive",
+            "overlay"
+          ]
+        },
+        "render": {
+          "compatibleProfiles": [
+            "city-render-v1"
+          ]
+        },
+        "schemaVersion": 2,
+        "sdk": {
+          "apiMajor": 2,
+          "name": "@oh-agent/city-game-sdk"
+        },
+        "version": "0.1.0",
+        "world": {
+          "binding": "capability-based",
+          "requiredCapabilities": [
+            "world.snapshot"
+          ]
+        }
+      },
+      "buildId": "acbff7ddd42e9c63b58bda4689720ed8b5845c19cc6b1b23d68c344042282e00",
+      "bundlePath": "games/miami-flight/dist/acbff7ddd42e9c63b58bda4689720ed8b5845c19cc6b1b23d68c344042282e00/game.js",
+      "bundleDigest": "sha256:b6b56ad31a0f6cc2b0d774df845bf5dcea224579fcd02f62777172ec19877c20",
+      "sourceMapDigest": "sha256:480dc5ec1aa30734b22c720465b3281bf08dc251ce89f3f06828f06c2ecf8349",
+      "manifestDigest": "sha256:4d779b87688e014c1e3b871dd350137875622ce284d982cb0b71dc10e56b4e10",
+      "contentDigest": "sha256:aad2b03bf2e1c3bcf8c1bbd6d4bab7a6f20c5aa7bd9490bd6b1e0fffadaaaa8b",
+      "assetDigests": {},
+      "byteLength": 107060,
+      "sourceRevision": "sha256:3c6fc29a04937272335470e1f871faaabfed4a046c69b801ddd050ecfd32c6af",
+      "sdkVersion": "0.1.0",
+      "toolchainVersion": "esbuild@0.25.12;typescript@7.0.2;target=es2022;format=esm;platform=browser",
+      "sealed": true,
+      "binding": {
+        "descriptorId": "miami.flight-v1",
+        "gameId": "miami.flight",
+        "templateId": "miami-flight",
+        "runtimeId": "miami.flight",
+        "runtimeContractVersion": 1
+      }
+    },
+    {
+      "gameId": "miami.mecha",
+      "displayName": "Miami Mecha",
+      "packageDir": "games/miami-mecha",
+      "manifest": {
+        "assets": [],
+        "citySdk": {
+          "name": "@oh-agent/city-sdk",
+          "schemaMajor": 2
+        },
+        "displayName": "Miami Mecha",
+        "entries": [
+          {
+            "export": "default",
+            "id": "mecha-preview",
+            "presentation": [
+              "exclusive"
+            ]
+          }
+        ],
+        "entry": "src/index.ts",
+        "gameId": "miami.mecha",
+        "kind": "code-game",
+        "limits": {
+          "maxEntities": 1,
+          "maxProjectiles": 0
+        },
+        "permissions": [
+          "world.read",
+          "input.read",
+          "ui.hud",
+          "storage.game"
+        ],
+        "presentation": {
+          "default": "exclusive",
+          "supported": [
+            "exclusive",
+            "overlay"
+          ]
+        },
+        "render": {
+          "compatibleProfiles": [
+            "city-render-v1"
+          ]
+        },
+        "schemaVersion": 2,
+        "sdk": {
+          "apiMajor": 2,
+          "name": "@oh-agent/city-game-sdk"
+        },
+        "version": "0.1.0",
+        "world": {
+          "binding": "capability-based",
+          "requiredCapabilities": [
+            "world.snapshot"
+          ]
+        }
+      },
+      "buildId": "eb4a34b2b884678d4ad89f8ad8ea0091d257aa59b063bbb9ff8e244733396604",
+      "bundlePath": "games/miami-mecha/dist/eb4a34b2b884678d4ad89f8ad8ea0091d257aa59b063bbb9ff8e244733396604/game.js",
+      "bundleDigest": "sha256:38454833f2fb794eb4ce163e6b160f0a30a47d7f81e270cf49e1e62bdcbeac2e",
+      "sourceMapDigest": "sha256:0e09ad82a3e9cb366468eba45b0ae3ace47027f8af51e8bdfce5d2232214389e",
+      "manifestDigest": "sha256:231e1488baca7fea2fc4dca2e84ff3a4e7cbbad6817699503bb763253009e196",
+      "contentDigest": "sha256:06b0b19e2a90af62517986c8534d5735c784ac5f060dc8ec93935d1b0757c2d2",
+      "assetDigests": {},
+      "byteLength": 268505,
+      "sourceRevision": "sha256:0db3a3e2aadba39ab0827dcb72a5b378b5a230bc7950df8f0cdd85c5bd54e28a",
+      "sdkVersion": "0.1.0",
+      "toolchainVersion": "esbuild@0.25.12;typescript@7.0.2;target=es2022;format=esm;platform=browser",
+      "sealed": true,
+      "binding": {
+        "descriptorId": "miami.mecha-v1",
+        "gameId": "miami.mecha",
+        "templateId": "miami-mecha",
+        "runtimeId": "miami.mecha",
+        "runtimeContractVersion": 1
+      }
+    }
+  ]
+}

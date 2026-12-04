@@ -34,6 +34,7 @@ const packageRoot = fileURLToPath(new URL("../", import.meta.url));
 const packageJson = JSON.parse(fs.readFileSync(path.join(packageRoot, "package.json"), "utf8")) as {
   version: string;
   devDependencies: { typescript: string };
+  exports?: Record<string, unknown>;
 };
 const SDK_NAME = "@oh-agent/city-game-sdk";
 const DEFAULT_SDK_ENTRY = path.join(packageRoot, "src", "api", "index.ts");
