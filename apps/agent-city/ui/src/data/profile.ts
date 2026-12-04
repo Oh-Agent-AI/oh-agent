@@ -1,39 +1,43 @@
 /**
- * 飞行档案端口（§9，G3.2）的应用侧适配器：三级降级（原生 plugin.state → 浏览器预览
- * origin 的有界 localStorage → 内存）。契约与宽容校验单源在 @oh-agent/miami-flight/profilePort
- * （SPEC PR-06）；宿主 storage.game Rust 实现落地后替换本适配器（R5，旧 stateKeys 一次性迁移）。
+ * 飞行档案端口（§9，G3.2）的应用侧适配器：三级降级（原生 plugin.storage.game →
+ * 浏览器预览 origin 的有界 localStorage → 内存）。契约与宽容校验单源在
+ * @oh-agent/miami-flight/profilePort（SPEC PR-06）。R5：原生 tier 已切换到游戏
+ * 作用域 KV（SPEC §6.3，作用域 = installationId + playerScope + gameId）；旧
+ * stateKeys（plugin.state flight-profile:v1）做一次性迁移读取（读兼容一个版本）。
  */
-import { invokeHost, embedded } from "../host";
-import type { PluginResponseV1, PluginStateReadResult, PluginStateWriteResult } from "@agent-vitals/app-sdk";
+import { embedded } from "../host";
+import { builtinGameScope, gameStorageCas, gameStorageGetMigrated, type GameStorageRecordV1 } from "./gameStorage";
 import { EMPTY_PROFILE, PROFILE_KEY, mergeRecord, parseProfile,
   type FlightProfileV1, type FlightRecord, type ProfilePort } from "@oh-agent/miami-flight/profilePort";
 export { EMPTY_PROFILE, PROFILE_KEY, parseProfile, mergeRecord,
   type FlightProfileV1, type FlightRecord, type ProfilePort, type ProfilePortTier } from "@oh-agent/miami-flight/profilePort";
 
 const LOCAL_STORAGE_KEY = "city.flight-profile.v1";
+const FLIGHT_SCOPE = builtinGameScope("miami-flight");
 
 async function nativeRead(): Promise<{ value: unknown; revision: number } | null> {
-  const requestId = `city-profile-read-${Date.now()}`;
-  const response = await invokeHost<PluginResponseV1<PluginStateReadResult>>("plugin_request", { request: {
-    version: 1, instanceId: window.__AV_PLUGIN_INSTANCE__, requestId, method: "plugin.state.read",
-    payload: { key: PROFILE_KEY },
-  } });
-  if (response.version !== 1 || response.requestId !== requestId || !response.ok || !response.result) {
-    throw new Error(response.error?.code ?? "state_unavailable");
-  }
-  return response.result;
+  const record = await gameStorageGetMigrated(FLIGHT_SCOPE, PROFILE_KEY, async () => {
+    // 旧 stateKeys（读兼容一个版本，R5）：迁移前的档案仍在 plugin.state 通道；
+    // 档案迁移走尽力而为——旧通道失败按无旧数据处理，不阻塞新作用域。
+    try {
+      const { invokeHost } = await import("../host");
+      const requestId = `city-profile-read-${Date.now()}`;
+      const response = await invokeHost<{ version: number; requestId: string; ok: boolean;
+        result?: { value: unknown; revision: number } }>("plugin_request", { request: {
+        version: 1, instanceId: window.__AV_PLUGIN_INSTANCE__, requestId, method: "plugin.state.read",
+        payload: { key: PROFILE_KEY },
+      } });
+      if (response.version !== 1 || response.requestId !== requestId || !response.ok || !response.result) return null;
+      return response.result as GameStorageRecordV1;
+    } catch {
+      return null;
+    }
+  });
+  return { value: record.value, revision: record.revision };
 }
 
 async function nativeWrite(revision: number, value: FlightProfileV1): Promise<number> {
-  const requestId = `city-profile-write-${Date.now()}`;
-  const response = await invokeHost<PluginResponseV1<PluginStateWriteResult>>("plugin_request", { request: {
-    version: 1, instanceId: window.__AV_PLUGIN_INSTANCE__, requestId, method: "plugin.state.write",
-    payload: { key: PROFILE_KEY, revision, value },
-  } });
-  if (response.version !== 1 || response.requestId !== requestId || !response.ok || !response.result) {
-    throw new Error(response.error?.code ?? "state_unavailable");
-  }
-  return response.result.revision;
+  return gameStorageCas(FLIGHT_SCOPE, PROFILE_KEY, revision, value, `city-profile-write-${Date.now()}`);
 }
 
 /** 原生 IO 面（注入点：测试用假实现替换，不触达 host 信封）。 */
@@ -99,10 +103,11 @@ export async function loadProfilePort(native: NativeStateIo = defaultNativeIo): 
       } as ProfilePort & { revision: number };
     } catch (error) {
       const code = error instanceof Error ? error.message : "";
-      if (code === "state_unavailable") {
+      if (code === "state_unavailable" || code === "storage_unavailable") {
         try {
-          // 修复写：宿主端 load() 仍读出损坏 → 备份 .corrupt-* → 落新档。
-          // （若此刻文件已变有效会得到 revision_conflict，同样落到降级分支。）
+          // 修复写：宿主端 load() 仍读出损坏 → 备份 .corrupt-* → 落新档
+          // （storage.game 与旧 plugin.state 同一自愈路径；若此刻文件已变有效会
+          // 得到 revision_conflict，同样落到降级分支）。
           const revision = await native.write(0, { ...EMPTY_PROFILE });
           return { tier: "native", profile: { ...EMPTY_PROFILE }, readOnly: false, revision } as ProfilePort & { revision: number };
         } catch {

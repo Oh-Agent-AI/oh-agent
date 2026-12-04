@@ -1,5 +1,6 @@
 import { embedded, invokeHost } from "../../host";
 import type { PluginResponseV1 } from "@agent-vitals/app-sdk";
+import { builtinGameScope, gameStorageGetMigrated } from "../../data/gameStorage";
 import { SEQUENTIAL_REPLAY_LIBRARY_LIMIT, ReplayStorageError } from "./replayStorage";
 
 export type ReplayRow = { key: string; raw: string };
@@ -78,6 +79,9 @@ const sequentialPreviewBackend = previewBackendFor("agent-city-mecha-sequential-
 const REPLAY_OBJECT = "city.mecha-replay:v1";
 const REPLAY_SCOPE = "city.mecha-replay-library:v1";
 const REPLAY_INDEX_KEY = "mecha-replay-library:v1";
+// R5（SPEC §6.3）：library 指针改走游戏作用域 KV；旧 plugin.state 指针做一次性
+// 迁移读取（读兼容一个版本）。回放条目本体仍走 typed objects（剩余项已登记）。
+const MECHA_SCOPE = builtinGameScope("miami-mecha");
 const REPLAY_SCHEMA = "city-mecha-replay-entry:v1";
 const REPLAY_PREFIX = "agent-city:mecha-sequential-replay-entry:v1:";
 type ReplayPointer = { schemaVersion: 1 | 2; scopeHandle: string };
