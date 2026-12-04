@@ -445,6 +445,17 @@ Asset Stage WebGL、`verify:mecha` **453/453**、agent-city 定向 **28/28**、
 （driving-entry / bridge-crossing / city-game-mcp）已用 clean 基线 worktree 对照，
 非本刀引入，留单独修复波。
 
+第十八波（PR-08 第一波：storage.game 宿主 + buildGame 修复 + 两红守卫 +
+streetLights 随包）合并后全链：Rust storage **7/7**、city fast（34 项）、四组整城
+golden（逐字节一致——streetLights 迁移硬底线）、session/flight/race/world-scale/
+navigation 守卫全绿、**driving / driving-browser（真实 WebGL 953 网格）/
+continuous / camera-collision-query / sfx** 全绿、六游戏包 `npm run build` 全过、
+flight **3/3** / mecha **11/11** / cinema **5/5** / driving **9/9**、city-sdk
+**194/194** / city-game-sdk **88/88** / asset-runtime **16/16** / runtime **12/12**、
+双 typecheck、双 vite 构建、Asset Stage WebGL、`npm pack --dry-run`、边界守卫
+（17 条不变，0 新增）全绿 ✅。红守卫余额：`city-game-mcp` 6 例（留单独波）。
+环境注记同 §4.21②③。
+
 ## 7. 基线全量回归（指令任务 01，独立于本分支）
 
 第十六波（PR-06 flight，合并者接手）链路：games/miami-flight **3/3**（GR-04 digest
@@ -514,6 +525,34 @@ asset-runtime **16/16**、city-game-sdk **87/87**、runtime **12/12**、Studio *
    `./det-math`。剩余接线同前（storage.game 宿主/安装资产/闭包删除随 PR-08/R5）。
    环境注记：工作树克隆漏拷 `apps/desktop/ui-dev/node_modules`（esbuild）导致 W00
    守卫假红，补拷后全绿——克隆校验需按包逐一核对。
+21. **PR-08 第一波：storage.game 宿主、打包阻塞清障与 streetLights 随包（第十八波，
+   三并行代理 + 合并者收尾）**：
+   ① **storage.game 宿主落地（§6.3/R5 首片）**：Rust 游戏作用域 KV
+   （installationId+playerScope+gameId，get/put/compareAndSet revision CAS/delete/
+   listKeys 前缀过滤，单值/键数/总大小预算 fail-closed），暴露
+   `plugin.storage.game.get/put/cas/delete/listKeys`；flight ProfilePort 原生 tier
+   切换至该 KV（旧 `flight-profile:v1` stateKey 一次性迁移读取），mecha
+   replay-library 指针同切、checkpoint 后端消费包 port。Rust 测试 **7/7**
+   （CAS 往返+冲突/作用域隔离/预算/删除语义/损坏自愈/未知字段拒绝）。修复代理
+   遗留的两处测试断言（Result 未 unwrap + 括号失配）与「extra」payload 未含
+   真多余字段的问题。**待真机**：desktop runtime 贯通验证。
+   ② **六游戏包 `npm run build` 全数修复**（buildGame extensionless 解析，原
+   hello-city 起全数失败）——PR-08 sealed build 流水线的直接阻塞解除。
+   ③ **两条长期红守卫修复**：`verify-city-driving-entry`（断言跟上
+   `startMiamiActivity` 演进）与 `verify-city-driving-bridge-crossing`（悬索桥远端
+   自 590c8b30 落在歌剧院可行驶平台，旧「断头端护栏」前提失效——新断言改为更强的
+   满跨连续性验证：flush 落地/全程支撑/保持动量/无高度跳变）。`city-game-mcp`
+   6 例失败集留单独波（产品/宿主深度，未动）。
+   ④ **drivingStreetLights 随包完成**（修正 PR-07 的诚实偏差）：通道迁入
+   `games/miami-driving/src/StreetLights.ts`（含 CarVisuals 同刀随包），引擎收敛为
+   `DrivingStreetLightChannel` port（gamePort），消费方只调接口，宿主经
+   `CITY_ENGINE_PORTS.streetLights` 注入。**整城 golden 逐字节不变** +
+   driving-browser 真实 WebGL 953 网格绿 + sfx/driving/边界守卫绿。
+   环境注记：① tauri app crate 构建依赖三类未入库工件（`code-game`/`ui-react-dist`
+   vendored 资源与 `target/release/agent-vitals`），fresh 工作树需从主工作树拷贝；
+   ② 磁盘 98% 满时出现瞬时 ENOENT/目录解析失败（工作树克隆漏项与假红的根源之一），
+   诸项检查均带重试；③ 外部空间回收行为曾删除工作树内 node_modules 片段，复验前
+   以整树重拷恢复。
 20. **PR-07 miami-driving 包迁移（第十七波，并行代理，四游戏外置完成）**：~2,428 行
    迁入 `games/miami-driving`（固定步物理内核 + 连续内核 C + VTOL + 相机
    VehicleChaseCamera/CarCamera + SafeRecovery + audit contracts；依赖仅
