@@ -34,10 +34,32 @@ const packageRoot = fileURLToPath(new URL("../", import.meta.url));
 const packageJson = JSON.parse(fs.readFileSync(path.join(packageRoot, "package.json"), "utf8")) as {
   version: string;
   devDependencies: { typescript: string };
+  exports?: Record<string, unknown>;
 };
 const SDK_NAME = "@oh-agent/city-game-sdk";
 const DEFAULT_SDK_ENTRY = path.join(packageRoot, "src", "api", "index.ts");
 const SKIPPED_DIRECTORIES = new Set(["node_modules", "dist", ".git"]);
+
+/**
+ * PR-08 sealed-build 流水线：游戏包可以按包的 exports 子路径（./host、./protocol、
+ * ./surface、./testing）import SDK。esbuild 的 alias 是前缀匹配，只注册根名会把
+ * `@oh-agent/city-game-sdk/surface` 改写到 `<entry>/surface` 这个不存在的路径。
+ * 这里按 package.json exports 的 `import` 目标把每个子路径映射回 src/ 源文件，
+ * 与根别名同一信任模型：bundle 只内联 SDK 公共面源码。
+ */
+function sdkAliasMap(sdkApiEntry: string): Record<string, string> {
+  const aliases: Record<string, string> = { [SDK_NAME]: sdkApiEntry };
+  const exports = packageJson.exports ?? {};
+  for (const [key, target] of Object.entries(exports)) {
+    if (key === "." || typeof target !== "object" || target === null) continue;
+    const importTarget = (target as { import?: unknown }).import;
+    if (typeof importTarget !== "string" || !importTarget.startsWith("./dist/")) continue;
+    const sourcePath = path.join(packageRoot, importTarget.replace("./dist/", "./src/").replace(/\.js$/, ".ts"));
+    if (!fs.existsSync(sourcePath)) continue;
+    aliases[`${SDK_NAME}${key.replace(/^\./, "")}`] = sourcePath;
+  }
+  return aliases;
+}
 
 export type CodeGameBuildOptions = Readonly<{
   workspaceDir: string;
@@ -133,7 +155,7 @@ export async function buildCodeGame(options: CodeGameBuildOptions): Promise<Code
         sourcemap: true,
         metafile: true,
         logLevel: "silent",
-        alias: { [SDK_NAME]: options.sdkApiEntry ?? DEFAULT_SDK_ENTRY },
+        alias: sdkAliasMap(options.sdkApiEntry ?? DEFAULT_SDK_ENTRY),
         define: { "process.env.NODE_ENV": '"production"' },
       });
     } catch (error) {
@@ -292,6 +314,16 @@ function typecheckWorkspace(workspaceDir: string, sdkApiEntry: string): readonly
         "@oh-agent/city-sdk": [path.join(packageRoot, "../agent-vitals-city-sdk/src/index.ts")],
         "@oh-agent/city-sdk/contracts": [path.join(packageRoot, "../agent-vitals-city-sdk/src/contracts.ts")],
         "@oh-agent/city-sdk/testing": [path.join(packageRoot, "../agent-vitals-city-sdk/src/testing.ts")],
+        // SDK 子路径按 exports 同一映射回到 src 源码（与 bundle alias 同源，见
+        // sdkAliasMap）：类型检查不依赖宿主上是否已构建过 dist。
+        ...Object.fromEntries(
+          Object.entries(sdkAliasMap(sdkApiEntry))
+            .filter(([specifier]) => specifier !== SDK_NAME)
+            .map(([specifier, absolute]) => {
+              const relative = path.relative(workspaceDir, absolute).split(path.sep).join("/");
+              return [specifier, [relative.startsWith(".") ? relative : `./${relative}`]];
+            }),
+        ),
       },
     },
     include: ["src/**/*.ts"],

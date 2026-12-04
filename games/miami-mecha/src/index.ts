@@ -59,3 +59,12 @@ export {
   MIAMI_MECHA_PREVIEW_BUDGET_BYTES, MIAMI_MECHA_GLB_MANIFEST_V1, MIAMI_MECHA_GLB_TOTAL_BYTES, MIAMI_MECHA_ASSET_DECISION_V1,
 } from "./assets";
 export type { MechaGlbAssetV1 } from "./assets";
+
+// Sealed-bundle default entry（迁移 SPEC PR-08 注册表/封存刀）：把规则面与 v1.5
+// 命令流回合状态机两个模块命名空间收进一个冻结对象，使 manifest 声明的
+// `default` 入口导出真实存在，sealed build 才能落地。真正的 defineGameV2 运行时
+// 入口随预置安装刀接入；这里不冒充运行时游戏——消费方仍按具名导出使用本包。
+import * as MechaRules from "./rules";
+import * as mechaSequentialTurn from "./sequentialTurn";
+
+export default Object.freeze({ MechaRules, mechaSequentialTurn });

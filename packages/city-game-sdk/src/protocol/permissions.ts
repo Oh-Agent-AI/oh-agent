@@ -36,6 +36,13 @@ export type WorldCapabilityV2 = (typeof WORLD_CAPABILITIES_V2)[number];
 export const GAME_PERMISSIONS_V2 = [
   "world.read",
   "roads.read",
+  // 迁移 SPEC §7.1 的按需权限面（PR-08 封存流水线接入 driving 包 manifest 时
+  // 进入词表）：surface.read 读地表通行数据，scene.attach/scene.camera 是 PR-02
+  // scene/camera port 的宿主权限面。均不映射世界能力（与 ui.hud 同类，由宿主
+  // 权限门直接评估）。
+  "surface.read",
+  "scene.attach",
+  "scene.camera",
   "terrain.sample",
   "environment.read",
   "sites.read",
