@@ -31,6 +31,7 @@ mod city_runtime;
 mod city_story_playtest;
 mod city_scheduler;
 mod city_game_install;
+mod preset_games;
 mod code_preview_window;
 // 宿主侧规则复算器（City SDK V3 S-6b / V3-16）：镜像 city-sdk runtime.ts 子集，
 // 供 creator_playtest 的 finish 路径把结算证据升级为 host-verified。
@@ -6080,6 +6081,15 @@ pub fn run() {
             let creator_health = crate::creator_store::health(&overview::data_home());
             if creator_health["status"] != "ok" {
                 agent_vitals_runtime::logging::log_warn("creator_store", &format!("startup health: {creator_health}"));
+            }
+            // 首启预置安装（迁移 SPEC §8.2）：builtin-games.json 与 pinned sealed bundle
+            // 随打包资源分发；幂等（已预置/用户已装即跳过），digest 或注册表不一致
+            // fail-closed 只拒装上报。缺失/损坏只记日志不阻断启动（§11：预置缺席不影
+            // 响其余功能）。真机桌面启动链的贯通验证待真机。
+            match crate::preset_games::install_all(&overview::data_home(),
+                BUNDLED_RESOURCE_DIR.get().map(|dir| dir.as_path())) {
+                Ok(summary) => agent_vitals_runtime::logging::log_info("preset_games", &format!("first-launch install: {summary}")),
+                Err(code) => agent_vitals_runtime::logging::log_warn("preset_games", &format!("first-launch install unavailable: {code}")),
             }
             // 记下系统区域：CLI / MCP 不读系统偏好，靠这份提示算出与 app 相同的默认报告币种
             // （并列报价的「默认假设」据此挑套）。

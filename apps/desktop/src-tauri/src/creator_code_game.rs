@@ -199,7 +199,9 @@ fn request_string(request: &Value, key: &str, max: usize) -> Result<String, Stri
         .map(ToString::to_string).ok_or_else(|| "code_game_preview_request_invalid".to_string())
 }
 
-fn sealed_file(root: &Path, relative: &str, max: usize) -> Result<Vec<u8>, String> {
+/// sealed 目录内的有界读取：拒绝 traversal 段、symlink 目录/文件与非常规文件，
+/// 大小超限即完整性失败。构建核验与预置安装的 CAS 复制共用同一防护。
+pub(crate) fn sealed_file(root: &Path, relative: &str, max: usize) -> Result<Vec<u8>, String> {
     let segments: Vec<&str> = relative.split('/').collect();
     if segments.is_empty() || segments.iter().any(|segment| segment.is_empty() || matches!(*segment, "." | "..")) {
         return Err("game_package_integrity_failed".to_string());
@@ -228,21 +230,31 @@ pub(crate) fn sealed_build_manifest(home: &Path, build_id: &str) -> Result<Value
     load_sealed_preview(home, build_id).map(|(manifest, _, _)| manifest).map_err(|_| "game_package_integrity_failed")
 }
 
-fn load_sealed_preview(home: &Path, build_id: &str) -> Result<SealedPreview, String> {
-    if build_id.len() != 64 || !build_id.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) {
-        return Err("game_argument_invalid".to_string());
-    }
-    let root = home.join("code-games").join("builds").join(build_id);
-    let manifest_bytes = sealed_file(&root, "manifest.json", 1_000_000)?;
+/// 一次完整 sealed 构建核验的产物：manifest（游戏清单）、bundle 字节、资产
+/// （id + 字节）、build.json 记录与 contentDigest。预置安装（preset_games）与
+/// Preview 运行共用同一核验，不长第二份 digest 逻辑。
+pub(crate) struct SealedBuild {
+    pub(crate) manifest: Value,
+    pub(crate) bundle: Vec<u8>,
+    pub(crate) assets: Vec<(String, Vec<u8>)>,
+    pub(crate) record: Value,
+    pub(crate) content_digest: String,
+}
+
+/// 对任一 sealed 构建目录（CAS `code-games/builds/<buildId>` 或打包资源内的
+/// 预置 bundle）执行逐字节数字核验：manifest/build/bundle/map/资产 digest、
+/// byteLength、contentDigest 与 buildId 身份闭合（identity digest == 目录名）。
+pub(crate) fn verify_sealed_build(root: &Path) -> Result<SealedBuild, String> {
+    let manifest_bytes = sealed_file(root, "manifest.json", 1_000_000)?;
     let manifest: Value = serde_json::from_slice(&manifest_bytes).map_err(|_| "game_package_integrity_failed".to_string())?;
-    let record_bytes = sealed_file(&root, "build.json", 1_000_000)?;
+    let record_bytes = sealed_file(root, "build.json", 1_000_000)?;
     let record: Value = serde_json::from_slice(&record_bytes).map_err(|_| "game_package_integrity_failed".to_string())?;
-    if record_text(&record, "buildId")? != build_id || record.get("schemaVersion").and_then(Value::as_u64) != Some(2)
+    if record.get("schemaVersion").and_then(Value::as_u64) != Some(2)
         || record.get("kind").and_then(Value::as_str) != Some("code-game-build") {
         return Err("game_package_integrity_failed".to_string());
     }
-    let bundle = sealed_file(&root, "game.js", 2_000_000)?;
-    let source_map = sealed_file(&root, "game.js.map", 2_000_000)?;
+    let bundle = sealed_file(root, "game.js", 2_000_000)?;
+    let source_map = sealed_file(root, "game.js.map", 2_000_000)?;
     String::from_utf8(bundle.clone()).map_err(|_| "game_package_integrity_failed".to_string())?;
     let bundle_digest = bytes_digest(&bundle);
     let source_map_digest = bytes_digest(&source_map);
@@ -260,7 +272,7 @@ fn load_sealed_preview(home: &Path, build_id: &str) -> Result<SealedPreview, Str
     for asset in manifest_assets {
         let path = asset.get("path").and_then(Value::as_str).ok_or_else(|| "game_package_integrity_failed".to_string())?;
         let id = asset.get("id").and_then(Value::as_str).ok_or_else(|| "game_package_integrity_failed".to_string())?;
-        let bytes = sealed_file(&root, path, 2_000_000)?;
+        let bytes = sealed_file(root, path, 2_000_000)?;
         total = total.saturating_add(bytes.len());
         if total > MAX_PREVIEW_TOTAL_BYTES { return Err("game_preview_too_large".to_string()); }
         let digest = bytes_digest(&bytes);
@@ -275,11 +287,25 @@ fn load_sealed_preview(home: &Path, build_id: &str) -> Result<SealedPreview, Str
         "gameVersion":record_text(&record, "gameVersion")?,"manifestDigest":manifest_digest,"contentDigest":content_digest,
         "sourceRevision":record_text(&record, "sourceRevision")?,"sdkVersion":record_text(&record, "sdkVersion")?,
         "toolchainVersion":record_text(&record, "toolchainVersion")?});
-    if bytes_digest(canonical_json(&identity).map_err(|_| "game_package_integrity_failed".to_string())?.as_bytes()) != format!("sha256:{build_id}")
+    if bytes_digest(canonical_json(&identity).map_err(|_| "game_package_integrity_failed".to_string())?.as_bytes())
+        != format!("sha256:{}", record_text(&record, "buildId")?)
         || record.get("gameId") != manifest.get("gameId") || record.get("gameVersion") != manifest.get("version") {
         return Err("game_package_integrity_failed".to_string());
     }
-    Ok((manifest, bundle, assets))
+    Ok(SealedBuild { manifest, bundle, assets, record, content_digest })
+}
+
+fn load_sealed_preview(home: &Path, build_id: &str) -> Result<SealedPreview, String> {
+    if build_id.len() != 64 || !build_id.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) {
+        return Err("game_argument_invalid".to_string());
+    }
+    let root = home.join("code-games").join("builds").join(build_id);
+    let verified = verify_sealed_build(&root)?;
+    // 目录名即请求的 buildId：核验产物必须与目录名闭合（防止拿 A 构建的内容应答 B）。
+    if verified.record.get("buildId").and_then(Value::as_str) != Some(build_id) {
+        return Err("game_package_integrity_failed".to_string());
+    }
+    Ok((verified.manifest, verified.bundle, verified.assets))
 }
 
 fn migrate_legacy_preview_request(home: &Path) -> Result<(), String> {
