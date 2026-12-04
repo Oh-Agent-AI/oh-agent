@@ -456,6 +456,16 @@ flight **3/3** / mecha **11/11** / cinema **5/5** / driving **9/9**、city-sdk
 （17 条不变，0 新增）全绿 ✅。红守卫余额：`city-game-mcp` 6 例（留单独波）。
 环境注记同 §4.21②③。
 
+第十九波（PR-08 主体：registry/sealed + preset install，两并行代理）合并后全链：
+registry 测试 **10/10**（含六包 digest 钉死与幂等重生成）、六游戏包 `npm run build`
+全过、Rust preset_games **六场景全绿**、city fast（34 项）、四组整城 golden（逐字节
+一致）、session/flight/race/world-scale/navigation/driving/driving-browser（真实
+WebGL 953 网格）/Asset Stage WebGL 守卫全绿、flight **3/3** / mecha **11/11** /
+cinema **5/5** / driving **9/9**、`verify:mecha` **433/433**、双 typecheck、双 vite
+构建、`npm pack --dry-run`、边界守卫（17 条不变，0 新增）全绿 ✅。红守卫余额：
+`city-game-mcp` 6 例（留单独波）。合并冲突解决原则：buildGame 保留基线
+packageSourcePaths 通用实现、三包 index.ts 保留诚实 defineGameV2 预览壳。
+
 ## 7. 基线全量回归（指令任务 01，独立于本分支）
 
 第十六波（PR-06 flight，合并者接手）链路：games/miami-flight **3/3**（GR-04 digest
@@ -599,3 +609,16 @@ probe 的 env 清洗缺陷——直连臂按 4 个固定名摘除，父 shell �
 「遗留缺陷走独立 bugfix」纪律在分支 `fix/probe-env-scrub`（f83c9c5b）改为按前缀摘除，
 probe 16/16 绿（在与泄漏同构的环境里复跑验证）。**基线结论：City/Python 全绿 + Rust 除该
 已修缺陷外全绿**。
+
+21. **PR-08 主体：registry/sealed + preset install（第十九波，两并行代理 + 合并冲突
+   解决）**：① `builtin-games.json` 注册表 + 生成脚本（六包 manifest/build 元数据
+   canonical 聚合，幂等重生成逐字节一致）；② `seal-builtin-games.mjs` 封存流水线
+   （六包 build → digest 锁定，**六包 build 全过**——buildGame extensionless 阻塞
+   已于第十八波解除）；③ `miamiCatalog` 四条 runtime 绑定改读注册表（缺失条目显式
+   planned 降级，旧硬编码双轨留存待下一刀删）；④ **Rust 首启预置安装**
+   （preset_games.rs：注册表逐条 sealed digest 核验 → staging 原子改名进 CAS →
+   city_preset_games 注册表落行；幂等不重装、digest 不匹配 fail-closed 拒装、
+   用户已装绝不覆盖、注册表缺失=无预置、损坏=拒装上报；plugin.preset_games.
+   install/status 方法面 + lib.rs setup 首启接线）。**Rust preset_games 六场景
+   全绿**：首启幂等不重装/digest 拒装/损坏 CAS 不覆盖/缺失注册表不装/用户已装
+   不覆盖注册/损坏 CAS 报告不覆盖。**待真机**：desktop runtime 贯通。
