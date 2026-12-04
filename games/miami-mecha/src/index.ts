@@ -1,3 +1,5 @@
+import { defineGameV2 } from "@oh-agent/city-game-sdk";
+
 /**
  * @oh-agent/miami-mecha — deterministic mecha tactics rules kernel (SPEC PR-05).
  *
@@ -59,3 +61,14 @@ export {
   MIAMI_MECHA_PREVIEW_BUDGET_BYTES, MIAMI_MECHA_GLB_MANIFEST_V1, MIAMI_MECHA_GLB_TOTAL_BYTES, MIAMI_MECHA_ASSET_DECISION_V1,
 } from "./assets";
 export type { MechaGlbAssetV1 } from "./assets";
+
+// ── Sealed build 预览入口（manifest entries "mecha-preview"）─────────────────
+// 战棋对局 UI 与宿主活动入口按 PR-08 接线（README 剩余接线项 5）。这里只提供
+// 诚实的最小预览壳（miami-cinema 同款先例）：setup 即收束，不冒充对局行为，
+// 让 `npm run build` 的 sealed build 出口与 manifest 声明一致。
+export default defineGameV2({
+  id: "miami.mecha",
+  setup(context) {
+    context.finish("success", "mecha_preview_shell: rules kernel shipped; interactive shell is PR-08 wiring");
+  },
+});

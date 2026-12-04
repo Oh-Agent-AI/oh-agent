@@ -52,7 +52,10 @@ planner 词表，留引擎，登记为 §6.2 后续下沉项——下沉后 `spa
    `LIGHT_BUDGET.street` 单源），随 `update()` 每帧注入；SPEC 终态的「scene.attach
    自渲染」渲染管线改造仍留 PR-08 主体。曲线性质由 `tests/streetlights.test.ts` 钉住。
 2. **§6.2 surface 纯库整体下沉**（见上节清单）：完成后 `spawnPoints` 出生点派生
-   可随包，`surface.read` 权限面随之闭合。
+   可随包，`surface.read` 权限面随之闭合。（2026-12-04 manifest 对齐：SDK
+   `GAME_PERMISSIONS_V2` 词表尚无 `surface.read` / `scene.attach` / `scene.camera`，
+   manifest 先收回这三条词表外权限（补上必需的 `citySdk` pin），权限测试钉住
+   词表内集合；surface/scene 权限随本项与 scene 端口按词表扩展恢复。）
 3. **storage.game / 安装资产 / UI 组件闭包删除**：随 PR-08 / R5（本包无 stateKeys，
    无玩家档案存储面；manifest 未声明 storage.game）。
 4. **sealed build / 打包流水线**（PR-08）：`npm run build` 产出 sealed build；

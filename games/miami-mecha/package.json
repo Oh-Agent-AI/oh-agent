@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Miami mecha tactics package: the deterministic rules kernel (board, battle resolution, v1.5 sequential turn machine, plan evaluation) as game rules (SPEC PR-05).",
   "scripts": {
-    "build": "node --experimental-transform-types ../../packages/city-game-sdk/scripts/buildGame.ts --workspace . --out dist",
+    "build": "node --experimental-transform-types --import ../../scripts/mecha-ts-register.mjs ../../packages/city-game-sdk/scripts/buildGame.ts --workspace . --out dist",
     "test": "node --experimental-transform-types --import ../../scripts/mecha-ts-register.mjs --test tests/*.test.ts"
   },
   "exports": {
