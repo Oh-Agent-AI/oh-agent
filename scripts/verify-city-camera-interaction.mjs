@@ -9,10 +9,10 @@ const { buildSync } = createRequire(path.join(repo, "apps/desktop/ui-dev/package
 const THREE = createRequire(path.join(repo, "apps/agent-city/ui/package.json"))("three");
 function load(file) {
   const source = buildSync({ entryPoints: [path.join(repo, "apps/agent-city/ui/src/engine", file)], bundle: true,
-    write: false, outfile: path.join(repo, "target/camera-test.cjs"), format: "cjs", platform: "node",
+    write: false, outfile: path.join(repo, "target/camera-test.cjs"), format: "cjs", platform: "node", define: { "import.meta.env.DEV": "false" },
     loader: { ".glb": "file", ".jpg": "file", ".png": "file" } }).outputFiles.find(item => item.path.endsWith(".cjs")).text;
   const module = { exports: {} };
-  vm.runInNewContext(source, { module, exports: module.exports, console, Date });
+  vm.runInNewContext(source, { module, exports: module.exports, console, Date, TextEncoder, TextDecoder, performance });
   return module.exports;
 }
 const { buildingFrame, isSelectionGesture } = load("cityCameraInteraction.ts");
@@ -60,8 +60,10 @@ const locks = [];
 Object.assign(engine, {
   camera: new THREE.PerspectiveCamera(42, 1, 1.5, 8000),
   controls: { target: new THREE.Vector3(), enableDamping: true, enablePan: true, zoomToCursor: true, update() {} },
-  parts: { focusAnchorFor: id => id === "session" ? { x: 12, z: 20, ground: 5, height: 8, footprint: 4 } : null, setSelected() {} },
+  parts: { sessionIdForAsset: () => null, focusAnchorFor: id => id === "session" ? { x: 12, z: 20, ground: 5, height: 8, footprint: 4 } : null, setSelected() {} },
   model: { buildings: [{ id: "session", footprint: 4 }] },
+  raycaster: { setFromCamera() {}, intersectObjects: () => [] }, encounterTargets: new Map(), worldPreviewSessions: new Set(),
+  pickPreviewEntity: () => null, clearPreviewEntityHighlight() {}, decorEntities: { remember() {} },
   boundsRadius: 150, elapsed: 0, orbitLockedId: null, tween: null,
   options: { onOrbitLock: id => locks.push(id) },
 });
@@ -105,7 +107,6 @@ assert.equal(engine.orbitLockedId, "decor:landmark:test", "introduced decoration
 assert.deepEqual(Array.from(engine.tween.toTarget.toArray()), [30, 12, 40]);
 assert.deepEqual(engine.camera.position.toArray(), position, "decoration click does not zoom or fly");
 engine.updateDaylight = () => {};
-engine.updateCinematic = () => false;
 engine.parts.update = () => false;
 engine.elapsed = 0.18;
 engine.updateScene(0.18);
@@ -146,4 +147,32 @@ engine.raycaster = { setFromCamera() {}, intersectObjects() { return [
 ]; } };
 assert.equal(engine.pick(), "decor:volcano", "picking skips invalid intersections and continues to a real hit");
 assert.deepEqual(engine.pickedDecor.point.toArray(), [1, 2, 3]);
-console.log("City camera interaction: passed (framing, gesture classification, locked pivot, interrupt, unlock and selection cleanup).");
+const tourView = engine.captureReturnView();
+const labels = [], scaffolds = [], endings = [];
+engine.controls.enabled = false;
+engine.labelsVisible = true;
+engine.parts.setLabelsVisible = value => labels.push(value);
+engine.parts.setScaffoldVisible = value => scaffolds.push(value);
+engine.parts.applyCursor = () => {};
+engine.options.onCinematic = (_elapsed, _plan, ended) => endings.push(ended);
+const tourPlan = {
+  durationSec: 10,
+  position: () => new THREE.Vector3(20, 40, 60),
+  target: () => new THREE.Vector3(10, 5, 25),
+  cursor: () => 9,
+};
+engine.cinematic = { plan: tourPlan, returnView: tourView, controlsEnabled: true,
+  startedAt: 0, lastSeconds: 0, look: null, pace: 1 };
+engine.camera.fov = 38;
+engine.elapsed = 4;
+assert.equal(engine.updateCinematic(), true);
+assert.deepEqual(engine.camera.position.toArray(), [20, 40, 60], "aerial tour moves the real engine camera");
+assert.equal(engine.startCinematic(), null, "a second tour cannot overwrite the saved camera");
+engine.stopCinematic();
+engine.stopCinematic();
+assert.deepEqual(engine.captureReturnView(), tourView, "stopping restores the orbit position, target and FOV");
+assert.equal(engine.controls.enabled, true);
+assert.deepEqual(labels, [false, true]);
+assert.deepEqual(scaffolds, [false, true]);
+assert.deepEqual(endings, [false, true], "stopping twice reports one completion");
+console.log("City camera interaction: passed (framing, gesture classification, locked pivot, interrupt, unlock, selection cleanup and aerial tour camera restoration).");

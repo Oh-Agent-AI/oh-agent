@@ -330,7 +330,7 @@ export class CityEngine {
   /** 水面平面镜：不进场景，只借它的镜像相机与渲染目标（three 的 Reflector 已处理斜裁剪面与视角判断）。 */
   private mirror: Reflector | null = null;
   private readonly mirrorMatrix = new THREE.Matrix4();
-  private cinematic: { plan: CinematicPlan; startedAt: number; savedFov: number; look: THREE.Vector3 | null; lastSeconds: number; pace: number } | null = null;
+  private cinematic: { plan: CinematicPlan; startedAt: number; returnView: ReturnCameraView; controlsEnabled: boolean; look: THREE.Vector3 | null; lastSeconds: number; pace: number } | null = null;
   // 游戏模式（§4）：相机所有权 + 每帧钩子。game 拥有相机时禁用 OrbitControls/回放推进/
   // tween/拾取，唯一的相机更新来自 gameFrame 回调（由 GameModeController 侧注册）。
   private cameraOwner: CameraOwner = "orbit";
@@ -1034,6 +1034,11 @@ export class CityEngine {
 
   /** 退出游戏后恢复返回视角：取消未完成 tween、复位 up/FOV/OrbitControls 参数。 */
   restoreReturnView(view: ReturnCameraView): void {
+    this.restoreCameraView(view);
+    this.updateScene(0);
+  }
+
+  private restoreCameraView(view: ReturnCameraView): void {
     this.tween = null;
     this.attracted = false;
     this.camera.up.fromArray(view.up);
@@ -1047,7 +1052,6 @@ export class CityEngine {
     this.controls.zoomToCursor = view.controls.zoomToCursor;
     this.clearCameraMomentum();
     this.camera.lookAt(this.controls.target);
-    this.updateScene(0);
   }
 
   /** 背景楼策略（CITY_DATA_LEGIBILITY_SPEC F4）：换档即重排背景楼（会话楼地址不变）。 */
@@ -2400,10 +2404,12 @@ export class CityEngine {
   /** 开拍：镜头接管相机与时间游标；用户点/拖画布即中止。
    *  游戏持有相机期间拒绝开拍（§5 互斥；正常入口在进入游戏前已被禁用，此处兜底）。 */
   startCinematic(cut: CinematicCut = "full"): CinematicPlan | null {
-    if (this.cameraOwner === "game" || this.drivingWorldFrame) return null;
+    if (this.cinematic || this.cameraOwner !== "orbit" || this.gameSceneToken || this.gameFrame || this.drivingWorldFrame || this.modeLeases.busy) return null;
     if (!this.layout || !this.model || !this.parts) return null;
-    this.releaseOrbitLock();
     const plan = planCinematic(this.layout, this.model, this.parts.anchors(), { cut });
+    this.releaseOrbitLock();
+    const returnView = this.captureReturnView();
+    const controlsEnabled = this.controls.enabled;
     this.tween = null;
     this.playing = false;
     this.attracted = false;
@@ -2414,7 +2420,7 @@ export class CityEngine {
     // 航拍走晴天（applyWeather 在航拍中不调用）：把实况留下的彩虹收起，否则会一直挂在片子里。
     this.rainbow?.set(0, 0, this.cityCenter, 1);
     this.rain?.setAmount(0);
-    this.cinematic = { plan, startedAt: this.elapsed, savedFov: this.camera.fov, look: null, lastSeconds: 0, pace: cinemaPace };
+    this.cinematic = { plan, startedAt: this.elapsed, returnView, controlsEnabled, look: null, lastSeconds: 0, pace: cinemaPace };
     this.camera.fov = 38; // 略长焦：压缩纵深，更像航拍镜头
     this.camera.updateProjectionMatrix();
     this.parts.setLabelsVisible(false);
@@ -2428,10 +2434,10 @@ export class CityEngine {
     const state = this.cinematic;
     if (!state) return;
     this.cinematic = null;
-    this.controls.enabled = true;
-    this.camera.fov = state.savedFov;
+    this.restoreCameraView(state.returnView);
+    this.controls.enabled = state.controlsEnabled;
+    this.parts?.setLabelsVisible(this.labelsVisible);
     this.parts?.setScaffoldVisible(true);
-    this.camera.updateProjectionMatrix();
     this.cursorMs = null;
     this.parts?.applyCursor(this.model?.windowEndMs ?? Date.now(), true);
     this.options.onTimeCursor?.(this.model?.windowEndMs ?? Date.now(), true);
@@ -2471,6 +2477,11 @@ export class CityEngine {
     }
     if (!config) throw new Error("video_encoder_unavailable");
 
+    // Codec probing yields to other City activities. Recheck ownership before
+    // changing the view or stopping the live render loop.
+    if (options.signal?.aborted || this.disposed) throw new DOMException("aborted", "AbortError");
+    if (this.exportSize || this.cinematic || this.cameraOwner !== "orbit" || this.gameSceneToken
+      || this.gameFrame || this.drivingWorldFrame || this.modeLeases.busy) throw new Error("cinematic unavailable");
     // 暂停实时循环，接管渲染。
     this.stopLoop();
     const wasQuality = this.quality;
