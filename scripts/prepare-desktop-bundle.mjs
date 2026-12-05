@@ -54,7 +54,13 @@ runNpm(["--prefix", "apps/desktop/ui-dev", "run", "build:react"], {
 }
 
 // The views also import trusted game and camera source through workspace links.
-for (const directory of ["packages/agent-vitals-camera-runtime", "games/miami-driving", "games/miami-flight", "games/miami-mecha"]) {
+for (const directory of [
+  "packages/agent-vitals-camera-runtime",
+  "packages/agent-vitals-city-game-runtime",
+  "games/miami-driving",
+  "games/miami-flight",
+  "games/miami-mecha",
+]) {
   runNpm(["ci"], { cwd: path.join(repo, directory), stdio: "inherit" });
 }
 
