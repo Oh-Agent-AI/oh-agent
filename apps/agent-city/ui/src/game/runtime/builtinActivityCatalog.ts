@@ -1,6 +1,10 @@
 import type { GameTypeDescriptorV1 } from "@oh-agent/city-sdk";
-import { BUILTIN_ACTIVITY_TEMPLATE_IDS } from "@agent-vitals/city-game-runtime";
 import { builtinGameBindingV1, type BuiltinGameRegistryBindingV1 } from "./builtinGamesRegistry";
+
+/** 应用侧旧双轨兜底字面量；runtime 包不再持有任何 Miami 内容。 */
+export const BUILTIN_ACTIVITY_TEMPLATE_IDS = Object.freeze({
+  flight: "miami-flight", driving: "miami-driving", mecha: "miami-mecha", cinema: "miami-cinema",
+});
 
 /** Miami activity descriptors (迁移 SPEC §8.3, PR-08 主体第一刀): the runtime
  * binding of the four builtin activities is read from the generated
@@ -101,15 +105,12 @@ export const MIAMI_ACTIVITY_REGISTRY_DEGRADED_V1: readonly string[] = Object.fre
   MIAMI_ACTIVITY_DESCRIPTORS_V1.filter(item => !item.registryBound).map(item => item.source.descriptorId),
 );
 
-/** First planned Creator flight game type; not registered until its runtime
- * adapter lands. Kept here so capability/editor work can consume the contract. */
-/** Phase-1 flight prototype: reuses the trusted Miami flight runtime and
- * built-in flight template. It intentionally has no flap physics, wing
- * animation or Creator flight template; those belong to the planned type. */
+/** Phase-1 flight prototype uses the generic Creator flight contract and preset;
+ * it no longer claims the legacy Miami flight runtime. */
 export const ORNITHOPTER_PROTOTYPE_GAME_TYPE_V1 = Object.freeze({
   schemaVersion: 1, id: "creator.flight-ornithopter-prototype-v1", version: 1,
-  label: "扑翼飞行（飞行原型）", templateCatalog: "builtin", template: BUILTIN_ACTIVITY_TEMPLATE_IDS.flight,
-  runtime: { id: "miami.flight", contractVersion: 1 },
+  label: "扑翼飞行（飞行原型）", templateCatalog: "creator", template: "flight-checkpoint",
+  runtime: { id: "city-flight-generic", contractVersion: 1 },
   slots: { gates: { kind: "route", min: 3, max: 12, requires: ["fly"], role: "gates" } },
   parameters: { flapPower: { min: 1, max: 10, default: 6 } },
   assetRoles: { vehicle: { kind: "model-glb", required: false, nodeRoles: ["leftWing", "rightWing"] } },

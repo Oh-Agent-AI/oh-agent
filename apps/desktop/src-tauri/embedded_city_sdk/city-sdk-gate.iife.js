@@ -948,43 +948,11 @@
   });
   var CREATOR_GAME_TYPES_V1 = Object.freeze([
     {
-      id: "miami.flight-v1",
-      label: "\u9A7E\u9A76\u98DE\u673A",
-      template: "miami-flight",
-      templateCatalog: "builtin",
-      runtime: { id: "miami.flight", contractVersion: 1 },
-      status: "builtin-adapter"
-    },
-    {
-      id: "miami.driving-v1",
-      label: "\u9A7E\u8F66",
-      template: "miami-driving",
-      templateCatalog: "builtin",
-      runtime: { id: "miami.driving", contractVersion: 1 },
-      status: "builtin-adapter"
-    },
-    {
-      id: "miami.mecha-v1",
-      label: "\u673A\u7532\u6218\u68CB",
-      template: "miami-mecha",
-      templateCatalog: "builtin",
-      runtime: { id: "miami.mecha", contractVersion: 1 },
-      status: "builtin-adapter"
-    },
-    {
-      id: "miami.cinema-v1",
-      label: "\u822A\u62CD",
-      template: "miami-cinema",
-      templateCatalog: "builtin",
-      runtime: { id: "miami.cinema", contractVersion: 1 },
-      status: "builtin-adapter"
-    },
-    {
       id: "creator.flight-ornithopter-prototype-v1",
       label: "\u6251\u7FFC\u98DE\u884C\uFF08\u98DE\u884C\u539F\u578B\uFF09",
-      template: "miami-flight",
-      templateCatalog: "builtin",
-      runtime: { id: "miami.flight", contractVersion: 1 },
+      template: "flight-checkpoint",
+      templateCatalog: "creator",
+      runtime: { id: "city-flight-generic", contractVersion: 1 },
       status: "prototype"
     },
     {

@@ -137,7 +137,7 @@ mecha legacy 三件（`monsters/legacy.ts` 等，行为适配非纯转发）；
 5. **runtime 去 Miami 化（PR-5，迁移 SPEC PR-08 前置）**：`MIAMI_ACTIVITY_CATALOG_V1`、
    `ORNITHOPTER_GAME_TYPE_V1`、`ORNITHOPTER_PROTOTYPE_GAME_TYPE_V1`、`DEPRECATED_GAME_TYPE_IDS_V1`、
    `createMiamiLegacyRegistry` / `createMiamiLegacyRuntime` / `MiamiActivityIdV1` 等全部从
-   `@agent-vitals/city-game-runtime` 迁回应用侧——`miamiCatalog.ts` + `miamiLegacyAdapters.ts`
+   `@agent-vitals/city-game-runtime` 迁回应用侧——`builtinActivityCatalog.ts` + `miamiLegacyAdapters.ts`
    （原 builtin.ts / adapters.ts 经 git mv 迁入 agent-city 的 `game/runtime/`）。runtime 包内
    只保留 `BUILTIN_ACTIVITY_TEMPLATE_IDS`（模板 allowlist 常量，registry 校验仍需）与
    `FLIGHT_CHECKPOINT_GAME_TYPE_V1`（Creator 平台游戏类型）。runtime 包内 src/tests 对
@@ -614,7 +614,7 @@ probe 16/16 绿（在与泄漏同构的环境里复跑验证）。**基线结论
    解决）**：① `builtin-games.json` 注册表 + 生成脚本（六包 manifest/build 元数据
    canonical 聚合，幂等重生成逐字节一致）；② `seal-builtin-games.mjs` 封存流水线
    （六包 build → digest 锁定，**六包 build 全过**——buildGame extensionless 阻塞
-   已于第十八波解除）；③ `miamiCatalog` 四条 runtime 绑定改读注册表（缺失条目显式
+   已于第十八波解除）；③ `builtinActivityCatalog` 四条 runtime 绑定改读注册表（缺失条目显式
    planned 降级，旧硬编码双轨留存待下一刀删）；④ **Rust 首启预置安装**
    （preset_games.rs：注册表逐条 sealed digest 核验 → staging 原子改名进 CAS →
    city_preset_games 注册表落行；幂等不重装、digest 不匹配 fail-closed 拒装、
@@ -622,3 +622,18 @@ probe 16/16 绿（在与泄漏同构的环境里复跑验证）。**基线结论
    install/status 方法面 + lib.rs setup 首启接线）。**Rust preset_games 六场景
    全绿**：首启幂等不重装/digest 拒装/损坏 CAS 不覆盖/缺失注册表不装/用户已装
    不覆盖注册/损坏 CAS 报告不覆盖。**待真机**：desktop runtime 贯通。
+
+## 8. PR-08 清理与命名收口（2026-12-05）
+
+- 旧 runtime 适配器与双轨入口已删除；`CityApp` 改为直接实践入口。`miamiCatalog.ts` 改为
+  `builtinActivityCatalog.ts`，runtime registry 对 builtin 活动 fail-closed；`gameTypeCatalog`
+  与能力目录改为 sealed/preset 语义。
+- 工厂 digest 通过按原目录结构迁移恢复 `sha256:8ea07e4ab470…`，未改测试 pin。
+- `enterVehiclePractice` 返回明确成功/失败结果，扑翼入口不再在失败时显示已进入；新增
+  `ornithopter-entry.test.ts` 覆盖成功与拒绝路径。
+- 验证通过：runtime 12/12、city-sdk 194/194、asset-runtime 16/16、受影响测试 107/107、
+  Studio 166/166、City fast 34 项、四组整城 golden（逐字节一致）、飞行会话、Asset Stage WebGL、
+  games 纵向切片 4/4、嵌入闸 `--check`、边界守卫 0 新增。
+- 本次清理的**代码范围验证通过**，但仍需与 `codex/city-game-integration` 合并后重跑 Host/
+  预置/发现测试。真实桌面、正式游戏可玩性与 Living World 卸载隔离仍未验收，不据此宣布整个
+  PR-08 产品目标完成。

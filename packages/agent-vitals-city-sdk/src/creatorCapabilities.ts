@@ -144,23 +144,21 @@ export const CREATOR_WORLDS_V1 = Object.freeze({
 });
 
 /** Additive game-type discovery for UI/Agent planning. Descriptors remain
- * data-only; adapters are app-side and `planned` entries are not registrable. */
-export type CreatorGameTypeStatusV1 = "builtin-adapter" | "prototype" | "planned";
+ * data-only; adapters are app-side and `planned` entries are not registrable.
+ * PR-08 closure: the four built-in activities were removed from this Creator
+ * capability list — they are installed sealed bundles served through the
+ * builtin-games registry (app-side), not capability claims (迁移 SPEC §7.2/§9
+ * GR-01)。The ornithopter prototype was rebuilt on the generic flight contract
+ * (`city-flight-generic` + `flight-checkpoint` creator template) and keeps no
+ * Miami alias; the app entry drives ORNITHOPTER_VEHICLE_PRESET_V1. */
+export type CreatorGameTypeStatusV1 = "prototype" | "planned";
 export type CreatorGameTypeSummaryV1 = Readonly<{
   id: string; label: string; template: string; templateCatalog: "creator" | "builtin" | "planned";
   runtime: Readonly<{ id: string; contractVersion: number }>; status: CreatorGameTypeStatusV1;
 }>;
 export const CREATOR_GAME_TYPES_V1: readonly CreatorGameTypeSummaryV1[] = Object.freeze<CreatorGameTypeSummaryV1[]>([
-  { id: "miami.flight-v1", label: "驾驶飞机", template: "miami-flight", templateCatalog: "builtin",
-    runtime: { id: "miami.flight", contractVersion: 1 }, status: "builtin-adapter" },
-  { id: "miami.driving-v1", label: "驾车", template: "miami-driving", templateCatalog: "builtin",
-    runtime: { id: "miami.driving", contractVersion: 1 }, status: "builtin-adapter" },
-  { id: "miami.mecha-v1", label: "机甲战棋", template: "miami-mecha", templateCatalog: "builtin",
-    runtime: { id: "miami.mecha", contractVersion: 1 }, status: "builtin-adapter" },
-  { id: "miami.cinema-v1", label: "航拍", template: "miami-cinema", templateCatalog: "builtin",
-    runtime: { id: "miami.cinema", contractVersion: 1 }, status: "builtin-adapter" },
-  { id: "creator.flight-ornithopter-prototype-v1", label: "扑翼飞行（飞行原型）", template: "miami-flight", templateCatalog: "builtin",
-    runtime: { id: "miami.flight", contractVersion: 1 }, status: "prototype" },
+  { id: "creator.flight-ornithopter-prototype-v1", label: "扑翼飞行（飞行原型）", template: "flight-checkpoint", templateCatalog: "creator",
+    runtime: { id: "city-flight-generic", contractVersion: 1 }, status: "prototype" },
   { id: "creator.flight-ornithopter-v1", label: "扑翼飞行", template: "ornithopter-flight", templateCatalog: "planned",
     runtime: { id: "city-flight-ornithopter", contractVersion: 1 }, status: "planned" },
 ]);

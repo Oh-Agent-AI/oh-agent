@@ -43,7 +43,7 @@ test("creator.flight-checkpoint-v1 registers against a city-flight-generic adapt
 });
 
 test("the planned ornithopter alias stays unregistrable and is marked preset-backed", () => {
-  // ORNITHOPTER_GAME_TYPE_V1 now lives in the app (miamiCatalog.ts), not in this
+  // ORNITHOPTER_GAME_TYPE_V1 now lives in the app catalog, not in this
   // runtime package. The registry rejects planned templates by templateCatalog;
   // validateTemplateLink still enforces that rule for any app-supplied descriptor.
   const planned = { ...FLIGHT_CHECKPOINT_GAME_TYPE_V1, id: "creator.planned-test-v1", templateCatalog: "planned" };

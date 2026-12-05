@@ -49,12 +49,8 @@ import { m as worldUnits } from "./engine/worldScale";
 import { loadCreatorSceneModels } from "./game/activity/creatorSceneModels";
 import { createCreatorLayoutSnapshot } from "./engine/sdk/cityLayoutAdapter";
 import { useCityDrivingPlay } from "./game/useCityDrivingPlay";
+import { ornithopterEntryMessage } from "./game/runtime/ornithopterEntry";
 import { ORNITHOPTER_VEHICLE_PRESET_V1 } from "@oh-agent/city-sdk";
-import { createMiamiActivityEntries } from "./game/runtime/miamiActivityEntries";
-import { createMiamiGameRuntimeRegistry } from "./game/runtime/miamiActivityHost";
-import { CityInteractionRuntime } from "./game/runtime/cityInteractionRuntime";
-import type { GameRuntimeHandleV1, GameRuntimeRegistryV1, GameRuntimeTelemetryV1 } from "@agent-vitals/city-game-runtime";
-import type { MiamiActivityIdV1 } from "./game/runtime/miamiLegacyAdapters";
 import { DrivingHud } from "./game/DrivingHud";
 import type { PlayTarget } from "./engine/render/playableVehicles";
 import { useRoadAudit } from "./game/useRoadAudit";
@@ -360,10 +356,6 @@ function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; o
   const cinemaRef = useRef(cinema);
   cinemaRef.current = cinema;
   const mechaOpenRef = useRef(false);
-  const miamiRuntimeRegistry = useRef<GameRuntimeRegistryV1 | null>(null);
-  const miamiHandles = useRef<Partial<Record<MiamiActivityIdV1, GameRuntimeHandleV1>>>({});
-  /** 扑翼原型入口的 typeId 传递（消费后即清空；见 flight command 的 enter）。 */
-  const requestedFlightTypeRef = useRef<string | null>(null);
   const filmRef = useRef(!!experience.film);
   filmRef.current = !!experience.film;
   const busyRef = useRef(experience.busy);
@@ -593,22 +585,26 @@ function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; o
     const engine = engineRef.current;
     engine?.stopCinematic(); engine?.setLabelsVisible(labels); setCinema(false);
   };
+  /** 扑翼原型入口（Shift+O / 悬浮按钮）：PR-08 闭包删除后直连 preset 驱动的
+   * 通用飞行练习（creator.flight-ornithopter-prototype-v1 已重建为 creator/
+   * flight-checkpoint + city-flight-generic，宿主注册表缝不再参与启动）。 */
+  const enterOrnithopterPrototype = () => {
+    void (async () => {
+      try {
+        const ok = await gameRef.current.enterVehiclePractice(ORNITHOPTER_VEHICLE_PRESET_V1);
+        setStatus(ornithopterEntryMessage(ok, ok ? null : "entry_rejected"));
+      } catch (error) {
+        setStatus(ornithopterEntryMessage(false, error));
+      }
+    })();
+  };
   const playRef = useRef<(target: PlayTarget) => void>(() => {});
   playRef.current = (target) => {
-    if (target.kind === "mecha") { void startMiamiActivity("mecha"); return; }
+    if (target.kind === "mecha") { openMechaRef.current(null); return; }
     if (sceneActivityBlocker !== null) return;
     experience.setOptions(false); experience.clearSelection();
-    if (target.kind === "car") {
-      if (engineRef.current) {
-        void cityInteractionRuntimeRef.current!.launch(engineRef.current, { typeId: "driving", presentation: "exclusive" });
-      }
-      driving.enterAt(target);
-    } else {
-      if (engineRef.current) {
-        void cityInteractionRuntimeRef.current!.launch(engineRef.current, { typeId: "flight", presentation: "exclusive" });
-      }
-      game.enterPracticeFrom(target);
-    }
+    if (target.kind === "car") driving.enterAt(target);
+    else game.enterPracticeFrom(target);
   };
   planRepairActive.current = planRepair.state.active;
   const appliedWindow = useRef<number | null>(null);
@@ -1088,7 +1084,7 @@ function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; o
       case "city.labels": engine?.setLabelsVisible(!labels); setLabels(!labels); break;
       case "city.reset": engine?.resetView(); break;
       case "city.cinema":
-        if (cinema) stopMiamiActivity("cinema"); else void startMiamiActivity("cinema");
+        if (cinema) exitMiamiCinema(); else enterMiamiCinema();
         break;
       case "city.photo": void experience.photo(); break;
       case "city.film": void experience.exportFilm(); break;
@@ -1101,16 +1097,15 @@ function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; o
         if (planRepair.state.active) planRepair.exit(); else planRepair.enter();
         break;
       case "city.car":
-        if (driving.active) stopMiamiActivity("driving");
-        else if (sceneReady) void startMiamiActivity("driving");
+        if (driving.active) drivingRef.current.exit();
+        else if (sceneReady) { experience.setOptions(false); experience.clearSelection(); drivingRef.current.enter(); }
         break;
       case "city.mecha":
         if (!mechaEntryEnabled && !mechaOpen) throw new Error("mecha_unavailable");
-        if (mechaOpen) stopMiamiActivity("mecha"); else void startMiamiActivity("mecha");
+        if (mechaOpen) exitMecha(); else openMechaRef.current(null);
         break;
       case "city.game":
-        if (game.active) stopMiamiActivity("flight");
-        else void startMiamiActivity("flight");
+        if (game.active) gameRef.current.exit(); else gameRef.current.enterPractice();
         break;
       default: throw new Error("command_unavailable");
     }
@@ -1127,95 +1122,16 @@ function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; o
   const sceneMessage = presentation.caption === "failure"
     ? citySceneFailureMessage(sceneFailure ?? { surface: "webgl", code: "webgl_context_unavailable", summarySafe: true })
     : presentation.caption === "data-unavailable" || presentation.caption === "empty-note" ? status : null;
-  const cityInteractionRuntimeRef = useRef<CityInteractionRuntime | null>(null);
-  if (!cityInteractionRuntimeRef.current) cityInteractionRuntimeRef.current = new CityInteractionRuntime();
-  if (!miamiRuntimeRegistry.current) {
-    const telemetry = (status: GameRuntimeTelemetryV1["status"], reason: string | null = null, counters: Readonly<Record<string, number>> = {}, metrics: Readonly<Record<string, number>> = {}): GameRuntimeTelemetryV1 =>
-      ({ status, tick: 0, counters, metrics, reason });
-    const entries = createMiamiActivityEntries({
-      flight: {
-        enter: () => {
-          // 扑翼原型入口改由 VehicleProfileV1 preset 驱动（2026-11-15 泛化切片）：
-          // registry 的 flight entry 拿不到 typeId，CityApp 把本次请求放进 ref，
-          // 命令消费后立即清空；普通 miami.flight-v1 仍走 legacy 入口，行为逐位不变。
-          const requested = requestedFlightTypeRef.current;
-          requestedFlightTypeRef.current = null;
-          return requested?.includes("-prototype-")
-            ? gameRef.current.enterVehiclePractice(ORNITHOPTER_VEHICLE_PRESET_V1)
-            : gameRef.current.enterPractice();
-        },
-        exit: () => gameRef.current.exit(), active: () => gameRef.current.active,
-        telemetry: () => { const snapshot = gameRef.current.snapshot; return telemetry(gameRef.current.active ? "running" : "ready", snapshot?.controller.error ? "game_runtime_error" : null,
-          {}, { speed: snapshot?.telemetry?.speed ?? 0, altitude: snapshot?.telemetry?.altitude ?? 0 }); },
-      },
-      driving: {
-        enter: () => { experience.setOptions(false); experience.clearSelection(); return drivingRef.current.enter(); },
-        exit: () => drivingRef.current.exit(), active: () => drivingRef.current.active,
-        telemetry: () => telemetry(drivingRef.current.active ? "running" : "ready", null, { completed: drivingRef.current.race?.completed ?? 0 },
-          { speed: drivingRef.current.race?.elapsedSeconds ?? 0 }),
-      },
-      mecha: {
-        enter: () => openMechaRef.current(null), exit: () => exitMecha(), active: () => mechaOpenRef.current,
-        telemetry: () => telemetry(mechaOpenRef.current ? "running" : "ready"),
-      },
-      cinema: {
-        enter: () => enterMiamiCinema(), exit: () => exitMiamiCinema(), active: () => cinemaRef.current,
-        telemetry: () => telemetry(cinemaRef.current ? "running" : "ready"),
-      },
-    });
-    miamiRuntimeRegistry.current = createMiamiGameRuntimeRegistry(entries);
-  }
-
-  async function startMiamiActivity(activity: MiamiActivityIdV1, typeId = `miami.${activity}-v1`): Promise<void> {
-    const registry = miamiRuntimeRegistry.current;
-    if (!registry) { setStatus("游戏运行时尚未就绪。"); return; }
-    try {
-      if (typeId.includes("-prototype-")) requestedFlightTypeRef.current = typeId;
-      if (!engineRef.current) { setStatus("城市运行时尚未就绪。"); return; }
-      await cityInteractionRuntimeRef.current!.launch(engineRef.current, {
-        typeId,
-        presentation: "exclusive",
-      });
-      const runtime = registry.resolve(typeId, 1);
-      const prepared = await runtime.prepare();
-      if (!prepared.ok) { setStatus(`无法进入${activity}：${prepared.failure.code}`); return; }
-      miamiHandles.current[activity] = prepared.value;
-      if (typeId.includes("-prototype-")) setStatus("已进入扑翼飞行原型（preset 驱动）。");
-    } catch (error) {
-      requestedFlightTypeRef.current = null;
-      setStatus(`无法进入${activity}：${error instanceof Error ? error.message : "unknown"}`);
-    }
-  }
-  function stopMiamiActivity(activity: MiamiActivityIdV1): void {
-    const handle = miamiHandles.current[activity];
-    if (handle) {
-      delete miamiHandles.current[activity];
-      handle.dispose();
-      return;
-    }
-    // Activities can be exited by Esc/retry panels before the registry handle
-    // is installed; keep the old direct exit as a safe fallback.
-    if (activity === "flight") gameRef.current.exit();
-    else if (activity === "driving") drivingRef.current.exit();
-    else if (activity === "mecha") exitMecha();
-    else exitMiamiCinema();
-  }
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!event.shiftKey || event.key.toLowerCase() !== "o" || event.repeat) return;
       if (gameRef.current.active || drivingRef.current.active || mechaOpenRef.current || cinemaRef.current) return;
       event.preventDefault();
-      void startMiamiActivity("flight", "creator.flight-ornithopter-prototype-v1");
+      enterOrnithopterPrototype();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  useEffect(() => {
-    if (!game.active) delete miamiHandles.current.flight;
-    if (!driving.active) delete miamiHandles.current.driving;
-    if (!mechaOpen) delete miamiHandles.current.mecha;
-    if (!cinema) delete miamiHandles.current.cinema;
-  }, [game.active, driving.active, mechaOpen, cinema]);
 
   return cityView((
     <section className="city-app" aria-label="Agent City">
@@ -1258,7 +1174,7 @@ function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; o
       }} onAvailability={reportMechaAvailability} />}
       {sceneActivityBlocker === null && sceneReady && <MonsterWorldMarkers engine={engineRef.current} encounters={encounterState.encounters} language={language} onEnter={openMecha} />}
       {sceneReady && !boot && sceneActivityBlocker === null && (
-        <button type="button" className="city-prototype-launch" onClick={() => { void startMiamiActivity("flight", "creator.flight-ornithopter-prototype-v1"); }}>
+        <button type="button" className="city-prototype-launch" onClick={enterOrnithopterPrototype}>
           扑翼原型
         </button>
       )}

@@ -518,7 +518,7 @@ function fakeEngine() {
 }
 // W02: keep the existing Flight model while allowing standalone, independently owned aircraft.
 {
-  const { createAircraftModel } = load("packages/agent-vitals-asset-runtime/src/createAircraftModel.ts", { document: documentShim });
+  const { createAircraftModel } = load("packages/agent-vitals-asset-runtime/src/engine/assets/createAircraftModel.ts", { document: documentShim });
   const { FlightVisuals } = load("game/FlightVisuals.ts", { document: documentShim });
   const { flightParamsFor, initialSimState } = load("game/FlightSimulation.ts");
   const params = flightParamsFor(600);
@@ -572,7 +572,7 @@ function fakeEngine() {
     },
   });
   const factoryDocument = { createElement: () => ({ width: 1, height: 1, getContext: () => recordingContext }) };
-  const { createSceneFactoryModel } = load("packages/agent-vitals-asset-runtime/src/sceneAssetFactories.ts", { document: factoryDocument });
+  const { createSceneFactoryModel } = load("packages/agent-vitals-asset-runtime/src/engine/assets/sceneAssetFactories.ts", { document: factoryDocument });
   const { OFFICIAL_ASSET_FACTORIES_V1 } = await import("../packages/agent-vitals-city-sdk/dist/index.js");
   const { id, version, digest, boundsMeters } = OFFICIAL_ASSET_FACTORIES_V1.find(asset => asset.id === "official.aircraft.biplane");
   const ref = { kind: "factory", id, version, digest, params: { radiusMeters: 1.5, color: "#2288cc" } };

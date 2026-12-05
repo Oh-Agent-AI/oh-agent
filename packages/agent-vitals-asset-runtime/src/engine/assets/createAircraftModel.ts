@@ -12,7 +12,7 @@
  */
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { createRenderCanvas, renderContext2D, type RenderCanvas, type RenderContext2D } from "./renderCanvas";
+import { createRenderCanvas, renderContext2D, type RenderCanvas, type RenderContext2D } from "../renderCanvas";
 
 const RIM_COLOR = new THREE.Color("#ffeebb");
 

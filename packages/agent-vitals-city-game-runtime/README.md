@@ -16,23 +16,18 @@ separate from `@oh-agent/city-sdk`:
   unknown types and version drift with stable codes.
 - `GameRuntimeV1` / `GameRuntimeHandleV1` interfaces.
 - Ports: scene, input, audio, clock, activity.
-- `BUILTIN_ACTIVITY_TEMPLATE_IDS`: the shared allowlist of built-in template IDs.
-  The Miami catalog descriptors live in the app (`apps/agent-city/ui/src/game/runtime/miamiCatalog.ts`),
-  not in this package; only the template IDs used by registry validation remain here.
 - `FLIGHT_CHECKPOINT_GAME_TYPE_V1`: the generic Creator flight game type descriptor
   (creator.flight-checkpoint-v1 / city-flight-generic).
 - `templateCatalog` lockstep: `creator` templates must exist in
-  `CREATOR_TEMPLATES_V1`, `builtin` templates must exist in
-  `BUILTIN_ACTIVITY_TEMPLATE_IDS`, and `planned` descriptors are rejected by
-  the registry until their template lands.
+  `CREATOR_TEMPLATES_V1`; `planned` descriptors are rejected until their template lands;
+  `builtin` descriptors fail closed because built-in games are installed sealed bundles,
+  not runtime-registry entries. No Miami descriptors or host-driven adapters are exported.
 
 ## App-side content (migrated out 2026-12-03)
 
-- `miamiCatalog.ts`: Miami activity descriptors (flight/driving/mecha/cinema),
-  ornithopter prototype/planned descriptors, and the deprecated alias.
-- `miamiLegacyAdapters.ts`: `createMiamiLegacyRegistry(host)` wraps the four
-  Miami activities as host-driven adapters delegating to
-  `MiamiLegacyActivityHostV1.enter`. The SDK never double-steps them.
+- `builtinActivityCatalog.ts`: app-owned Miami activity descriptors and the
+  preset-driven ornithopter prototype/planned descriptors. The registry is the
+  source of sealed game bindings; this package does not consume the app catalog.
 
 ## Not implemented yet
 

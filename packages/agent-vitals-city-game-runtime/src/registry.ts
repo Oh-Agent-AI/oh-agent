@@ -1,19 +1,20 @@
 import { CREATOR_TEMPLATES_V1, validateGameTypeDescriptorV1, type GameTypeDescriptorV1 } from "@oh-agent/city-sdk";
 import { GameRuntimeError } from "./errors";
-import { BUILTIN_ACTIVITY_TEMPLATE_IDS } from "./builtin";
 import type { GameRuntimeV1, RegisteredGameRuntimeV1 } from "./types";
 
 const CREATOR_TEMPLATE_IDS = new Set(CREATOR_TEMPLATES_V1.map(template => template.id));
-const BUILTIN_TEMPLATE_IDS = new Set<string>(Object.values(BUILTIN_ACTIVITY_TEMPLATE_IDS));
 
 /** `template` must resolve to the catalog named by `templateCatalog`. A planned
- * template is deliberately unregistrable until its Creator template lands. */
+ * template is deliberately unregistrable until its Creator template lands. The
+ * `builtin` catalog fails closed (PR-08): built-in games are installed sealed
+ * bundles served through the builtin-games registry and are never runtime
+ * registry entries, so no built-in template is registrable here anymore. */
 export function validateTemplateLink(descriptor: GameTypeDescriptorV1): string | null {
   if (descriptor.templateCatalog === "planned") return `Game type ${descriptor.id} uses a planned template and cannot be registered yet.`;
   if (descriptor.templateCatalog === "creator") {
     return CREATOR_TEMPLATE_IDS.has(descriptor.template) ? null : `Creator template ${descriptor.template} is not in CREATOR_TEMPLATES_V1.`;
   }
-  return BUILTIN_TEMPLATE_IDS.has(descriptor.template) ? null : `Built-in template ${descriptor.template} is not in BUILTIN_ACTIVITY_TEMPLATE_IDS.`;
+  return `Game type ${descriptor.id} uses the builtin catalog; built-in games are installed sealed bundles, not runtime registry entries.`;
 }
 
 /** Pure registry: descriptor semantics are validated by city-sdk exactly once;

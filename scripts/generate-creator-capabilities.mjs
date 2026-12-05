@@ -67,8 +67,10 @@ const lengthPrefix = (length) => {
 };
 // Describe reviewed built-ins. Source locations are build inputs and are not part of the public catalog.
 function assetFactoryCatalog() {
-  const engine = path.join(root, "apps/agent-city/ui/src/engine");
-  const assets = path.join(engine, "assets");
+  // 描述文件仍留 engine/assets；实现源已于 PR-1 迁入 asset-runtime。
+  // 旧 source 相对键必须保持不变：普通源为 assets/<file>，../ 源为 <file>。
+  const assets = path.join(root, "apps/agent-city/ui/src/engine/assets");
+  const assetSource = path.join(root, "packages/agent-vitals-asset-runtime/src");
   const lock = JSON.parse(fs.readFileSync(path.join(root, "apps/agent-city/ui/package-lock.json"), "utf8"));
   const entries = fs.readdirSync(assets).filter(name => name.endsWith(".asset.json")).sort().map(name => {
     const descriptor = path.join(assets, name);
@@ -87,8 +89,9 @@ function assetFactoryCatalog() {
       if (typeof source !== "string" || path.isAbsolute(source) || !source.endsWith(".ts")) {
         throw new Error(`Factory ${name} has an invalid local source.`);
       }
-      const file = fs.realpathSync(path.resolve(assets, source));
-      const relative = path.relative(fs.realpathSync(engine), file);
+      const relative = source.startsWith("../") ? source.slice(3) : path.join("assets", source);
+      const sourcePath = source.startsWith("../") ? path.join("engine", source.slice(3)) : path.join("engine/assets", source);
+      const file = fs.realpathSync(path.resolve(assetSource, sourcePath));
       if (relative.startsWith("..") || path.isAbsolute(relative)) throw new Error(`Factory ${name} source is outside the engine.`);
       add(`source:${relative.split(path.sep).join("/")}`, fs.readFileSync(file));
     }
