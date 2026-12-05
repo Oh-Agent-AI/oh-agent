@@ -70,7 +70,7 @@ fn save_receipt(tx: &rusqlite::Transaction<'_>, operation: &str, hash: &str, res
     Ok(())
 }
 
-fn current_city_revision(db: &Connection, city_id: &str) -> Result<u64, &'static str> {
+pub(crate) fn current_city_revision(db: &Connection, city_id: &str) -> Result<u64, &'static str> {
     let (revision, raw) = db.query_row("SELECT revision,document_json FROM creator_cities WHERE city_id=?1", [city_id],
         |row| Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?))).optional().map_err(|_| "creator_store_unavailable")?
         .ok_or("creator_city_not_found")?;

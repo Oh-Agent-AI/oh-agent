@@ -25,3 +25,5 @@
 - 合并后验证通过：City/Studio typecheck 与构建、runtime 12/12、city-sdk 194/194、asset-runtime 16/16、Studio 166/166、City fast 34 项、四组整城 golden（逐字节一致）、飞行会话、Asset Stage WebGL、games 纵向切片 4/4；Host `preset_games` 10 项、`creator_code_game` 16 项、`city_game_install` 9 项、`game_storage` 7 项、`embedded_city_sdk` 9 项；边界守卫 0 新增。两个分支已推送到 origin。
 - 后续修复 `f9221202`：在合并结果上重算 Cinema/Driving 模板摘要，`generate-creator-capabilities.mjs --check` 通过，SDK 194/194、Studio 166/166 通过；这次只修复生成合同，不把它当作独立玩法验收。
 - **仍未完成**：真实桌面四游戏运行与 Living World 卸载隔离验收、Workspace WS01/WS02、PROC-03+，以及最终 dev 合并。当前默认预置列表仍为空，不能用本次合并与测试通过替代正式可玩性验收。
+
+- 正式安装 Run 身份准备：Host 内部新增基于安装记录解析 game/build 并核验 sealed 构建、城市 revision 与安装状态的路径，Run 记录新增可空 installation_id（旧数据迁移保留）；隔离测试覆盖跨 City、revision 冲突、禁用、篡改与正常停止。`city_runtime` 11 项、`preset_games` 10 项、`city_game_install` 9 项、`creator_code_game` 16 项通过（最终禁用路径另重跑关联测试通过）。这是未接入 IPC/UI 的准备代码，不签发权限或冻结可执行字节；旧 run 入口仍存在，不构成生产安全门禁或完整玩法。后续必须设计授权与运行快照后接线，并复核迁移并发、失败恢复及正式构建。

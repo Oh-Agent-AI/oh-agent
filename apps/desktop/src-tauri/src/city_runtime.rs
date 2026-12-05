@@ -22,7 +22,7 @@ pub(crate) fn migrate(db: &Connection) -> Result<(), &'static str> {
     );
     CREATE TABLE IF NOT EXISTS city_game_runs (
         run_id TEXT PRIMARY KEY, city_instance_id TEXT NOT NULL, city_id TEXT NOT NULL,
-        game_id TEXT NOT NULL, player_id TEXT NOT NULL, build_id TEXT,
+        game_id TEXT NOT NULL, player_id TEXT NOT NULL, build_id TEXT, installation_id TEXT,
         status TEXT NOT NULL, active_slot TEXT UNIQUE, created_at_ms INTEGER NOT NULL,
         expires_at_ms INTEGER NOT NULL, finished_at_ms INTEGER
     );
@@ -32,6 +32,13 @@ pub(crate) fn migrate(db: &Connection) -> Result<(), &'static str> {
     CREATE TABLE IF NOT EXISTS city_story_playtest_completions (
         run_id TEXT PRIMARY KEY, action TEXT NOT NULL, result_json TEXT NOT NULL
     );").map_err(|_| "creator_store_unavailable")?;
+    let has_installation_id = {
+        let mut statement = db.prepare("PRAGMA table_info(city_game_runs)").map_err(|_| "creator_store_unavailable")?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(1)).map_err(|_| "creator_store_unavailable")?;
+        let columns = rows.collect::<Result<Vec<_>, _>>().map_err(|_| "creator_store_unavailable")?;
+        columns.iter().any(|column| column == "installation_id")
+    };
+    if !has_installation_id { db.execute("ALTER TABLE city_game_runs ADD COLUMN installation_id TEXT", []).map_err(|_| "creator_store_unavailable")?; }
     // Story Fork 表（RFC §13.1）：与 city_preview_clocks 对称的 Story 侧私有命名空间。
     crate::story_store::migrate_story_forks(db)
 }
@@ -205,15 +212,35 @@ pub(crate) fn start_run(home: &Path, city_instance: &str, payload: &Value) -> Re
 }
 
 fn start_run_at(home: &Path, city_instance: &str, payload: &Value, now: u64) -> Result<Value, &'static str> {
-    start_scoped_run_at(home, city_instance, payload, now, None)
+    start_scoped_run_at(home, city_instance, payload, now, None, None)
 }
 
 pub(crate) fn start_preview_run(home: &Path, preview_id: &str, payload: &Value) -> Result<Value, &'static str> {
     let player_id = new_id("preview-player-")?;
-    start_scoped_run_at(home, preview_id, payload, now_ms(), Some(player_id))
+    start_scoped_run_at(home, preview_id, payload, now_ms(), Some(player_id), None)
 }
 
-fn start_scoped_run_at(home: &Path, city_instance: &str, payload: &Value, now: u64, preview_player: Option<String>) -> Result<Value, &'static str> {
+struct InstalledRunBinding { installation_id: String, city_id: String, game_id: String, build_id: String, city_revision: u64 }
+
+/// A formal installed run is derived from the persisted installation, never
+/// from a client-supplied game/build identity. No permissions are granted here.
+pub(crate) fn start_installed_run(home: &Path, city_instance: &str, payload: &Value) -> Result<Value, &'static str> {
+    let installation_id = required(payload, "installationId")?;
+    let city_id = required(payload, "cityId")?;
+    let city_revision = payload.get("expectedCityRevision").and_then(Value::as_u64).ok_or("game_argument_invalid")?;
+    let db = database(home)?;
+    let (game_id, build_id): (String, String) = db.query_row(
+        "SELECT game_id,build_id FROM city_game_installations WHERE installation_id=?1 AND city_id=?2 AND status='installed'",
+        params![installation_id,city_id], |row| Ok((row.get(0)?,row.get(1)?)),
+    ).optional().map_err(|_| "creator_store_unavailable")?.ok_or("city_game_installation_not_found")?;
+    let manifest = crate::creator_code_game::sealed_build_manifest(home, &build_id)?;
+    if manifest.get("gameId").and_then(Value::as_str) != Some(game_id.as_str()) { return Err("game_package_integrity_failed"); }
+    let binding = InstalledRunBinding { installation_id: installation_id.to_owned(), city_id: city_id.to_owned(), game_id, build_id, city_revision };
+    let request = json!({"cityId":binding.city_id,"gameId":binding.game_id,"buildId":binding.build_id});
+    start_scoped_run_at(home, city_instance, &request, now_ms(), None, Some(&binding))
+}
+
+fn start_scoped_run_at(home: &Path, city_instance: &str, payload: &Value, now: u64, preview_player: Option<String>, installed: Option<&InstalledRunBinding>) -> Result<Value, &'static str> {
     let city_id = required(payload, "cityId")?;
     let game_id = required(payload, "gameId")?;
     let build_id = payload.get("buildId").and_then(Value::as_str).filter(|value| valid_id(value));
@@ -228,6 +255,12 @@ fn start_scoped_run_at(home: &Path, city_instance: &str, payload: &Value, now: u
     let player_kind = if is_preview { "preview" } else { "local-profile" };
     let run_id = new_id("game-run")?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_| "creator_store_unavailable")?;
+    if let Some(binding) = installed {
+        if crate::city_game_install::current_city_revision(&tx, &binding.city_id)? != binding.city_revision { return Err("creator_city_revision_conflict"); }
+        let current = tx.query_row("SELECT 1 FROM city_game_installations WHERE installation_id=?1 AND city_id=?2 AND game_id=?3 AND build_id=?4 AND status='installed'",
+            params![binding.installation_id,binding.city_id,binding.game_id,binding.build_id], |_| Ok(())).optional().map_err(|_| "creator_store_unavailable")?;
+        if current.is_none() { return Err("city_game_installation_not_found"); }
+    }
     let story_binding = if let Some(story_run_id) = story_run_id {
         let story_id: String = tx.query_row(
             "SELECT story_id FROM story_runs WHERE story_run_id=?1 AND player_id=?2 AND city_id=?3 AND status='active'",
@@ -235,9 +268,9 @@ fn start_scoped_run_at(home: &Path, city_instance: &str, payload: &Value, now: u
         ).optional().map_err(|_| "creator_store_unavailable")?.ok_or("story_run_not_active")?;
         Some((story_id, story_run_id))
     } else { None };
-    tx.execute("INSERT INTO city_game_runs(run_id,city_instance_id,city_id,game_id,player_id,build_id,status,active_slot,created_at_ms,expires_at_ms)
-        VALUES (?1,?2,?3,?4,?5,?6,'active',?2,?7,?8)",
-        params![run_id,city_instance,city_id,game_id,player_id,build_id,now,now + RUN_TTL_MS])
+    tx.execute("INSERT INTO city_game_runs(run_id,city_instance_id,city_id,game_id,player_id,build_id,status,active_slot,created_at_ms,expires_at_ms,installation_id)
+        VALUES (?1,?2,?3,?4,?5,?6,'active',?2,?7,?8,?9)",
+        params![run_id,city_instance,city_id,game_id,player_id,build_id,now,now + RUN_TTL_MS,installed.map(|binding| binding.installation_id.as_str())])
         .map_err(|error| if matches!(error, rusqlite::Error::SqliteFailure(_, _)) { "game_activity_busy" } else { "creator_store_unavailable" })?;
     if let Some((story_id, story_run_id)) = &story_binding {
         tx.execute("INSERT INTO city_game_story_bindings(run_id,story_id,story_run_id) VALUES (?1,?2,?3)",
@@ -248,6 +281,7 @@ fn start_scoped_run_at(home: &Path, city_instance: &str, payload: &Value, now: u
     if is_preview { read_preview_clock_at(home, city_instance, city_id, now)?; } else { read_clock_at(home, city_id, now)?; }
     let mut result = json!({"runId":run_id,"cityId":city_id,"gameId":game_id,"playerScope":{"playerId":player_id,"kind":player_kind},
         "status":"active","expiresAtMs":now + RUN_TTL_MS});
+    if let Some(binding) = installed { result["installationId"] = json!(binding.installation_id); result["buildId"] = json!(binding.build_id); }
     if let Some((story_id, story_run_id)) = story_binding {
         result["storyId"] = json!(story_id);
         result["storyRunId"] = json!(story_run_id);
@@ -478,6 +512,17 @@ pub(crate) fn story_evidence(home: &Path, run_id: &str) -> Result<Value, &'stati
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn run_migration_preserves_existing_rows_and_is_repeatable() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE city_game_runs (run_id TEXT PRIMARY KEY, city_instance_id TEXT NOT NULL, city_id TEXT NOT NULL, game_id TEXT NOT NULL, player_id TEXT NOT NULL, build_id TEXT, status TEXT NOT NULL, active_slot TEXT UNIQUE, created_at_ms INTEGER NOT NULL, expires_at_ms INTEGER NOT NULL, finished_at_ms INTEGER);
+            INSERT INTO city_game_runs VALUES ('old-run','city-instance','city-one','game-one','player-one',NULL,'stopped',NULL,1,2,2);").unwrap();
+        migrate(&db).unwrap();
+        migrate(&db).unwrap();
+        let row: (String, Option<String>) = db.query_row("SELECT status,installation_id FROM city_game_runs WHERE run_id='old-run'", [], |row| Ok((row.get(0)?,row.get(1)?))).unwrap();
+        assert_eq!(row, ("stopped".to_owned(), None));
+    }
 
     fn home() -> std::path::PathBuf {
         static NEXT_ID: AtomicUsize = AtomicUsize::new(0);

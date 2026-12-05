@@ -455,8 +455,27 @@ mod tests {
         assert_eq!(committed["buildId"], build_id);
         let listed = crate::city_game_install::list(&fixture.home, &json!({"cityId":city["cityId"]})).unwrap();
         assert_eq!(listed["installations"][0]["buildId"], build_id);
+        let installation_id = committed["installationId"].as_str().unwrap();
+        let city_id = city["cityId"].as_str().unwrap();
+        let revision = city["revision"].as_u64().unwrap();
+        let launch = json!({"installationId":installation_id,"cityId":city_id,"expectedCityRevision":revision});
+        let foreign = json!({"installationId":installation_id,"cityId":"city-other","expectedCityRevision":revision});
+        assert_eq!(crate::city_runtime::start_installed_run(&fixture.home, "city-instance", &foreign).unwrap_err(), "city_game_installation_not_found");
+        let stale = json!({"installationId":installation_id,"cityId":city_id,"expectedCityRevision":revision+1});
+        assert_eq!(crate::city_runtime::start_installed_run(&fixture.home, "city-instance", &stale).unwrap_err(), "creator_city_revision_conflict");
+        let run = crate::city_runtime::start_installed_run(&fixture.home, "city-instance", &launch).unwrap();
+        assert_eq!(run["installationId"], installation_id);
+        assert_eq!(run["buildId"], build_id);
+        assert_eq!(run["gameId"], "preset.city");
+        let stored_id: String = database(&fixture.home).unwrap().query_row("SELECT installation_id FROM city_game_runs WHERE run_id=?1", [run["runId"].as_str().unwrap()], |row| row.get(0)).unwrap();
+        assert_eq!(stored_id, installation_id);
+        assert_eq!(crate::city_runtime::stop_run(&fixture.home, "city-instance", &json!({"runId":run["runId"]})).unwrap()["status"], "stopped");
+        database(&fixture.home).unwrap().execute("UPDATE city_game_installations SET status='disabled' WHERE installation_id=?1", [installation_id]).unwrap();
+        assert_eq!(crate::city_runtime::start_installed_run(&fixture.home, "city-instance", &launch).unwrap_err(), "city_game_installation_not_found");
+        database(&fixture.home).unwrap().execute("UPDATE city_game_installations SET status='installed' WHERE installation_id=?1", [installation_id]).unwrap();
         std::fs::write(cas_build_dir(&fixture.home, &build_id).join("game.js"), b"tampered").unwrap();
         assert!(crate::creator_code_game::studio_builds(&fixture.home, 20).unwrap()["builds"].as_array().unwrap().is_empty());
+        assert_eq!(crate::city_runtime::start_installed_run(&fixture.home, "city-instance", &launch).unwrap_err(), "game_package_integrity_failed");
     }
 
     #[test]
