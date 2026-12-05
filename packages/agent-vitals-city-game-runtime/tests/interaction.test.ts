@@ -122,6 +122,12 @@ test("InteractionRouter fails closed on revision, permission and installation st
     () => router.launch(request, access, { ...grant, status: "revoked" }),
     /permission denied/,
   );
+  registry.register(installation({ installationId: "another-game", gameId: "community.other" }));
+  await assert.rejects(() => router.launch(request, access, { ...grant, installationId: "another-game" }), /different game installation/);
+  registry.register(installation({ installationId: "another-installation", gameVersion: "2.0.0" }));
+  await router.launch(request, access, grant);
+  await assert.rejects(() => router.launch(request, access, { ...grant, status: "revoked" }), /permission denied/);
+  await assert.rejects(() => router.launch(request, access, { ...grant, installationId: "another-installation" }), /already bound/);
   const revoked = setup("revoked");
   await assert.rejects(() => revoked.router.launch(request, revoked.access, revoked.grant), /is revoked/);
 });

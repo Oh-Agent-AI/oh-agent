@@ -49,6 +49,27 @@ function host(permissions = ["world.read", "ui.hud", "entities.write.owned", "in
   });
 }
 
+test("V2 enforces the current grant on delegated input, HUD, entity and audio APIs", async () => {
+  const declared = ["world.read", "input.read", "ui.hud", "entities.write.owned", "audio.play.assets"] as const;
+  const game = manifest(declared);
+  const grant: HostGrantV1 = {
+    installationId: "installation-v2", runId: "run-v2", grantedPermissions: ["world.read"], status: "active",
+  };
+  const runtime = new CodeGameHostV2({
+    manifest: game, world: createSnapshotWorldAPIV2(compileWorldFixtureV1()), seed: 42,
+    runId: grant.runId, access: createGameAccessV1(game, ["world.snapshot"], grant), grant,
+  });
+  await runtime.prepare({ id: game.gameId, setup(ctx) {
+    const permissionDenied = { code: "game_permission_denied" };
+    assert.equal(ctx.world.header().cityId, "city-fixture");
+    assert.throws(() => ctx.input.actions(), permissionDenied);
+    assert.throws(() => ctx.ui.setHud({ score: 0 }), permissionDenied);
+    assert.throws(() => ctx.entities.spawn("cube", { position: [0, 0, 0] }), permissionDenied);
+    assert.throws(() => ctx.audio.play("local-sound"), permissionDenied);
+  } });
+  await runtime.dispose();
+});
+
 test("V2 runs a synchronous setup and one async onStart to completion", async () => {
   const events: string[] = [];
   const game = host();

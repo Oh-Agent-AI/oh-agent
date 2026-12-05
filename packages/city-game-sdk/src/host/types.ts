@@ -8,6 +8,7 @@ import type {
   WorldBoundsV1,
   WorldObjectV1,
 } from "../api/types";
+import type { GamePermissionV1 } from "../protocol/permissions";
 import type { EntityIdV1 } from "../protocol/ids";
 import type { CodeGameManifestV1 } from "../protocol/manifest";
 
@@ -57,6 +58,8 @@ export type CodeGameHostOptionsV1 = Readonly<{
   nowMs?: () => number;
   render?: RenderPortV1;
   hudByteLimit?: number;
+  /** Additional Host authorization for every invocation on a delegated capability. */
+  authorizePermission?: (permission: GamePermissionV1) => void;
 }>;
 
 export type GameTelemetryV1 = Readonly<{

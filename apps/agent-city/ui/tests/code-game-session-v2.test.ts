@@ -171,3 +171,51 @@ test("V2 session stops on world lease invalidation", async () => {
   assert.equal(run.isDisposed, true);
   assert.equal(sceneFake.state.released, 1);
 });
+
+
+test("V2 preparation times out, releases late resources, and allows retry", async () => {
+  const sceneFake = scene();
+  const activity = coordinator();
+  let resumeAcquire: (() => void) | undefined;
+  let signal: AbortSignal | undefined;
+  const port: CodeGameScenePortV1<Visual> = {
+    async acquireResult(_selection, _runId, abort) {
+      signal = abort;
+      await new Promise<void>((resolve) => { resumeAcquire = resolve; });
+      return sceneFake.port.acquireResult();
+    },
+  };
+  const render = renderer();
+  const settings = { ...options(), coordinator: activity.coordinator, createRender: render.factory };
+  await assert.rejects(CodeGameRunV2.start({ ...settings, scenePort: port, preparationTimeoutMs: 10 }),
+    { code: "game_execution_timeout" });
+  assert.equal(signal?.aborted, true);
+  assert.equal(activity.state.activated, 0);
+  assert.equal(activity.state.released, 1);
+  resumeAcquire?.();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(sceneFake.state.released, 1);
+  const run = await CodeGameRunV2.start({ ...settings, scenePort: scene().port });
+  assert.equal(activity.state.activated, 1);
+  await run.stop();
+});
+
+test("V2 disposes a renderer that resolves after the preparation deadline", async () => {
+  const sceneFake = scene();
+  const activity = coordinator();
+  const render = renderer();
+  let resumeRender: (() => void) | undefined;
+  await assert.rejects(CodeGameRunV2.start({
+    ...options(), scenePort: sceneFake.port, coordinator: activity.coordinator, preparationTimeoutMs: 10,
+    async createRender(lease) {
+      const resource = await render.factory(lease);
+      await new Promise<void>((resolve) => { resumeRender = resolve; });
+      return resource;
+    },
+  }), { code: "game_execution_timeout" });
+  assert.equal(sceneFake.state.released, 1);
+  assert.equal(activity.state.released, 1);
+  resumeRender?.();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(render.state.disposed, 1);
+});

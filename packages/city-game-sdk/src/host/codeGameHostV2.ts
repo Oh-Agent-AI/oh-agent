@@ -58,6 +58,7 @@ export class CodeGameHostV2 {
       nowMs: options.nowMs,
       render: options.render,
       hudByteLimit: options.hudByteLimit,
+      authorizePermission: (permission) => this.checkPermission(permission),
     });
   }
 
@@ -147,12 +148,13 @@ export class CodeGameHostV2 {
     this.inner.setInput(next);
   }
 
-  private checkPermission(permission: GamePermissionV2): void {
+  private checkPermission(permission: GamePermissionV2, surface = "capability"): void {
+    if (this.controller.signal.aborted) throw new GameSdkError("game_run_cancelled", "The V2 run is cancelled.", "runtime");
     const decision = evaluateGameInvocation(permission, {
       runId: this.runId,
       ...(this.options.playerScope ? { playerScope: this.options.playerScope } : {}),
     }, this.options.access, this.options.grant);
-    if (!decision.ok) throw new GameSdkError("game_permission_denied", `V2 capability access denied: ${decision.reason}.`, "runtime");
+    if (!decision.ok) throw new GameSdkError("game_permission_denied", `V2 ${surface} access denied: ${decision.reason}.`, "runtime");
   }
 
   private async cleanup(): Promise<void> {
@@ -176,7 +178,7 @@ export class CodeGameHostV2 {
 
   private createContext(): GameContextV2 {
     const legacy = this.inner.api;
-    const world = grantCheckedWorld(this.options);
+    const world = grantCheckedWorld(this.options.world, (permission) => this.checkPermission(permission, "world"));
     const story = this.options.story;
     const dialogue = this.options.dialogue;
     const checkedDialogue: DialogueAPIV1 | undefined = dialogue ? {
@@ -300,15 +302,7 @@ function validateDialogueInput(input: Parameters<DialogueAPIV1["open"]>[0]): voi
   }
 }
 
-function grantCheckedWorld(options: CodeGameHostOptionsV2): WorldAPIV2 {
-  const check = (permission: GamePermissionV2): void => {
-    const decision = evaluateGameInvocation(permission, {
-      runId: options.runId,
-      ...(options.playerScope ? { playerScope: options.playerScope } : {}),
-    }, options.access, options.grant);
-    if (!decision.ok) throw new GameSdkError("game_permission_denied", `V2 world access denied: ${decision.reason}.`, "runtime");
-  };
-  const target = options.world;
+function grantCheckedWorld(target: WorldAPIV2, check: (permission: GamePermissionV2) => void): WorldAPIV2 {
   const call = <T>(permission: GamePermissionV2, operation: () => T): T => {
     check(permission);
     return operation();
@@ -321,7 +315,9 @@ function grantCheckedWorld(options: CodeGameHostOptionsV2): WorldAPIV2 {
         ...reader,
         read: async () => {
           check(permission);
-          return reader.read();
+          const bytes = await reader.read();
+          check(permission);
+          return bytes;
         },
       });
     });

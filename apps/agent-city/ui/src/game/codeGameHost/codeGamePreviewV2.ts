@@ -32,6 +32,9 @@ export type CodeGamePreviewStartV2 = Readonly<{
 
 export async function startCodeGamePreviewV2(input: CodeGamePreviewStartV2): Promise<CodeGameRunV2<Object3D>> {
   const definition = defineGameV2(input.definition as Parameters<typeof defineGameV2>[0]);
+  const entry = input.manifest.entries.find((candidate) =>
+    candidate.export === "default" && candidate.presentation.includes(input.manifest.presentation.default));
+  if (!entry) throw new Error("The Code Game does not expose a default export for its default presentation.");
   const view = input.engine.getCitySdkLayoutView();
   const layout = input.engine.currentLayout;
   if (!view || !layout) throw new Error("City layout is not ready.");
@@ -113,7 +116,7 @@ export async function startCodeGamePreviewV2(input: CodeGamePreviewStartV2): Pro
     interactionRevision: snapshot.header.revisions.interactionRevision,
     target: { kind: "world-object", id: "object:preview" },
     gameId: input.manifest.gameId,
-    entry: "default",
+    entry: entry.id,
     presentation: input.manifest.presentation.default,
     playerScope,
   };
