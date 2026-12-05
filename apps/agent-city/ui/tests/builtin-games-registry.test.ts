@@ -22,6 +22,7 @@ import {
 } from "../src/game/runtime/builtinActivityCatalog.ts";
 
 const repoRoot = fileURLToPath(new URL("../../../..", import.meta.url));
+const artifactRoot = process.env.BUILTIN_GAME_ARTIFACT_ROOT;
 const registryJsonPath = path.join(repoRoot, "apps/agent-city/ui/src/game/runtime/builtin-games.json");
 
 // 与 city-game-sdk/scripts/buildArtifact.ts 等价的 canonical JSON（仅测试钉值用；
@@ -76,10 +77,13 @@ test("digests follow the city-sdk canonical sha256 convention and lock the seale
     for (const digest of Object.values(entry.assetDigests)) assert.match(digest, /^sha256:[0-9a-f]{64}$/);
     assert.equal(entry.bundlePath, `${entry.packageDir}/dist/${entry.buildId}/game.js`);
     // digest 锁定：注册表里的 bundleDigest 必须等于 sealed 产物逐字节摘要。
-    const bundleBytes = readFileSync(path.join(repoRoot, entry.bundlePath));
+    const buildRoot = artifactRoot
+      ? path.join(artifactRoot, entry.gameId, entry.buildId)
+      : path.join(repoRoot, entry.packageDir, "dist", entry.buildId);
+    const bundleBytes = readFileSync(path.join(buildRoot, "game.js"));
     assert.equal(`sha256:${sha256Hex(bundleBytes)}`, entry.bundleDigest, `sealed bundle digest must match for ${entry.gameId}`);
     assert.equal(entry.byteLength, bundleBytes.byteLength);
-    const manifest = JSON.parse(readFileSync(path.join(repoRoot, entry.packageDir, "dist", entry.buildId, "manifest.json"), "utf8"));
+    const manifest = JSON.parse(readFileSync(path.join(buildRoot, "manifest.json"), "utf8"));
     assert.equal(`sha256:${sha256Hex(Buffer.from(canonicalJson(manifest)))}`, entry.manifestDigest);
   }
 });

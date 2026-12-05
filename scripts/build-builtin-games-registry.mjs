@@ -12,10 +12,16 @@
 // 重跑 diff 为空。
 //
 // 用法：node scripts/build-builtin-games-registry.mjs
+// BUILTIN_GAME_ARTIFACT_ROOT可指定隔离目录，布局为 <root>/<gameId>/<buildId>。
 
+import { resolve } from "node:path";
 import { buildRegistryEntries, discoverGamePackages, writeRegistryFiles } from "./builtin-games-lib.mjs";
 
-const result = buildRegistryEntries(discoverGamePackages());
+const artifactRoot = process.env.BUILTIN_GAME_ARTIFACT_ROOT;
+const packages = discoverGamePackages().map((game) => artifactRoot
+  ? { ...game, distDir: resolve(artifactRoot, game.gameId) }
+  : game);
+const result = buildRegistryEntries(packages);
 if (!result.ok) {
   for (const line of result.diagnostics) process.stderr.write(`error: ${line}\n`);
   process.exitCode = 1;
