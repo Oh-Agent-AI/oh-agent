@@ -50,7 +50,8 @@
     "react-dom": "^19.3.0",
     "three": "^0.186.1",
     "@oh-agent/miami-flight": "file:../../../games/miami-flight",
-    "@oh-agent/miami-driving": "file:../../../games/miami-driving"
+    "@oh-agent/miami-driving": "file:../../../games/miami-driving",
+    "@agent-vitals/camera-runtime": "file:../../../packages/agent-vitals-camera-runtime"
   },
   "devDependencies": {
     "@babel/parser": "7.29.9",

@@ -10,7 +10,8 @@
   },
   "dependencies": {
     "@oh-agent/city-game-sdk": "file:../../packages/city-game-sdk",
-    "three": "^0.186.1"
+    "three": "^0.186.1",
+    "@agent-vitals/camera-runtime": "file:../../packages/agent-vitals-camera-runtime"
   },
   "exports": {
     ".": "./src/index.ts",
