@@ -92,7 +92,7 @@ function sessionOf(args) {
 
 /** 用显式门（米）合成一个可信布局视图，走与 UI 相同的 mount/plan 校验路径：
  *  这里不发明第二套规则装配，只是把 Agent 给的门摆进一个沙箱布局。 */
-function buildRules(session, gates, capability, slotsHint) {
+function buildRules(session, gates, capability, slotsHint, parameterOverrides) {
   const pack = session.pack;
   const slotNames = Object.keys(pack.slots).filter(name => pack.slots[name]?.kind === "zone");
   if (!slotNames.length) throw new Error("pack_has_no_zone_slots");
@@ -111,7 +111,7 @@ function buildRules(session, gates, capability, slotsHint) {
   const mount = { schemaVersion: 1, mountId: "mcp-sandbox", layout: { kind: "city-layout", id: "mcp-sandbox", version: "1", digest: "mcp-sandbox" },
     game: { kind: "city-minigame", id: pack.id, version: "1", digest: "mcp-sandbox" }, entryAnchorId: "spawn",
     bindings: Object.fromEntries(slotNames.map(name => [name, bindings[name].map(index => `gate-${index}`)])),
-    parameterOverrides: fromRelease ? (fromRelease.parameterOverrides ?? {}) : {} };
+    parameterOverrides };
   const plan = createMountedMiniGamePlan({ view, packageJson: JSON.stringify(pack), mount, gameRef: mount.game, seed: session.seed, capability });
   if (!plan.ok) throw new Error(plan.diagnostics[0]?.code ?? "mini_game_plan_invalid");
   return new MountedMiniGameControllerV1(plan.value, () => {});
@@ -265,7 +265,7 @@ function open(args) {
     const gates = (Array.isArray(gatesInput) ? gatesInput : []).map(gate => ({ x: finite(gate?.x, 0), y: finite(gate?.y, 0),
       z: finite(gate?.z, 0), radius: Math.max(0.5, finite(gate?.radius, 8)) }));
     if (!gates.length) throw new Error("gates_required");
-    session.controller = buildRules(session, gates, gameType === "flight" ? "fly" : "drive", args.bindings);
+    session.controller = buildRules(session, gates, gameType === "flight" ? "fly" : "drive", args.bindings, fromRelease?.parameterOverrides ?? {});
     session.gatesTotal = gates.length;
   }
   sessions.set(session.id, session);
