@@ -12,3 +12,5 @@
 - CAP 相机边界：将 `VehicleChaseCamera` 原样移入私有共享包 `@agent-vitals/camera-runtime`，City 飞行直接引用该包，Driving 旧路径保留兼容 re-export。迁移前后源码 SHA-256 均为 `9c2d8414ccf2561680ddee6a043cdf756d00c9ae242781d0896b0da69335f816`；Driving 包测试 14 项（含 GR-04 物理/连续碰撞/相机 digest）、Flight 包测试 3 项、City typecheck 和 Vite build、`node scripts/verify-city-game-session.mjs` 通过。会话验证出现多个 Three.js 实例与 CJS 弃用提示；本次未核查真实 Desktop 行为或证明最终打包只有一份 Three.js。Camera clearance 的 CollisionIndex 仍在 Driving 包，迁移不代表 Flight 已完全解除对 Driving 的间接依赖。
 
 - 共享相机净空：`cameraCollisionQuery` 迁至 camera runtime 的 `./clearance`，碰撞索引与可承托策略类型直接来自 Game SDK；FlightWorld 不再通过 Driving shim 引用这两项，旧 Driving 导出保留。Driving 14 项测试（包括 GR-04 相机摘要）、City typecheck/build、`verify-city-game-session.mjs` 与 `verify-city-driving-mountable.mjs` 通过；重复 Three.js 与 CJS 弃用提示仍在。该切片未验证真实 Desktop，也不表示所有 Flight/Driving 交叉依赖已消除。
+
+- Three.js 构建去重：City Vite 配置对 `three` 启用 dedupe。相同本地依赖安装状态下，production build 中主场景 chunk 和独立 film worker 的 `WARNING: Multiple instances of Three.js` 标记各由 4 处降为 1 处；两个不同执行上下文各自保留一份。Vite build 通过；Node 会话守卫使用多次隔离打包和 vm，上述配置不覆盖该守卫，警告仍需另行解释，真实 Desktop/GPU 仍待验证。
