@@ -8,7 +8,8 @@
     "src"
   ],
   "exports": {
-    ".": "./src/VehicleChaseCamera.ts"
+    ".": "./src/VehicleChaseCamera.ts",
+    "./clearance": "./src/cameraCollisionQuery.ts"
   },
   "dependencies": {
     "three": "^0.186.1",
