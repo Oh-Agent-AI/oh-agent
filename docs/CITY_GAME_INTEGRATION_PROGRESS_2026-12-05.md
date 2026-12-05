@@ -23,4 +23,5 @@
 
 - `claude/city-game-decouple-phase1@5bafe7db` 已合入集成分支，形成 `b36dabc6`：旧 runtime 适配器与双轨入口删除，`miamiCatalog.ts` 更名为 `builtinActivityCatalog.ts`，Creator capability 与生成产物同步；`enterVehiclePractice` 现在返回明确成功/失败，扑翼入口不再把拒绝显示为已进入。官方飞机 digest 仍为 `sha256:8ea07e4ab470…`，未修改测试 pin。
 - 合并后验证通过：City/Studio typecheck 与构建、runtime 12/12、city-sdk 194/194、asset-runtime 16/16、Studio 166/166、City fast 34 项、四组整城 golden（逐字节一致）、飞行会话、Asset Stage WebGL、games 纵向切片 4/4；Host `preset_games` 10 项、`creator_code_game` 16 项、`city_game_install` 9 项、`game_storage` 7 项、`embedded_city_sdk` 9 项；边界守卫 0 新增。两个分支已推送到 origin。
+- 后续修复 `f9221202`：在合并结果上重算 Cinema/Driving 模板摘要，`generate-creator-capabilities.mjs --check` 通过，SDK 194/194、Studio 166/166 通过；这次只修复生成合同，不把它当作独立玩法验收。
 - **仍未完成**：真实桌面四游戏运行与 Living World 卸载隔离验收、Workspace WS01/WS02、PROC-03+，以及最终 dev 合并。当前默认预置列表仍为空，不能用本次合并与测试通过替代正式可玩性验收。
