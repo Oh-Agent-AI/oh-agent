@@ -579,7 +579,7 @@ pub(crate) fn read_city_scene(home: &Path, city_id: &str, revision: Option<u64>)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     fn scenic_scene() -> Value {
         let catalog: Value = serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/creator/capabilities.json"))).unwrap();
@@ -759,11 +759,11 @@ mod tests {
                 "animation": {"id": "propeller", "version": "1", "enabled": true}}})
     }
 
-    fn scene_ops(id: &str, x: u64) -> Value {
+    pub(crate) fn scene_ops(id: &str, x: u64) -> Value {
         json!([{"op": "scene.object.upsert", "object": plane_object(id, x)}])
     }
 
-    fn receipt_for(preview: &Value) -> Value {
+    pub(crate) fn receipt_for(preview: &Value) -> Value {
         json!({"cityId": preview["cityId"].clone(), "previewId": preview["previewId"].clone(),
             "candidateId": preview["candidateId"].clone(), "baseRevision": preview["baseRevision"].clone(),
             "candidateRevision": preview["candidateRevision"].clone(),

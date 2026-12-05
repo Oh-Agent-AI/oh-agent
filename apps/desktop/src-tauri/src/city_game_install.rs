@@ -71,9 +71,11 @@ fn save_receipt(tx: &rusqlite::Transaction<'_>, operation: &str, hash: &str, res
 }
 
 pub(crate) fn current_city_revision(db: &Connection, city_id: &str) -> Result<u64, &'static str> {
-    let (revision, raw) = db.query_row("SELECT revision,document_json FROM creator_cities WHERE city_id=?1", [city_id],
-        |row| Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?))).optional().map_err(|_| "creator_store_unavailable")?
+    let (revision, raw, archived) = db.query_row("SELECT revision,document_json,
+        EXISTS(SELECT 1 FROM creator_city_archives WHERE city_id=?1) FROM creator_cities WHERE city_id=?1", [city_id],
+        |row| Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?, row.get::<_, bool>(2)?))).optional().map_err(|_| "creator_store_unavailable")?
         .ok_or("creator_city_not_found")?;
+    if archived { return Err("creator_city_already_archived"); }
     let document: Value = serde_json::from_str(&raw).map_err(|_| "creator_store_unavailable")?;
     if document.get("cityId").and_then(Value::as_str) != Some(city_id) || document.get("revision").and_then(Value::as_u64) != Some(revision) {
         return Err("creator_store_corrupt");

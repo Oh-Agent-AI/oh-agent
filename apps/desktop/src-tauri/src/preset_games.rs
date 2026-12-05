@@ -433,6 +433,8 @@ mod tests {
 
     #[test]
     fn preset_build_can_be_confirmed_as_a_city_scoped_installation() {
+        use crate::creator_city_scene_overlay::{commit_city_scene, preview_city_scene, read_city_scene, tests::{receipt_for, scene_ops}};
+
         let fixture = Fixture::new("city-install");
         let (build_id, content_digest) = write_bundle(&fixture.resource, "preset.city", "1.0.0", "export default {};");
         write_registry(&fixture.resource, &[entry_json("preset.city", &build_id, &content_digest)]);
@@ -446,6 +448,16 @@ mod tests {
             "geography":{"generator":"arid-dunes-v1","parameters":{"dunes":{"duneScale":190,"duneAmplitude":11,"orientationDeg":18}}},
             "visuals":{"themeId":"desert"}});
         let city = crate::creator_cities::create_city(&fixture.home, "local", "city-op", "Preset City", 42, &profile).unwrap();
+        let city_id = city["cityId"].as_str().unwrap();
+        let scene = preview_city_scene(&fixture.home, "local", "studio-test", city_id, 0, None, None, &scene_ops("scenic-plane", 30)).unwrap();
+        commit_city_scene(&fixture.home, "local", "studio-test", city_id, scene["candidateId"].as_str().unwrap(), 1,
+            scene["sceneDigest"].as_str().unwrap(), scene["previewId"].as_str().unwrap(), 0, "confirm-scenery", true, &receipt_for(&scene)).unwrap();
+        let city = crate::creator_cities::read_city(&fixture.home, city_id).unwrap();
+        let read_scenery = || read_city_scene(&fixture.home, city_id, None).unwrap();
+        let scenery = read_scenery();
+        assert_eq!(scenery["revision"], 1);
+        assert_eq!(scenery["sceneOverlay"]["scene"]["objects"][0]["id"], "scenic-plane");
+        assert_eq!(scenery["sceneOverlay"]["scene"]["objects"][0]["components"]["motion"]["kind"], "orbit");
         let request = json!({"buildId":build_id,"targetCityId":city["cityId"],"expectedCityRevision":city["revision"],
             "operationId":"preview-op","runAfterInstall":false,"replaceCurrentView":false,"allowOfficialStoryWrites":false});
         let preview = crate::city_game_install::preview(&fixture.home, &request).unwrap();
@@ -456,7 +468,6 @@ mod tests {
         let listed = crate::city_game_install::list(&fixture.home, &json!({"cityId":city["cityId"]})).unwrap();
         assert_eq!(listed["installations"][0]["buildId"], build_id);
         let installation_id = committed["installationId"].as_str().unwrap();
-        let city_id = city["cityId"].as_str().unwrap();
         let revision = city["revision"].as_u64().unwrap();
         let launch = json!({"installationId":installation_id,"cityId":city_id,"expectedCityRevision":revision});
         let now = crate::creator_store::now_ms();
@@ -499,10 +510,24 @@ mod tests {
             assert_eq!(crate::city_runtime::stop_run(&fixture.home, "city-instance", &scope).unwrap()["status"], "stopped");
         }
 
+        assert_eq!(read_scenery(), scenery);
         std::fs::write(cas_build_dir(&fixture.home, &build_id).join("game.js"), b"export default {};").unwrap();
         let mut update_request = request;
         update_request["operationId"] = json!("pending-update");
         let pending = crate::city_game_install::preview(&fixture.home, &update_request).unwrap();
+        let prepared_before_archive = prepare(&launch).unwrap();
+        let archive = crate::creator_city_lifecycle::archive_preview(&fixture.home, "local",
+            &json!({"cityId":city_id,"expectedCityRevision":revision,"operationId":"archive-preview"})).unwrap();
+        crate::creator_city_lifecycle::archive_commit(&fixture.home, "local",
+            &json!({"previewId":archive["previewId"],"operationId":"archive-commit","dependencyDigest":archive["dependencyDigest"]})).unwrap();
+        assert_eq!(prepare(&launch).err(), Some("creator_city_already_archived"));
+        assert_eq!(prepared_before_archive.activate("city-instance", now).unwrap_err(), "creator_city_already_archived");
+        let install_while_archived = json!({"previewId":pending["previewId"],"operationId":"commit-archived",
+            "updateConfirmation":{"currentBuildId":build_id,"buildId":build_id}});
+        assert_eq!(crate::city_game_install::commit(&fixture.home, &install_while_archived).unwrap_err(), "creator_city_already_archived");
+        crate::creator_city_lifecycle::archive_restore(&fixture.home, "local",
+            &json!({"cityId":city_id,"operationId":"archive-restore"})).unwrap();
+        assert_eq!(read_scenery(), scenery);
         let waiting = prepare(&launch).unwrap();
         let second = prepare(&launch).unwrap().activate("city-instance", now).unwrap();
         let city_before = crate::creator_cities::read_city(&fixture.home, city_id).unwrap();
@@ -520,6 +545,7 @@ mod tests {
         let second_status: String = db.query_row("SELECT status FROM city_game_runs WHERE run_id=?1",
             [second["runId"].as_str().unwrap()], |row| row.get(0)).unwrap();
         assert_eq!(second_status, "stopped");
+        assert_eq!(read_scenery(), scenery);
 
         assert_eq!(crate::city_game_install::commit(&fixture.home, &json!({"previewId":pending["previewId"],"operationId":"stale-commit",
             "updateConfirmation":{"currentBuildId":build_id,"buildId":build_id}})).unwrap_err(), "city_install_existing_game");
@@ -533,7 +559,9 @@ mod tests {
         assert_eq!(removed["status"], "uninstalled");
         assert_eq!(deactivate(&uninstall).unwrap(), removed);
         assert_eq!(crate::city_game_install::list(&fixture.home, &json!({"cityId":city_id})).unwrap()["installations"], json!([]));
+        drop(db);
         assert_eq!(crate::creator_cities::read_city(&fixture.home, city_id).unwrap(), city_before);
+        assert_eq!(read_scenery(), scenery);
         assert!(crate::creator_code_game::sealed_build_manifest(&fixture.home, &build_id).is_ok());
 
     }
