@@ -18,3 +18,9 @@
 - Cinema 内容单源：新增私有 `@agent-vitals/miami-content/cinema`，City 与原 Cinema 预览包通过兼容导出消费同一份运行时参数；保留旧 JSON 清单并通过原 digest 对照。Cinema 包 5 项、City 侧内容/长短航线 7 项、City typecheck 和 Vite build、Cinema 预览包构建通过。真实航拍、导出及相机 lease 尚未迁移验收；本切片不删除活动入口。
 
 - 预置发现接线：Studio `creator.code.builds.list` 合并已安装预置构建的只读投影，按 buildId 去重、时间排序并限制总量；每次投影前复核 CAS 内容和预置记录的 game/build/digest，损坏或身份不符不列出，不暴露路径。隔离 Host 测试覆盖预置→构建列表→City preview/commit/list 及篡改后不展示；`preset_games` 10 项、`creator_code_game` 16 项、`city_game_install` 9 项通过。预置列表默认为空，实际桌面和可玩游戏仍需验收；MCP 的普通构建索引未改。
+
+## PR-08 清理合并（2026-12-05）
+
+- `claude/city-game-decouple-phase1@5bafe7db` 已合入集成分支，形成 `b36dabc6`：旧 runtime 适配器与双轨入口删除，`miamiCatalog.ts` 更名为 `builtinActivityCatalog.ts`，Creator capability 与生成产物同步；`enterVehiclePractice` 现在返回明确成功/失败，扑翼入口不再把拒绝显示为已进入。官方飞机 digest 仍为 `sha256:8ea07e4ab470…`，未修改测试 pin。
+- 合并后验证通过：City/Studio typecheck 与构建、runtime 12/12、city-sdk 194/194、asset-runtime 16/16、Studio 166/166、City fast 34 项、四组整城 golden（逐字节一致）、飞行会话、Asset Stage WebGL、games 纵向切片 4/4；Host `preset_games` 10 项、`creator_code_game` 16 项、`city_game_install` 9 项、`game_storage` 7 项、`embedded_city_sdk` 9 项；边界守卫 0 新增。两个分支已推送到 origin。
+- **仍未完成**：真实桌面四游戏运行与 Living World 卸载隔离验收、Workspace WS01/WS02、PROC-03+，以及最终 dev 合并。当前默认预置列表仍为空，不能用本次合并与测试通过替代正式可玩性验收。
