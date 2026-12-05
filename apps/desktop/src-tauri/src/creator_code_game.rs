@@ -206,6 +206,8 @@ pub(crate) fn sealed_file(root: &Path, relative: &str, max: usize) -> Result<Vec
     if segments.is_empty() || segments.iter().any(|segment| segment.is_empty() || matches!(*segment, "." | "..")) {
         return Err("game_package_integrity_failed".to_string());
     }
+    let root_metadata = std::fs::symlink_metadata(root).map_err(|_| "game_package_integrity_failed".to_string())?;
+    if !root_metadata.is_dir() || root_metadata.file_type().is_symlink() { return Err("game_package_integrity_failed".to_string()); }
     let mut current = root.to_path_buf();
     for segment in &segments[..segments.len() - 1] {
         current.push(segment);
@@ -217,7 +219,12 @@ pub(crate) fn sealed_file(root: &Path, relative: &str, max: usize) -> Result<Vec
     if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > max as u64 {
         return Err("game_package_integrity_failed".to_string());
     }
-    std::fs::read(current).map_err(|_| "game_package_integrity_failed".to_string())
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(current).and_then(|file| file.take(max as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|_| "game_package_integrity_failed".to_string())?;
+    if bytes.len() > max { return Err("game_package_integrity_failed".to_string()); }
+    Ok(bytes)
 }
 
 fn record_text<'a>(record: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -269,6 +276,7 @@ pub(crate) fn verify_sealed_build(root: &Path) -> Result<SealedBuild, String> {
     let mut asset_digests = serde_json::Map::new();
     let mut assets = Vec::new();
     let mut total = bundle.len() + source_map.len() + manifest_bytes.len() + record_bytes.len();
+    if total > MAX_PREVIEW_TOTAL_BYTES { return Err("game_preview_too_large".to_string()); }
     for asset in manifest_assets {
         let path = asset.get("path").and_then(Value::as_str).ok_or_else(|| "game_package_integrity_failed".to_string())?;
         let id = asset.get("id").and_then(Value::as_str).ok_or_else(|| "game_package_integrity_failed".to_string())?;
@@ -296,6 +304,11 @@ pub(crate) fn verify_sealed_build(root: &Path) -> Result<SealedBuild, String> {
 }
 
 fn load_sealed_preview(home: &Path, build_id: &str) -> Result<SealedPreview, String> {
+    let verified = load_sealed_build(home, build_id)?;
+    Ok((verified.manifest, verified.bundle, verified.assets))
+}
+
+pub(crate) fn load_sealed_build(home: &Path, build_id: &str) -> Result<SealedBuild, String> {
     if build_id.len() != 64 || !build_id.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) {
         return Err("game_argument_invalid".to_string());
     }
@@ -305,7 +318,7 @@ fn load_sealed_preview(home: &Path, build_id: &str) -> Result<SealedPreview, Str
     if verified.record.get("buildId").and_then(Value::as_str) != Some(build_id) {
         return Err("game_package_integrity_failed".to_string());
     }
-    Ok((verified.manifest, verified.bundle, verified.assets))
+    Ok(verified)
 }
 
 fn migrate_legacy_preview_request(home: &Path) -> Result<(), String> {

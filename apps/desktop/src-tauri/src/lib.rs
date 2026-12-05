@@ -7819,9 +7819,11 @@ mod tests {
         ] {
             let (value, _) = read_from(target, root).unwrap();
             let resources = value["bundle"]["resources"].as_object().unwrap();
-            assert_eq!(resources.len(), 2);
+            assert_eq!(resources.len(), 4);
             assert_eq!(resources[source], destination);
             assert_eq!(resources["code-game"], "code-game");
+            assert_eq!(resources["builtin-game-resources/builtin-games.json"], "builtin-games.json");
+            assert_eq!(resources["builtin-game-resources/games"], "games");
             let _: tauri::utils::config::Config = serde_json::from_value(value).unwrap();
         }
     }

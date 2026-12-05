@@ -28,6 +28,7 @@ export type InstallationRow = Readonly<InstallationRef & {
   gameId: string;
   status: "installed" | "disabled" | "update-available" | "unknown";
   createdAtMs: number | null;
+  updatedAtMs: number | null;
 }>;
 
 export type InstallDiagnostic = Readonly<{
@@ -98,7 +99,7 @@ export function parseInstallations(value: unknown): readonly InstallationRow[] {
     if (!installationId || !cityId || !gameId || !buildId) throw new Error("creator_code_installations_invalid");
     const status = row.status === "installed" || row.status === "disabled" || row.status === "update-available" ? row.status : "unknown";
     return Object.freeze({ installationId, cityId, gameId, buildId, status,
-      cityRevision: revision(row.cityRevision), createdAtMs: revision(row.createdAtMs) });
+      cityRevision: revision(row.cityRevision), createdAtMs: revision(row.createdAtMs), updatedAtMs: revision(row.updatedAtMs) });
   }));
 }
 

@@ -582,6 +582,7 @@
         "creator.code.install.preview",
         "creator.code.install.commit",
         "creator.code.install.list",
+        "creator.code.install.deactivate",
         "creator.code.test.city_snapshot",
         "creator.code.test.record",
         "creator.story.project.create",

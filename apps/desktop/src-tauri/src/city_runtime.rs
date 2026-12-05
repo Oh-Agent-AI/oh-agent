@@ -32,15 +32,21 @@ pub(crate) fn migrate(db: &Connection) -> Result<(), &'static str> {
     CREATE TABLE IF NOT EXISTS city_story_playtest_completions (
         run_id TEXT PRIMARY KEY, action TEXT NOT NULL, result_json TEXT NOT NULL
     );").map_err(|_| "creator_store_unavailable")?;
-    let has_installation_id = {
-        let mut statement = db.prepare("PRAGMA table_info(city_game_runs)").map_err(|_| "creator_store_unavailable")?;
-        let rows = statement.query_map([], |row| row.get::<_, String>(1)).map_err(|_| "creator_store_unavailable")?;
-        let columns = rows.collect::<Result<Vec<_>, _>>().map_err(|_| "creator_store_unavailable")?;
-        columns.iter().any(|column| column == "installation_id")
-    };
-    if !has_installation_id { db.execute("ALTER TABLE city_game_runs ADD COLUMN installation_id TEXT", []).map_err(|_| "creator_store_unavailable")?; }
+    if !has_run_installation_id(db)? {
+        let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+            .map_err(|_| "creator_store_unavailable")?;
+        if !has_run_installation_id(&tx)? {
+            tx.execute("ALTER TABLE city_game_runs ADD COLUMN installation_id TEXT", []).map_err(|_| "creator_store_unavailable")?;
+        }
+        tx.commit().map_err(|_| "creator_store_unavailable")?;
+    }
     // Story Fork 表（RFC §13.1）：与 city_preview_clocks 对称的 Story 侧私有命名空间。
     crate::story_store::migrate_story_forks(db)
+}
+
+fn has_run_installation_id(db: &Connection) -> Result<bool, &'static str> {
+    db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('city_game_runs') WHERE name='installation_id')",
+        [], |row| row.get(0)).map_err(|_| "creator_store_unavailable")
 }
 
 pub(crate) fn valid_id(value: &str) -> bool {
@@ -220,24 +226,67 @@ pub(crate) fn start_preview_run(home: &Path, preview_id: &str, payload: &Value) 
     start_scoped_run_at(home, preview_id, payload, now_ms(), Some(player_id), None)
 }
 
-struct InstalledRunBinding { installation_id: String, city_id: String, game_id: String, build_id: String, city_revision: u64 }
+const INSTALLED_RUN_PREPARE_TTL_MS: u64 = 30_000;
 
-/// A formal installed run is derived from the persisted installation, never
-/// from a client-supplied game/build identity. No permissions are granted here.
-pub(crate) fn start_installed_run(home: &Path, city_instance: &str, payload: &Value) -> Result<Value, &'static str> {
+struct InstalledRunBinding {
+    installation_id: String,
+    city_id: String,
+    game_id: String,
+    build_id: String,
+    city_revision: u64,
+    installation_updated_at_ms: u64,
+}
+
+/// Held by the Host while it prepares a runner. The manifest, bundle and
+/// assets are the exact bytes checked against the installation's build ID.
+pub(crate) struct PreparedInstalledRun {
+    binding: InstalledRunBinding,
+    home: std::path::PathBuf,
+    city_instance: String,
+    deadline_ms: u64,
+    sealed: crate::creator_code_game::SealedBuild,
+}
+
+impl PreparedInstalledRun {
+    pub(crate) fn sealed(&self) -> &crate::creator_code_game::SealedBuild {
+        &self.sealed
+    }
+
+    /// The trusted runner calls this after setup. Dropping a preparation on
+    /// cancellation or setup failure leaves no run row or active slot.
+    pub(crate) fn activate(self, city_instance: &str, now: u64) -> Result<Value, &'static str> {
+        if self.city_instance != city_instance { return Err("game_run_mismatch"); }
+        if now >= self.deadline_ms { return Err("game_launch_expired"); }
+        let binding = self.binding;
+        let request = json!({"cityId":binding.city_id,"gameId":binding.game_id,"buildId":binding.build_id});
+        let mut run = start_scoped_run_at(&self.home, city_instance, &request, now, None, Some(&binding))?;
+        run["contentDigest"] = json!(self.sealed.content_digest);
+        Ok(run)
+    }
+}
+
+/// This internal preparation does not issue a game capability grant. IPC
+/// wiring must supply an authorized, isolated runner before calling it.
+pub(crate) fn prepare_installed_run(home: &Path, city_instance: &str, payload: &Value, now: u64) -> Result<PreparedInstalledRun, &'static str> {
     let installation_id = required(payload, "installationId")?;
     let city_id = required(payload, "cityId")?;
     let city_revision = payload.get("expectedCityRevision").and_then(Value::as_u64).ok_or("game_argument_invalid")?;
     let db = database(home)?;
-    let (game_id, build_id): (String, String) = db.query_row(
-        "SELECT game_id,build_id FROM city_game_installations WHERE installation_id=?1 AND city_id=?2 AND status='installed'",
-        params![installation_id,city_id], |row| Ok((row.get(0)?,row.get(1)?)),
+    let (game_id, build_id, updated_at): (String, String, u64) = db.query_row(
+        "SELECT game_id,build_id,updated_at_ms FROM city_game_installations WHERE installation_id=?1 AND city_id=?2 AND status='installed'",
+        params![installation_id,city_id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
     ).optional().map_err(|_| "creator_store_unavailable")?.ok_or("city_game_installation_not_found")?;
-    let manifest = crate::creator_code_game::sealed_build_manifest(home, &build_id)?;
-    if manifest.get("gameId").and_then(Value::as_str) != Some(game_id.as_str()) { return Err("game_package_integrity_failed"); }
-    let binding = InstalledRunBinding { installation_id: installation_id.to_owned(), city_id: city_id.to_owned(), game_id, build_id, city_revision };
-    let request = json!({"cityId":binding.city_id,"gameId":binding.game_id,"buildId":binding.build_id});
-    start_scoped_run_at(home, city_instance, &request, now_ms(), None, Some(&binding))
+    if crate::city_game_install::current_city_revision(&db, city_id)? != city_revision { return Err("creator_city_revision_conflict"); }
+    let sealed = crate::creator_code_game::load_sealed_build(home, &build_id).map_err(|_| "game_package_integrity_failed")?;
+    if sealed.manifest.get("gameId").and_then(Value::as_str) != Some(game_id.as_str()) { return Err("game_package_integrity_failed"); }
+    Ok(PreparedInstalledRun {
+        binding: InstalledRunBinding { installation_id: installation_id.to_owned(), city_id: city_id.to_owned(),
+            game_id, build_id, city_revision, installation_updated_at_ms: updated_at },
+        home: home.to_path_buf(),
+        city_instance: city_instance.to_owned(),
+        deadline_ms: now.saturating_add(INSTALLED_RUN_PREPARE_TTL_MS),
+        sealed,
+    })
 }
 
 fn start_scoped_run_at(home: &Path, city_instance: &str, payload: &Value, now: u64, preview_player: Option<String>, installed: Option<&InstalledRunBinding>) -> Result<Value, &'static str> {
@@ -251,16 +300,16 @@ fn start_scoped_run_at(home: &Path, city_instance: &str, payload: &Value, now: u
     if story_run_id.is_some() { crate::story_registry::migrate(&db)?; }
     expire_runs(&db, now)?;
     let is_preview = preview_player.is_some();
-    let player_id = match preview_player { Some(player) => player, None => local_player(&db, now)? };
     let player_kind = if is_preview { "preview" } else { "local-profile" };
     let run_id = new_id("game-run")?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_| "creator_store_unavailable")?;
     if let Some(binding) = installed {
         if crate::city_game_install::current_city_revision(&tx, &binding.city_id)? != binding.city_revision { return Err("creator_city_revision_conflict"); }
-        let current = tx.query_row("SELECT 1 FROM city_game_installations WHERE installation_id=?1 AND city_id=?2 AND game_id=?3 AND build_id=?4 AND status='installed'",
-            params![binding.installation_id,binding.city_id,binding.game_id,binding.build_id], |_| Ok(())).optional().map_err(|_| "creator_store_unavailable")?;
+        let current = tx.query_row("SELECT 1 FROM city_game_installations WHERE installation_id=?1 AND city_id=?2 AND game_id=?3 AND build_id=?4 AND status='installed' AND updated_at_ms=?5",
+            params![binding.installation_id,binding.city_id,binding.game_id,binding.build_id,binding.installation_updated_at_ms], |_| Ok(())).optional().map_err(|_| "creator_store_unavailable")?;
         if current.is_none() { return Err("city_game_installation_not_found"); }
     }
+    let player_id = match preview_player { Some(player) => player, None => local_player(&tx, now)? };
     let story_binding = if let Some(story_run_id) = story_run_id {
         let story_id: String = tx.query_row(
             "SELECT story_id FROM story_runs WHERE story_run_id=?1 AND player_id=?2 AND city_id=?3 AND status='active'",
@@ -278,7 +327,8 @@ fn start_scoped_run_at(home: &Path, city_instance: &str, payload: &Value, now: u
     }
     tx.commit().map_err(|_| "creator_store_unavailable")?;
     // Preview 的 Run 起始时钟走 Preview Fork，正式 Clock 不被 Preview 启停推进。
-    if is_preview { read_preview_clock_at(home, city_instance, city_id, now)?; } else { read_clock_at(home, city_id, now)?; }
+    if is_preview { read_preview_clock_at(home, city_instance, city_id, now)?; }
+    else if installed.is_none() { read_clock_at(home, city_id, now)?; }
     let mut result = json!({"runId":run_id,"cityId":city_id,"gameId":game_id,"playerScope":{"playerId":player_id,"kind":player_kind},
         "status":"active","expiresAtMs":now + RUN_TTL_MS});
     if let Some(binding) = installed { result["installationId"] = json!(binding.installation_id); result["buildId"] = json!(binding.build_id); }
@@ -320,7 +370,7 @@ pub(crate) fn stop_preview_runs(home: &Path, preview_id: &str) -> Result<u64, &'
 
 pub(crate) fn active_run(db: &Connection, city_instance: &str, run_id: &str, now: u64) -> Result<(String, String, String), &'static str> {
     expire_runs(db, now)?;
-    let row = db.query_row("SELECT city_instance_id,city_id,game_id,player_id,status FROM city_game_runs WHERE run_id=?1", [run_id],
+    let row = db.query_row("SELECT city_instance_id,city_id,game_id,player_id,status FROM city_game_runs WHERE run_id=?1 AND installation_id IS NULL", [run_id],
         |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?, row.get::<_, String>(4)?)))
         .optional().map_err(|_| "creator_store_unavailable")?.ok_or("game_run_not_found")?;
     if row.0 != city_instance { return Err("game_run_mismatch"); }
@@ -349,7 +399,7 @@ pub(crate) fn read_story_run(home: &Path, city_instance: &str, payload: &Value) 
     // 会在时钟域不同的调用里误杀活跃 Run——测试与离线读取的真实边界场景）。
     // 只校验 run 存在且绑定本实例；已过期 Run 仍可读（事实不因 TTL 消失）。
     let row: (String, String, String) = db.query_row(
-        "SELECT city_id,game_id,player_id FROM city_game_runs WHERE run_id=?1 AND city_instance_id=?2",
+        "SELECT city_id,game_id,player_id FROM city_game_runs WHERE run_id=?1 AND city_instance_id=?2 AND installation_id IS NULL",
         params![run_id,city_instance], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?)))
         .optional().map_err(|_| "creator_store_unavailable")?.ok_or("game_run_not_found")?;
     let (city_id, game_id, player_id) = row;

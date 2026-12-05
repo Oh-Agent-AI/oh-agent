@@ -3044,6 +3044,10 @@ mod tests {
         let (request, response) = transport_budget_for(studio, "creator.code.test.city_snapshot");
         assert_eq!((request, response), (16384, TRANSPORT_BUDGET_MAX_BYTES as usize));
         // PR06 无头测试记录读面：记录远小于快照，走描述符默认预算即可。
+        let deactivation = "creator.code.install.deactivate";
+        assert!(studio.local_calls.iter().any(|method| method == deactivation));
+        assert!(definitions().iter().filter(|plugin| plugin.id != studio.id)
+            .all(|plugin| !plugin.local_calls.iter().any(|method| method == deactivation)));
         assert!(studio.local_calls.iter().any(|method| method == "creator.code.test.record"));
     }
 

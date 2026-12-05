@@ -1791,6 +1791,9 @@ fn run_install_preview(home: &Path, _owner: &str, _instance: &str, payload: &Val
 fn run_install_commit(home: &Path, _owner: &str, _instance: &str, payload: &Value) -> Result<Value, &'static str> {
     crate::city_game_install::commit(home, payload)
 }
+fn run_install_deactivate(home: &Path, _owner: &str, _instance: &str, payload: &Value) -> Result<Value, &'static str> {
+    crate::city_game_install::deactivate(home, payload)
+}
 fn run_install_list(home: &Path, _owner: &str, _instance: &str, payload: &Value) -> Result<Value, &'static str> {
     crate::city_game_install::list(home, payload)
 }
@@ -2201,6 +2204,7 @@ static DISPATCH_ROWS: &[CreatorMethodRow] = &[
     creator_row!("creator.code.story", &[], &["previewId"], run_code_story),
     creator_row!("creator.code.install.preview", &["buildId", "targetCityId", "expectedCityRevision", "operationId"], &["runAfterInstall", "replaceCurrentView", "allowOfficialStoryWrites"], run_install_preview),
     creator_row!("creator.code.install.commit", &["previewId", "operationId"], &["updateConfirmation"], run_install_commit),
+    creator_row!("creator.code.install.deactivate", &["installationId", "cityId", "buildId", "expectedUpdatedAtMs", "operationId", "action"], &[], run_install_deactivate),
     creator_row!("creator.code.install.list", &[], &["cityId", "gameId", "limit"], run_install_list),
     // PR05：宿主冻结 City 快照的只读服务面（无渲染端依赖，不进 task/session 派发）。
     creator_row!("creator.code.test.city_snapshot", &["cityId", "cityRevision"], &[], run_city_test_snapshot),
