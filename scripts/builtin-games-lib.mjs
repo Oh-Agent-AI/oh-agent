@@ -197,6 +197,9 @@ export function verifySealedBuild(buildDir) {
   const buildId = createHash("sha256").update(canonicalJson(identity)).digest("hex");
 
   if (manifest.gameId !== record.gameId) diagnostics.push("sealed manifest and build record disagree on gameId");
+  if (manifest.version !== record.gameVersion) diagnostics.push("sealed manifest and build record disagree on gameVersion");
+  if (!record.assetDigests || typeof record.assetDigests !== "object" || Array.isArray(record.assetDigests)
+      || canonicalJson(record.assetDigests) !== canonicalJson(assetDigests)) diagnostics.push("assetDigests mismatch");
   if (record.manifestDigest !== manifestDigest) diagnostics.push("manifestDigest mismatch");
   if (record.bundleDigest !== bundleDigest) diagnostics.push("bundleDigest mismatch");
   if (record.sourceMapDigest !== sourceMapDigest) diagnostics.push("sourceMapDigest mismatch");

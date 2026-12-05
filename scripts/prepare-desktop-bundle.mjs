@@ -60,6 +60,9 @@ runNpm(["--prefix", "apps/desktop/ui-dev", "run", "build:react"], {
 
 await import("./prepare-code-game-builder.mjs");
 
+// The packager consumes exactly the selected sealed builds and a matching Host catalog.
+execFileSync(process.execPath, [path.join(repo, "scripts/prepare-builtin-game-resources.mjs")], { cwd: repo, stdio: "inherit" });
+
 execFileSync("cargo", ["build", "--release", "-p", "agent-vitals"], {
   cwd: repo,
   stdio: "inherit",
