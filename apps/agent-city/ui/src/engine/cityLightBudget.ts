@@ -89,7 +89,7 @@ export function budgetProblems(): string[] {
   if (Math.max(...warmStrike) !== 1 || Math.max(...warmWorking) !== 1) problems.push("warm-up chroma peaks must be 1");
   if (warmthFloor <= 0.2 || warmthFloor >= 0.6) problems.push("warmth floor leaves pools too dark or too uniform");
   // warm-up 曲线（确定性哈希/凹性/端点插值）自 PR-08 起随解析街灯通道迁入
-  // games/miami-driving（ Miami 车灯语义），由包内 streetlights 测试钉住同一批性质。
+  // driving 游戏包（车灯语义随包），由包内 streetlights 测试钉住同一批性质。
   for (const use of ["residential", "office"] as WindowUse[]) {
     let peak = 0; let low = 1;
     for (let h = 0; h < 24; h += 0.25) { const r = windowRate(h, use); peak = Math.max(peak, r); low = Math.min(low, r); if (r < 0 || r > 1) problems.push(`${use} rate out of range at ${h}`); }

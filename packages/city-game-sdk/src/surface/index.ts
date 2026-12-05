@@ -4,7 +4,7 @@
  * CPU-only: no THREE, DOM, host services or wall clock. The remaining §6.2
  * modules (compileSurface, groundRoadCompiler, terrain*, digest, capture ports)
  * stay engine-side until their layout dependencies are lifted (registered as
- * remaining wiring in games/miami-driving/README.md). */
+ * remaining wiring in the driving game package's README). */
 export * from "./cameraClearance";
 export * from "./collisionIndex";
 export * from "./staticSolidContracts";

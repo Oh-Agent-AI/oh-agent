@@ -2666,7 +2666,7 @@ export class CityEngine {
   /** 昼夜循环：live 跟随真实本地时间，回放跟随时间轴游标的小时——
    *  拖动时间轴可以看到城市从白天进入黄昏与夜晚（亮窗/星空/水色变化）。 */
   private updateDaylight(): void {
-    // 航拍用固定的「黄昏渐入」：区间是 Miami 内容（cityCinematicData / games/miami-cinema），
+    // 航拍用固定的「黄昏渐入」：区间是航拍内容（cityCinematicData / 航拍游戏包），
     // 线性推进机制留引擎。15:00 → 19:36 随片长推进，片尾城市全亮。
     // 不能跟随真实时钟（导出的片子必须可复现），也不能跟随回放游标（90 天窗口在片中转 90 个昼夜，会频闪）。
     const { from: cinematicHourFrom, to: cinematicHourTo } = MIAMI_CINEMA_CONTENT_V1.dayNightHours;

@@ -41,7 +41,7 @@ test("rejects planned templates and template ids outside their declared catalog"
   assert.throws(() => registry.register(planned, fakeRuntime()), (error: unknown) => error instanceof GameRuntimeError && error.code === "game_type_template_mismatch");
   const wrongCreator = { ...descriptor, id: "creator.wrong-v1", template: "not-a-creator-template" };
   assert.throws(() => registry.register(wrongCreator, fakeRuntime()), (error: unknown) => error instanceof GameRuntimeError && error.code === "game_type_template_mismatch");
-  const wrongBuiltin = { ...descriptor, id: "miami.wrong-v1", templateCatalog: "builtin", template: "not-a-builtin-template" };
+  const wrongBuiltin = { ...descriptor, id: "generic.wrong-v1", templateCatalog: "builtin", template: "not-a-builtin-template" };
   assert.throws(() => registry.register(wrongBuiltin, fakeRuntime()), (error: unknown) => error instanceof GameRuntimeError && error.code === "game_type_template_mismatch");
 });
 

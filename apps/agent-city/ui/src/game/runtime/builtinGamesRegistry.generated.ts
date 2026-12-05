@@ -7,7 +7,7 @@ export const BUILTIN_GAME_REGISTRY_JSON = {
   "kind": "builtin-games-registry",
   "generatedBy": "scripts/build-builtin-games-registry.mjs",
   "digestFormat": "city-sdk canonical sha256 (packages/city-game-sdk/scripts/buildArtifact.ts: canonicalJson + sha256:<hex>)",
-  "registryDigest": "sha256:4ab610b1eb424ac40f3669d3b53d3404a3fe566daf6705e4c57e68e96931655e",
+  "registryDigest": "sha256:82a5f6c05c3ec1bb7c594be5871b3eccba6d2121622df3a3ab99d7dddbfda832",
   "entries": [
     {
       "gameId": "community.hello-city",
@@ -253,12 +253,12 @@ export const BUILTIN_GAME_REGISTRY_JSON = {
           ]
         }
       },
-      "buildId": "d0e1a59c36ca182a4fd653c4a340e247a5d36b28494d824711c9b60bb24e9710",
-      "bundlePath": "games/miami-driving/dist/d0e1a59c36ca182a4fd653c4a340e247a5d36b28494d824711c9b60bb24e9710/game.js",
+      "buildId": "5a6f5b5d03ef952241ff0420b60e8382aa88797760bb5c5aaa93d536464abc32",
+      "bundlePath": "games/miami-driving/dist/5a6f5b5d03ef952241ff0420b60e8382aa88797760bb5c5aaa93d536464abc32/game.js",
       "bundleDigest": "sha256:9853ffdb1e52b62dced8d1f4d1df9fd12834a375f493ebe13139f4b321141aca",
-      "sourceMapDigest": "sha256:8717c85466b8ef22ea8ee90b879c619f5fe3bb1d2702a9cadb014747a3e38467",
+      "sourceMapDigest": "sha256:2e4a624533cf3b05263714f4a1a9429b1caf0edd86812dc35606ead1efa68298",
       "manifestDigest": "sha256:b5a5cc9c85c1f0c6f03b110458ca1a7f223d4398095d9e95a01d557690cde6b1",
-      "contentDigest": "sha256:824dc46707fac807f6a8bbee28284b9907858928b2a86b095dfa9cef632d4932",
+      "contentDigest": "sha256:3e7cbb8d9be69eeab639f21350b6097f7e56524d13b67328790b851b08f5e6ac",
       "assetDigests": {},
       "byteLength": 1413756,
       "sourceRevision": "sha256:f1cd2eb68c2ca66606460c778d150e0758e1fb2cc5229f653314cd9f16ebbfe1",

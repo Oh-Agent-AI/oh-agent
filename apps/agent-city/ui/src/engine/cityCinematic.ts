@@ -52,7 +52,7 @@ export type CinematicCardSourceV1 = {
 /**
  * 字卡计划（通用机制）：标题卡在片头窗口，城区卡围绕机位到达时刻前后展开，
  * 片尾卡压着结尾。窗口/提前量来自注入的 rhythm（Miami 内容），机制留引擎——
- * games/miami-cinema 接入 HUD 通道后复用同一形状（迁移 SPEC §6.4）。
+ * 航拍游戏包接入 HUD 通道后复用同一形状（迁移 SPEC §6.4）。
  */
 export function planCinematicCards(source: CinematicCardSourceV1, rhythm: typeof MIAMI_CINEMA_CONTENT_V1.cardRhythm): CinematicCard[] {
   const cards: CinematicCard[] = [
@@ -70,7 +70,7 @@ export function planCinematic(layout: CityLayout, model: CityModel, heights: Map
   if (options.cut !== "short") return planRoute(layout, model, heights, options, Math.PI * 2);
   // 短版：弧线里落进一个城区停靠点会让航线绕远（seed 42 港口贴岸后布局微移，短片从 40s 涨到 60s）。
   // 不靠压缩时间（会把视觉速度推过 0.7 rad/s），而是收窄弧线重排，直到片长落进上限。
-  // 弧线档位与片长上限是 Miami 内容（cityCinematicData / games/miami-cinema），收窄机制留引擎。
+  // 弧线档位与片长上限是航拍内容（cityCinematicData / 航拍游戏包），收窄机制留引擎。
   const sweeps = MIAMI_CINEMA_CONTENT_V1.shortCut.sweeps;
   let plan = planRoute(layout, model, heights, options, sweeps[0]);
   for (let index = 1; index < sweeps.length && plan.durationSec > MIAMI_CINEMA_CONTENT_V1.shortCut.maxSeconds; index += 1) {
@@ -271,7 +271,7 @@ function planRoute(layout: CityLayout, model: CityModel, heights: Map<string, { 
     return Math.max(12, point.y - groundAt(point.x, point.z));
   };
   // 短版略快：分享片 30–45 秒；留出跨种子地形与采样误差余量，低于守卫的 0.7 上限。
-  // 速度剖面数值是 Miami 内容（cityCinematicData / games/miami-cinema），弧长→时间的机制留引擎。
+  // 速度剖面数值是航拍内容（cityCinematicData / 航拍游戏包），弧长→时间的机制留引擎。
   const speedProfile = MIAMI_CINEMA_CONTENT_V1.speed;
   const OMEGA = Number((globalThis as { __CITY_CINE_OMEGA__?: number }).__CITY_CINE_OMEGA__ ?? (short ? speedProfile.omegaShort : speedProfile.omegaFull));
   const MIN_SPEED = speedProfile.min; // 单位/秒：起落之外最慢也在动
@@ -341,7 +341,7 @@ function planRoute(layout: CityLayout, model: CityModel, heights: Map<string, { 
   const end = model.windowEndMs;
   const growthSeconds = durationSec * MIAMI_CINEMA_CONTENT_V1.cardRhythm.growthFraction;
 
-  // 字卡：窗口/提前量是 Miami 内容（cityCinematicData / games/miami-cinema），
+  // 字卡：窗口/提前量是航拍内容（cityCinematicData / 航拍游戏包），
   // 「围绕机位时间放卡」的机制在 planCinematicCards（纯函数，等价性 golden 钉住）。
   const cardStops: CinematicDistrictStopV1[] = [];
   keys.forEach((key, index) => {

@@ -1,7 +1,7 @@
 /** Frozen CPU solid queries. No layer filtering: bridge piers span several height layers.
  * PR-03（§10 引擎反向依赖剪断）把本库立为引擎 surface 编译与 driving 游戏共用的确定性纯几何；
  * PR-07（迁移 SPEC §6.2 首片）单源下沉 city-game-sdk：引擎与游戏包从这里取同一份字节，
- * 车辆特定的 carBody 留在 games/miami-driving（原 game/driving/CollisionIndex.ts）。
+ * 车辆特定的 carBody 留在 driving 游戏包（原 game/driving/CollisionIndex.ts）。
  * Pose is the CENTRE of the body box, not the wheel support height. Angles interpolate
  * literally (no implicit shortest arc). Sweep is conservative advancement of the full
  * rotating OBB; it never certifies clearance from endpoint samples alone.

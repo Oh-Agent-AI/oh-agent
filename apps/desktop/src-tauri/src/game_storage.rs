@@ -302,12 +302,12 @@ mod tests {
     }
 
     fn scope_payload(key: &str) -> Value {
-        json!({"gameId": "miami-flight", "installationId": "installation-abc123", "playerScope": {
+        json!({"gameId": "fixture-flight", "installationId": "installation-abc123", "playerScope": {
             "playerId": "local-profile-v1", "kind": "local-profile"}, "key": key})
     }
 
     fn list_payload(prefix: Option<&str>) -> Value {
-        let mut payload = json!({"gameId": "miami-flight", "installationId": "installation-abc123", "playerScope": {
+        let mut payload = json!({"gameId": "fixture-flight", "installationId": "installation-abc123", "playerScope": {
             "playerId": "local-profile-v1", "kind": "local-profile"}});
         if let Some(prefix) = prefix { payload["prefix"] = json!(prefix); }
         payload
@@ -362,7 +362,7 @@ mod tests {
         let other_player = extend(&base, json!({"playerScope": {"playerId": "local-profile-v1", "kind": "preview"}}));
         assert_eq!(handle(true, &home, "plugin.storage.game.get", &other_player).unwrap(), json!({"value": Value::Null, "revision": 0}));
         // 不同 gameId 互不可见。
-        let other_game = extend(&base, json!({"gameId": "miami-mecha"}));
+        let other_game = extend(&base, json!({"gameId": "fixture-mecha"}));
         assert_eq!(handle(true, &home, "plugin.storage.game.get", &other_game).unwrap(), json!({"value": Value::Null, "revision": 0}));
         // 非法作用域组件与遍历拒绝。
         for mutation in [
@@ -441,7 +441,7 @@ mod tests {
     fn corrupt_files_back_up_then_self_heal_and_list_stays_bounded() {
         let home = temp_home();
         let base = scope_payload("flight-profile:v1");
-        let path = doc_path(&scope_dir(&home, "installation-abc123", "local-profile-local-profile-v1", "miami-flight"), "flight-profile:v1");
+        let path = doc_path(&scope_dir(&home, "installation-abc123", "local-profile-local-profile-v1", "fixture-flight"), "flight-profile:v1");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "not json").unwrap();
         // 读路径：损坏报错（retryable），不整读进内存。

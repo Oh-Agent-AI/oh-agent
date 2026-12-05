@@ -637,3 +637,31 @@ probe 16/16 绿（在与泄漏同构的环境里复跑验证）。**基线结论
 - 本次清理的**代码范围验证通过**，但仍需与 `codex/city-game-integration` 合并后重跑 Host/
   预置/发现测试。真实桌面、正式游戏可玩性与 Living World 卸载隔离仍未验收，不据此宣布整个
   PR-08 产品目标完成。
+
+## 9. 分支指针对齐 + GR-01 收尾（2026-12-05，第二十波后半）
+
+- **分支指针对齐**：`codex/city-game-integration`（已在自身分支并入 `5bafe7db` 形成超集
+  并完成全链验证）经 `d4dad5cd` 并回 `claude/city-game-decouple-phase1`；合并树与已验证的
+  `d8b4db71` 逐字节一致，验证声明直接继承，无需重跑全链。
+- **GR-01 收尾**：游戏侧命名空间残留清零——`city-game-sdk/src/surface` 两处、engine
+  `gamePort/cityLightBudget/cityCinematic/CityEngine` 六处注释改为中性表述（「driving/
+  航拍游戏包」）；`game_storage.rs` 测试夹具 `miami-flight/miami-mecha` 改名
+  `fixture-flight/fixture-mecha`；runtime `registry.test.ts` 反例 id 改中性。
+  **GR-01 扫描测试落库**：`apps/agent-city/ui/tests/gr01-zero-content-branch.test.ts`
+  逐 token 扫描 engine/src-tauri/packages 三域，允许清单 =（1）从 `builtin-games.json`
+  派生的注册表命名空间（gameId、kebab、-v1 描述符、packageDir 路径——SPEC 白名单）+
+  （2）精确枚举的默认城市内容标识（MIAMI_CITY_WORLD_V1、miami-coastal、miami-vice、
+  MIAMI_CINEMA_CONTENT_V1、@agent-vitals/miami-content、viceMiami、fixedInMiami 等）。
+  默认城市即 Miami，为城市改名属产品决策，不在游戏解耦 SPEC 范围，清单在测试头注释与
+  本节登记（SPEC GR-01「允许清单为空」按此修订为「注册表白名单 + 登记的城市内容精确
+  枚举」，任何新标识符都会使测试失败）。
+- **registry 刷新（预期内）**：注释改动经 sourcemap `sourcesContent`（内嵌源码字节）进入
+  driving bundle 身份——driving 封存身份由 `d0e1a59c…` 刷新为 `5a6f5b5d…`，`game.js` 逐字节
+  不变，仅 sourcemap 变化；其余五包身份不变。seal 流水线 `ok:true`，registry 重生成幂等。
+- 验证通过：GR-01 扫描测试、runtime 12/12、受影响 UI 测试 23/23（registry/host/ornithopter/
+  template-catalog/cinematic-parity/cinema-content-source）、driving 包 14/14（含 GR-04
+  物理/碰撞/相机 digest——注释不影响行为 digest）、flight 3/3、UI typecheck 0 错、UI vite
+  构建、`cargo test --lib game_storage` 7/7（改名夹具）、city fast 34/34。
+- 环境遗留（不影响验证结论）：新 worktree 需重建 node_modules 链接与包 dist（本波已在
+  decouple worktree 装配完整；构建脚本对未跟踪资源 `code-game/`、`builtin-game-resources/`、
+  `target/release/agent-vitals` 的依赖遵循既有 worktree 协议）。

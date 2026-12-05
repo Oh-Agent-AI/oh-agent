@@ -322,7 +322,7 @@ export interface ParkedVehiclePort {
 
 /** ── N5 开车模式解析街灯通道 port（PR-08 streetLights 随包）：引擎把材质 shader 注入
  *  面收敛为接口——蝙蝠翼光度学形状、钠灯 warm-up 曲线、GLSL 求值块、最近灯选取与贴纸
- *  交叉淡化全部由注入实现供给（Miami 车灯语义在 games/miami-driving）；引擎消费方
+ *  交叉淡化全部由注入实现供给（车灯语义随 driving 游戏包）；引擎消费方
  *  （roadSurfaceSystem/terrainSystem/nightLighting/cityParts）只调接口，宿主经
  *  CityEngineOptions.streetLights 注入。注入方向只能是 宿主→包→接口回填：引擎不 import
  *  games、注入实现不 import apps。── */
