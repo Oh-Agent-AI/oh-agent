@@ -44,6 +44,11 @@ export function CityGameLibraryPanel(props: Readonly<{
   const [stories, setStories] = useState<readonly StoryProjectRow[]>([]);
   const [storiesLoading, setStoriesLoading] = useState(false);
   const [storiesError, setStoriesError] = useState("");
+  const [deactivation, setDeactivation] = useState<{
+    item: InstallationRow; action: "disable" | "uninstall"; operationId: string;
+  } | null>(null);
+  const [deactivationBusy, setDeactivationBusy] = useState(false);
+  const [deactivationError, setDeactivationError] = useState("");
   const cityRequest = useRef(0);
   const buildRequest = useRef(0);
   const installationRequest = useRef(0);
@@ -196,6 +201,34 @@ export function CityGameLibraryPanel(props: Readonly<{
     }
   };
 
+  const openDeactivation = (item: InstallationRow, action: "disable" | "uninstall") => {
+    setDeactivationError("");
+    setDeactivation({ item, action, operationId: `install-deactivate:${crypto.randomUUID()}` });
+  };
+
+  const confirmDeactivation = async () => {
+    if (!deactivation || deactivation.item.updatedAtMs === null || deactivationBusy) return;
+    const { item, action, operationId } = deactivation;
+    setDeactivationBusy(true);
+    setDeactivationError("");
+    try {
+      await request("creator.code.install.deactivate", {
+        installationId: item.installationId, cityId: item.cityId, buildId: item.buildId,
+        expectedUpdatedAtMs: item.updatedAtMs, action, operationId,
+      });
+      setDeactivation(null);
+      onMessage(`${item.gameId} 已${action === "disable" ? "停用" : "卸载"}。`);
+      await loadInstallations();
+    } catch (cause) {
+      setDeactivationError(errorMessage(cause, "creator_code_install_deactivate_failed"));
+      await loadInstallations();
+    } finally {
+      setDeactivationBusy(false);
+    }
+  };
+
+  const deactivationLabel = deactivation?.action === "disable" ? "停用" : "卸载";
+
   return <section className="city-game-library" aria-label={view === "releases" ? "发布与安装管理" : "City 实例与 Game Build"}>
     <div className="library-catalog">
       <div className="library-heading">
@@ -260,6 +293,10 @@ export function CityGameLibraryPanel(props: Readonly<{
           <div><strong>{item.gameId}</strong><span> → {cities.find(city => city.cityId === item.cityId)?.name ?? item.cityId}</span></div>
           <code>Build {shortId(item.buildId)} · Installation {shortId(item.installationId)}</code>
           <p>{item.status === "installed" ? "已安装" : item.status === "disabled" ? "已停用" : item.status === "update-available" ? "可更新" : "状态未知"} · City 版本 {item.cityRevision ?? "未知"} · {formatDate(item.createdAtMs)}</p>
+          {item.updatedAtMs !== null && (item.status === "installed" || item.status === "disabled") && <div className="actions">
+            {item.status === "installed" && <button className="secondary" disabled={browserPreview} onClick={() => openDeactivation(item, "disable")}>停用…</button>}
+            <button className="secondary" disabled={browserPreview} onClick={() => openDeactivation(item, "uninstall")}>卸载…</button>
+          </div>}
         </article>)}</div>}
       </section>
     </div>
@@ -277,6 +314,17 @@ export function CityGameLibraryPanel(props: Readonly<{
           <div className="library-note"><strong>默认仅安装</strong><span>不会立即运行、替换当前 City 视图或写入正式 Story；这些授权不会被默认勾选。</span></div></>
         : <div className="empty inspector-empty">选择一个游戏构建以查看详情和安装入口。</div>}
     </aside>
+
+    {deactivation && <div className="install-dialog-backdrop"><section className="install-dialog" role="dialog" aria-modal="true" aria-labelledby="deactivate-installation-title">
+      <h2 id="deactivate-installation-title">{deactivationLabel}游戏</h2>
+      <p>{deactivation.item.gameId} · {cities.find(city => city.cityId === deactivation.item.cityId)?.name ?? deactivation.item.cityId}</p>
+      <p>{deactivationLabel === "停用" ? "此安装将停止运行，可通过安装该构建重新启用。" : "此安装将停止运行并从当前 City 移除。共享构建和存档会保留。"}</p>
+      {deactivationError && <p className="library-error" role="alert">{deactivationLabel}失败（{deactivationError}）。</p>}
+      <div className="actions">
+        <button className="secondary" disabled={deactivationBusy} onClick={() => setDeactivation(null)}>取消</button>
+        <button disabled={deactivationBusy} onClick={() => void confirmDeactivation()}>{deactivationBusy ? "正在提交…" : `确认${deactivationLabel}`}</button>
+      </div>
+    </section></div>}
 
     {installBuild && <div className="install-dialog-backdrop"><section className="install-dialog" role="dialog" aria-modal="true" aria-labelledby="install-dialog-title">
       <div className="install-dialog-heading"><div><span className="welcome-kicker">INSTALL CONFIRMATION</span><h2 id="install-dialog-title">安装到 City</h2></div><button className="secondary" disabled={installBusy === "commit"} onClick={closeInstall}>取消</button></div>

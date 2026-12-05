@@ -44,7 +44,9 @@
     ],
     "resources": {
       "../../../target/release/agent-vitals": "bin/agent-vitals",
-      "code-game": "code-game"
+      "code-game": "code-game",
+      "builtin-game-resources/builtin-games.json": "builtin-games.json",
+      "builtin-game-resources/games": "games"
     },
     "icon": [
       "icons/32x32.png",

@@ -76,6 +76,7 @@ export class CodeGameHostV1 {
   private readonly render: RenderPortV1 | null;
   private readonly hudByteLimit: number;
   private readonly permissions: ReadonlySet<GamePermissionV1>;
+  private readonly authorizePermission: CodeGameHostOptionsV1["authorizePermission"];
   private readonly assets: ReadonlyMap<string, CodeGameAssetV1>;
   private readonly entities: EntityStoreV1;
   private readonly rng: SeededRandomV1;
@@ -123,6 +124,7 @@ export class CodeGameHostV1 {
     this.render = options.render ?? null;
     this.hudByteLimit = validateHudLimit(options.hudByteLimit ?? 8192);
     this.permissions = new Set(this.manifest.permissions);
+    this.authorizePermission = options.authorizePermission;
     this.assets = new Map(this.manifest.assets.map((asset) => [asset.id, asset]));
     this.entities = new EntityStoreV1(this.manifest.limits.maxEntities);
     this.rng = new SeededRandomV1(this.seed);
@@ -431,6 +433,7 @@ export class CodeGameHostV1 {
         "Declare the permission in game.manifest.json, rebuild, and re-run.",
       );
     }
+    this.authorizePermission?.(permission);
   }
 
   private readCity(): CitySnapshotV1 {

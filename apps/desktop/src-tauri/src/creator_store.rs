@@ -206,6 +206,7 @@ pub(crate) fn database(home: &Path) -> Result<Connection, &'static str> {
     crate::city_runtime::migrate(&db)?;
     crate::city_scheduler::migrate(&db)?;
     crate::city_game_install::migrate(&db)?;
+    crate::preset_games::migrate(&db)?;
     Ok(db)
 }
 

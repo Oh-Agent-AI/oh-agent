@@ -8,6 +8,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export default defineConfig(({ mode }) => ({
   root: here,
   plugins: [react()],
+  // Local content/runtime packages are linked from separate directories and
+  // can each have their own node_modules. Share one Three.js per Vite graph.
+  resolve: { dedupe: ["three"] },
   define: { __CITY_GAME_UAT__: JSON.stringify(process.env.AGENT_VITALS_CITY_GAME_UAT === "1") },
   base: "./",
   build: {

@@ -14,7 +14,8 @@
     "@oh-agent/narrative-sdk": "file:../../../packages/agent-vitals-narrative-sdk",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
-    "three": "^0.186.1"
+    "three": "^0.186.1",
+    "@agent-vitals/miami-content": "file:../../../packages/agent-vitals-miami-content"
   },
   "devDependencies": {
     "@types/react": "^19.3.0",

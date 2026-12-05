@@ -24,6 +24,7 @@ export type CodeGameRunOptionsV2<Visual> = Readonly<{
   coordinator: CodeGameActivityCoordinatorV1;
   createRender: CodeGameRenderFactoryV1<Visual>;
   fixedDtSeconds?: number;
+  preparationTimeoutMs?: number;
   nowMs?: () => number;
   onStop?: (event: Readonly<{ reason: string; telemetry: CodeGameTelemetryV2 }>) => void;
 }>;
@@ -121,17 +122,32 @@ export class CodeGameRunV2<Visual> {
     let lease: CodeGameSceneLeaseV1<Visual> | null = null;
     let render: { port: unknown; dispose(): void } | null = null;
     let host: CodeGameHostV2 | null = null;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      deadline = setTimeout(() => {
+        reject(new GameSdkError("game_execution_timeout", "The Code Game did not finish preparing in time.", "prepare"));
+        controller.abort();
+      }, options.preparationTimeoutMs ?? 30_000);
+    });
     try {
-      const acquisition = await options.scenePort.acquireResult(
+      const acquiring = options.scenePort.acquireResult(
         { vehicle: "game", activity: "code" },
         activity.runId,
         controller.signal,
-      );
+      ).then((result) => {
+        if (controller.signal.aborted && result.status === "ready") result.lease.release();
+        return result;
+      });
+      const acquisition = await Promise.race([acquiring, timeout]);
       if (acquisition.status !== "ready") {
         throw new GameSdkError(acquisition.status === "busy" ? "game_activity_busy" : "game_runtime_fault", acquisition.reason, "prepare");
       }
       lease = acquisition.lease;
-      render = await options.createRender(lease);
+      const creatingRender = Promise.resolve(options.createRender(lease)).then((result) => {
+        if (controller.signal.aborted) result.dispose();
+        return result;
+      });
+      render = await Promise.race([creatingRender, timeout]);
       host = new CodeGameHostV2({
         manifest: options.manifest,
         world: options.world,
@@ -146,14 +162,17 @@ export class CodeGameRunV2<Visual> {
         ...(options.fixedDtSeconds !== undefined ? { fixedDtSeconds: options.fixedDtSeconds } : {}),
         ...(options.nowMs !== undefined ? { nowMs: options.nowMs } : {}),
       });
-      await host.prepare(options.definition);
+      await Promise.race([host.prepare(options.definition), timeout]);
       if (!activity.activate()) throw new GameSdkError("game_activity_busy", "The activity lease was lost before the run started.", "prepare");
     } catch (error) {
+      controller.abort();
       if (host) await host.dispose().catch(() => undefined);
       try { render?.dispose(); } catch { /* preserve original error */ }
       try { lease?.release(); } catch { /* preserve original error */ }
       try { activity.release(); } catch { /* preserve original error */ }
       throw asGameSdkError(error, "game_runtime_fault", "prepare");
+    } finally {
+      clearTimeout(deadline);
     }
     if (!lease || !render || !host) throw new GameSdkError("game_runtime_fault", "Code game acquisition did not produce a scene lease.", "prepare");
     const run = new CodeGameRunV2(

@@ -7,8 +7,8 @@
 import { builtFractionAt, type CityModel } from "../cityModel";
 import type { CityLayout, Parcel } from "../engine/cityLayout";
 import { DetMath as Math } from "../engine/detMath";
-import type { CollisionIndex, SolidInput } from "./driving/CollisionIndex";
-import { createCameraCollisionQuery, combineCameraClearance } from "./driving/cameraCollisionQuery";
+import type { CollisionIndex, SolidInput } from "@oh-agent/city-game-sdk/surface";
+import { createCameraCollisionQuery, combineCameraClearance } from "@agent-vitals/camera-runtime/clearance";
 import type { CameraClearanceQuery } from "./VehicleChaseCamera";
 
 // 飞行世界 port 数据已外置 @oh-agent/miami-flight/world（SPEC PR-06）；类体为本 port 的真实实现。

@@ -5,3 +5,8 @@ target/
 gen/
 # React shadow bundle; production still uses `ui/` until Phase 4.
 ui-react-dist/
+builtin-game-resources/games/*
+!builtin-game-resources/games/.gitkeep
+builtin-game-resources.previous/
+builtin-game-resources.lock/
+.builtin-games-stage-*/

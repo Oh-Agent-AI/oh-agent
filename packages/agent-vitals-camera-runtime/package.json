@@ -1,0 +1,21 @@
+{
+  "name": "@agent-vitals/camera-runtime",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "src"
+  ],
+  "exports": {
+    ".": "./src/VehicleChaseCamera.ts",
+    "./clearance": "./src/cameraCollisionQuery.ts"
+  },
+  "dependencies": {
+    "three": "^0.186.1",
+    "@oh-agent/city-game-sdk": "file:../city-game-sdk"
+  },
+  "devDependencies": {
+    "@types/three": "^0.186.0"
+  }
+}

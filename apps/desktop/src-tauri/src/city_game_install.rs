@@ -70,7 +70,7 @@ fn save_receipt(tx: &rusqlite::Transaction<'_>, operation: &str, hash: &str, res
     Ok(())
 }
 
-fn current_city_revision(db: &Connection, city_id: &str) -> Result<u64, &'static str> {
+pub(crate) fn current_city_revision(db: &Connection, city_id: &str) -> Result<u64, &'static str> {
     let (revision, raw) = db.query_row("SELECT revision,document_json FROM creator_cities WHERE city_id=?1", [city_id],
         |row| Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?))).optional().map_err(|_| "creator_store_unavailable")?
         .ok_or("creator_city_not_found")?;
@@ -124,16 +124,21 @@ pub(crate) fn preview(home: &Path, payload: &Value) -> Result<Value, &'static st
     let game_id = manifest.get("gameId").and_then(Value::as_str).ok_or("game_manifest_invalid")?;
     if current_city_revision(&tx, city_id)? != revision { return Err("city_install_revision_conflict"); }
     let (can_install, diagnostics) = compatibility(&tx, &manifest, city_id)?;
-    let existing = tx.query_row("SELECT build_id FROM city_game_installations WHERE city_id=?1 AND game_id=?2", [city_id,game_id],
-        |row| row.get::<_, String>(0)).optional().map_err(|_| "creator_store_unavailable")?;
+    let existing = tx.query_row("SELECT installation_id,build_id,updated_at_ms FROM city_game_installations WHERE city_id=?1 AND game_id=?2", [city_id,game_id],
+        |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,u64>(2)?))).optional().map_err(|_| "creator_store_unavailable")?;
+    let current_build = existing.as_ref().map(|(_, build, _)| build.as_str());
+    let mut request = payload.clone();
+    if let Some((id, _, updated_at)) = &existing {
+        request["installationAtPreview"] = json!({"id":id,"updatedAtMs":updated_at});
+    }
     let preview_id = new_id("install-preview-")?;
     let diagnostic_rows: Vec<Value> = diagnostics.iter().map(|code| json!({"code":code,"severity":"error","message":code,"path":"world.requiredCapabilities"})).collect();
     let result = json!({"previewId":preview_id,"buildId":build_id,"targetCityId":city_id,"expectedCityRevision":revision,
         "gameId":game_id,"canInstall":can_install,"diagnostics":diagnostic_rows,"requiresUpdateConfirmation":existing.is_some(),
-        "currentBuildId":existing,"expiresAtMs":now + PREVIEW_TTL_MS});
+        "currentBuildId":current_build,"expiresAtMs":now + PREVIEW_TTL_MS});
     tx.execute("INSERT INTO city_game_install_previews(preview_id,build_id,target_city_id,expected_city_revision,request_json,can_install,diagnostics_json,status,current_build_id,created_at_ms,expires_at_ms)
-        VALUES (?1,?2,?3,?4,?5,?6,?7,'pending',?8,?9,?10)", params![preview_id,build_id,city_id,revision,canonical_json(payload).map_err(|_| "game_argument_invalid")?,
-        can_install,canonical_json(&json!(diagnostics)).map_err(|_| "game_argument_invalid")?,existing,now,now + PREVIEW_TTL_MS])
+        VALUES (?1,?2,?3,?4,?5,?6,?7,'pending',?8,?9,?10)", params![preview_id,build_id,city_id,revision,canonical_json(&request).map_err(|_| "game_argument_invalid")?,
+        can_install,canonical_json(&json!(diagnostics)).map_err(|_| "game_argument_invalid")?,current_build,now,now + PREVIEW_TTL_MS])
         .map_err(|_| "creator_store_unavailable")?;
     save_receipt(&tx, operation, &hash, &result, now)?;
     tx.commit().map_err(|_| "creator_store_unavailable")?;
@@ -175,18 +180,22 @@ pub(crate) fn commit(home: &Path, payload: &Value) -> Result<Value, &'static str
     if current_city_revision(&tx, &city_id)? != expected_revision { return Err("city_install_revision_conflict"); }
     let (compatible, _) = compatibility(&tx, &manifest, &city_id)?;
     if !compatible { return Err("city_game_incompatible"); }
-    let existing = tx.query_row("SELECT installation_id,build_id FROM city_game_installations WHERE city_id=?1 AND game_id=?2", [&city_id, game_id],
-        |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?))).optional().map_err(|_| "creator_store_unavailable")?;
-    if existing.as_ref().map(|(_, current)| current.as_str()) != preview_current_build.as_deref() {
+    let existing = tx.query_row("SELECT installation_id,build_id,updated_at_ms FROM city_game_installations WHERE city_id=?1 AND game_id=?2", [&city_id, game_id],
+        |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,u64>(2)?))).optional().map_err(|_| "creator_store_unavailable")?;
+    if existing.as_ref().map(|(_, current, _)| current.as_str()) != preview_current_build.as_deref() {
         return Err(if existing.is_some() { "city_install_existing_game" } else { "city_game_installation_not_found" });
     }
     let installation_id = match existing {
-        Some((installation_id, current_build_id)) => {
+        Some((installation_id, current_build_id, updated_at)) => {
+            if request["installationAtPreview"] != json!({"id":installation_id,"updatedAtMs":updated_at}) {
+                return Err("city_install_existing_game");
+            }
             require_update_confirmation(payload, &current_build_id, &build_id)?;
-            let changed = tx.execute("UPDATE city_game_installations SET build_id=?2,city_revision=?3,status='installed',updated_at_ms=?4
+            let changed = tx.execute("UPDATE city_game_installations SET build_id=?2,city_revision=?3,status='installed',updated_at_ms=MAX(updated_at_ms+1,?4)
                 WHERE installation_id=?1 AND city_id=?5 AND game_id=?6 AND build_id=?7",
                 params![installation_id,build_id,expected_revision,now,city_id,game_id,current_build_id]).map_err(|_| "creator_store_unavailable")?;
             if changed != 1 { return Err("city_install_existing_game"); }
+            stop_installation_runs(&tx, &installation_id, now)?;
             installation_id
         }
         None => {
@@ -208,6 +217,53 @@ pub(crate) fn commit(home: &Path, payload: &Value) -> Result<Value, &'static str
     Ok(result)
 }
 
+fn stop_installation_runs(tx: &Connection, installation_id: &str, now: u64) -> Result<(), &'static str> {
+    tx.execute("UPDATE city_game_runs SET status='stopped',active_slot=NULL,finished_at_ms=?2
+        WHERE installation_id=?1 AND status='active'", params![installation_id,now])
+        .map_err(|_| "creator_store_unavailable")?;
+    Ok(())
+}
+
+/// Studio confirms the exact installation version the user acted on. The
+/// installation and its active runs change together; City documents and shared
+/// build bytes are outside the scope of this transaction.
+pub(crate) fn deactivate(home: &Path, payload: &Value) -> Result<Value, &'static str> {
+    let installation_id = text(payload, "installationId")?;
+    let city_id = text(payload, "cityId")?;
+    let build_id = text(payload, "buildId")?;
+    let operation = text(payload, "operationId")?;
+    let expected_updated_at = payload["expectedUpdatedAtMs"].as_u64().ok_or("game_argument_invalid")?;
+    let action = match payload["action"].as_str() {
+        Some(action @ ("disable" | "uninstall")) => action,
+        _ => return Err("game_argument_invalid"),
+    };
+    let hash = digest(&canonical_json(payload).map_err(|_| "game_argument_invalid")?);
+    let mut db = database(home)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|_| "creator_store_unavailable")?;
+    if let Some(result) = receipt(&tx, operation, &hash)? { return Ok(result); }
+    let (status, updated_at): (String, u64) = tx.query_row(
+        "SELECT status,updated_at_ms FROM city_game_installations WHERE installation_id=?1 AND city_id=?2 AND build_id=?3",
+        params![installation_id,city_id,build_id], |row| Ok((row.get(0)?,row.get(1)?)),
+    ).optional().map_err(|_| "creator_store_unavailable")?.ok_or("city_game_installation_not_found")?;
+    if updated_at != expected_updated_at { return Err("city_game_installation_changed"); }
+    if !matches!(status.as_str(), "installed" | "disabled") { return Err("city_game_installation_not_found"); }
+    let now = now_ms();
+    let result_status = if action == "uninstall" {
+        tx.execute("UPDATE city_game_installations SET status='uninstalled',updated_at_ms=MAX(updated_at_ms+1,?2) WHERE installation_id=?1",
+            params![installation_id,now]).map_err(|_| "creator_store_unavailable")?;
+        "uninstalled"
+    } else {
+        tx.execute("UPDATE city_game_installations SET status='disabled',updated_at_ms=MAX(updated_at_ms+1,?2) WHERE installation_id=?1 AND status='installed'",
+            params![installation_id,now]).map_err(|_| "creator_store_unavailable")?;
+        "disabled"
+    };
+    stop_installation_runs(&tx, installation_id, now)?;
+    let result = json!({"installationId":installation_id,"cityId":city_id,"buildId":build_id,"status":result_status});
+    save_receipt(&tx, operation, &hash, &result, now)?;
+    tx.commit().map_err(|_| "creator_store_unavailable")?;
+    Ok(result)
+}
+
 pub(crate) fn list(home: &Path, payload: &Value) -> Result<Value, &'static str> {
     let limit = payload.get("limit").and_then(Value::as_u64).unwrap_or(50).min(100);
     let city = payload.get("cityId").and_then(Value::as_str);
@@ -220,7 +276,7 @@ pub(crate) fn list(home: &Path, payload: &Value) -> Result<Value, &'static str> 
         WHERE (?1 IS NULL OR city_id=?1) AND (?2 IS NULL OR game_id=?2) AND status='installed'", params![city,game], |row| row.get(0))
         .map_err(|_| "creator_store_unavailable")?;
     let sql = "SELECT installation_id,city_id,game_id,build_id,COALESCE(city_revision,0),status,installed_at_ms,updated_at_ms FROM city_game_installations
-        WHERE (?1 IS NULL OR city_id=?1) AND (?2 IS NULL OR game_id=?2) ORDER BY updated_at_ms DESC,installation_id LIMIT ?3";
+        WHERE (?1 IS NULL OR city_id=?1) AND (?2 IS NULL OR game_id=?2) AND status<>'uninstalled' ORDER BY updated_at_ms DESC,installation_id LIMIT ?3";
     let mut statement = tx.prepare(sql).map_err(|_| "creator_store_unavailable")?;
     let rows = statement.query_map(params![city,game,limit], |row| Ok(json!({"installationId":row.get::<_,String>(0)?,
         "cityId":row.get::<_,String>(1)?,"gameId":row.get::<_,String>(2)?,"buildId":row.get::<_,String>(3)?,

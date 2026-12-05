@@ -8,10 +8,9 @@ import { planCinematicCards } from "../src/engine/cityCinematic.ts";
 import type { CityModel } from "../src/cityModel.ts";
 
 // 迁移 SPEC PR-04 / GR-04 等价性证据（引擎侧）：games/miami-cinema 的
-// content/cinema-content.json 是官方 cinema 内容的并行源码（worlds/miami 同一模式），
-// 运行时权威是应用内 cityCinematicData leaf。这里钉住
-// 「文件 == 应用权威」「canonical digest」「字卡计划 golden」「字卡文案 golden」；
-// 任何一侧单独漂移都在这里失败，而不是等到航拍成片才暴露。
+// content/cinema-content.json 是兼容清单，运行时权威是 Miami City 内容包；
+// 应用 leaf 仅转发该内容。这里钉住清单与运行时一致、canonical digest、
+// 字卡计划和文案 golden，避免内容漂移。
 const contentJsonUrl = new URL("../../../../games/miami-cinema/content/cinema-content.json", import.meta.url);
 
 /** 稳定键序的 canonical JSON（与 games/miami-cinema 测试同一算法）。 */

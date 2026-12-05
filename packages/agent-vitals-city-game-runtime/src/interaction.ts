@@ -99,13 +99,10 @@ export class InteractionRouter {
     grant: HostGrantV1<PlayerScopeV1>,
     descriptor?: CityInteractionDescriptorV1,
   ): Promise<GameLaunchResultV1> {
-    const fingerprint = canonicalJson(request);
-    const existingKey = this.launchKeys.get(request.launchId);
-    if (existingKey !== undefined) {
-      if (existingKey !== fingerprint) throw new GameRuntimeError("game_launch_conflict", "The launchId is already bound to a different request.");
-      return this.launches.get(request.launchId) as Promise<GameLaunchResultV1>;
+    const installation = this.installations.get(grant.installationId);
+    if (installation.gameId !== request.gameId) {
+      throw new GameRuntimeError("game_permission_denied", "The launch grant belongs to a different game installation.");
     }
-    const installation = this.installations.findGame(request.gameId);
     if (installation.status !== "installed") throw new GameRuntimeError("game_installation_unavailable", `Game ${request.gameId} is ${installation.status}.`);
     const entry = installation.entries.find((candidate) => candidate.id === request.entry);
     if (!entry) throw new GameRuntimeError("game_entry_invalid", `Game ${request.gameId} has no registered entry ${request.entry}.`);
@@ -124,6 +121,12 @@ export class InteractionRouter {
       playerScope: request.playerScope,
     }, access, grant);
     if (!decision.ok) throw new GameRuntimeError("game_permission_denied", `Launch permission denied: ${decision.reason}.`);
+    const fingerprint = canonicalJson({ request, installationId: installation.installationId });
+    const existingKey = this.launchKeys.get(request.launchId);
+    if (existingKey !== undefined) {
+      if (existingKey !== fingerprint) throw new GameRuntimeError("game_launch_conflict", "The launchId is already bound to a different request.");
+      return this.launches.get(request.launchId) as Promise<GameLaunchResultV1>;
+    }
     const adapter = this.options[installation.kind];
     const result = adapter.launch(request, grant);
     this.launchKeys.set(request.launchId, fingerprint);
