@@ -147,7 +147,7 @@ pub fn handle(enabled: bool, data_home: &Path, resource_dir: Option<&Path>, meth
     if !exact_payload(payload, &[]) { return Err("game_argument_invalid"); }
     match method {
         "plugin.preset_games.status" => status(data_home, resource_dir),
-        "plugin.preset_games.install" => install_all(data_home, resource_dir),
+        "plugin.preset_games.install" => install_all_locked(data_home, resource_dir),
         _ => Err("method_unavailable"),
     }
 }
@@ -212,7 +212,7 @@ fn install_entry(data_home: &Path, resource_dir: &Path, entry: &PresetEntry) -> 
     // CAS 收口：同 buildId 目录已存在只核验不覆盖（损坏 fail-closed，绝不动字节）；
     // 缺失则 staging 复制 → 复核 → 原子改名（崩溃残留 staging 不占正式位）。
     let target = cas_build_dir(data_home, &entry.build_id);
-    if !publish_to_cas(&target, &resource_dir, &verified)? {
+    if !publish_to_cas(&target, &bundle_root, &verified)? {
         return Err("game_package_integrity_failed");
     }
     // 安装注册表落行；进程锁 + Immediate 事务内复检（跨进程并发兜底）。
@@ -242,27 +242,24 @@ fn skip(entry: &PresetEntry, reason: &str) -> Value {
 
 /// CAS 发布。返回 false 表示目标已存在但核验失败（fail-closed，调用方拒装上报）。
 fn publish_to_cas(target: &Path, source_root: &Path, verified: &crate::creator_code_game::SealedBuild) -> Result<bool, &'static str> {
+    let matches_expected = |existing: &crate::creator_code_game::SealedBuild| {
+        existing.content_digest == verified.content_digest
+            && existing.record.get("buildId") == verified.record.get("buildId")
+    };
     if target.exists() {
         return match crate::creator_code_game::verify_sealed_build(target) {
-            Ok(existing) => Ok(existing.content_digest == verified.content_digest),
+            Ok(existing) => Ok(matches_expected(&existing)),
             Err(_) => Ok(false),
         };
     }
     let builds_dir = target.parent().ok_or("storage_unavailable")?;
     std::fs::create_dir_all(builds_dir).map_err(|_| "storage_unavailable")?;
-    // 上次崩溃残留的 staging 一律清掉（只碰本 buildId 的 staging 前缀）。
-    if let Ok(entries) = std::fs::read_dir(builds_dir) {
-        let prefix = format!("{}.preset-tmp-", target.file_name().and_then(|name| name.to_str()).unwrap_or_default());
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with(&prefix) { let _ = std::fs::remove_dir_all(entry.path()); }
-        }
-    }
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
-    let staging = builds_dir.join(format!("{}.preset-tmp-{nanos}", target.file_name().and_then(|name| name.to_str()).unwrap_or_default()));
+    // 其他进程可能正在发布同一 build；只能清理由本次请求独占创建的目录。
+    let unique = crate::creator_store::new_id("preset-tmp-").map_err(|_| "storage_unavailable")?;
+    let staging = builds_dir.join(format!("{}.{unique}", target.file_name().and_then(|name| name.to_str()).unwrap_or_default()));
+    std::fs::create_dir(&staging).map_err(|_| "storage_unavailable")?;
     let cleanup = |staging: &Path| { let _ = std::fs::remove_dir_all(staging); };
     let result = (|| -> Result<(), &'static str> {
-        std::fs::create_dir_all(&staging).map_err(|_| "storage_unavailable")?;
         let mut files: Vec<String> = SEALED_FIXED_FILES.iter().map(|s| s.to_string()).collect();
         for asset in verified.manifest.get("assets").and_then(Value::as_array).cloned().unwrap_or_default() {
             if let Some(path) = asset.get("path").and_then(Value::as_str) { files.push(path.to_string()); }
@@ -289,7 +286,7 @@ fn publish_to_cas(target: &Path, source_root: &Path, verified: &crate::creator_c
             // 改名失败（目标已出现等）：复核现有目标，一致即视为已就位。
             cleanup(&staging);
             match crate::creator_code_game::verify_sealed_build(target) {
-                Ok(existing) => Ok(existing.content_digest == verified.content_digest),
+                Ok(existing) => Ok(matches_expected(&existing)),
                 Err(_) => Ok(false),
             }
         }
@@ -327,7 +324,10 @@ fn status(data_home: &Path, resource_dir: Option<&Path>) -> Result<Value, &'stat
         let cas_status = {
             let target = cas_build_dir(data_home, &entry.build_id);
             if !target.exists() { "absent" }
-            else if crate::creator_code_game::verify_sealed_build(&target).is_ok() { "present" }
+            else if crate::creator_code_game::verify_sealed_build(&target).is_ok_and(|build|
+                build.record.get("buildId").and_then(Value::as_str) == Some(entry.build_id.as_str())
+                    && build.content_digest == entry.content_digest
+                    && build.manifest.get("gameId").and_then(Value::as_str) == Some(entry.game_id.as_str())) { "present" }
             else { "corrupt" }
         };
         games.push(json!({"gameId": entry.game_id, "pinnedRef": entry.pinned_ref,
@@ -407,12 +407,50 @@ mod tests {
     }
 
     #[test]
+    fn a_valid_build_with_the_wrong_identity_is_not_accepted_in_cas() {
+        let fixture = Fixture::new("wrong-build-identity");
+        let (build_id, content_digest) = write_bundle(&fixture.resource, "preset.identity", "1.0.0", "export default {};");
+        write_registry(&fixture.resource, &[entry_json("preset.identity", &build_id, &content_digest)]);
+        let source = fixture.resource.join("games/preset.identity");
+        let target = cas_build_dir(&fixture.home, &build_id);
+        std::fs::create_dir_all(&target).unwrap();
+        for name in SEALED_FIXED_FILES { std::fs::copy(source.join(name), target.join(name)).unwrap(); }
+        let mut record: Value = serde_json::from_slice(&std::fs::read(target.join("build.json")).unwrap()).unwrap();
+        record["sourceRevision"] = json!("another-source");
+        let identity = json!({"domain":"oh-agent-code-game-build-v2","gameId":record["gameId"],
+            "gameVersion":record["gameVersion"],"manifestDigest":record["manifestDigest"],"contentDigest":record["contentDigest"],
+            "sourceRevision":record["sourceRevision"],"sdkVersion":record["sdkVersion"],"toolchainVersion":record["toolchainVersion"]});
+        record["buildId"] = json!(bytes_digest(canonical_json(&identity).unwrap().as_bytes()).trim_start_matches("sha256:"));
+        std::fs::write(target.join("build.json"), canonical_json(&record).unwrap()).unwrap();
+        assert!(crate::creator_code_game::verify_sealed_build(&target).is_ok());
+        assert_eq!(status(&fixture.home, Some(&fixture.resource)).unwrap()["games"][0]["casStatus"], "corrupt");
+        let outcome = install_all(&fixture.home, Some(&fixture.resource)).unwrap();
+        assert_eq!(outcome["failed"][0]["code"], "game_package_integrity_failed");
+        assert_eq!(outcome["installed"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn install_does_not_delete_another_process_staging_directory() {
+        let fixture = Fixture::new("concurrent-stage");
+        let (build_id, content_digest) = write_bundle(&fixture.resource, "preset.race", "1.0.0", "export default {};");
+        write_registry(&fixture.resource, &[entry_json("preset.race", &build_id, &content_digest)]);
+        let builds = fixture.home.join("code-games").join("builds");
+        let other_stage = builds.join(format!("{build_id}.preset-tmp-other-process"));
+        std::fs::create_dir_all(&other_stage).unwrap();
+        std::fs::write(other_stage.join("in-progress"), b"owned by another process").unwrap();
+        let result = install_all(&fixture.home, Some(&fixture.resource)).unwrap();
+        assert_eq!(result["installed"].as_array().unwrap().len(), 1);
+        assert_eq!(std::fs::read(other_stage.join("in-progress")).unwrap(), b"owned by another process");
+        assert!(crate::creator_code_game::verify_sealed_build(&cas_build_dir(&fixture.home, &build_id)).is_ok());
+    }
+
+    #[test]
     fn first_launch_install_is_idempotent_and_never_reinstalls_over_a_changed_bundle() {
         let fixture = Fixture::new("idempotent");
         let (build_id, content_digest) = write_bundle(&fixture.resource, "preset.alpha", "1.0.0", "export default {};");
         write_registry(&fixture.resource, &[entry_json("preset.alpha", &build_id, &content_digest)]);
         let first = install_all(&fixture.home, Some(&fixture.resource)).unwrap();
-        assert_eq!(first["installed"].as_array().unwrap().len(), 1);
+        assert_eq!(first["installed"].as_array().unwrap().len(), 1, "{first}");
         assert_eq!(first["installed"][0]["buildId"], build_id.as_str());
         assert_eq!(first["skipped"].as_array().unwrap().len(), 0);
         // CAS 收口：staging 复核后原子改名进正式位，可直接通过运行时核验。
