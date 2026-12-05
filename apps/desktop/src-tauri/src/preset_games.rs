@@ -407,6 +407,28 @@ mod tests {
     }
 
     #[test]
+    fn preset_build_can_be_confirmed_as_a_city_scoped_installation() {
+        let fixture = Fixture::new("city-install");
+        let (build_id, content_digest) = write_bundle(&fixture.resource, "preset.city", "1.0.0", "export default {};");
+        write_registry(&fixture.resource, &[entry_json("preset.city", &build_id, &content_digest)]);
+        let preinstalled = install_all(&fixture.home, Some(&fixture.resource)).unwrap();
+        assert_eq!(preinstalled["installed"][0]["buildId"], build_id);
+        let profile = json!({"schemaVersion":1,"id":"desert","version":1,"biome":"arid",
+            "geography":{"generator":"arid-dunes-v1","parameters":{"dunes":{"duneScale":190,"duneAmplitude":11,"orientationDeg":18}}},
+            "visuals":{"themeId":"desert"}});
+        let city = crate::creator_cities::create_city(&fixture.home, "local", "city-op", "Preset City", 42, &profile).unwrap();
+        let request = json!({"buildId":build_id,"targetCityId":city["cityId"],"expectedCityRevision":city["revision"],
+            "operationId":"preview-op","runAfterInstall":false,"replaceCurrentView":false,"allowOfficialStoryWrites":false});
+        let preview = crate::city_game_install::preview(&fixture.home, &request).unwrap();
+        assert_eq!(preview["canInstall"], true);
+        let committed = crate::city_game_install::commit(&fixture.home, &json!({"previewId":preview["previewId"],"operationId":"commit-op"})).unwrap();
+        assert_eq!(committed["status"], "installed");
+        assert_eq!(committed["buildId"], build_id);
+        let listed = crate::city_game_install::list(&fixture.home, &json!({"cityId":city["cityId"]})).unwrap();
+        assert_eq!(listed["installations"][0]["buildId"], build_id);
+    }
+
+    #[test]
     fn a_valid_build_with_the_wrong_identity_is_not_accepted_in_cas() {
         let fixture = Fixture::new("wrong-build-identity");
         let (build_id, content_digest) = write_bundle(&fixture.resource, "preset.identity", "1.0.0", "export default {};");
