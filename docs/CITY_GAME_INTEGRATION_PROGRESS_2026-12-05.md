@@ -16,3 +16,5 @@
 - Three.js 构建去重：City Vite 配置对 `three` 启用 dedupe。相同本地依赖安装状态下，production build 中主场景 chunk 和独立 film worker 的 `WARNING: Multiple instances of Three.js` 标记各由 4 处降为 1 处；两个不同执行上下文各自保留一份。Vite build 通过；Node 会话守卫使用多次隔离打包和 vm，上述配置不覆盖该守卫，警告仍需另行解释，真实 Desktop/GPU 仍待验证。
 
 - Cinema 内容单源：新增私有 `@agent-vitals/miami-content/cinema`，City 与原 Cinema 预览包通过兼容导出消费同一份运行时参数；保留旧 JSON 清单并通过原 digest 对照。Cinema 包 5 项、City 侧内容/长短航线 7 项、City typecheck 和 Vite build、Cinema 预览包构建通过。真实航拍、导出及相机 lease 尚未迁移验收；本切片不删除活动入口。
+
+- 预置发现接线：Studio `creator.code.builds.list` 合并已安装预置构建的只读投影，按 buildId 去重、时间排序并限制总量；每次投影前复核 CAS 内容和预置记录的 game/build/digest，损坏或身份不符不列出，不暴露路径。隔离 Host 测试覆盖预置→构建列表→City preview/commit/list 及篡改后不展示；`preset_games` 10 项、`creator_code_game` 16 项、`city_game_install` 9 项通过。预置列表默认为空，实际桌面和可玩游戏仍需验收；MCP 的普通构建索引未改。

@@ -304,6 +304,31 @@ fn user_installed(db: &rusqlite::Connection, game_id: &str) -> Result<bool, &'st
         .optional().map(|found| found.is_some()).map_err(|_| "creator_store_unavailable")
 }
 
+/// Read-only Studio projection of locally installed presets. CAS is reverified
+/// before a build is offered for preview/install; no filesystem paths leave Host.
+pub(crate) fn studio_builds(home: &Path) -> Result<Vec<Value>, &'static str> {
+    let db = database(home)?;
+    migrate(&db)?;
+    let mut statement = db.prepare("SELECT game_id,build_id,content_digest,installed_at_ms FROM city_preset_games WHERE status='installed' ORDER BY installed_at_ms DESC,game_id LIMIT 16")
+        .map_err(|_| "creator_store_unavailable")?;
+    let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, i64>(3)?)))
+        .map_err(|_| "creator_store_unavailable")?;
+    let mut result = Vec::new();
+    for row in rows {
+        let (game_id, build_id, digest, installed_at) = row.map_err(|_| "creator_store_unavailable")?;
+        if !valid_game_id(&game_id) || !valid_build_id(&build_id) || !valid_content_digest(&digest) { continue; }
+        let Ok(build) = crate::creator_code_game::verify_sealed_build(&cas_build_dir(home, &build_id)) else { continue; };
+        if build.record.get("buildId").and_then(Value::as_str) != Some(build_id.as_str())
+            || build.manifest.get("gameId").and_then(Value::as_str) != Some(game_id.as_str())
+            || build.content_digest != digest { continue; }
+        result.push(json!({"buildId":build_id,"gameId":game_id,
+            "gameVersion":build.manifest.get("version").and_then(Value::as_str).filter(|s| !s.is_empty() && s.len() <= 32),
+            "displayName":build.manifest.get("displayName").and_then(Value::as_str).filter(|s| s.chars().count() <= 80 && s.len() <= 320),
+            "byteLength":build.record.get("byteLength").and_then(Value::as_u64),"createdAtMs":u64::try_from(installed_at).ok()}));
+    }
+    Ok(result)
+}
+
 /// status：注册表可读时逐条投影 {presetStatus, casStatus, userInstalled}；注册表
 /// 缺失/损坏也如实上报（registry.status），不抛错——查询面永远可见失败原因。
 fn status(data_home: &Path, resource_dir: Option<&Path>) -> Result<Value, &'static str> {
@@ -413,6 +438,10 @@ mod tests {
         write_registry(&fixture.resource, &[entry_json("preset.city", &build_id, &content_digest)]);
         let preinstalled = install_all(&fixture.home, Some(&fixture.resource)).unwrap();
         assert_eq!(preinstalled["installed"][0]["buildId"], build_id);
+        let discoverable = crate::creator_code_game::studio_builds(&fixture.home, 20).unwrap();
+        assert_eq!(discoverable["builds"].as_array().unwrap().len(), 1);
+        assert_eq!(discoverable["builds"][0]["buildId"], build_id);
+        assert_eq!(discoverable["builds"][0]["gameId"], "preset.city");
         let profile = json!({"schemaVersion":1,"id":"desert","version":1,"biome":"arid",
             "geography":{"generator":"arid-dunes-v1","parameters":{"dunes":{"duneScale":190,"duneAmplitude":11,"orientationDeg":18}}},
             "visuals":{"themeId":"desert"}});
@@ -426,6 +455,8 @@ mod tests {
         assert_eq!(committed["buildId"], build_id);
         let listed = crate::city_game_install::list(&fixture.home, &json!({"cityId":city["cityId"]})).unwrap();
         assert_eq!(listed["installations"][0]["buildId"], build_id);
+        std::fs::write(cas_build_dir(&fixture.home, &build_id).join("game.js"), b"tampered").unwrap();
+        assert!(crate::creator_code_game::studio_builds(&fixture.home, 20).unwrap()["builds"].as_array().unwrap().is_empty());
     }
 
     #[test]

@@ -627,12 +627,17 @@ pub(crate) fn studio_builds(home: &Path, limit: u64) -> Result<Value, &'static s
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => json!([]),
         Err(_) => return Err("creator_store_unavailable"),
     };
-    let rows = value.as_array().ok_or("creator_store_unavailable")?.iter().take(limit.min(50) as usize).map(|row| {
+    let mut rows = value.as_array().ok_or("creator_store_unavailable")?.iter().take(50).map(|row| {
         Some(json!({"buildId":bounded(row,"buildId",64)?,"gameId":bounded(row,"gameId",128)?,
             "gameVersion":bounded(row,"gameVersion",32),"displayName":bounded(row,"displayName",320).filter(|name| name.chars().count() <= 80),
             "byteLength":row.get("byteLength").and_then(Value::as_u64),
             "createdAtMs":row.get("createdAtMs").and_then(Value::as_u64)}))
     }).collect::<Option<Vec<_>>>().ok_or("creator_store_unavailable")?;
+    for preset in crate::preset_games::studio_builds(home)? {
+        if !rows.iter().any(|row| row.get("buildId") == preset.get("buildId")) { rows.push(preset); }
+    }
+    rows.sort_by(|a, b| b["createdAtMs"].as_u64().unwrap_or(0).cmp(&a["createdAtMs"].as_u64().unwrap_or(0)));
+    rows.truncate(limit.min(50) as usize);
     Ok(json!({"builds":rows}))
 }
 
