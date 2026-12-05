@@ -180,6 +180,7 @@ export function useCodeGamePreview(options: Readonly<{
             cityId: input.cityId,
             cityRevision: input.cityRevision,
             assetBaseUrl: input.assetBaseUrl,
+            assetBytes: input.assetBytes,
             nowMs: input.nowMs,
             dialogue: { open: openDialogue, close: () => closeDialogue() },
             onStop: ({ reason, telemetry }) => {
@@ -195,8 +196,11 @@ export function useCodeGamePreview(options: Readonly<{
             await run.stop("superseded");
             return;
           }
-          runRef.current = run.isDisposed ? null : run;
-          activeBuildIdRef.current = run.isDisposed ? null : input.buildId ?? null;
+          // A game can finish while start() is awaiting setup. Its onStop
+          // already published the terminal state; never replace it with running.
+          if (run.isDisposed) return;
+          runRef.current = run;
+          activeBuildIdRef.current = input.buildId ?? null;
           publishState("running", null, run.telemetry());
           setState({ status: "running", runId: run.host.runId, reason: null, error: null, telemetry: run.telemetry() });
           return;
