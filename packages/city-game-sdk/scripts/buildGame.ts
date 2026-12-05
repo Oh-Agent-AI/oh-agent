@@ -42,6 +42,31 @@ const CITY_SDK_PACKAGE_NAME = "@oh-agent/city-sdk";
 const CITY_SDK_ROOT = path.resolve(packageRoot, "../agent-vitals-city-sdk");
 const SKIPPED_DIRECTORIES = new Set(["node_modules", "dist", ".git"]);
 
+// The desktop builder copies these reviewed dependencies into its own
+// resources. A managed workspace never installs or executes dependency scripts.
+function managedTemplateDependencies() {
+  const root = path.resolve(packageRoot, "../..");
+  const packagedModules = path.join(root, "vendor", "node_modules");
+  const modules = fs.existsSync(packagedModules) ? packagedModules : path.join(root, "apps/agent-city/ui/node_modules");
+  const three = path.join(modules, "three");
+  const threeTypes = path.join(modules, "@types/three");
+  const camera = path.join(root, "packages/agent-vitals-camera-runtime");
+  const content = path.join(root, "packages/agent-vitals-miami-content");
+  const shared = {
+    "@agent-vitals/camera-runtime": path.join(camera, "src/VehicleChaseCamera.ts"),
+    "@agent-vitals/camera-runtime/clearance": path.join(camera, "src/cameraCollisionQuery.ts"),
+    "@agent-vitals/miami-content/cinema": path.join(content, "src/cinema.ts"),
+  };
+  const addon = "three/addons/utils/BufferGeometryUtils.js";
+  return {
+    bundle: { ...shared, three: path.join(three, "build/three.module.js"), [addon]: path.join(three, "examples/jsm/utils/BufferGeometryUtils.js") },
+    types: { ...shared, three: path.join(threeTypes, "index.d.ts"), [addon]: path.join(threeTypes, "examples/jsm/utils/BufferGeometryUtils.d.ts") },
+    sourceRoots: [
+      { path: camera, prefix: "camera-runtime" }, { path: content, prefix: "miami-content" }, { path: three, prefix: "three" },
+    ],
+  };
+}
+
 /**
  * Package subpaths resolve to source, mirroring the typecheck authority
  * (TS source, never a possibly stale dist). The package `exports` map is the
@@ -148,7 +173,8 @@ export async function buildCodeGame(options: CodeGameBuildOptions): Promise<Code
   }
 
   const sdkPaths = { ...gameSdkSourcePaths(), ...citySdkSourcePaths() };
-  const typecheckDiagnostics = typecheckWorkspace(workspaceDir, options.sdkApiEntry ?? DEFAULT_SDK_ENTRY, sdkPaths);
+  const managed = /^(workspace|candidate):/.test(options.sourceRevision ?? "") ? managedTemplateDependencies() : undefined;
+  const typecheckDiagnostics = typecheckWorkspace(workspaceDir, options.sdkApiEntry ?? DEFAULT_SDK_ENTRY, { ...sdkPaths, ...managed?.types });
   if (typecheckDiagnostics.length > 0) {
     return { ok: false, buildId: null, diagnostics: typecheckDiagnostics };
   }
@@ -180,7 +206,7 @@ export async function buildCodeGame(options: CodeGameBuildOptions): Promise<Code
         sourcemap: true,
         metafile: true,
         logLevel: "silent",
-        alias: { [SDK_NAME]: options.sdkApiEntry ?? DEFAULT_SDK_ENTRY, ...sdkPaths },
+        alias: { [SDK_NAME]: options.sdkApiEntry ?? DEFAULT_SDK_ENTRY, ...sdkPaths, ...managed?.bundle },
         define: { "process.env.NODE_ENV": '"production"' },
       });
     } catch (error) {
@@ -210,8 +236,8 @@ export async function buildCodeGame(options: CodeGameBuildOptions): Promise<Code
     const bundle = fs.readFileSync(stagingBundle);
     if (bundle.byteLength === 0) return failure("game_build_failed", "esbuild produced an empty bundle.");
     const sourceMapPath = path.join(stagingDir, "game.js.map");
-    const sourceMap = options.sourceRevision?.startsWith("workspace:") || options.sourceRevision?.startsWith("candidate:")
-      ? normalizeWorkspaceSourceMap(sourceMapPath, workspaceDir)
+    const sourceMap = managed
+      ? normalizeWorkspaceSourceMap(sourceMapPath, workspaceDir, managed.sourceRoots)
       : fs.readFileSync(sourceMapPath);
     if (!sourceMap) return failure("game_build_failed", "Build sources must come from the workspace or City SDK.");
     fs.writeFileSync(sourceMapPath, sourceMap);
@@ -300,12 +326,13 @@ function writeAtomic(file: string, content: string): void {
  * compiler fails closed rather than silently skipping the gate.
  */
 /** Keep temporary snapshot paths out of artifacts and their content identity. */
-function normalizeWorkspaceSourceMap(mapPath: string, workspaceDir: string): Buffer | null {
+function normalizeWorkspaceSourceMap(mapPath: string, workspaceDir: string, dependencies: readonly { path: string; prefix: string }[]): Buffer | null {
   const map = JSON.parse(fs.readFileSync(mapPath, "utf8")) as { sources: string[] };
   const roots = [
     { path: workspaceDir, prefix: "workspace" },
     { path: packageRoot, prefix: "city-game-sdk" },
     { path: path.resolve(packageRoot, "../agent-vitals-city-sdk"), prefix: "city-sdk" },
+    ...dependencies.filter(root => fs.existsSync(root.path)),
   ].map(root => ({ ...root, path: fs.realpathSync(root.path) }));
   const sources: string[] = [];
   for (const source of map.sources) {

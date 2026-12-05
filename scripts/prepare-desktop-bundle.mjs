@@ -53,6 +53,18 @@ runNpm(["--prefix", "apps/desktop/ui-dev", "run", "build:react"], {
   }
 }
 
+// The views also import trusted game and camera source through workspace links.
+for (const directory of ["packages/agent-vitals-camera-runtime", "games/miami-driving", "games/miami-flight", "games/miami-mecha"]) {
+  runNpm(["ci"], { cwd: path.join(repo, directory), stdio: "inherit" });
+}
+
+// City and Studio import the asset runtime's public dist entry.
+{
+  const assetRuntime = path.join(repo, "packages/agent-vitals-asset-runtime");
+  runNpm(["ci"], { cwd: assetRuntime, stdio: "inherit" });
+  runNpm(["run", "build"], { cwd: assetRuntime, stdio: "inherit" });
+}
+
 {
   const probe = process.env.AGENT_VITALS_PLUGIN_ISOLATION_PROBE === "1";
   buildOfficialPlugins({ install: true, probe });

@@ -16,7 +16,7 @@ try {
   const entries = index.templates.map(template => template.source?.entry).filter(Boolean);
   if (entries.length > 0) codeTemplateEntries = entries;
 } catch { /* 生成器尚未运行：回退 hello-city。 */ }
-for (const directory of ["packages/city-game-sdk", "packages/agent-vitals-city-sdk", ...codeTemplateEntries, "scripts/mecha-ts-register.mjs", "scripts/mecha-ts-hook.mjs"]) {
+for (const directory of ["packages/city-game-sdk", "packages/agent-vitals-city-sdk", "packages/agent-vitals-camera-runtime/src", "packages/agent-vitals-miami-content/src", ...codeTemplateEntries, "scripts/mecha-ts-register.mjs", "scripts/mecha-ts-hook.mjs"]) {
   const source = path.join(repo, directory);
   const destination = path.join(target, directory);
   fs.mkdirSync(path.dirname(destination), { recursive: true });
@@ -25,5 +25,13 @@ for (const directory of ["packages/city-game-sdk", "packages/agent-vitals-city-s
 const linkedCitySdk = path.join(target, "packages/city-game-sdk/node_modules/@oh-agent/city-sdk");
 fs.rmSync(linkedCitySdk, { recursive: true, force: true });
 fs.cpSync(path.join(repo, "packages/agent-vitals-city-sdk"), linkedCitySdk, { recursive: true, dereference: true });
+
+// Keep the managed builder independent of the workspace and its ancestor directories.
+for (const dependency of ["three", "@types/three"]) {
+  const from = path.join(repo, "apps/agent-city/ui/node_modules", dependency);
+  const to = path.join(target, "vendor/node_modules", dependency);
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.cpSync(from, to, { recursive: true, dereference: true });
+}
 
 console.log(`Code Game builder ready: ${target}`);

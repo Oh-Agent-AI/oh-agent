@@ -30,7 +30,10 @@ export function PreviewApp() {
       try {
         const accepted = await startNextPreview();
         started ||= accepted;
-        if (active && !accepted && !started) setLaunchError("没有可启动的已排队 Code Game 构建，请从 Creator Studio 重新发起预览。");
+        if (active && accepted) setLaunchError(null);
+        if (active && !accepted && !started) {
+          setLaunchError((current) => current ?? "没有可启动的已排队 Code Game 构建，请从 Creator Studio 重新发起预览。");
+        }
       } catch (error) {
         if (active) setLaunchError(error instanceof Error ? error.message : String(error));
       } finally {

@@ -68,6 +68,25 @@ function expectIntegrity(error: unknown): boolean {
   return true;
 }
 
+test("managed Driving and Cinema templates build without workspace dependencies", async (t) => {
+  for (const template of ["miami-driving", "miami-cinema"]) {
+    const { workspace, outDir } = fixture(t);
+    fs.cpSync(path.join(repoRoot, "games", template, "src"), path.join(workspace, "src"), { recursive: true });
+    fs.copyFileSync(path.join(repoRoot, "games", template, "game.manifest.json"), path.join(workspace, "game.manifest.json"));
+    assert.equal(fs.existsSync(path.join(workspace, "node_modules")), false);
+    fs.rmSync(path.join(workspace, "package.json"));
+    const sourceRevision = `workspace:gws-${"0".repeat(16)}:${"a".repeat(64)}`;
+    const result = await buildCodeGame({ workspaceDir: workspace, outDir, sourceRevision });
+    assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+    if (!result.ok) continue;
+    const artifact = loadCodeGameBuildById(outDir, result.buildId);
+    const sources: string[] = JSON.parse(Buffer.from(artifact.sourceMap).toString("utf8")).sources;
+    const requiredRoots = template === "miami-driving" ? ["camera-runtime/", "three/"] : ["miami-content/"];
+    for (const root of requiredRoots) assert.ok(sources.some((source) => source.startsWith(root)), root);
+    assert.ok(sources.every(source => !source.includes("..") && !path.isAbsolute(source)));
+  }
+});
+
 test("a build seals deterministic artifacts and indexes the manifest display name", async (t) => {
   const { workspace, outDir } = fixture(t);
   const first = await built(workspace, outDir);
