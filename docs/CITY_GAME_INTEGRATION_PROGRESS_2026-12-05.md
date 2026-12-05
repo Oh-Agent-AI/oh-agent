@@ -14,3 +14,5 @@
 - 共享相机净空：`cameraCollisionQuery` 迁至 camera runtime 的 `./clearance`，碰撞索引与可承托策略类型直接来自 Game SDK；FlightWorld 不再通过 Driving shim 引用这两项，旧 Driving 导出保留。Driving 14 项测试（包括 GR-04 相机摘要）、City typecheck/build、`verify-city-game-session.mjs` 与 `verify-city-driving-mountable.mjs` 通过；重复 Three.js 与 CJS 弃用提示仍在。该切片未验证真实 Desktop，也不表示所有 Flight/Driving 交叉依赖已消除。
 
 - Three.js 构建去重：City Vite 配置对 `three` 启用 dedupe。相同本地依赖安装状态下，production build 中主场景 chunk 和独立 film worker 的 `WARNING: Multiple instances of Three.js` 标记各由 4 处降为 1 处；两个不同执行上下文各自保留一份。Vite build 通过；Node 会话守卫使用多次隔离打包和 vm，上述配置不覆盖该守卫，警告仍需另行解释，真实 Desktop/GPU 仍待验证。
+
+- Cinema 内容单源：新增私有 `@agent-vitals/miami-content/cinema`，City 与原 Cinema 预览包通过兼容导出消费同一份运行时参数；保留旧 JSON 清单并通过原 digest 对照。Cinema 包 5 项、City 侧内容/长短航线 7 项、City typecheck 和 Vite build、Cinema 预览包构建通过。真实航拍、导出及相机 lease 尚未迁移验收；本切片不删除活动入口。

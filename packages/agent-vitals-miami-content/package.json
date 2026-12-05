@@ -1,0 +1,13 @@
+{
+  "name": "@agent-vitals/miami-content",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "src"
+  ],
+  "exports": {
+    "./cinema": "./src/cinema.ts"
+  }
+}
