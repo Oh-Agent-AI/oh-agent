@@ -665,3 +665,29 @@ probe 16/16 绿（在与泄漏同构的环境里复跑验证）。**基线结论
 - 环境遗留（不影响验证结论）：新 worktree 需重建 node_modules 链接与包 dist（本波已在
   decouple worktree 装配完整；构建脚本对未跟踪资源 `code-game/`、`builtin-game-resources/`、
   `target/release/agent-vitals` 的依赖遵循既有 worktree 协议）。
+## 10. 桌面探针根因 + PR-09 演练（2026-12-05，第二十波收尾）
+
+- **穿环入口「未完成场地准备」根因与修复（de225256）**：flight 准备链唯一的无界 await
+  是 `gameScenePort.acquireResult` 内的 `host.capture`——永不落定即 preparing 无限停留，
+  与桌面探针观测吻合。修复：capture 看门狗（缺省 60s，`captureTimeoutMs` 可注入），
+  超时以 `unavailable/capture-timeout` 显式失败并归还预留；迟到的 ready capture 走既有
+  已释放路径归还资源。测试 `game-scene-capture-watchdog.test.ts` 3/3（永不落定→显式失败
+  且预留归还、迟到 capture 资源归还、正常路径不受影响）；visitor port 4/4、UI typecheck
+  0 错回归。工具注记：`--experimental-transform-types` 纯类型擦除对泛型实参内 `as const`
+  擦除不干净，竞速结果用具名类型。
+- **机甲「设置入口超时」根因（未改行为，登记）**：可用性只由 `MechaBoard` 挂载后上报
+  （`mechaAvailability` 首次打开前恒 unknown），工具栏在 unknown 时启用——桌面探针盲点
+  禁用工具或模型未就绪时点击即无操作超时。探针规程修正：等工具栏 enabled 状态或调
+  `city.mecha` 命令读错误（`mecha_unavailable`）；「打开前预禁用+可见原因」属产品决策，
+  待桌面验收后定。
+- **PR-09 预置链演练（rehearse-pr09-preset-chain.mjs）**：守卫产品选择恒空；负面腿对六
+  真实封存包收集显式拒绝（flight/mecha/cinema=preview_only、driving=unsafe_file[map
+  5.67MB 超 2MB 单文件上限，总量 7.08MB 亦超 5MB——SPEC §7.1/§13 R4 已登记]、两社区包=
+  manifest_invalid）；正面腿以合成夹具（临时根，同配方重算摘要/buildId）走通
+  resolve→prepare→staging 换装→逐字节复核全链。**演练发现并修复一个 fail-closed 缺口**：
+  V1 封存 manifest（社区样例，entries 空）曾绕过 entries/preview 检查被预置门接受——
+  会安装无法启动的游戏；现按 SPEC §7.1 收紧为 V2-only（`preset_manifest_invalid`），
+  门测试 5/5（含新钉子）。
+- **预置安装的产品阻塞（登记，未变）**：四官方包仍是 `*-preview` 预览壳（玩法接线/
+  预览壳替换未落），两社区包无 entries——当前没有任何包可合法进入预置选择；R4 尺寸
+  预算决策未落。真实桌面验收与预置列表填充待桌面会话。

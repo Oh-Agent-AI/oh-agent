@@ -52,14 +52,16 @@ export function resolvePresetSelection(root, registry, selection) {
     assertRegularPath(root, `${sourceRelative}/build.json`, 1_000_000);
     for (const name of FIXED.slice(2)) assertRegularPath(root, `${sourceRelative}/${name}`);
     const manifest = JSON.parse(readFileSync(join(source, "manifest.json"), "utf8"));
-    if (![1, 2].includes(manifest.schemaVersion) || manifest.kind !== "code-game" || manifest.gameId !== item.gameId
+    // 预置安装只接受 V2：SPEC §7.1 每个预置包使用 manifest V2，V1 封存构建
+    // （如社区样例）没有可启动入口语义，绝不静默放行——PR-09 演练发现的
+    // fail-closed 缺口（V1 曾绕过 entries/preview 检查被接受）。
+    if (manifest.schemaVersion !== 2) throw new Error("preset_manifest_invalid");
+    if (manifest.kind !== "code-game" || manifest.gameId !== item.gameId
         || typeof manifest.version !== "string" || !VERSION.test(manifest.version)
         || !Array.isArray(manifest.assets)) throw new Error("preset_manifest_invalid");
-    if (manifest.schemaVersion === 2) {
-      if (!Array.isArray(manifest.entries) || !manifest.entries.length
-          || manifest.entries.some(e => !e || typeof e.id !== "string" || !e.id)) throw new Error("preset_manifest_invalid");
-      if (manifest.entries.every(e => /(^|[-_.])preview$/i.test(e.id))) throw new Error("preset_preview_only");
-    }
+    if (!Array.isArray(manifest.entries) || !manifest.entries.length
+        || manifest.entries.some(e => !e || typeof e.id !== "string" || !e.id)) throw new Error("preset_manifest_invalid");
+    if (manifest.entries.every(e => /(^|[-_.])preview$/i.test(e.id))) throw new Error("preset_preview_only");
     const assets = (manifest.assets ?? []).map(asset => asset.path);
     if (new Set([...FIXED, ...assets]).size !== FIXED.length + assets.length) throw new Error("preset_duplicate_file");
     let total = 0;

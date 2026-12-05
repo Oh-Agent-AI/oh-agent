@@ -56,6 +56,20 @@ test("preview-only, stale, duplicate and tampered builds fail without replacing 
     assert.throws(() => resolvePresetSelection(f.root, { ...f.registry, registryDigest: "sha256:" + "0".repeat(64) }, f.selection), /preset_registry_invalid/);
     assert.throws(() => resolvePresetSelection(f.root, f.registry, { schemaVersion: 1, games: [f.selection.games[0], f.selection.games[0]] }), /preset_selection_invalid/);
     assert.throws(() => resolvePresetSelection(f.root, f.registry, { schemaVersion: 1, games: [{ ...f.selection.games[0], buildId: "0".repeat(64) }] }), /preset_registry_identity_mismatch/);
+    // V1 封存构建没有可启动入口语义（PR-09 演练发现的缺口），预置门必须拒绝。
+    // 版本门在 sealed 摘要校验之前触发，磁盘文件只需存在且可解析。
+    const v1Manifest = { schemaVersion: 1, kind: "code-game", gameId: "sample.legacy", version: "0.9.0", entries: [], assets: [] };
+    const v1Dir = join(f.root, "games/sample-legacy/dist", "0".repeat(64));
+    mkdirSync(v1Dir, { recursive: true });
+    writeFileSync(join(v1Dir, "manifest.json"), `${canonicalJson(v1Manifest)}\n`);
+    writeFileSync(join(v1Dir, "build.json"), `${JSON.stringify({ schemaVersion: 2, kind: "code-game-build" }, null, 2)}\n`);
+    writeFileSync(join(v1Dir, "game.js"), "export default {};\n");
+    writeFileSync(join(v1Dir, "game.js.map"), "{}\n");
+    const v1Entry = { gameId: v1Manifest.gameId, packageDir: "games/sample-legacy", manifest: v1Manifest,
+      sealed: true, buildId: "0".repeat(64), contentDigest: f.entry.contentDigest, manifestDigest: f.entry.manifestDigest,
+      bundleDigest: f.entry.bundleDigest, sourceMapDigest: f.entry.sourceMapDigest };
+    const v1Registry = { ...f.registry, entries: [v1Entry], registryDigest: digestCanonical({ entries: [v1Entry] }) };
+    assert.throws(() => resolvePresetSelection(f.root, v1Registry, { schemaVersion: 1, games: [{ gameId: v1Manifest.gameId, buildId: "0".repeat(64) }] }), /preset_manifest_invalid/);
     writeFileSync(join(f.source, "game.js"), "tampered");
     assert.throws(() => preparePresetResources(f.root, f.registry, f.selection, f.target), /preset_sealed_build_mismatch/);
     assert.equal(readFileSync(join(f.target, "builtin-games.json"), "utf8"), previous);
