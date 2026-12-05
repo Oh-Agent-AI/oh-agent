@@ -55,7 +55,7 @@ export const CREATOR_CODE_TEMPLATES_V1: readonly CreatorCodeTemplateV1[] = [
       "hud"
     ],
     "source": {
-      "digest": "sha256:0130c1cb3f2b20013b5f4fa73e126de6b2906f36fa023d909c8aa53a0995cf9f",
+      "digest": "sha256:ffee76df22b31cde3f07ec80966764c544da10c15dd19bed41e648d80dce4f6e",
       "entry": "games/miami-cinema"
     },
     "compatibility": {
@@ -80,7 +80,7 @@ export const CREATOR_CODE_TEMPLATES_V1: readonly CreatorCodeTemplateV1[] = [
       "physics"
     ],
     "source": {
-      "digest": "sha256:d5fdf07ff41ee1d0e3c3fae38d8f2dbc4fb21cf2e7a5882521dc86cae4857d0a",
+      "digest": "sha256:af6f95fce074df80c7bab8583446dc4d52c3620c62b64477810aff2ee7641dca",
       "entry": "games/miami-driving"
     },
     "compatibility": {
