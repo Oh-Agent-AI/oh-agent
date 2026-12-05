@@ -1,0 +1,22 @@
+# PR-08 旧入口行为与替代证据
+
+> 对照 `5bafe7db^` 的三个已删除测试文件与 `codex/city-game-integration@9c727c6e`。本表描述不同测试的覆盖范围和空缺，不把 Code Game Preview 的单元测试当作正式安装运行的证明。
+
+| 已删除测试 / 行为 | 当前证据 | 状态与后续 |
+|---|---|---|
+| `city-interaction-runtime.test.ts`：旧活动经 `InstalledGameRegistry` / `InteractionRouter`、重复 launchId | `packages/agent-vitals-city-game-runtime/tests/interaction.test.ts` 测 Router 身份、重复 launchId、revision/权限/安装状态；`code-game-session-v2.test.ts` 测 Preview 的幂等 | **部分覆盖**：旧 City 活动调用路径已移除；真实 City 安装记录→受信 Router→Run 尚未接线验证。 |
+| `game-runtime-entries.test.ts`：启动、遥测、重复 dispose 只退出一次 | `city-activity-coordinator.test.ts` 测 lease 幂等释放；`code-game-session*.test.ts` 测模拟 Preview 的资源清理；`verify-city-game-session.mjs` 测 Flight 会话及场景释放 | **部分覆盖**：未证明正式已安装包的遥测、重复停止与四种活动真实桌面行为。 |
+| 同文件：忙时拒绝、异步进入失败 | coordinator 测并发抢占拒绝，Preview 会话测试忙时拒绝及 setup 失败清理；Flight 会话脚本测准备异常后场景 lease 释放 | **部分覆盖**：不能替代真实安装游戏各入口的失败和恢复测试。 |
+| 同文件：启动超时不能伪造运行 | 旧入口的轮询和超时实现已删除；新入口无同语义的统一超时测试 | **未覆盖**：先确定新安装运行握手/超时和取消合同，再验证准备超时无活跃 Run、无泄漏并允许重试。不能将不同的固定帧间隔预算称为启动超时测试。 |
+| `miami-legacy-adapters.test.ts`：四活动和扑翼原型注册、prepare/失败、顺序与能力目录隔离 | `game-runtime-host.test.ts` 测静态注册表绑定、Creator capability 分离及旧 builtin 注册失败关闭；`ornithopter-entry.test.ts` 测提示映射 | **部分覆盖**：目录绑定不执行 sealed 包；消息纯函数不验证实际进入。需要逐游戏真实运行、拒绝及退出证据。Cinema 目标为创作能力，其航拍和导出单独验收。 |
+
+## 本轮运行记录
+
+在上述 HEAD，City UI 的 `city-activity-coordinator.test.ts`、`code-game-session.test.ts`、`code-game-session-v2.test.ts`、`game-runtime-host.test.ts`、`ornithopter-entry.test.ts` 共 18 项通过；`packages/agent-vitals-city-game-runtime` 12 项测试通过（上一轮同一代码树验证）。上述测试为本地自动化，不覆盖真实 GPU、安装权限或正式 City 存档。`node scripts/verify-city-game-session.mjs` 通过；Node 沙箱报告多个 Three.js 实例和 CJS 弃用提示。
+
+## 阻塞正式验收的合同
+
+1. Host 用安装记录的 City、game、build、状态及版本验证创建正式 Run；不允许调用者自行伪造安装身份或权限。
+2. 绑定经 Host 验证的 sealed bytes、资源和授权到运行时；能力缺失、快照过期、取消与准备失败必须失败关闭并释放租约。
+3. 实际游戏实现替换 `*-preview` 立即结束入口；Studio 的独立 Preview 与正式 City Run 分别验证。
+4. Flight 运行退出、停用或卸载后，City 所有景观实体、运动和持久修订保持；不以 Router 单测代替。
