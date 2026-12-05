@@ -116,11 +116,21 @@ export type HostGameScenePortOptions<Snapshot, VisualObject> = Readonly<{
   setCamera(token: symbol, pose: CameraPose): void;
   setAmbientCarsVisible(token: symbol, visible: boolean): void;
   onReleased?(token: symbol): void;
+  /** 场景捕获看门狗（桌面准备卡死防护）：capture 超过该时限仍未就绪时，
+   *  acquireResult 以 unavailable/capture-timeout 显式失败而不是让 preparing
+   *  永久停留。缺省 60s；测试可注入小值。迟到的 capture 结果按已释放路径
+   *  归还资源（与下方 await 后的 released 检查同一语义）。 */
+  captureTimeoutMs?: number;
 }>;
 
+/** capture 看门狗竞速结果：settled = capture 本体落定（含被拒绝转 unavailable），
+ *  timeout = 看门狗先到（capture 仍在途，continuation 按已释放路径归还资源）。 */
+type CaptureRaceOutcome<Snapshot> =
+  | { kind: "settled"; value: HostCaptureResult<Snapshot> }
+  | { kind: "timeout" };
+
 type Active<Snapshot, VisualObject> = {
-  token: symbol; epoch: number; selection: GameSelection; runId: number;
-  returned: HostReturnState; capture: CapturedStaticScene<Snapshot> | null;
+  token: symbol; epoch: number; selection: GameSelection; runId: number;  returned: HostReturnState; capture: CapturedStaticScene<Snapshot> | null;
   released: boolean; tookOwnership: boolean; attached: Set<VisualObject>;
 };
 
@@ -128,6 +138,9 @@ type Active<Snapshot, VisualObject> = {
 export class HostGameScenePort<Snapshot, VisualObject> implements GameScenePort<Snapshot, VisualObject> {
   private active: Active<Snapshot, VisualObject> | null = null;
   constructor(private readonly host: HostGameScenePortOptions<Snapshot, VisualObject>) {}
+  /** 见 HostGameScenePortOptions.captureTimeoutMs。getter 以避开参数属性与字段
+   *  初始化器的赋值顺序问题。 */
+  private get captureTimeoutMs(): number { return this.host.captureTimeoutMs ?? 60_000; }
 
   async acquire(selection: GameSelection, runId: number, signal: AbortSignal): Promise<GameSceneLease<Snapshot, VisualObject>> {
     const result = await this.acquireResult(selection, runId, signal);
@@ -154,7 +167,30 @@ export class HostGameScenePort<Snapshot, VisualObject> implements GameScenePort<
     const abort = () => this.releaseState(state);
     signal.addEventListener("abort", abort, { once: true });
     try {
-      const captured = await this.host.capture(selection, signal);
+      // 捕获看门狗：capture 永不就绪（桌面卡死的观测形态）时显式失败，preparing
+      // 不再无限停留。迟到的 settled 结果在 continuation 里按已释放路径归还资源。
+      //（不用 as const：--experimental-transform-types 的纯类型擦除对泛型实参内的
+      // as const 擦除不干净，会留下语法残留；具名类型 + 返回注解是安全的写法。）
+      let watchdog: ReturnType<typeof setTimeout> | undefined;
+      const outcome: CaptureRaceOutcome<Snapshot> = await Promise.race([
+        this.host.capture(selection, signal).then(
+          (value): CaptureRaceOutcome<Snapshot> => {
+            if (state.released && value.status === "ready") value.capture.release();
+            return { kind: "settled", value };
+          },
+          (error): CaptureRaceOutcome<Snapshot> => {
+            return { kind: "settled", value: { status: "unavailable", reason: boundedReason(error) } };
+          },
+        ),
+        new Promise<CaptureRaceOutcome<Snapshot>>((resolve) => {
+          watchdog = setTimeout(() => resolve({ kind: "timeout" }), this.captureTimeoutMs);
+        }),
+      ]).finally(() => { if (watchdog !== undefined) clearTimeout(watchdog); });
+      if (outcome.kind === "timeout") {
+        this.releaseState(state);
+        return Object.freeze({ status: "unavailable", reason: "capture-timeout" });
+      }
+      const captured = outcome.value;
       if (captured.status !== "ready") {
         this.releaseState(state);
         return Object.freeze({ status: captured.status, reason: boundedReason(captured.reason ?? captured.status) });
