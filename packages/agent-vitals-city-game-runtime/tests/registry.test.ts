@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { validateGameTypeDescriptorV1 } from "@oh-agent/city-sdk";
-import { createGameRuntimeRegistry, GameRuntimeError, validateTemplateLink, BUILTIN_ACTIVITY_TEMPLATE_IDS } from "../src/index.ts";
+import { createGameRuntimeRegistry, GameRuntimeError, validateTemplateLink } from "../src/index.ts";
 import type { GameRuntimeHandleV1, GameRuntimeV1 } from "../src/index.ts";
 
 const descriptor = {
@@ -60,10 +60,14 @@ test("rejects implementation/descriptor mismatches and unbounded descriptors", (
   assert.throws(() => registry.register({ ...descriptor, code: "run()" }, fakeRuntime()), (error: unknown) => error instanceof GameRuntimeError && error.code === "game_type_invalid");
 });
 
-test("template validation accepts builtin template IDs and rejects planned templates", () => {
-  for (const template of Object.values(BUILTIN_ACTIVITY_TEMPLATE_IDS)) {
+test("template validation fails closed on the builtin catalog and rejects planned templates", () => {
+  // PR-08: built-in games are installed sealed bundles (builtin-games registry),
+  // never runtime-registry entries — every builtin template link is rejected.
+  for (const template of ["sealed-flight", "sealed-driving", "sealed-mecha", "sealed-cinema", "any-other"]) {
     const builtIn = { ...descriptor, id: `creator.builtin-${template}`, templateCatalog: "builtin", template };
-    assert.equal(validateTemplateLink(builtIn), null);
+    assert.match(validateTemplateLink(builtIn) ?? "", /builtin catalog/);
+    assert.throws(() => createGameRuntimeRegistry().register(builtIn, fakeRuntime()),
+      (error: unknown) => error instanceof GameRuntimeError && error.code === "game_type_template_mismatch");
   }
   const planned = { ...descriptor, id: "creator.planned-test-v1", templateCatalog: "planned" };
   assert.match(validateTemplateLink(planned) ?? "", /planned template/);

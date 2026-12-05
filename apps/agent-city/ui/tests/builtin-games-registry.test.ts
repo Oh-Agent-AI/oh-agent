@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { BUILTIN_ACTIVITY_TEMPLATE_IDS, validateTemplateLink } from "@agent-vitals/city-game-runtime";
+import { validateTemplateLink } from "@agent-vitals/city-game-runtime";
 import {
   BUILTIN_GAME_BINDING_DESCRIPTOR_IDS_V1,
   BUILTIN_GAME_REGISTRY_V1,
@@ -18,7 +18,8 @@ import {
   MIAMI_ACTIVITY_CATALOG_V1,
   MIAMI_ACTIVITY_REGISTRY_DEGRADED_V1,
   miamiActivityDescriptorV1,
-} from "../src/game/runtime/miamiCatalog.ts";
+  BUILTIN_ACTIVITY_TEMPLATE_IDS,
+} from "../src/game/runtime/builtinActivityCatalog.ts";
 
 const repoRoot = fileURLToPath(new URL("../../../..", import.meta.url));
 const registryJsonPath = path.join(repoRoot, "apps/agent-city/ui/src/game/runtime/builtin-games.json");
@@ -111,7 +112,7 @@ test("the registry binds exactly the four builtin activities and no community ga
   }
 });
 
-test("registry bindings stay in lockstep with BUILTIN_ACTIVITY_TEMPLATE_IDS and the legacy track", () => {
+test("registry bindings stay in lockstep with the app-owned fallback constants", () => {
   for (const source of MIAMI_ACTIVITY_BINDING_SOURCES_V1) {
     const binding = builtinGameBindingV1(source.descriptorId);
     assert.ok(binding, `registry must bind ${source.descriptorId}`);
@@ -124,11 +125,12 @@ test("registry bindings stay in lockstep with BUILTIN_ACTIVITY_TEMPLATE_IDS and 
   }
 });
 
-test("a complete registry keeps every Miami activity builtin and registrable", () => {
+test("a complete registry keeps every Miami activity discoverable without runtime registry registration", () => {
   assert.deepEqual([...MIAMI_ACTIVITY_REGISTRY_DEGRADED_V1], [], "CI fails loudly when the registry misses an activity");
   for (const descriptor of MIAMI_ACTIVITY_CATALOG_V1) {
     assert.equal(descriptor.templateCatalog, "builtin");
-    assert.equal(validateTemplateLink(descriptor), null, `built-in template link must validate for ${descriptor.id}`);
+    // PR-08 closure: builtin activities are sealed bundles, not runtime registry entries.
+    assert.notEqual(validateTemplateLink(descriptor), null, `builtin catalog must fail closed for ${descriptor.id}`);
   }
   assert.equal(MIAMI_ACTIVITY_CATALOG_V1.length, 4);
 });

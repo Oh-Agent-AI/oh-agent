@@ -95,12 +95,12 @@ export function useCityGame(engine: RefObject<CityEngine | null>, host: GameHost
     vehicle?: VehicleProfileV1, creator?: CreatorFlightRunV1) => {
     const session = getSession();
     const engineInstance = engine.current;
-    if (!session || !engineInstance) return;
+    if (!session || !engineInstance) return false;
     const admission = hostRef.current.activityCoordinator.tryAcquire("flight");
     if (!admission.ok) {
       const locale = hostRef.current.locale();
       setEntryError(locale === "en" ? `Cannot enter flight while ${admission.active.activityId} is ${admission.active.phase}.` : `当前${admission.active.activityId}活动正在${admission.active.phase === "preparing" ? "准备" : "运行"}，暂不能进入飞行。`);
-      return;
+      return false;
     }
     activityLeaseRef.current = admission.lease;
     setEntryError(null);
@@ -112,11 +112,11 @@ export function useCityGame(engine: RefObject<CityEngine | null>, host: GameHost
       if (sessionRef.current === session && session.controller.snapshot.phase !== "data") {
         setEntryError(error instanceof Error ? error.message : (hostRef.current.locale() === "en" ? "Cannot prepare the flight scene." : "飞行场景准备失败。"));
       }
-      return;
+      return false;
     }
     if (sessionRef.current !== session || session.controller.snapshot.phase === "data") {
       admission.lease.release(); if (activityLeaseRef.current === admission.lease) activityLeaseRef.current = null;
-      return;
+      return false;
     }
     if (!result.ok) {
       admission.lease.release(); if (activityLeaseRef.current === admission.lease) activityLeaseRef.current = null;
@@ -133,13 +133,15 @@ export function useCityGame(engine: RefObject<CityEngine | null>, host: GameHost
       };
       const text = reasons[result.reason] ?? (locale === "en" ? "Cannot take off right now." : "暂时无法起飞。");
       if (text) setEntryError(text);
+      return false;
     } else {
       if (!admission.lease.activate()) {
         session.exit();
         setEntryError(hostRef.current.locale() === "en" ? "Flight activity ownership expired; please try again." : "飞行活动已失效，请重新进入。");
-        return;
+        return false;
       }
       engineInstance.setLabelsVisible(false);
+      return true;
     }
   }, [engine, getSession]);
 

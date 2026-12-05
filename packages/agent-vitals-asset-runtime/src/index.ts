@@ -3,17 +3,17 @@
 // 工厂链 / dev 预览页）、apps/creator-studio（ModelView）。渲染行为与抽出前一致
 // （W02/Asset Stage 验收基线不变）；three 与 @oh-agent/city-sdk 由宿主应用提供，
 // 不在包内打包。
-export { AssetStage, type AssetStageView } from "./assetStage";
+export { AssetStage, type AssetStageView } from "./dev/assetStage";
 export {
   loadStageAsset, inspectStageGlb,
   type AuthorizedStageGlb, type ReadAuthorizedStageGlb,
-} from "./assetStageLoader";
+} from "./dev/assetStageLoader";
 export { GltfAssetPool, type GltfInstance, type GltfPoolStats } from "./gltfAssetPool";
-export { createModelStageView } from "./modelStageView";
-export { createSceneFactoryModel, type SceneFactoryModel } from "./sceneAssetFactories";
-export { createBiplaneSceneModel } from "./biplaneSceneFactory";
-export { createAircraftModel } from "./createAircraftModel";
-export { createRenderCanvas, renderContext2D, type RenderCanvas, type RenderContext2D } from "./renderCanvas";
+export { createModelStageView } from "./dev/modelStageView";
+export { createSceneFactoryModel, type SceneFactoryModel } from "./engine/assets/sceneAssetFactories";
+export { createBiplaneSceneModel } from "./engine/assets/biplaneSceneFactory";
+export { createAircraftModel } from "./engine/assets/createAircraftModel";
+export { createRenderCanvas, renderContext2D, type RenderCanvas, type RenderContext2D } from "./engine/renderCanvas";
 // PROC-02 程序化建模内核（RFC §11 PROC-02）：确定性 Build + 原语/受限 sweep/loft +
 // 邮轮样例生成器。内核是纯数学数据层（不建 three 对象）；three 桥接单列在 threeAdapter。
 // 这里按文件显式导出（./procedural 目录 barrel 供直接消费方使用）。

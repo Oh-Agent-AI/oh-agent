@@ -1,12 +1,9 @@
-/** Shared allowlist of built-in activity template IDs. Content descriptors for
- * Miami activities live in the app, not in this package; only the template IDs
- * used by registry template validation remain in the runtime seam. */
-export const BUILTIN_ACTIVITY_TEMPLATE_IDS = Object.freeze({
-  flight: "miami-flight",
-  driving: "miami-driving",
-  mecha: "miami-mecha",
-  cinema: "miami-cinema",
-});
+/** PR-08 closure (迁移 SPEC §7.2): the built-in activity template allowlist
+ * (`BUILTIN_ACTIVITY_TEMPLATE_IDS`) was deleted together with the host-driven
+ * Miami adapters. Built-in games are installed sealed bundles served through
+ * the builtin-games registry, never runtime-registry entries, so this package
+ * keeps no built-in template list; `validateTemplateLink` fails closed on the
+ * `builtin` catalog. Only the Creator platform descriptor below remains. */
 
 /** Generic Creator flight game type (2026-11-15): launch spawn + ordered gate
  * zones, driven by the versioned `city-flight-generic` runtime contract and a

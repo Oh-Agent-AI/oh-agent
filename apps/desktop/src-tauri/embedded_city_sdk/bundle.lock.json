@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "bundle": "city-sdk-gate.iife.js",
-  "bundleSha256": "fe9171db04da320fa049ba03748147c6d6678c3c2778d25a3d9c44b301ce1470",
-  "bundleBytes": 110550,
+  "bundleSha256": "7d01c2475e415e02b80fafc319c8302e341b823dfc63b685eb859f89b1bfe2e9",
+  "bundleBytes": 109626,
   "gateVersion": 1,
   "sdkPackage": "@oh-agent/city-sdk",
   "sdkVersion": "0.1.0",

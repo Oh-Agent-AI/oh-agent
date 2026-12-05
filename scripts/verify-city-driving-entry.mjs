@@ -21,8 +21,9 @@ assert.match(playHook, /enterFreeDrive\(\{ vtol: fly \}\)/, "the normal City dri
 assert.doesNotMatch(playHook, /enterDiagnostic|UAT/, "the player-facing control is independent of the diagnostic build flag");
 assert.match(cityApp, /\{ id: "car", commandId: "city\.car", label: driving\.active \? "退出驾驶" : "驾车"/,
   "the normal City toolbar exposes driving without a UAT flag");
-assert.match(cityApp, /case "city\.car":[\s\S]*else if \(sceneReady\) void startMiamiActivity\("driving"\)/,
-  "the host driving command no-ops until the first model frame (throwing would fail the plugin)");
+assert.match(cityApp, /case "city\.car":[\s\S]*else if \(sceneReady\) \{ experience\.setOptions\(false\); experience\.clearSelection\(\); drivingRef\.current\.enter\(\); \}/,
+  "the driving command waits for the first model frame before entering the practice host");
+assert.doesNotMatch(cityApp, /startMiamiActivity/, "the deleted host-driven activity registry must not return");
 assert.doesNotMatch(cityApp, /city_not_ready/, "a premature drive click must not reject the plugin command");
 assert.match(cityApp, /await noteBusy\(15_000\)/, "first-frame compile declares a host busy budget before blocking");
 assert.match(playHook, /car\.hud\.phase === "running"\) focusCanvas\(\)/, "running play re-focuses the canvas after the start panel unmounts");

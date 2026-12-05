@@ -35,7 +35,7 @@ test("declarative templates project pack slot capabilities and the existing crea
 
 test("code templates carry genre/tags/compatibility and the Agent create affordance", () => {
   const ids = codeTemplateCatalog.map(entry => entry.templateId);
-  assert.deepEqual(ids, ["hello-city", "tower-defense"]);
+  assert.deepEqual(ids, ["hello-city", "miami-cinema", "miami-driving", "miami-flight", "miami-mecha", "tower-defense"]);
   for (const entry of codeTemplateCatalog) {
     assert.equal(entry.runtime, "code");
     assert.equal(entry.createTool, "creator_code_project_create");
