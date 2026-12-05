@@ -27,3 +27,22 @@
 - **仍未完成**：真实桌面四游戏运行与 Living World 卸载隔离验收、Workspace WS01/WS02、PROC-03+，以及最终 dev 合并。当前默认预置列表仍为空，不能用本次合并与测试通过替代正式可玩性验收。
 
 - 正式安装 Run 身份准备：Host 内部新增基于安装记录解析 game/build 并核验 sealed 构建、城市 revision 与安装状态的路径，Run 记录新增可空 installation_id（旧数据迁移保留）；隔离测试覆盖跨 City、revision 冲突、禁用、篡改与正常停止。`city_runtime` 11 项、`preset_games` 10 项、`city_game_install` 9 项、`creator_code_game` 16 项通过（最终禁用路径另重跑关联测试通过）。这是未接入 IPC/UI 的准备代码，不签发权限或冻结可执行字节；旧 run 入口仍存在，不构成生产安全门禁或完整玩法。后续必须设计授权与运行快照后接线，并复核迁移并发、失败恢复及正式构建。
+
+## 恢复独立集成与复测（2026-12-06）
+
+- 重新核对后，原 `codex/city-game-integration` 已合入 `claude/city-game-decouple-phase1`（合并提交 `d4dad5cd`），原工作树已移除。按新的 `8768f33e` 创建同名独立分支和工作树。主工作树及 phase1 的本地改动未采纳。复测时 `dev` 和本地 `origin/dev` 仍是 `3928ee49`。
+- 已纳入的新能力：`024d1b48` 校验并冻结 Host 预备阶段的 bundle 与资产，绑定安装、City revision、安装更新时间和窗口实例。就绪之前不占 Run 槽。停用、卸载或替换构建时 Host 同事务结束相关 Run 记录，Studio 的确认绑定具体安装及版本。该准备阶段未接通正式游戏运行器。 `f2d95f2a` 补齐 SDK 委托端口授权校验、路由安装绑定、重复启动授权复核，以及 V2 Preview 准备超时和迟到资源回收。
+- `6ca7da56` 保存并恢复航拍前相机位置、目标、FOV 和标签。 `338638aa` 修复发布参数未传到 MCP 游戏规则装配的问题。 `d8b4db71` 刷新 Cinema 和 Driving 注册表摘要及已跟踪 Driving 构建。预置清单仍为空，Miami 的封存兼容入口仍是 Preview 壳。目前禁止将这些构建成绩计入正式可玩性。
+- 本轮修复管理式 Driving / Cinema 工作区在临时构建目录无法解析共享模块的问题。桌面打包器提供固定来源的 Three.js、类型、共享相机与 Cinema 内容，既不使用项目提供的安装脚本，也不从临时工作区寻找任意依赖。SDK 类型检查及 90 项通过。另用桌面包准备阶段生成的自带 Node 和构建器、无 `package.json` / `node_modules` 的独立工作区，实测 Driving `336311261f61…`、Cinema `21bd42795d25…` 两个可核验 Build。City / Studio 类型检查、Creator 生成合同、内嵌验证器及 City 导入边界检查通过。Preview 轮询保留原始启动异常，并在后续成功接收构建时清除错误。
+- 上轮自动化证据见 `/tmp/skill-vitals-game-integration-*.log`。Desktop Host 636 通过、2 项忽略，City SDK 194、City Game Runtime 12、Studio 166、旧入口相关回归 20、Living World 场景与运动 53 通过。City 四组场景 golden 字节一致。Game MCP 的六项失败在 `dev@3928ee49` 和修复前候选同样复现，修复后 11/11。宿主 Clippy 完成并报告未接线的预备阶段代码及旧借用警告。Driving 过桥碰撞守卫通过。Driving 浏览器失焦检查超时，Mecha 浏览器的旧控制器注入点失配。
+- 上轮 macOS 26.5.2 debug 兼容验收使用独立安装标识与 `/tmp/oh-city-game-desktop.Q90kzv/data`。窗口确认内置 Flight 自由飞行高度从 85 到 105，退出恢复工具栏；穿环停在场地准备，取消有效。普通汽车速度从 0 到 84.5 km/h，退出有效；城市道路体检报告 1 处桥头阻断。两个空城种子均无可用机坪，另建 Mecha 原生探针在 `formal_settings_click_timeout` 失败。Cinema 实际运行并显示字卡、停止后工具恢复，1920×1080 短片导出到 15% 后取消，未取得成片。Living World Chromium WebGL 测试见 `/tmp/living-world-preview-webgl.png`，三架景观飞机独立移动并释放资源，覆盖的是候选视口。
+- phase1 的独立桌面记录另确认 Flight 预览构建安装、卸载及同一隔离目录冷启动恢复。隔离 City revision 保持 0，构建仍可发现。该验收场景没有已提交的动态实体。正式 City 启动须补 Host 授权签发、受信快照消费和隔离运行器，且当前保留的三个游戏预览壳须替换成真实玩法。Cinema 成片、同构建的 Living World 提交/卸载/重启、旧入口完整行为、Windows / Linux 及 CI 均尚未通过本轮验收。状态为 **不可合入 dev**。
+
+- 隔离 macOS 复测使用 `cargo tauri build --ci --debug --bundles app --config '{"identifier":"ai.ohagent.desktop.integration"}'` 构建并用 `open` 打开 `Oh Agent.app`。工作台与 Creator Studio 加载成功，打开同一隔离 City 的只读视口，确认实际加载成功、Host revision 0 和 0 项安装。构建日志 `/tmp/skill-vitals-game-integration-resumed-app.log`。六包重封存后与基线注册表逐字节相同，SHA-256 为 `82a5f6c05c3ec1bb7c594be5871b3eccba6d2121622df3a3ab99d7dbfda832`。指向重封存目录运行 `verify:game-runtime-host` 13/13，`node scripts/verify-city-scene-baseline.mjs` 四组 golden 一致。
+- Living World 真机验收尝试使用隔离 City `city-1800ce52062e9d60c3e458402cd52ff8`。`creator_city_scene_preview` 生成含单架官方双翼机及 orbit 运动的候选 revision 1，digest `sha256:ec6be48d08f7f8cda37f4ac41139e965ada21c1ae96e77883056d84ae72429dc`。`creator_task_submit_result` 返回 `pull_result_scope_unsupported`，要求从 Studio 推送执行器提交，候选未进入桌面渲染确认及发布，City revision 仍是 0。命令及日志位于 `/tmp/skill-vitals-game-integration-living-fixture.py` 和同名 `.log`，仅使用隔离数据目录。
+
+- `6dcfd955` 修复归档后仍可安装或使用既有预备快照激活 Run 的问题。安装和启动事务均检查 City 归档状态。使用官方双翼机测试夹具提交带 orbit 的 City revision 1，经停止、归档/恢复、停用、卸载及关闭数据库连接后重新读取，场景和 City revision 完全一致。回归通过，命令为 `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib preset_games::tests::preset_build_can_be_confirmed_as_a_city_scoped_installation`。该用例使用测试渲染回执，只证明 Host 持久层隔离。本轮随后重跑 Desktop Host 全量库测试，636 通过、2 项真机用量测试按配置忽略，日志 `/tmp/skill-vitals-game-integration-resumed-host.log`。
+
+回滚按变更提交处理。Host 安装生命周期和 Studio 按钮须一起回滚。Run 身份列可空，历史数据迁移保留。已卸载记录的保留标记和历史回执不得通过清库回滚。SDK 与 Preview 适配可一起回退，Cinema 和 MCP 修复可单独回退。注册表 JSON、TypeScript 与 Driving 封存产物须一起回退。默认预置清单应保持当前选择，直到正式玩法验收。
+
+管理式模板构建与干净检出依赖准备应一起回退；归档限制可独立回退且不涉及 schema。

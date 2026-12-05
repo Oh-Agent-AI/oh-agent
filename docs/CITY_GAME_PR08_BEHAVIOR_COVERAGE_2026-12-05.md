@@ -20,3 +20,8 @@
 2. 绑定经 Host 验证的 sealed bytes、资源和授权到运行时；能力缺失、快照过期、取消与准备失败必须失败关闭并释放租约。
 3. 实际游戏实现替换 `*-preview` 立即结束入口；Studio 的独立 Preview 与正式 City Run 分别验证。
 4. Flight 运行退出、停用或卸载后，City 所有景观实体、运动和持久修订保持；不以 Router 单测代替。
+
+## 后续验证（2026-12-06）
+
+- 启动超时增加了两层自动化覆盖。Host 预备快照到期、丢弃或窗口身份不符时不写入 Run，也不会占用活动槽。V2 Preview 在准备超时后终止会话，即使 setup 迟到返回也会回收资源。正式已安装游戏的 UI、Host 授权与隔离运行器之间仍缺端到端握手。
+- 本轮重封存六包并重跑 City 的注册表和运行入口守卫，共 13 项通过。macOS 隔离应用能够打开工作台、Creator Studio 和 revision 0 的 City 视口。兼容入口的 Flight 自由飞行、Driving 加速和 Cinema 航拍证据见集成记录。穿环、正式已安装包运行、Mecha 回合、Cinema 成片及持久景观的真机生命周期仍是旧入口删除门禁。[集成记录](CITY_GAME_INTEGRATION_PROGRESS_2026-12-05.md)
