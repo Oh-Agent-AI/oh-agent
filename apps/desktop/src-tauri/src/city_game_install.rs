@@ -508,6 +508,61 @@ mod tests {
     }
 
     #[test]
+    fn activated_installed_runs_issue_grants_and_serve_frozen_bytes() {
+        let home = std::env::temp_dir().join(format!("city-install-grant-{}", now_ms()));
+        let build_id = write_build(&home, "community.grant-test", "1.0.0");
+        let city = create_install_city(&home, "Grant City", "city-create");
+        let city_id = city["cityId"].as_str().unwrap().to_string();
+        let installed = install(&home, &build_id, &city, "grant");
+        let now = now_ms();
+        let prepared = crate::city_runtime::prepare_installed_run(&home, "city-instance",
+            &json!({"cityId":city_id,"installationId":installed["installationId"],"expectedCityRevision":city["revision"]}), now).unwrap();
+        let run = prepared.activate("city-instance", now).unwrap();
+
+        // F2：grant 从安装记录与 sealed manifest 派生，随激活一次性返回。
+        assert_eq!(run["grant"]["installationId"], installed["installationId"]);
+        assert_eq!(run["grant"]["runId"], run["runId"]);
+        assert_eq!(run["grant"]["grantedPermissions"], json!(["world.read", "roads.read"]));
+        assert_eq!(run["grant"]["status"], "active");
+        assert_eq!(run["grant"]["playerScope"], run["playerScope"]);
+
+        // F3：Run 状态轮询是运行期生命周期信令的 Host 半。
+        let read = crate::creator_projects::dispatch_city_runtime(&home, "city-instance",
+            "city.game.run.read", &json!({"runId":run["runId"]})).unwrap();
+        assert_eq!(read["status"], "active");
+        assert_eq!(read["installationId"], installed["installationId"]);
+
+        // F5：受限字节通道只服务激活构建的已核验字节（词表与 preview 同构）。
+        let bytes = crate::creator_projects::dispatch_city_runtime(&home, "city-instance",
+            "city.game.run.bytes", &json!({"runId":run["runId"],"path":"game.js","offset":0})).unwrap();
+        use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+        assert_eq!(BASE64.decode(bytes["contentBase64"].as_str().unwrap()).unwrap(), b"export default {}");
+        assert_eq!(bytes["complete"], json!(true));
+        assert_eq!(crate::creator_projects::dispatch_city_runtime(&home, "city-instance",
+            "city.game.run.bytes", &json!({"runId":run["runId"],"path":"asset:missing","offset":0})).unwrap_err(), "game_asset_invalid");
+        assert_eq!(crate::creator_projects::dispatch_city_runtime(&home, "city-instance",
+            "city.game.run.bytes", &json!({"runId":run["runId"],"path":"../escape","offset":0})).unwrap_err(), "game_asset_invalid");
+
+        // 自由入口的 Run（无安装绑定）不在安装绑定的字节通道里。
+        // active_slot 单槽：另一个 city_instance 才能同时持有一个 active Run。
+        let free = crate::creator_projects::dispatch_city_runtime(&home, "city-instance-2", "city.game.run.start",
+            &json!({"cityId":city_id,"gameId":"community.grant-test","buildId":build_id})).unwrap();
+        assert_eq!(crate::creator_projects::dispatch_city_runtime(&home, "city-instance-2",
+            "city.game.run.bytes", &json!({"runId":free["runId"],"path":"game.js","offset":0})).unwrap_err(), "game_run_not_active");
+
+        // 停用安装翻转 Run 记录：轮询看到 stopped，字节通道失败关闭。
+        let listed = list(&home, &json!({"cityId":city_id})).unwrap();
+        deactivate(&home, &json!({"installationId":installed["installationId"],"cityId":city_id,"buildId":build_id,
+            "action":"disable","expectedUpdatedAtMs":listed["installations"][0]["updatedAtMs"],"operationId":"disable-grant"})).unwrap();
+        let after = crate::creator_projects::dispatch_city_runtime(&home, "city-instance",
+            "city.game.run.read", &json!({"runId":run["runId"]})).unwrap();
+        assert_eq!(after["status"], "stopped");
+        assert_eq!(crate::creator_projects::dispatch_city_runtime(&home, "city-instance",
+            "city.game.run.bytes", &json!({"runId":run["runId"],"path":"game.js","offset":0})).unwrap_err(), "game_run_not_active");
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    #[test]
     fn free_run_starts_only_accept_build_ids_that_seal_to_a_real_build() {
         let home = std::env::temp_dir().join(format!("city-install-freerun-{}", now_ms()));
         let build_id = write_build(&home, "community.freerun-test", "1.0.0");

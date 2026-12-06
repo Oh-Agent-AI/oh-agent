@@ -2402,6 +2402,8 @@ pub fn dispatch_city_runtime(home: &Path, city_instance: &str, method: &str, pay
             || exact_payload(payload, &["cityId", "gameId", "storyRunId"])
             || exact_payload(payload, &["cityId", "gameId", "buildId", "storyRunId"]) => crate::city_runtime::start_run(home, city_instance, payload),
         "city.game.run.stop" if exact_payload(payload, &["runId"]) => crate::city_runtime::stop_run(home, city_instance, payload),
+        "city.game.run.read" if exact_payload(payload, &["runId"]) => crate::city_runtime::read_run(home, city_instance, payload),
+        "city.game.run.bytes" if exact_payload(payload, &["runId", "path", "offset"]) => crate::city_runtime::read_run_bytes(home, city_instance, payload),
         "city.story.playtest.complete" if exact_payload(payload, &["runId", "action"]) =>
             crate::city_story_playtest::complete(home, city_instance, payload),
         "city.story.prepared.list" if exact_payload(payload, &[]) =>

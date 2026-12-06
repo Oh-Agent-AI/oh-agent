@@ -1,3 +1,4 @@
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -254,6 +255,11 @@ impl PreparedInstalledRun {
 
     /// The trusted runner calls this after setup. Dropping a preparation on
     /// cancellation or setup failure leaves no run row or active slot.
+    ///
+    /// The returned `grant` is the Host-issued run authorization (F2 合同：
+    /// 授权从安装记录与 sealed manifest 派生，不由客户端拼装）。它只出现在
+    /// 本返回值里——调用方（受信 runner 引导）是唯一可见者，必须一次性直达
+    /// runner 窗口，不得经任何可被客户端调用的读面转发或再查询。
     pub(crate) fn activate(self, city_instance: &str, now: u64) -> Result<Value, &'static str> {
         if self.city_instance != city_instance { return Err("game_run_mismatch"); }
         if now >= self.deadline_ms { return Err("game_launch_expired"); }
@@ -261,8 +267,50 @@ impl PreparedInstalledRun {
         let request = json!({"cityId":binding.city_id,"gameId":binding.game_id,"buildId":binding.build_id});
         let mut run = start_scoped_run_at(&self.home, city_instance, &request, now, None, Some((&binding, &self.sealed.manifest)))?;
         run["contentDigest"] = json!(self.sealed.content_digest);
+        run["grant"] = json!({
+            "installationId":binding.installation_id,
+            "runId":run["runId"],
+            "playerScope":run["playerScope"],
+            "grantedPermissions":self.sealed.manifest.get("permissions").cloned().unwrap_or_else(|| json!([])),
+            "status":"active",
+        });
         Ok(run)
     }
+}
+
+/// F3 轮询合同：runner 定期读取自己 Run 的权威状态；deactivate/替换构建/
+/// TTL 过期（expire_runs）翻转记录后，下一次轮询即看到非 active 并自行停止。
+/// 这是运行期生命周期信令的 Host 半——WebView 侧订阅随正式 runner 接线。
+pub(crate) fn read_run(home: &Path, city_instance: &str, payload: &Value) -> Result<Value, &'static str> {
+    let run_id = required(payload, "runId")?;
+    let mut db = database(home)?;
+    expire_runs(&db, now_ms())?;
+    let (status, expires_at, installation_id): (String, u64, Option<String>) = db.query_row(
+        "SELECT status,expires_at_ms,installation_id FROM city_game_runs WHERE run_id=?1 AND city_instance_id=?2",
+        params![run_id,city_instance], |row| Ok((row.get(0)?,row.get::<_,u64>(1)?,row.get(2)?)),
+    ).optional().map_err(|_| "creator_store_unavailable")?.ok_or("game_run_not_found")?;
+    Ok(json!({"runId":run_id,"status":status,"expiresAtMs":expires_at,
+        "installationId":installation_id}))
+}
+
+/// F5 受限字节通道：只服务激活安装 Run 冻结构建的已核验字节（每次读取重新
+/// load_sealed_build 校验），词表与 preview 通道同构（game.js / asset:<id>），
+/// 512 KiB 分块。非安装 Run、已停止/过期 Run 一律 game_run_not_active。
+pub(crate) fn read_run_bytes(home: &Path, city_instance: &str, payload: &Value) -> Result<Value, &'static str> {
+    let run_id = required(payload, "runId")?;
+    let path = payload.get("path").and_then(Value::as_str).ok_or("game_argument_invalid")?;
+    let offset = payload.get("offset").and_then(Value::as_u64).ok_or("game_argument_invalid")? as usize;
+    let db = database(home)?;
+    let build_id: String = db.query_row(
+        "SELECT build_id FROM city_game_runs WHERE run_id=?1 AND city_instance_id=?2 AND status='active' AND installation_id IS NOT NULL",
+        params![run_id,city_instance], |row| row.get(0),
+    ).optional().map_err(|_| "creator_store_unavailable")?.ok_or("game_run_not_active")?;
+    let sealed = crate::creator_code_game::load_sealed_build(home, &build_id).map_err(|_| "game_package_integrity_failed")?;
+    let bytes = if path == "game.js" { &sealed.bundle }
+        else { path.strip_prefix("asset:").and_then(|id| sealed.assets.iter().find(|(asset, _)| asset == id).map(|(_, bytes)| bytes)).ok_or("game_asset_invalid")? };
+    if offset > bytes.len() { return Err("game_argument_invalid"); }
+    let end = offset.saturating_add(512 * 1024).min(bytes.len());
+    Ok(json!({"contentBase64":BASE64.encode(&bytes[offset..end]),"byteLength":bytes.len(),"nextOffset":end,"complete":end == bytes.len()}))
 }
 
 /// This internal preparation does not issue a game capability grant. IPC
