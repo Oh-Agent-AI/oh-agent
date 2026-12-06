@@ -35,7 +35,12 @@ function installation(overrides: Partial<InstalledGameV1> = {}): InstalledGameV1
   });
 }
 
-function access(grant: HostGrantV1<typeof playerScope>) {
+function access(
+  grant: HostGrantV1<typeof playerScope>,
+  permissions: readonly string[] = ["world.read"],
+  capabilities: readonly string[] = ["world.snapshot"],
+  worldRequired: readonly string[] = ["world.snapshot"],
+) {
   const manifest = validateCodeGameManifestV2({
     schemaVersion: 2,
     kind: "code-game",
@@ -45,17 +50,17 @@ function access(grant: HostGrantV1<typeof playerScope>) {
     entry: "src/index.ts",
     sdk: { name: "@oh-agent/city-game-sdk", apiMajor: 2 },
     citySdk: { name: "@oh-agent/city-sdk", schemaMajor: 2 },
-    world: { requiredCapabilities: ["world.snapshot"], binding: "capability-based" },
+    world: { requiredCapabilities: [...worldRequired], binding: "capability-based" },
     render: { compatibleProfiles: [] },
     presentation: { supported: ["overlay"], default: "overlay" },
-    permissions: ["world.read"],
+    permissions: [...permissions],
     entries: [{ id: "default", export: "default", presentation: ["overlay"] }],
     limits: { maxEntities: 1, maxProjectiles: 0 },
     assets: [],
   });
   assert.equal(manifest.ok, true);
   if (!manifest.ok) throw new Error("unreachable");
-  return createGameAccessV1(manifest.value, ["world.snapshot"], grant);
+  return createGameAccessV1(manifest.value, capabilities, grant);
 }
 
 function setup(status: InstalledGameV1["status"] = "installed") {
@@ -130,4 +135,44 @@ test("InteractionRouter fails closed on revision, permission and installation st
   await assert.rejects(() => router.launch(request, access, { ...grant, installationId: "another-installation" }), /already bound/);
   const revoked = setup("revoked");
   await assert.rejects(() => revoked.router.launch(request, revoked.access, revoked.grant), /is revoked/);
+});
+
+test("launch authorization accepts games that never declare world.read", async () => {
+  // F4 回归（授权签发审查 2026-12-06）：启动基线不得假设 world.read——纯
+  // 输入/HUD 类游戏（manifest 只声明无世界能力映射的权限）必须可启动。
+  const grant: HostGrantV1<typeof playerScope> = {
+    installationId: "installation-1",
+    runId: "launch-1",
+    playerScope,
+    grantedPermissions: ["input.read"],
+    status: "active",
+  };
+  const registry = new InstalledGameRegistryV1();
+  registry.register(installation());
+  const adapter: GameLaunchAdapterV1 = {
+    launch: async (input) => ({
+      launchId: input.launchId,
+      runId: "run-1",
+      installationId: "installation-1",
+      gameId: input.gameId,
+      entry: input.entry,
+      presentation: input.presentation,
+    }),
+  };
+  const router = new InteractionRouter(registry, {
+    declarative: adapter,
+    "legacy-runtime": adapter,
+    code: adapter,
+    revisions: () => ({ worldRevision: "world-1", interactionRevision: "interaction-1" }),
+  });
+  const result = await router.launch(request, access(grant, ["input.read"], [], []), grant);
+  assert.equal(result.runId, "run-1");
+});
+
+test("launch authorization still requires every declared world capability", async () => {
+  const { router, grant } = setup();
+  await assert.rejects(
+    () => router.launch(request, access(grant, ["world.read"], []), grant),
+    /permission denied: world\.read: capability-unavailable/,
+  );
 });

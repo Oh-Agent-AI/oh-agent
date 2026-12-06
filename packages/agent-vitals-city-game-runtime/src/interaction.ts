@@ -116,11 +116,22 @@ export class InteractionRouter {
         throw new GameRuntimeError("game_world_revision_conflict", "The City or interaction revision changed before launch.");
       }
     }
-    const decision = evaluateGameInvocation("world.read", {
-      runId: request.launchId,
-      playerScope: request.playerScope,
-    }, access, grant);
-    if (!decision.ok) throw new GameRuntimeError("game_permission_denied", `Launch permission denied: ${decision.reason}.`);
+    // 启动授权要求 manifest 声明的完整权限集合都被授予且可用：逐项走
+    // evaluateGameInvocation（run/playerScope 有效性共用同一评估），任何一项
+    // 失败即拒绝。不设 world.read 单项基线——未声明世界权限的合法游戏
+    // （纯输入/HUD 类）不会被 permission-not-requested 误拒。
+    if (grant.status !== "active" || grant.runId !== request.launchId) {
+      throw new GameRuntimeError("game_permission_denied", "Launch permission denied: the launch grant is not active for this run.");
+    }
+    for (const permission of access.requestedPermissions) {
+      const decision = evaluateGameInvocation(permission, {
+        runId: request.launchId,
+        playerScope: request.playerScope,
+      }, access, grant);
+      if (!decision.ok) {
+        throw new GameRuntimeError("game_permission_denied", `Launch permission denied: ${permission}: ${decision.reason}.`);
+      }
+    }
     const fingerprint = canonicalJson({ request, installationId: installation.installationId });
     const existingKey = this.launchKeys.get(request.launchId);
     if (existingKey !== undefined) {
