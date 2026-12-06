@@ -91,6 +91,25 @@ test("runs checkpoint race deterministically and rejects out-of-order checkpoint
   assert.equal(run.snapshot().outcome, "success");
 });
 
+test("re-entering an already-scored checkpoint neither advances nor finishes the run", () => {
+  // F04 的规则语义（2026-12-02）：`counter.eqEventIndex` 只在事件序号等于 next 时加分，
+  // 折返再穿已计分的环不匹配、不重复加分；只有按序打完才 finish。
+  const compiled = compileRules(game);
+  assert.equal(compiled.ok, true);
+  if (!compiled.ok) return;
+  const run = createRun({ rules: compiled.value, mount, seed: 3 });
+  assert.equal(run.step(0).ok, true);
+  run.step(1, [{ type: "zone.entered", tick: 1, slot: "points", index: 0 }]);
+  assert.equal(run.snapshot().counters.next, 1);
+  run.step(2, [{ type: "zone.entered", tick: 2, slot: "points", index: 0 }]);
+  assert.equal(run.snapshot().counters.next, 1, "repeat crossing must not score twice");
+  assert.notEqual(run.snapshot().outcome, "success");
+  const finish = run.step(3, [{ type: "zone.entered", tick: 3, slot: "points", index: 1 }]);
+  assert.equal(finish.ok, true);
+  assert.equal(run.snapshot().counters.next, 2);
+  assert.equal(run.snapshot().outcome, "success");
+});
+
 test("enforces consecutive ticks and stops idempotently", () => {
   const compiled = compileRules(game);
   assert.ok(compiled.ok);

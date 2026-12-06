@@ -655,6 +655,36 @@ mod flight_handoff_tests {
         snapshot
     }
 
+    /// F08 的宿主侧语义（2026-12-02）：pending 运行按 expires_at 自然过期后
+    /// 活动槽必须释放，同一 release 能起一个新 run（新 runId）；过期行保留为
+    /// status=expired 且 active_slot 为空，供 UI 显示“已过期，可重试”。
+    /// 这里只把行里的 expires_at 拨到过去，不改系统时钟。
+    #[test]
+    fn expired_pending_run_releases_the_active_slot_and_a_new_run_can_start() {
+        let home = home();
+        store_release(&home, "release-ttl", 1, &release_snapshot(1, Some("driving")));
+        let first = start_playtest_with_game_type(&home, "studio-ttl", "release-ttl", None, None, None).unwrap();
+        let first_id = first["runId"].as_str().unwrap().to_owned();
+        assert_eq!(first["status"], "pending");
+        {
+            let db = database(&home).unwrap();
+            db.execute("UPDATE creator_playtest_runs SET expires_at_ms=?1 WHERE run_id=?2",
+                rusqlite::params![now_ms().saturating_sub(1), first_id]).unwrap();
+        }
+        let second = start_playtest_with_game_type(&home, "studio-ttl", "release-ttl", None, None, None).unwrap();
+        let second_id = second["runId"].as_str().unwrap().to_owned();
+        assert_ne!(second_id, first_id, "expiry must allow a fresh run");
+        assert_eq!(second["status"], "pending");
+        let db = database(&home).unwrap();
+        let (status, slot): (String, Option<i64>) = db.query_row(
+            "SELECT status, active_slot FROM creator_playtest_runs WHERE run_id=?1", [&first_id],
+            |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+        assert_eq!(status, "expired");
+        assert!(slot.is_none(), "expired run must release the active slot");
+        let active: i64 = db.query_row("SELECT count(*) FROM creator_playtest_runs WHERE active_slot=1", [], |row| row.get(0)).unwrap();
+        assert_eq!(active, 1, "exactly one active slot after expiry + restart");
+    }
+
     #[test]
     fn game_type_resolution_matches_release_freeze_and_validates_explicit_only() {
         // 纯函数语义：容忍读 + 显式仅校验。
