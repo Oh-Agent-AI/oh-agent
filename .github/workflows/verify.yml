@@ -554,7 +554,7 @@ jobs:
           npm run build --prefix packages/agent-vitals-asset-runtime
           npm ci --prefix packages/agent-vitals-camera-runtime
           npm ci --prefix apps/agent-city/ui
-          npm ci --prefix games/miami-mecha
+          for game in miami-flight miami-driving miami-mecha miami-cinema; do npm ci --prefix "games/$game"; done
       - name: 规则与地形（同步/异步等价、确定性、取消）
         run: |
           node --experimental-strip-types --import ./scripts/mecha-ts-register.mjs --test scripts/verify-mecha-tactics.ts
