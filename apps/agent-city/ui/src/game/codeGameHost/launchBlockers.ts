@@ -14,6 +14,21 @@ export function launchBlockerText(reason: string | null): string {
     game_manifest_invalid: "清单不可用",
     city_game_incompatible: "城市缺少所需能力",
     creator_store_unavailable: "存储暂不可用",
+    city_game_preset_not_found: "预置目录不可用",
+    city_install_existing_game: "这座城市已安装此游戏",
+    city_install_revision_conflict: "城市已更新，请刷新后重试",
+    city_install_incompatible: "城市缺少所需能力",
+    preview_approval_required: "此安装需要 Studio 确认",
   };
   return known[reason] ?? reason;
+}
+
+
+import type { CityGameCityRowV1, CityGamePresetRowV1 } from "./cityRuntimeCalls";
+
+/** 预置行的安装目标（RUN-01b）：归档城市排除；已装此游戏的城市优先。 */
+export function pickInstallTargets(row: CityGamePresetRowV1, cities: readonly CityGameCityRowV1[]): CityGameCityRowV1[] {
+  const installedElsewhere = new Set(row.cities.filter((entry) => entry.status !== "uninstalled").map((entry) => entry.cityId));
+  return cities.filter((city) => !city.archived)
+    .sort((first, second) => Number(installedElsewhere.has(second.cityId)) - Number(installedElsewhere.has(first.cityId)));
 }

@@ -118,6 +118,50 @@ export async function listCityGameInstallations(input: Readonly<{ cityId?: strin
   return result.installations;
 }
 
+export type CityGamePresetRowV1 = Readonly<{
+  gameId: string; displayName: string; buildId: string; pinnedRef: string; contentDigest: string; presetStatus: string;
+  permissions: readonly string[];
+  entries: readonly Readonly<{ id: string; presentation: readonly string[] }>[];
+  cities: readonly Readonly<{ installationId: string; cityId: string; installedCityRevision: number; status: string }>[];
+  installable: boolean; reason: string | null;
+}>;
+
+export async function listCityGamePresets(input: Readonly<{ cityId?: string; limit?: number }> = {}): Promise<readonly CityGamePresetRowV1[]> {
+  if (!desktopAvailable()) return [];
+  const result = await hostCall<Readonly<{ presets: readonly CityGamePresetRowV1[] }>>("city.game.preset.list", {
+    ...(input.cityId ? { cityId: input.cityId } : {}),
+    ...(input.limit !== undefined ? { limit: input.limit } : {}),
+  });
+  return result.presets;
+}
+
+export type CityGameCityRowV1 = Readonly<{ cityId: string; name: string; revision: number; archived: boolean }>;
+
+export async function listCityGameCities(limit = 20): Promise<readonly CityGameCityRowV1[]> {
+  if (!desktopAvailable()) return [];
+  const result = await hostCall<Readonly<{ cities: readonly CityGameCityRowV1[] }>>("city.game.city.list", { limit });
+  return result.cities;
+}
+
+export type CityGamePresetInstallResultV1 =
+  | Readonly<{ kind: "installed"; installationId: string; cityId: string; gameId: string; buildId: string; cityRevision: number; status: "installed" }>
+  | Readonly<{ kind: "blocked"; canInstall: false; diagnostics: readonly Readonly<{ code: string }>[] }>;
+
+/** 玩家面预置安装（RUN-01b）：成功返回安装行摘要；城市能力不足时宿主原样
+ * 返回预览结果（canInstall=false + diagnostics），不 commit。其余失败以
+ * 稳定码抛错（city_install_existing_game / city_install_revision_conflict / …）。 */
+export async function installCityGamePreset(input: Readonly<{
+  gameId: string; cityId: string; expectedCityRevision: number; operationId: string;
+}>): Promise<CityGamePresetInstallResultV1> {
+  const result = await hostCall<Record<string, unknown>>("city.game.install.preset", { ...input });
+  if (result.status === "installed") {
+    return { kind: "installed", installationId: String(result.installationId), cityId: String(result.cityId),
+      gameId: String(result.gameId), buildId: String(result.buildId), cityRevision: Number(result.cityRevision), status: "installed" };
+  }
+  const diagnostics = Array.isArray(result.diagnostics) ? (result.diagnostics as readonly Readonly<{ code: string }>[]) : [];
+  return { kind: "blocked", canInstall: false, diagnostics };
+}
+
 export type CityGameLaunchSummaryV1 = Readonly<{
   runId: string; cityId: string; gameId: string; installationId: string; buildId: string; entry: string; entryExport: string;
   presentation: string; cityRevision: number; contentDigest: string; status: "active"; expiresAtMs: number;
