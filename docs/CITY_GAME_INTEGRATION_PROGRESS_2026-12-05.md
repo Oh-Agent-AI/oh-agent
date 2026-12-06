@@ -57,5 +57,34 @@
 ## 后续审查（2026-12-06）
 
 - `npm run typecheck --prefix packages/agent-vitals-city-game-runtime` 与该包 12 项测试通过。`node scripts/verify-city-driving-collision-differential.mjs` 通过。日志分别为 `/tmp/city-integration-runtime-recheck.log` 和 `/tmp/city-integration-driving-differential.log`。
-- 正式运行授权仍需覆盖 `plugin.storage.game.*`。现有插件存储入口只核对插件描述表及客户端给出的安装、玩家、游戏作用域，尚未按正式 Run 绑定核验授权。当前 CAS 的 `operationId` 只验证格式，没有持久重放记录；删除文件后 revision 重置为 0，存在旧 revision 再次命中的 ABA 情况。正式 GameStorage 接线前须设计事务性版本和重放记录，覆盖重试、删除重建、并发及旧文件迁移。原有插件调用方和已存文档需保留兼容。
+- 正式运行授权仍需覆盖 `plugin.storage.game.*`。现有插件存储入口只核对插件描述表及客户端给出的安装、玩家、游戏作用域，尚未按正式 Run 绑定核验授权。
 - 航拍导出期间 Mac 锁屏，桌面成片结果待核验。按用户要求先推进无需解锁的任务。
+
+## 游戏存储修复续验（2026-12-06）
+
+- 删除保留递增版本的墓碑，阻止旧 revision 重新命中；跨进程锁串行化版本检查。旧数据迁移不会复活已删除记录。损坏信封的条件写入拒绝覆盖，旧的无条件写入保留备份后才能替换。
+- CAS 和删除将操作身份、请求摘要、结果与待落盘文档写入本地 SQLite 日志；重复请求返回原结果，同一身份的不同请求被拒绝。下一次访问会完成中断的落盘。进程退出后的恢复、同进程及跨进程竞争、重放和删除均有隔离测试。飞行档案操作 ID 改用 UUID；旧档案迁移也改用 UUID，避免此前操作 ID 含冒号被 Host 拒绝及并发迁移共用同一 ID。
+- 日志恢复增加仅包含待落盘操作的 SQLite 部分索引，避免每次读取扫描全部历史回执。查询计划回归确认索引被使用；变更后游戏存储测试 14/14（`cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib game_storage::tests`）。这不改变回执上限或解决回收问题。
+- 验证：`cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib game_storage::tests` 13/13；City UI `npm run typecheck` 通过；`node --experimental-transform-types --import ../../../scripts/mecha-ts-register.mjs --test tests/game-storage-migration.test.ts` 2/2（在 `apps/agent-city/ui` 下执行）。模拟崩溃测试在写入日志后退出子进程，未模拟断电或所有文件系统故障。
+- Desktop Host 全量复测：642 通过、2 忽略、1 失败（`overview_memo_concurrency_and_stale_guard`，读取本机数据时超时后两次结果不一致）；日志 `/tmp/oh-city-host-storage-full-recheck.log`。此前进程启动守卫失败已通过使用仓库的启动封装修正，该守卫在复测中通过；全量测试尚不能记为通过。
+- 隔离 `AGENT_VITALS_HOME=/tmp/oh-city-host-isolated.wnV2qZ` 重跑桌面 Host 全量：643 通过、2 忽略，日志 `/tmp/oh-city-host-storage-isolated.log`。该结果不消除上一次本机数据条件下的失败，也不替代桌面真机验收。
+- Mecha 检查点的第二层旧通道迁移现在识别墓碑，在旧值读取前或并发删除后安全失败，避免复活旧检查点。回放库指针此前仍只读写 `plugin.state`；现改为读写游戏作用域 CAS，首次读取校验并迁移旧指针，墓碑及损坏指针不会触发旧数据复活。回放对象本体仍由 typed object store 管理；旧版本并行写旧指针时不保证双向同步。新的迁移回归已接入 CI，同一 CI 命令 17/17，City UI typecheck 通过；这些是适配器测试，不替代桌面实际回放验收。
+- Flight 首次回退到浏览器存储时，空键选择可保存的本地档案，首次保存时才写入；损坏的本地内容不被覆盖。原生读取失败时不再尝试以未知 revision 进行 0 版条件写。`node scripts/verify-city-game-profile.mjs` 和 City UI typecheck 通过，档案守卫已接入 CI。原生层以后恢复时，回退层成绩尚无自动合并方案，需在正式验收前处理。
+- SDK 授权对象现在绑定建立时的安装、Run 和玩家身份快照；空安装/Run、畸形玩家对象及替换或修改授权身份均被拒绝。`GameAccessV1` 结构新增安装、Run 和可选玩家字段，是协议类型变更；SDK `npm test` 94/94、typecheck 和 build 通过，City UI typecheck 通过。SDK 校验依赖可信 Host 提供授权数据，本项不构成 Host 授权签发或隔离执行器的实现。
+- V2 会话重复启动在复用既有 `launchId` 前复核授权及请求指纹（安装、Run、玩家、清单、世界头、权限、种子和固定步长）；准备期间授权变化时取消并释放资源。原测试夹具此前缺失 `launchId`，现使用有效身份；`node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/code-game-session-v2.test.ts` 9/9，City UI typecheck 通过。该指纹不证明运行字节身份，正式运行仍需 Host 签发授权、提供受信快照并在隔离执行器消费。
+- V2 重复请求在等待准备完成后再次检查调用者授权；运行时在下一帧或输入时检查授权变化并释放租约。会话测试现 11/11，City UI typecheck 通过。当前只检查内存授权状态，尚无 Host 撤销通知，停止卸载的跨进程及时性及无帧场景仍待正式接线验证。
+- Host 内部增加已安装 Run 的持久身份查询，核对窗口、Run 状态与过期时间、安装状态、城市/游戏/构建一致性及城市未归档；身份从数据库返回而非客户端提供。Run 表新增可空 `city_revision`，新安装 Run 绑定启动时的城市版本；旧行保留为空，不能据此通过正式身份查询。预置安装生命周期测试覆盖正常、跨窗口、过期、停止、构建不一致、城市版本变化和停用；`cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib preset_games::tests` 10/10、`... --lib city_runtime::tests` 10/10。隔离 Host 全量在新增最后一项迁移回归前为 644 通过、2 忽略（`/tmp/oh-city-revision-full.log`）；新增回归单独通过。此查询尚无生产调用方，不签发权限；真实写操作必须在同一事务内同时复核身份和权限，隔离运行器仍待接线。回滚代码保留新增可空列和旧行，禁止清库。
+- 旧安装库补列、城市 revision 回填和预览补列现在在同一写事务中完成，写锁内重查 schema，健康库无需迁移写锁。故障注入证明回填失败会回滚补列并可重试，两连接竞争迁移后均成功且保留 revision；`cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib city_game_install::tests` 12/12。已发生过旧版本半迁移的库仍需单独识别，不能把缺失值猜为可信授权证据。
+- 安装确认目前只授权安装，未记录逐项运行能力的用户授权；不得把 manifest 权限或安装回执当作已签发的运行 grant。正式授权须有单独、可撤销的 Host 证据并与隔离运行器接线。
+- 安装预检新增有界的 `requestedPermissions` 字段，来自 Host 已核验封存清单；Studio 显示声明的能力并明确说明安装不授予运行能力。旧 Host 不返回字段时显示信息不可用。Host 安装测试 13/13、预置安装 10/10，Studio typecheck、166 项测试和 build 通过。该字段是预检展示合同变更，不签发 grant；Mac 锁屏，UI 真机截图与视觉验收未执行。
+- V2 执行器构造时重新校验并冻结游戏清单，要求访问快照中的声明权限与该清单完全一致；每次调用也检查清单声明，防止错误传入更宽的权限快照或后续修改快照扩大权限。SDK 95/95、typecheck/build 通过；City UI typecheck、CI 对应会话/迁移测试 21/21、运行入口及注册表 13/13 通过（日志 `/tmp/oh-city-manifest-bound.log`、`/tmp/oh-city-studio-runtime-recheck.log`、`/tmp/oh-city-registry-runtime-recheck.log`）。这仍是进程内防御，不代表 Host 签发权限或隔离执行已完成。
+- Host 内部激活结果持有准备阶段核验的 sealed 快照，并只提供不可变引用；测试在激活前后修改磁盘 bundle，结果持有的原始字节和摘要仍一致。`cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib preset_games::tests` 10/10。显式停止会报告持久化错误；对象销毁时只尽力停止，不能保证进程崩溃时回收。没有生产执行器持有或消费快照；权限签发、崩溃回收和隔离消费仍是未完成门禁。
+- Unix 封存读取改为以目录句柄逐级 `openat`、禁止跟随符号链接并在文件句柄上检查类型和长度，拒绝反斜杠及冒号路径；并发替换中间目录为指向外部的符号链接时，只返回原目录内容或失败。macOS 本机 `... --lib creator_code_game::tests` 17/17、`... --lib preset_games::tests` 10/10。该防护从已打开的 sealed 根目录开始；根目录上级路径的信任仍需单独审查，Windows 仍用原路径检查且未完成竞态防护与验证。
+- 边界：日志最多保留 200,000 条操作回执，达到上限后新 CAS/删除失败，尚无安全的回执回收机制；旧无条件 put 不具备操作重放保证。损坏档案在无法确定旧 revision 时不会自动重置，Flight 会退回本地层，原生修复方案待定。正式 Run 授权、真实游戏链路和桌面成片验收仍未完成，因此不可宣称达到 dev 合入标准。回滚存储实现会失去新的重放及墓碑保护，不得删除现有日志或墓碑来回滚；须先处理正在运行的调用方及其重试。
+
+## 2026-12-06 收尾整合复核
+
+- 本地 `dev` 已快进到 `f02b6eda`，其中包含 Preview 相关集成和四个 followup 提交。本轮新增修复以该提交为基线，原有工作树和用户的未提交验收材料保留。
+- `f02b6eda` 的安装激活将 manifest 声明直接作为运行授权，字节接口每次重新打开构建路径，不能证明用户逐项授权或提供已冻结的同一份字节。整合结果不再自动签发该 grant，`city.game.run.bytes` 一律返回 `game_run_authorization_required`，直到有独立可撤销的授权证据、绑定 Run 的快照 broker 和隔离运行器。这是有意的功能降级，不能作为正式启动完成的证据。
+- 自由 Run 的构建 ID 除封存验证外也必须匹配 manifest 的 gameId；启动路由对空权限集合仍核验玩家及安装身份，导航权限按可用 surface/volume 能力检查。隔离工作树验证：SDK 95/95 和 typecheck；运行路由包 16/16 和 typecheck；City 会话及迁移 17/17；Studio 库测试 8/8；City 与 Studio typecheck；Rust 安装 15/15、运行 10/10、预置 10/10、存储 14/14、封存构建 17/17。日志分别位于 `/tmp/oh-finalize-sdk.log`、`/tmp/oh-finalize-ui.log`、`/tmp/oh-finalize-studio.log`、`/tmp/oh-finalize-install.log` 和 `/tmp/oh-finalize-rust.log`。
+- 在 `f02b6eda` 的 macOS 隔离环境中，使用 CLI `agent-vitals data-mcp serve` 完成四模板的 create/build/preview 并由实际 WKWebView 消费；四项均 `finished/success`，Build ID 与请求一致。早先握手失败来自把 menubar GUI 当成 MCP 服务端，已用 CLI 复跑排除。桌面航拍成片、正式游戏的实际操作、Living World 跨停止/卸载/重启和完整生成物及 golden 验收仍待完成。

@@ -105,7 +105,7 @@ export async function gameStorageGetMigrated(scope: GameStorageScopeV1, key: str
   if (!legacy || legacy.value === null || legacy.value === undefined) return current;
   try {
     const revision = await gameStorageCas(scope, key, current.revision, legacy.value as object,
-      `city-game-storage-migrate-${key}`, io);
+      `city-game-storage-migrate-${crypto.randomUUID()}`, io);
     return { value: legacy.value, revision };
   } catch (error) {
     if (error instanceof Error && error.message === "revision_conflict") {

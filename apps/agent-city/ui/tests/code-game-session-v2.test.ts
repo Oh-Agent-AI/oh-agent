@@ -101,6 +101,7 @@ function options() {
     status: "active",
   };
   return {
+    launchId: "launch-v2",
     definition: defineGameV2({
       id: "test.session-v2",
       setup: () => undefined,
@@ -177,6 +178,58 @@ test("V2 session is idempotent by launchId", async () => {
   await second.stop();
 });
 
+test("V2 duplicate launch rejects revoked or substituted identities and changed requests", async () => {
+  const initial = options();
+  const run = await CodeGameRunV2.start({ ...initial, scenePort: scene().port, coordinator: coordinator().coordinator, createRender: renderer().factory });
+  const retry = { ...options(), scenePort: scene().port, coordinator: coordinator().coordinator, createRender: renderer().factory };
+  await assert.rejects(CodeGameRunV2.start({ ...retry, grant: { ...retry.grant, status: "revoked" } }), { code: "game_permission_denied" });
+  await assert.rejects(CodeGameRunV2.start({ ...retry, grant: { ...retry.grant, installationId: "other-installation" } }), { code: "game_permission_denied" });
+  await assert.rejects(CodeGameRunV2.start({ ...retry, seed: retry.seed + 1 }), { code: "game_permission_denied" });
+  const anotherWorld = { ...retry.world, header: () => ({ ...retry.world.header(), cityId: "other-city" }) };
+  await assert.rejects(CodeGameRunV2.start({ ...retry, world: anotherWorld }), { code: "game_permission_denied" });
+  (initial.grant as { status: string }).status = "revoked";
+  await assert.rejects(CodeGameRunV2.start(retry), { code: "game_permission_denied" });
+  await run.stop();
+});
+
+test("V2 preparation rechecks a grant revoked while the scene is acquired", async () => {
+  const input = options(), sceneFake = scene(), activity = coordinator();
+  let releaseAcquire: (() => void) | undefined;
+  const port: CodeGameScenePortV1<Visual> = {
+    async acquireResult() {
+      await new Promise<void>(resolve => { releaseAcquire = resolve; });
+      return sceneFake.port.acquireResult();
+    },
+  };
+  const pending = CodeGameRunV2.start({ ...input, scenePort: port, coordinator: activity.coordinator, createRender: renderer().factory });
+  (input.grant as { status: string }).status = "revoked";
+  releaseAcquire?.();
+  await assert.rejects(pending, { code: "game_permission_denied" });
+  assert.equal(activity.state.activated, 0);
+  assert.equal(activity.state.released, 1);
+  assert.equal(sceneFake.state.released, 1);
+});
+
+test("V2 duplicate request rechecks its own grant after awaiting preparation", async () => {
+  const first = options(), duplicate = options(), sceneFake = scene(), activity = coordinator();
+  let releaseAcquire: (() => void) | undefined;
+  const port: CodeGameScenePortV1<Visual> = {
+    async acquireResult() {
+      await new Promise<void>(resolve => { releaseAcquire = resolve; });
+      return sceneFake.port.acquireResult();
+    },
+  };
+  const firstPending = CodeGameRunV2.start({ ...first, scenePort: port, coordinator: activity.coordinator, createRender: renderer().factory });
+  const duplicatePending = CodeGameRunV2.start({ ...duplicate, scenePort: port, coordinator: activity.coordinator, createRender: renderer().factory });
+  (duplicate.grant as { status: string }).status = "revoked";
+  releaseAcquire?.();
+  const run = await firstPending;
+  await assert.rejects(duplicatePending, { code: "game_permission_denied" });
+  assert.equal(run.isDisposed, false);
+  await run.stop();
+  assert.equal(activity.state.released, 1);
+});
+
 test("V2 session refuses a busy activity before touching the scene", async () => {
   const sceneFake = scene();
   await assert.rejects(CodeGameRunV2.start({
@@ -196,6 +249,20 @@ test("V2 session stops on world lease invalidation", async () => {
   await run.stop("world_changed");
   assert.equal(run.isDisposed, true);
   assert.equal(sceneFake.state.released, 1);
+});
+
+test("V2 session stops and releases resources when authorization is revoked during play", async () => {
+  const input = options(), sceneFake = scene(), activity = coordinator(), render = renderer();
+  const reasons: string[] = [];
+  const run = await CodeGameRunV2.start({ ...input, scenePort: sceneFake.port, coordinator: activity.coordinator,
+    createRender: render.factory, onStop: event => reasons.push(event.reason) });
+  (input.grant as { status: string }).status = "revoked";
+  sceneFake.frame(1 / 60);
+  await run.stop();
+  assert.deepEqual(reasons, ["authorization_revoked"]);
+  assert.equal(sceneFake.state.released, 1);
+  assert.equal(activity.state.released, 1);
+  assert.equal(render.state.disposed, 1);
 });
 
 

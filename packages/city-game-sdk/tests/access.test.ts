@@ -132,3 +132,43 @@ test("PlayerScope grants compare stable identity fields rather than object refer
     playerScope: { playerId: "player-1", kind: "remote-guest" },
   }, access, scoped), false);
 });
+
+test("malformed grants and player scopes never authorize an invocation", () => {
+  const invalidScopes: unknown[] = [{}, { playerId: "", kind: "preview" },
+    { playerId: "player-1" }, { playerId: "player-1", kind: "unknown" }, "", 1];
+  for (const scope of invalidScopes) {
+    const scoped: HostGrantV1<unknown> = { installationId: "installation-1", runId: "run-1",
+      playerScope: scope, grantedPermissions: ["ui.hud"], status: "active" };
+    const access = createGameAccessV1(manifest(["ui.hud"]), [], scoped);
+    assert.equal(canInvoke("ui.hud", { runId: "run-1", playerScope: scope }, access, scoped), false);
+    if (typeof scope === "object" && scope !== null) {
+      assert.equal(canInvoke("ui.hud", { runId: "run-1", playerScope: { ...scope } }, access, scoped), false);
+    }
+  }
+  const invalidGrant = { ...grant(["ui.hud"]), installationId: "" };
+  assert.equal(canInvoke("ui.hud", { runId: "run-1" }, createGameAccessV1(manifest(["ui.hud"]), [], invalidGrant), invalidGrant), false);
+  const emptyRun = { ...grant(["ui.hud"]), runId: "" };
+  assert.equal(canInvoke("ui.hud", { runId: "" }, createGameAccessV1(manifest(["ui.hud"]), [], emptyRun), emptyRun), false);
+});
+
+test("access cannot be reused with another installation or run grant", () => {
+  const original = grant(["ui.hud"]);
+  const access = createGameAccessV1(manifest(["ui.hud"]), [], original);
+  const otherInstallation = { ...original, installationId: "installation-2" };
+  assert.equal(evaluateGameInvocation("ui.hud", { runId: "run-1" }, access, otherInstallation).reason, "run-invalid");
+  const otherRun = { ...original, runId: "run-2" };
+  assert.equal(evaluateGameInvocation("ui.hud", { runId: "run-2" }, access, otherRun).reason, "run-invalid");
+});
+
+test("access remains bound to the original player even if the caller swaps or mutates the grant", () => {
+  const player = { playerId: "player-1", kind: "local-profile" as const };
+  const original: HostGrantV1<typeof player> = { ...grant(["ui.hud"]), playerScope: player };
+  const access = createGameAccessV1(manifest(["ui.hud"]), [], original);
+  const otherPlayer = { playerId: "player-2", kind: "local-profile" as const };
+  const swapped = { ...original, playerScope: otherPlayer };
+  assert.equal(evaluateGameInvocation("ui.hud", { runId: "run-1", playerScope: otherPlayer }, access, swapped).reason, "run-invalid");
+  player.playerId = "player-2";
+  assert.equal(evaluateGameInvocation("ui.hud", { runId: "run-1", playerScope: player }, access, original).reason, "run-invalid");
+  const omitted = { ...original, playerScope: undefined };
+  assert.equal(evaluateGameInvocation("ui.hud", { runId: "run-1" }, access, omitted).reason, "run-invalid");
+});

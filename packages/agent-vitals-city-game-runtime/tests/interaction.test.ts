@@ -132,7 +132,7 @@ test("InteractionRouter fails closed on revision, permission and installation st
   registry.register(installation({ installationId: "another-installation", gameVersion: "2.0.0" }));
   await router.launch(request, access, grant);
   await assert.rejects(() => router.launch(request, access, { ...grant, status: "revoked" }), /permission denied/);
-  await assert.rejects(() => router.launch(request, access, { ...grant, installationId: "another-installation" }), /already bound/);
+  await assert.rejects(() => router.launch(request, access, { ...grant, installationId: "another-installation" }), /permission denied/);
   const revoked = setup("revoked");
   await assert.rejects(() => revoked.router.launch(request, revoked.access, revoked.grant), /is revoked/);
 });
@@ -175,4 +175,19 @@ test("launch authorization still requires every declared world capability", asyn
     () => router.launch(request, access(grant, ["world.read"], []), grant),
     /permission denied: world\.read: capability-unavailable/,
   );
+});
+
+test("empty permission sets still bind the player and installation", async () => {
+  const { router, grant } = setup();
+  const empty = { ...access(grant), requestedPermissions: [] };
+  await assert.rejects(() => router.launch({ ...request, playerScope: { ...playerScope, playerId: "other" } }, empty, grant), /permission denied/);
+  await assert.rejects(() => router.launch(request, { ...empty, installationId: "other" }, grant), /permission denied/);
+  await router.launch(request, empty, grant);
+});
+
+test("navigation launches require an available navigation capability", async () => {
+  const { router, grant } = setup();
+  const navGrant = { ...grant, grantedPermissions: ["navigation.query"] as const };
+  await assert.rejects(() => router.launch(request, access(navGrant, ["navigation.query"], [], []), navGrant), /capability-unavailable/);
+  await router.launch(request, access(navGrant, ["navigation.query"], ["navigation.surface"], []), navGrant);
 });

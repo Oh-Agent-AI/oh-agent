@@ -44,6 +44,7 @@ export type InstallPreview = Readonly<{
   canInstall: boolean | null;
   requiresUpdateConfirmation: boolean;
   currentBuildId: string | null;
+  requestedPermissions: readonly string[] | null;
   diagnostics: readonly InstallDiagnostic[];
 }>;
 
@@ -167,6 +168,9 @@ export function parseStoryProjects(value: unknown): readonly StoryProjectRow[] {
 export function parseInstallPreview(value: unknown): InstallPreview {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("creator_code_install_preview_invalid");
   const raw = value as Record<string, unknown>;
+  if (raw.requestedPermissions !== undefined && (!Array.isArray(raw.requestedPermissions)
+    || raw.requestedPermissions.length > 64 || raw.requestedPermissions.some(item => typeof item !== "string" || !/^[a-z0-9._-]{1,64}$/.test(item))
+    || new Set(raw.requestedPermissions).size !== raw.requestedPermissions.length)) throw new Error("creator_code_install_preview_invalid");
   if (raw.diagnostics !== undefined && !Array.isArray(raw.diagnostics)) throw new Error("creator_code_install_preview_invalid");
   const diagnostics = (raw.diagnostics as unknown[] | undefined ?? []).map(item => {
     if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("creator_code_install_preview_invalid");
@@ -178,7 +182,9 @@ export function parseInstallPreview(value: unknown): InstallPreview {
   return Object.freeze({ previewId: text(raw.previewId, 128), ok: typeof raw.ok === "boolean" ? raw.ok : null,
     canInstall: typeof raw.canInstall === "boolean" ? raw.canInstall : null,
     requiresUpdateConfirmation: raw.requiresUpdateConfirmation === true,
-    currentBuildId: text(raw.currentBuildId, 128), diagnostics: Object.freeze(diagnostics) });
+    currentBuildId: text(raw.currentBuildId, 128),
+    requestedPermissions: Array.isArray(raw.requestedPermissions) ? Object.freeze([...raw.requestedPermissions] as string[]) : null,
+    diagnostics: Object.freeze(diagnostics) });
 }
 
 export function buildInstallRequest(buildId: string, targetCityId: string, expectedCityRevision: number, operationId: string): InstallRequest {

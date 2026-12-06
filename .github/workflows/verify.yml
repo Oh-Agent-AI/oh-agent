@@ -309,6 +309,8 @@ jobs:
         run: node ../../../scripts/verify-city-suite.mjs fast
       - name: City initial data-loading feedback
         run: node scripts/verify-city-initial-loading.mjs
+      - name: Flight 档案持久化与损坏保护
+        run: node scripts/verify-city-game-profile.mjs
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -455,7 +457,7 @@ jobs:
       - name: 实时 City layout → WorldSource
         run: node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/code-game-engine-world-source.test.ts
       - name: Preview 启动轮询回归
-        run: node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/preview-launch-poller.test.ts apps/agent-city/ui/tests/code-game-session-v2.test.ts apps/agent-city/ui/tests/game-storage-migration.test.ts
+        run: node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/preview-launch-poller.test.ts apps/agent-city/ui/tests/code-game-session-v2.test.ts apps/agent-city/ui/tests/game-storage-migration.test.ts apps/agent-city/ui/tests/mecha-checkpoint-migration.test.ts apps/agent-city/ui/tests/mecha-replay-pointer-migration.test.ts
 
   creator_evals:
     name: Creator tool-face evals (E9 self-test)

@@ -78,7 +78,7 @@ const { parseProfile, mergeRecord, EMPTY_PROFILE } = load(standalone);
   assert.ok(profile.records.some((r) => r.courseId === "a"), "中途再访问的 a 保留");
 }
 
-// ── 原生损坏自愈（审查 P3 回归）：read 报损坏 → 修复写 revision 0 → 原生层保留 ──
+// ── 原生损坏：未知 revision 时不得尝试以 0 重建，保留原件并降级 ──
 {
   // 以「嵌入原生」视角重新装载模块（window.parent !== window 且带实例 id）。
   const embeddedWindow = { parent: {}, __AV_PLUGIN_INSTANCE__: "plugin-city-1" };
@@ -89,11 +89,9 @@ const { parseProfile, mergeRecord, EMPTY_PROFILE } = load(standalone);
     write: async (revision, value) => { calls.push({ revision, records: value.records.length }); return 1; },
   };
   const repaired = await embedded.loadProfilePort(ioRepair);
-  assert.equal(repaired.tier, "native", "修复写成功后保留原生层");
+  assert.equal(repaired.tier, "memory", "原生损坏时不猜测 revision");
   assert.equal(repaired.profile.records.length, 0);
-  assert.equal(calls.length, 1, "恰好一次修复写");
-  assert.equal(calls[0].revision, 0, "修复写使用 revision 0（触发宿主备份损坏副本并重建）");
-  assert.equal(repaired.revision, 1);
+  assert.equal(calls.length, 0, "损坏档案不发起修复写");
   // 修复写失败（IO 持续故障）：降级，不再停留原生。
   const ioBroken = {
     read: async () => { throw new Error("state_unavailable"); },
@@ -157,6 +155,24 @@ for (const value of [{ broken: true }, { schemaVersion: 2, futureData: "retain" 
   assert.equal(port.tier, "local");
   assert.equal(port.readOnly, true);
   assert.equal(writes.length, 0, "浏览器未来版本档案在读取时也不得被覆盖");
+}
+{
+  const entries = new Map();
+  const storage = { getItem: key => entries.get(key) ?? null, setItem: (key, value) => entries.set(key, value) };
+  const mod = load(standalone, storage);
+  const first = await mod.loadProfilePort();
+  assert.equal(first.tier, "local", "首次使用可用本地存储");
+  const saved = await mod.saveProfile(first, { ...mod.EMPTY_PROFILE, records: [{ courseId: "first", bestTimeMs: 50, collisions: 0 }] });
+  assert.equal(saved.tier, "local");
+  const reloaded = await mod.loadProfilePort();
+  assert.equal(reloaded.profile.records[0].courseId, "first", "新档案重新加载后保留成绩");
+}
+{
+  const writes = [];
+  const mod = load(standalone, { getItem: () => "{broken", setItem: (...args) => writes.push(args) });
+  const port = await mod.loadProfilePort();
+  assert.equal(port.tier, "memory");
+  assert.equal(writes.length, 0, "损坏的本地原件不得被初始化覆盖");
 }
 {
   const writes = [];

@@ -7,6 +7,9 @@ import {
 import { deepFreeze } from "./freeze";
 
 export type GameAccessV1 = Readonly<{
+  installationId: string;
+  runId: string;
+  playerScope?: unknown;
   availableCapabilities: readonly WorldCapabilityV2[];
   requestedPermissions: readonly GamePermissionV2[];
   grantedPermissions: readonly GamePermissionV2[];
@@ -53,6 +56,9 @@ export function createGameAccessV1<PlayerScopeV1 = never>(
   grant: HostGrantV1<PlayerScopeV1>,
 ): GameAccessV1 {
   return deepFreeze({
+    installationId: grant.installationId,
+    runId: grant.runId,
+    ...(grant.playerScope !== undefined ? { playerScope: copyPlayerScope(grant.playerScope) } : {}),
     availableCapabilities: [...availableCapabilities],
     requestedPermissions: [...manifest.permissions],
     grantedPermissions: [...grant.grantedPermissions],
@@ -76,11 +82,7 @@ export function evaluateGameInvocation<PlayerScopeV1 = never>(
       ...(requiredCapability !== undefined ? { requiredCapability } : {}),
     });
 
-  if (grant.status !== "active" || grant.runId !== context.runId) return deny("run-invalid");
-  if (grant.playerScope !== undefined || context.playerScope !== undefined) {
-    if (grant.playerScope === undefined || context.playerScope === undefined) return deny("run-invalid");
-    if (!samePlayerScope(grant.playerScope, context.playerScope)) return deny("run-invalid");
-  }
+  if (!validGameInvocationIdentity(context, access, grant)) return deny("run-invalid");
   if (!access.requestedPermissions.includes(permission)) return deny("permission-not-requested");
   if (!access.grantedPermissions.includes(permission) || !grant.grantedPermissions.includes(permission)) {
     return deny("permission-not-granted");
@@ -100,6 +102,24 @@ export function evaluateGameInvocation<PlayerScopeV1 = never>(
     : deny("capability-unavailable", mapped);
 }
 
+/** Identity only; capability and permission checks remain required per call. */
+export function validGameInvocationIdentity<PlayerScopeV1>(
+  context: InvokeContextV1<PlayerScopeV1>, access: GameAccessV1, grant: HostGrantV1<PlayerScopeV1>,
+): boolean {
+  if (grant.status !== "active" || typeof grant.installationId !== "string" || !grant.installationId
+    || typeof grant.runId !== "string" || !grant.runId || grant.runId !== context.runId
+    || grant.runId !== access.runId || grant.installationId !== access.installationId) return false;
+  if (grant.playerScope !== undefined || context.playerScope !== undefined) {
+    if (grant.playerScope === undefined || context.playerScope === undefined
+      || !samePlayerScope(grant.playerScope, context.playerScope)) return false;
+  }
+  if (grant.playerScope !== undefined || access.playerScope !== undefined) {
+    if (grant.playerScope === undefined || access.playerScope === undefined
+      || !samePlayerScope(grant.playerScope, access.playerScope)) return false;
+  }
+  return true;
+}
+
 export function canInvoke<PlayerScopeV1 = never>(
   permission: GamePermissionV2,
   context: InvokeContextV1<PlayerScopeV1>,
@@ -110,9 +130,17 @@ export function canInvoke<PlayerScopeV1 = never>(
 }
 
 function samePlayerScope(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right)) return true;
+  if (typeof left === "string" && typeof right === "string") return left.length > 0 && left === right;
   if (typeof left !== "object" || left === null || typeof right !== "object" || right === null) return false;
   const a = left as { playerId?: unknown; kind?: unknown };
   const b = right as { playerId?: unknown; kind?: unknown };
-  return a.playerId === b.playerId && a.kind === b.kind;
+  return typeof a.playerId === "string" && a.playerId.length > 0
+    && (a.kind === "local-profile" || a.kind === "remote-guest" || a.kind === "preview")
+    && a.playerId === b.playerId && a.kind === b.kind;
+}
+
+function copyPlayerScope(value: unknown): unknown {
+  if (typeof value !== "object" || value === null) return value;
+  const scope = value as { playerId?: unknown; kind?: unknown };
+  return { playerId: scope.playerId, kind: scope.kind };
 }

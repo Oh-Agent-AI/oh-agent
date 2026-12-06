@@ -80,6 +80,10 @@ test("Install preview requires the host's explicit canInstall and a preview iden
   assert.equal(canCommitInstall(parseInstallPreview({ diagnostics: [] })), false);
   assert.equal(canCommitInstall(null), false);
   assert.throws(() => parseInstallPreview({ diagnostics: {} }), /creator_code_install_preview_invalid/);
+  assert.deepEqual(parseInstallPreview({ requestedPermissions: ["world.read", "storage.game"] }).requestedPermissions, ["world.read", "storage.game"]);
+  assert.equal(parseInstallPreview({}).requestedPermissions, null);
+  assert.throws(() => parseInstallPreview({ requestedPermissions: ["world.read", "world.read"] }), /creator_code_install_preview_invalid/);
+  assert.throws(() => parseInstallPreview({ requestedPermissions: ["bad permission"] }), /creator_code_install_preview_invalid/);
 });
 
 test("Existing installations require explicit confirmation bound to the current build", () => {

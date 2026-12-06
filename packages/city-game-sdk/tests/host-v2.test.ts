@@ -49,6 +49,24 @@ function host(permissions = ["world.read", "ui.hud", "entities.write.owned", "in
   });
 }
 
+test("V2 refuses access built for a broader manifest and retains its own declaration", async () => {
+  const restricted = manifest(["ui.hud"]);
+  const broader = manifest(["ui.hud", "world.read"]);
+  const grant: HostGrantV1 = { installationId: "installation-v2", runId: "run-v2",
+    grantedPermissions: ["ui.hud", "world.read"], status: "active" };
+  const base = { manifest: restricted, world: createSnapshotWorldAPIV2(compileWorldFixtureV1()), seed: 42, runId: grant.runId, grant };
+  assert.throws(() => new CodeGameHostV2({ ...base, access: createGameAccessV1(broader, ["world.snapshot"], grant) }),
+    { code: "game_permission_denied" });
+
+  const mutableAccess = { ...createGameAccessV1(restricted, ["world.snapshot"], grant), requestedPermissions: ["ui.hud"] as ("ui.hud" | "world.read")[] };
+  const runtime = new CodeGameHostV2({ ...base, access: mutableAccess });
+  mutableAccess.requestedPermissions.push("world.read");
+  await runtime.prepare({ id: restricted.gameId, setup(ctx) {
+    assert.throws(() => ctx.world.header(), { code: "game_permission_denied" });
+  } });
+  await runtime.dispose();
+});
+
 test("V2 enforces the current grant on delegated input, HUD, entity and audio APIs", async () => {
   const declared = ["world.read", "input.read", "ui.hud", "entities.write.owned", "audio.play.assets"] as const;
   const game = manifest(declared);

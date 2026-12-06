@@ -1,4 +1,3 @@
-use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -25,7 +24,7 @@ pub(crate) fn migrate(db: &Connection) -> Result<(), &'static str> {
         run_id TEXT PRIMARY KEY, city_instance_id TEXT NOT NULL, city_id TEXT NOT NULL,
         game_id TEXT NOT NULL, player_id TEXT NOT NULL, build_id TEXT, installation_id TEXT,
         status TEXT NOT NULL, active_slot TEXT UNIQUE, created_at_ms INTEGER NOT NULL,
-        expires_at_ms INTEGER NOT NULL, finished_at_ms INTEGER
+        expires_at_ms INTEGER NOT NULL, finished_at_ms INTEGER, city_revision INTEGER
     );
     CREATE TABLE IF NOT EXISTS city_game_story_bindings (
         run_id TEXT PRIMARY KEY, story_id TEXT NOT NULL, story_run_id TEXT NOT NULL
@@ -33,11 +32,14 @@ pub(crate) fn migrate(db: &Connection) -> Result<(), &'static str> {
     CREATE TABLE IF NOT EXISTS city_story_playtest_completions (
         run_id TEXT PRIMARY KEY, action TEXT NOT NULL, result_json TEXT NOT NULL
     );").map_err(|_| "creator_store_unavailable")?;
-    if !has_run_installation_id(db)? {
+    if !has_run_column(db, "installation_id")? || !has_run_column(db, "city_revision")? {
         let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
             .map_err(|_| "creator_store_unavailable")?;
-        if !has_run_installation_id(&tx)? {
+        if !has_run_column(&tx, "installation_id")? {
             tx.execute("ALTER TABLE city_game_runs ADD COLUMN installation_id TEXT", []).map_err(|_| "creator_store_unavailable")?;
+        }
+        if !has_run_column(&tx, "city_revision")? {
+            tx.execute("ALTER TABLE city_game_runs ADD COLUMN city_revision INTEGER", []).map_err(|_| "creator_store_unavailable")?;
         }
         tx.commit().map_err(|_| "creator_store_unavailable")?;
     }
@@ -45,9 +47,9 @@ pub(crate) fn migrate(db: &Connection) -> Result<(), &'static str> {
     crate::story_store::migrate_story_forks(db)
 }
 
-fn has_run_installation_id(db: &Connection) -> Result<bool, &'static str> {
-    db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('city_game_runs') WHERE name='installation_id')",
-        [], |row| row.get(0)).map_err(|_| "creator_store_unavailable")
+fn has_run_column(db: &Connection, column: &str) -> Result<bool, &'static str> {
+    db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('city_game_runs') WHERE name=?1)",
+        [column], |row| row.get(0)).map_err(|_| "creator_store_unavailable")
 }
 
 pub(crate) fn valid_id(value: &str) -> bool {
@@ -248,6 +250,40 @@ pub(crate) struct PreparedInstalledRun {
     sealed: crate::creator_code_game::SealedBuild,
 }
 
+/// The activated run retains the exact verified bytes; a runner must consume
+/// this snapshot rather than reopening the mutable build directory.
+pub(crate) struct ActivatedInstalledRun {
+    run: Value,
+    sealed: crate::creator_code_game::SealedBuild,
+    home: std::path::PathBuf,
+    city_instance: String,
+    closed: bool,
+}
+
+impl std::fmt::Debug for ActivatedInstalledRun {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ActivatedInstalledRun").field("content_digest", &self.sealed.content_digest).finish_non_exhaustive()
+    }
+}
+
+impl ActivatedInstalledRun {
+    pub(crate) fn run(&self) -> &Value { &self.run }
+    pub(crate) fn sealed(&self) -> &crate::creator_code_game::SealedBuild { &self.sealed }
+    /// Explicit stop reports durable errors and may be retried.
+    pub(crate) fn stop(&mut self) -> Result<Value, &'static str> {
+        let run_id = self.run["runId"].as_str().ok_or("game_run_mismatch")?;
+        let result = stop_run(&self.home, &self.city_instance, &json!({"runId":run_id}))?;
+        self.closed = true;
+        Ok(result)
+    }
+}
+
+impl Drop for ActivatedInstalledRun {
+    fn drop(&mut self) {
+        if !self.closed { let _ = self.stop(); }
+    }
+}
+
 impl PreparedInstalledRun {
     pub(crate) fn sealed(&self) -> &crate::creator_code_game::SealedBuild {
         &self.sealed
@@ -255,26 +291,14 @@ impl PreparedInstalledRun {
 
     /// The trusted runner calls this after setup. Dropping a preparation on
     /// cancellation or setup failure leaves no run row or active slot.
-    ///
-    /// The returned `grant` is the Host-issued run authorization (F2 合同：
-    /// 授权从安装记录与 sealed manifest 派生，不由客户端拼装）。它只出现在
-    /// 本返回值里——调用方（受信 runner 引导）是唯一可见者，必须一次性直达
-    /// runner 窗口，不得经任何可被客户端调用的读面转发或再查询。
-    pub(crate) fn activate(self, city_instance: &str, now: u64) -> Result<Value, &'static str> {
+    pub(crate) fn activate(self, city_instance: &str, now: u64) -> Result<ActivatedInstalledRun, &'static str> {
         if self.city_instance != city_instance { return Err("game_run_mismatch"); }
         if now >= self.deadline_ms { return Err("game_launch_expired"); }
         let binding = self.binding;
         let request = json!({"cityId":binding.city_id,"gameId":binding.game_id,"buildId":binding.build_id});
         let mut run = start_scoped_run_at(&self.home, city_instance, &request, now, None, Some((&binding, &self.sealed.manifest)))?;
         run["contentDigest"] = json!(self.sealed.content_digest);
-        run["grant"] = json!({
-            "installationId":binding.installation_id,
-            "runId":run["runId"],
-            "playerScope":run["playerScope"],
-            "grantedPermissions":self.sealed.manifest.get("permissions").cloned().unwrap_or_else(|| json!([])),
-            "status":"active",
-        });
-        Ok(run)
+        Ok(ActivatedInstalledRun { run, sealed: self.sealed, home: self.home, city_instance: self.city_instance, closed: false })
     }
 }
 
@@ -283,7 +307,7 @@ impl PreparedInstalledRun {
 /// 这是运行期生命周期信令的 Host 半——WebView 侧订阅随正式 runner 接线。
 pub(crate) fn read_run(home: &Path, city_instance: &str, payload: &Value) -> Result<Value, &'static str> {
     let run_id = required(payload, "runId")?;
-    let mut db = database(home)?;
+    let db = database(home)?;
     expire_runs(&db, now_ms())?;
     let (status, expires_at, installation_id): (String, u64, Option<String>) = db.query_row(
         "SELECT status,expires_at_ms,installation_id FROM city_game_runs WHERE run_id=?1 AND city_instance_id=?2",
@@ -293,24 +317,11 @@ pub(crate) fn read_run(home: &Path, city_instance: &str, payload: &Value) -> Res
         "installationId":installation_id}))
 }
 
-/// F5 受限字节通道：只服务激活安装 Run 冻结构建的已核验字节（每次读取重新
-/// load_sealed_build 校验），词表与 preview 通道同构（game.js / asset:<id>），
-/// 512 KiB 分块。非安装 Run、已停止/过期 Run 一律 game_run_not_active。
-pub(crate) fn read_run_bytes(home: &Path, city_instance: &str, payload: &Value) -> Result<Value, &'static str> {
-    let run_id = required(payload, "runId")?;
-    let path = payload.get("path").and_then(Value::as_str).ok_or("game_argument_invalid")?;
-    let offset = payload.get("offset").and_then(Value::as_u64).ok_or("game_argument_invalid")? as usize;
-    let db = database(home)?;
-    let build_id: String = db.query_row(
-        "SELECT build_id FROM city_game_runs WHERE run_id=?1 AND city_instance_id=?2 AND status='active' AND installation_id IS NOT NULL",
-        params![run_id,city_instance], |row| row.get(0),
-    ).optional().map_err(|_| "creator_store_unavailable")?.ok_or("game_run_not_active")?;
-    let sealed = crate::creator_code_game::load_sealed_build(home, &build_id).map_err(|_| "game_package_integrity_failed")?;
-    let bytes = if path == "game.js" { &sealed.bundle }
-        else { path.strip_prefix("asset:").and_then(|id| sealed.assets.iter().find(|(asset, _)| asset == id).map(|(_, bytes)| bytes)).ok_or("game_asset_invalid")? };
-    if offset > bytes.len() { return Err("game_argument_invalid"); }
-    let end = offset.saturating_add(512 * 1024).min(bytes.len());
-    Ok(json!({"contentBase64":BASE64.encode(&bytes[offset..end]),"byteLength":bytes.len(),"nextOffset":end,"complete":end == bytes.len()}))
+/// No client-readable byte channel until an approved run grant and a
+/// run-bound immutable snapshot broker exist. Reopening a build path here
+/// would not serve the bytes frozen during preparation.
+pub(crate) fn read_run_bytes(_home: &Path, _city_instance: &str, _payload: &Value) -> Result<Value, &'static str> {
+    Err("game_run_authorization_required")
 }
 
 /// This internal preparation does not issue a game capability grant. IPC
@@ -348,9 +359,10 @@ fn start_scoped_run_at(home: &Path, city_instance: &str, payload: &Value, now: u
     // build_id。安装绑定路径在 prepare 阶段已核验同一构建，这里跳过。
     if installed.is_none() {
         if let Some(build) = &build_id {
-            crate::creator_code_game::load_sealed_build(home, build).map_err(|error| {
+            let sealed = crate::creator_code_game::load_sealed_build(home, build).map_err(|error| {
                 if error == "game_argument_invalid" { "game_argument_invalid" } else { "game_package_integrity_failed" }
             })?;
+            if sealed.manifest.get("gameId").and_then(Value::as_str) != Some(game_id) { return Err("game_package_integrity_failed"); }
         }
     }
     let story_run_id = payload.get("storyRunId").map(|_| required(payload, "storyRunId")).transpose()?;
@@ -378,9 +390,9 @@ fn start_scoped_run_at(home: &Path, city_instance: &str, payload: &Value, now: u
         ).optional().map_err(|_| "creator_store_unavailable")?.ok_or("story_run_not_active")?;
         Some((story_id, story_run_id))
     } else { None };
-    tx.execute("INSERT INTO city_game_runs(run_id,city_instance_id,city_id,game_id,player_id,build_id,status,active_slot,created_at_ms,expires_at_ms,installation_id)
-        VALUES (?1,?2,?3,?4,?5,?6,'active',?2,?7,?8,?9)",
-        params![run_id,city_instance,city_id,game_id,player_id,build_id,now,now + RUN_TTL_MS,installed.map(|(binding, _)| binding.installation_id.as_str())])
+    tx.execute("INSERT INTO city_game_runs(run_id,city_instance_id,city_id,game_id,player_id,build_id,status,active_slot,created_at_ms,expires_at_ms,installation_id,city_revision)
+        VALUES (?1,?2,?3,?4,?5,?6,'active',?2,?7,?8,?9,?10)",
+        params![run_id,city_instance,city_id,game_id,player_id,build_id,now,now + RUN_TTL_MS,installed.map(|(binding, _)| binding.installation_id.as_str()),installed.map(|(binding, _)| binding.city_revision)])
         .map_err(|error| if matches!(error, rusqlite::Error::SqliteFailure(_, _)) { "game_activity_busy" } else { "creator_store_unavailable" })?;
     if let Some((story_id, story_run_id)) = &story_binding {
         tx.execute("INSERT INTO city_game_story_bindings(run_id,story_id,story_run_id) VALUES (?1,?2,?3)",
@@ -437,6 +449,40 @@ pub(crate) fn active_run(db: &Connection, city_instance: &str, run_id: &str, now
     if row.0 != city_instance { return Err("game_run_mismatch"); }
     if row.4 != "active" { return Err("game_run_cancelled"); }
     Ok((row.1, row.2, row.3))
+}
+
+/// Host-owned installed-run identity. This is an authorization prerequisite,
+/// not a capability grant: the caller must still check the requested permission
+/// and perform any mutation in the same transaction as this lookup.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct InstalledRunIdentity {
+    pub(crate) installation_id: String,
+    pub(crate) city_id: String,
+    pub(crate) game_id: String,
+    pub(crate) build_id: String,
+    pub(crate) player_id: String,
+    pub(crate) city_revision: u64,
+}
+
+pub(crate) fn active_installed_run(db: &Connection, city_instance: &str, run_id: &str, now: u64) -> Result<InstalledRunIdentity, &'static str> {
+    let row = db.query_row("SELECT r.city_instance_id,r.city_id,r.game_id,r.player_id,r.build_id,r.installation_id,
+        r.status,r.expires_at_ms,i.status,i.city_id,i.game_id,i.build_id,r.city_revision
+        FROM city_game_runs r LEFT JOIN city_game_installations i ON i.installation_id=r.installation_id
+        WHERE r.run_id=?1 AND r.installation_id IS NOT NULL", [run_id], |row| Ok((
+            row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?,
+            row.get::<_,Option<String>>(4)?,row.get::<_,String>(5)?,row.get::<_,String>(6)?,row.get::<_,u64>(7)?,
+            row.get::<_,Option<String>>(8)?,row.get::<_,Option<String>>(9)?,row.get::<_,Option<String>>(10)?,row.get::<_,Option<String>>(11)?,row.get::<_,Option<u64>>(12)?)))
+        .optional().map_err(|_| "creator_store_unavailable")?.ok_or("game_run_not_found")?;
+    if row.0 != city_instance { return Err("game_run_mismatch"); }
+    if row.6 != "active" || row.7 <= now { return Err("game_run_cancelled"); }
+    let build_id = row.4.ok_or("game_run_cancelled")?;
+    if row.8.as_deref() != Some("installed") || row.9.as_deref() != Some(row.1.as_str())
+        || row.10.as_deref() != Some(row.2.as_str()) || row.11.as_deref() != Some(build_id.as_str()) {
+        return Err("game_run_cancelled");
+    }
+    let city_revision = row.12.ok_or("game_run_cancelled")?;
+    if crate::city_game_install::current_city_revision(db, &row.1)? != city_revision { return Err("creator_city_revision_conflict"); }
+    Ok(InstalledRunIdentity { installation_id: row.5, city_id: row.1, game_id: row.2, build_id, player_id: row.3, city_revision })
 }
 
 pub(crate) fn read_story(home: &Path, city_instance: &str, payload: &Value) -> Result<Value, &'static str> {
@@ -631,8 +677,21 @@ mod tests {
             INSERT INTO city_game_runs VALUES ('old-run','city-instance','city-one','game-one','player-one',NULL,'stopped',NULL,1,2,2);").unwrap();
         migrate(&db).unwrap();
         migrate(&db).unwrap();
-        let row: (String, Option<String>) = db.query_row("SELECT status,installation_id FROM city_game_runs WHERE run_id='old-run'", [], |row| Ok((row.get(0)?,row.get(1)?))).unwrap();
-        assert_eq!(row, ("stopped".to_owned(), None));
+        let row: (String, Option<String>, Option<u64>) = db.query_row("SELECT status,installation_id,city_revision FROM city_game_runs WHERE run_id='old-run'", [], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))).unwrap();
+        assert_eq!(row, ("stopped".to_owned(), None, None));
+    }
+
+    #[test]
+    fn installed_run_without_recorded_city_revision_is_not_authorized() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE city_game_runs (run_id TEXT PRIMARY KEY, city_instance_id TEXT NOT NULL, city_id TEXT NOT NULL, game_id TEXT NOT NULL, player_id TEXT NOT NULL, build_id TEXT, installation_id TEXT, status TEXT NOT NULL, active_slot TEXT UNIQUE, created_at_ms INTEGER NOT NULL, expires_at_ms INTEGER NOT NULL, finished_at_ms INTEGER);
+            INSERT INTO city_game_runs VALUES ('run','window','city','game','player','build','install','active','window',1,100,NULL);
+            CREATE TABLE city_game_installations (installation_id TEXT PRIMARY KEY, status TEXT, city_id TEXT, game_id TEXT, build_id TEXT);
+            INSERT INTO city_game_installations VALUES ('install','installed','city','game','build');").unwrap();
+        migrate(&db).unwrap();
+        assert_eq!(active_installed_run(&db, "window", "run", 2).unwrap_err(), "game_run_cancelled");
+        let row: Option<u64> = db.query_row("SELECT city_revision FROM city_game_runs WHERE run_id='run'", [], |row| row.get(0)).unwrap();
+        assert_eq!(row, None);
     }
 
     fn home() -> std::path::PathBuf {

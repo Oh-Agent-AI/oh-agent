@@ -73,20 +73,30 @@ async function readLegacyCheckpoint(): Promise<Checkpoint> {
   }
   return validate(response.result);
 }
-async function loadCheckpoint(): Promise<{ storageRevision: number; checkpoint: Checkpoint }> {
-  let current = await genericCheckpoint();
+export async function loadCheckpointFromPorts(
+  readCurrent: typeof genericCheckpoint,
+  readLegacy: typeof readLegacyCheckpoint,
+  write: typeof checkpointCas,
+): Promise<{ storageRevision: number; checkpoint: Checkpoint }> {
+  let current = await readCurrent();
   if (current.checkpoint) return current as { storageRevision: number; checkpoint: Checkpoint };
-  const legacy = await readLegacyCheckpoint();
+  // A tombstone means this key was explicitly deleted. Its old logical
+  // checkpoint revision is unknown, so fail closed instead of resurrecting it.
+  if (current.storageRevision !== 0) return fail();
+  const legacy = await readLegacy();
   try {
-    const written = await checkpointCas(current.storageRevision,
+    const written = await write(current.storageRevision,
       { schemaVersion: 1, revision: legacy.revision, raw: legacy.raw });
     if (written.revision !== current.storageRevision + 1) return fail();
   } catch (error) {
     if (!(error instanceof Error) || error.message !== "revision_conflict") throw error;
   }
-  current = await genericCheckpoint();
+  current = await readCurrent();
   if (!current.checkpoint) return fail();
   return current as { storageRevision: number; checkpoint: Checkpoint };
+}
+async function loadCheckpoint(): Promise<{ storageRevision: number; checkpoint: Checkpoint }> {
+  return loadCheckpointFromPorts(genericCheckpoint, readLegacyCheckpoint, checkpointCas);
 }
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {

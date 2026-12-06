@@ -345,6 +345,7 @@ export function CityGameLibraryPanel(props: Readonly<{
         {!installRequest && installBusy !== "preview" && <p className="muted">选择目标后才会请求预检；取消不会提交安装。</p>}
         {installRequest && installBusy !== "preview" && !installPreview && !installError && <p className="muted">尚未取得预检结果。</p>}
         {installPreview && <>{isInstallPreviewAllowed(installPreview) ? <p className="install-ok">宿主明确允许安装；确认后才会提交。</p> : <p className="library-error">宿主未明确允许当前安装，确认按钮已禁用。</p>}
+          <p>构建声明的运行能力（安装不会授予这些能力）：{installPreview.requestedPermissions === null ? "宿主未提供" : installPreview.requestedPermissions.length ? installPreview.requestedPermissions.join(" · ") : "无"}</p>
           {installPreview.diagnostics.length === 0 ? <p className="muted">宿主未返回诊断明细。</p> : <ul>{installPreview.diagnostics.map((diagnostic, index) => <li key={`${diagnostic.code}:${index}`} className={`diagnostic ${diagnostic.severity}`}><strong>{diagnostic.severity === "error" ? "错误" : diagnostic.severity === "warning" ? "警告" : diagnostic.severity === "info" ? "信息" : "未知级别"} · {diagnostic.code}</strong><span>{diagnostic.message}</span>{diagnostic.path && <code>{diagnostic.path}</code>}</li>)}</ul>}</>}
         {installRequest && targetCity && installBusy === null && <button className="secondary" onClick={() => void previewTarget(installBuild, targetCity)}>重新预检</button>}
       </section>

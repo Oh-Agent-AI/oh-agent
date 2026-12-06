@@ -7,6 +7,7 @@ import { canonicalJson } from "@oh-agent/city-sdk";
 import {
   createGameAccessV1,
   evaluateGameInvocation,
+  validGameInvocationIdentity,
   type GameAccessV1,
   type HostGrantV1,
 } from "@oh-agent/city-game-sdk/protocol";
@@ -120,13 +121,14 @@ export class InteractionRouter {
     // evaluateGameInvocation（run/playerScope 有效性共用同一评估），任何一项
     // 失败即拒绝。不设 world.read 单项基线——未声明世界权限的合法游戏
     // （纯输入/HUD 类）不会被 permission-not-requested 误拒。
-    if (grant.status !== "active" || grant.runId !== request.launchId) {
+    if (!validGameInvocationIdentity({ runId: request.launchId, playerScope: request.playerScope }, access, grant)) {
       throw new GameRuntimeError("game_permission_denied", "Launch permission denied: the launch grant is not active for this run.");
     }
     for (const permission of access.requestedPermissions) {
       const decision = evaluateGameInvocation(permission, {
         runId: request.launchId,
         playerScope: request.playerScope,
+        ...(permission === "navigation.query" ? { navigationMode: access.availableCapabilities.includes("navigation.surface") ? "surface" as const : "volume" as const } : {}),
       }, access, grant);
       if (!decision.ok) {
         throw new GameRuntimeError("game_permission_denied", `Launch permission denied: ${permission}: ${decision.reason}.`);

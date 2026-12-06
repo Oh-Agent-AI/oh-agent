@@ -37,7 +37,7 @@ async function nativeRead(): Promise<{ value: unknown; revision: number } | null
 }
 
 async function nativeWrite(revision: number, value: FlightProfileV1): Promise<number> {
-  return gameStorageCas(FLIGHT_SCOPE, PROFILE_KEY, revision, value, `city-profile-write-${Date.now()}`);
+  return gameStorageCas(FLIGHT_SCOPE, PROFILE_KEY, revision, value, `city-profile-write-${crypto.randomUUID()}`);
 }
 
 /** 原生 IO 面（注入点：测试用假实现替换，不触达 host 信封）。 */
@@ -66,10 +66,8 @@ function localWrite(value: FlightProfileV1): void {
 }
 
 /**
- * 载入档案：优先原生端口（真实 WebView）。原生读取报「损坏」（state_unavailable）时
- * 先尝试一次修复写（revision 0 + 空档案）——宿主会备份损坏副本并重建文件，原生层
- * 自愈后再继续用原生；修复失败或其他错误（端口不存在/未授权）才降级 localStorage。
- * 不做修复写的旧问题：原生持续损坏、成绩永远只落在回退层（Rust 端备份逻辑永不触发）。
+ * 载入档案：优先原生端口（真实 WebView）。原生读取失败时降级到 localStorage；
+ * 损坏文件的 revision 未知，不能用 revision 0 重建，否则会让旧 CAS 再次生效。
  */
 export async function loadProfilePort(native: NativeStateIo = defaultNativeIo): Promise<ProfilePort> {
   if (embedded() && window.__AV_PLUGIN_INSTANCE__) {
@@ -101,19 +99,7 @@ export async function loadProfilePort(native: NativeStateIo = defaultNativeIo): 
         readOnly: false,
         revision: read?.revision ?? 0,
       } as ProfilePort & { revision: number };
-    } catch (error) {
-      const code = error instanceof Error ? error.message : "";
-      if (code === "state_unavailable" || code === "storage_unavailable") {
-        try {
-          // 修复写：宿主端 load() 仍读出损坏 → 备份 .corrupt-* → 落新档
-          // （storage.game 与旧 plugin.state 同一自愈路径；若此刻文件已变有效会
-          // 得到 revision_conflict，同样落到降级分支）。
-          const revision = await native.write(0, { ...EMPTY_PROFILE });
-          return { tier: "native", profile: { ...EMPTY_PROFILE }, readOnly: false, revision } as ProfilePort & { revision: number };
-        } catch {
-          // 修复失败（IO 故障/宿主拒绝）：降级。
-        }
-      }
+    } catch {
       // 原生端口不可用（预览 iframe / 宿主旧版本 / 持续 IO 故障）：降到 localStorage。
     }
   }
@@ -127,6 +113,17 @@ export async function loadProfilePort(native: NativeStateIo = defaultNativeIo): 
     } catch {
       // 存储只读/满：内存档。
     }
+  }
+  // A missing record is different from an unreadable or malformed one: only
+  // select local storage for the former, so the first preview session can persist without
+  // overwriting a damaged record that may still be recoverable.
+  try {
+    if (localStorage.getItem(LOCAL_STORAGE_KEY) === null) {
+      const profile = { ...EMPTY_PROFILE };
+      return { tier: "local", profile, readOnly: false };
+    }
+  } catch {
+    // Storage unavailable or full: continue with an in-memory profile.
   }
   return { tier: "memory", profile: parsed?.profile ?? { ...EMPTY_PROFILE }, readOnly: false };
 }

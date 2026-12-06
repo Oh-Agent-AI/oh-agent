@@ -21,27 +21,29 @@ pub(crate) fn migrate(db: &Connection) -> Result<(), &'static str> {
     CREATE TABLE IF NOT EXISTS city_game_install_receipts (
         operation_id TEXT PRIMARY KEY, request_hash TEXT NOT NULL, result_json TEXT NOT NULL, created_at_ms INTEGER NOT NULL
     );").map_err(|_| "creator_store_unavailable")?;
-    let installation_columns = {
-        let mut statement = db.prepare("PRAGMA table_info(city_game_installations)").map_err(|_| "creator_store_unavailable")?;
-        let rows = statement.query_map([], |row| row.get::<_, String>(1)).map_err(|_| "creator_store_unavailable")?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(|_| "creator_store_unavailable")?
-    };
-    if !installation_columns.iter().any(|column| column == "city_revision") {
-        db.execute("ALTER TABLE city_game_installations ADD COLUMN city_revision INTEGER", []).map_err(|_| "creator_store_unavailable")?;
-        // 只在补列的旧库上回填一次；健康库保持只读 migrate——嵌套 database() 调用
-        // 会撞上外层 Immediate 写事务的写锁（busy_timeout 3s 才失败）。
-        db.execute("UPDATE city_game_installations SET city_revision=COALESCE((SELECT revision FROM creator_cities WHERE city_id=city_game_installations.city_id),0) WHERE city_revision IS NULL", [])
+    if !has_column(db, "city_game_installations", "city_revision")?
+        || !has_column(db, "city_game_install_previews", "current_build_id")? {
+        // Healthy databases remain read-only here, including on nested opens.
+        // Old schemas are rechecked under a write lock; ALTER and backfill
+        // commit together so a crash cannot leave a half-migrated database.
+        let tx = rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate)
             .map_err(|_| "creator_store_unavailable")?;
-    }
-    let preview_columns = {
-        let mut statement = db.prepare("PRAGMA table_info(city_game_install_previews)").map_err(|_| "creator_store_unavailable")?;
-        let rows = statement.query_map([], |row| row.get::<_, String>(1)).map_err(|_| "creator_store_unavailable")?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(|_| "creator_store_unavailable")?
-    };
-    if !preview_columns.iter().any(|column| column == "current_build_id") {
-        db.execute("ALTER TABLE city_game_install_previews ADD COLUMN current_build_id TEXT", []).map_err(|_| "creator_store_unavailable")?;
+        if !has_column(&tx, "city_game_installations", "city_revision")? {
+            tx.execute("ALTER TABLE city_game_installations ADD COLUMN city_revision INTEGER", []).map_err(|_| "creator_store_unavailable")?;
+            tx.execute("UPDATE city_game_installations SET city_revision=COALESCE((SELECT revision FROM creator_cities WHERE city_id=city_game_installations.city_id),0) WHERE city_revision IS NULL", [])
+                .map_err(|_| "creator_store_unavailable")?;
+        }
+        if !has_column(&tx, "city_game_install_previews", "current_build_id")? {
+            tx.execute("ALTER TABLE city_game_install_previews ADD COLUMN current_build_id TEXT", []).map_err(|_| "creator_store_unavailable")?;
+        }
+        tx.commit().map_err(|_| "creator_store_unavailable")?;
     }
     Ok(())
+}
+
+fn has_column(db: &Connection, table: &str, column: &str) -> Result<bool, &'static str> {
+    db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)",
+        params![table,column], |row| row.get(0)).map_err(|_| "creator_store_unavailable")
 }
 
 fn valid_id(value: &str) -> bool {
@@ -53,6 +55,20 @@ fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, &'static str> {
 }
 fn flag(request: &Value, key: &str) -> Result<bool, &'static str> {
     match request.get(key) { None => Ok(false), Some(value) => value.as_bool().ok_or("game_argument_invalid") }
+}
+
+fn requested_permissions(manifest: &Value) -> Result<Vec<String>, &'static str> {
+    let permissions = manifest.get("permissions").and_then(Value::as_array).ok_or("game_manifest_invalid")?;
+    if permissions.len() > 64 { return Err("game_manifest_invalid"); }
+    let mut result = Vec::with_capacity(permissions.len());
+    for permission in permissions {
+        let value = permission.as_str().filter(|value| !value.is_empty() && value.len() <= 64
+            && value.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'-' | b'_')))
+            .ok_or("game_manifest_invalid")?;
+        if result.iter().any(|existing| existing == value) { return Err("game_manifest_invalid"); }
+        result.push(value.to_owned());
+    }
+    Ok(result)
 }
 
 fn receipt(db: &Connection, operation: &str, hash: &str) -> Result<Option<Value>, &'static str> {
@@ -124,6 +140,7 @@ pub(crate) fn preview(home: &Path, payload: &Value) -> Result<Value, &'static st
     if let Some(result) = receipt(&tx, operation, &hash)? { return Ok(result); }
     let manifest = crate::creator_code_game::sealed_build_manifest(home, build_id)?;
     let game_id = manifest.get("gameId").and_then(Value::as_str).ok_or("game_manifest_invalid")?;
+    let requested_permissions = requested_permissions(&manifest)?;
     if current_city_revision(&tx, city_id)? != revision { return Err("city_install_revision_conflict"); }
     let (can_install, diagnostics) = compatibility(&tx, &manifest, city_id, revision)?;
     let existing = tx.query_row("SELECT installation_id,build_id,updated_at_ms FROM city_game_installations WHERE city_id=?1 AND game_id=?2", [city_id,game_id],
@@ -137,7 +154,7 @@ pub(crate) fn preview(home: &Path, payload: &Value) -> Result<Value, &'static st
     let diagnostic_rows: Vec<Value> = diagnostics.iter().map(|code| json!({"code":code,"severity":"error","message":code,"path":"world.requiredCapabilities"})).collect();
     let result = json!({"previewId":preview_id,"buildId":build_id,"targetCityId":city_id,"expectedCityRevision":revision,
         "gameId":game_id,"canInstall":can_install,"diagnostics":diagnostic_rows,"requiresUpdateConfirmation":existing.is_some(),
-        "currentBuildId":current_build,"expiresAtMs":now + PREVIEW_TTL_MS});
+        "currentBuildId":current_build,"requestedPermissions":requested_permissions,"expiresAtMs":now + PREVIEW_TTL_MS});
     tx.execute("INSERT INTO city_game_install_previews(preview_id,build_id,target_city_id,expected_city_revision,request_json,can_install,diagnostics_json,status,current_build_id,created_at_ms,expires_at_ms)
         VALUES (?1,?2,?3,?4,?5,?6,?7,'pending',?8,?9,?10)", params![preview_id,build_id,city_id,revision,canonical_json(&request).map_err(|_| "game_argument_invalid")?,
         can_install,canonical_json(&json!(diagnostics)).map_err(|_| "game_argument_invalid")?,current_build,now,now + PREVIEW_TTL_MS])
@@ -358,6 +375,7 @@ mod tests {
         let request = install_request(&build_id, &city, "install-preview-1");
         let checked = crate::creator_projects::dispatch_as(&home, "local-profile-v1", "studio-test", "creator.code.install.preview", &request).unwrap();
         assert_eq!(checked["canInstall"], true);
+        assert_eq!(checked["requestedPermissions"], json!(["world.read","roads.read"]));
         assert!(checked.get("ok").is_none());
         assert_eq!(checked["requiresUpdateConfirmation"], false);
         assert_eq!(checked["currentBuildId"], Value::Null);
@@ -508,7 +526,7 @@ mod tests {
     }
 
     #[test]
-    fn activated_installed_runs_issue_grants_and_serve_frozen_bytes() {
+    fn installed_run_status_is_visible_but_bytes_require_authorization() {
         let home = std::env::temp_dir().join(format!("city-install-grant-{}", now_ms()));
         let build_id = write_build(&home, "community.grant-test", "1.0.0");
         let city = create_install_city(&home, "Grant City", "city-create");
@@ -517,14 +535,9 @@ mod tests {
         let now = now_ms();
         let prepared = crate::city_runtime::prepare_installed_run(&home, "city-instance",
             &json!({"cityId":city_id,"installationId":installed["installationId"],"expectedCityRevision":city["revision"]}), now).unwrap();
-        let run = prepared.activate("city-instance", now).unwrap();
-
-        // F2：grant 从安装记录与 sealed manifest 派生，随激活一次性返回。
-        assert_eq!(run["grant"]["installationId"], installed["installationId"]);
-        assert_eq!(run["grant"]["runId"], run["runId"]);
-        assert_eq!(run["grant"]["grantedPermissions"], json!(["world.read", "roads.read"]));
-        assert_eq!(run["grant"]["status"], "active");
-        assert_eq!(run["grant"]["playerScope"], run["playerScope"]);
+        let activated = prepared.activate("city-instance", now).unwrap();
+        let run = activated.run();
+        assert!(run.get("grant").is_none());
 
         // F3：Run 状态轮询是运行期生命周期信令的 Host 半。
         let read = crate::creator_projects::dispatch_city_runtime(&home, "city-instance",
@@ -532,23 +545,20 @@ mod tests {
         assert_eq!(read["status"], "active");
         assert_eq!(read["installationId"], installed["installationId"]);
 
-        // F5：受限字节通道只服务激活构建的已核验字节（词表与 preview 同构）。
-        let bytes = crate::creator_projects::dispatch_city_runtime(&home, "city-instance",
-            "city.game.run.bytes", &json!({"runId":run["runId"],"path":"game.js","offset":0})).unwrap();
-        use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-        assert_eq!(BASE64.decode(bytes["contentBase64"].as_str().unwrap()).unwrap(), b"export default {}");
-        assert_eq!(bytes["complete"], json!(true));
+        // Installation consent is not execution authorization.
         assert_eq!(crate::creator_projects::dispatch_city_runtime(&home, "city-instance",
-            "city.game.run.bytes", &json!({"runId":run["runId"],"path":"asset:missing","offset":0})).unwrap_err(), "game_asset_invalid");
+            "city.game.run.bytes", &json!({"runId":run["runId"],"path":"game.js","offset":0})).unwrap_err(), "game_run_authorization_required");
         assert_eq!(crate::creator_projects::dispatch_city_runtime(&home, "city-instance",
-            "city.game.run.bytes", &json!({"runId":run["runId"],"path":"../escape","offset":0})).unwrap_err(), "game_asset_invalid");
+            "city.game.run.bytes", &json!({"runId":run["runId"],"path":"asset:missing","offset":0})).unwrap_err(), "game_run_authorization_required");
+        assert_eq!(crate::creator_projects::dispatch_city_runtime(&home, "city-instance",
+            "city.game.run.bytes", &json!({"runId":run["runId"],"path":"../escape","offset":0})).unwrap_err(), "game_run_authorization_required");
 
         // 自由入口的 Run（无安装绑定）不在安装绑定的字节通道里。
         // active_slot 单槽：另一个 city_instance 才能同时持有一个 active Run。
         let free = crate::creator_projects::dispatch_city_runtime(&home, "city-instance-2", "city.game.run.start",
             &json!({"cityId":city_id,"gameId":"community.grant-test","buildId":build_id})).unwrap();
         assert_eq!(crate::creator_projects::dispatch_city_runtime(&home, "city-instance-2",
-            "city.game.run.bytes", &json!({"runId":free["runId"],"path":"game.js","offset":0})).unwrap_err(), "game_run_not_active");
+            "city.game.run.bytes", &json!({"runId":free["runId"],"path":"game.js","offset":0})).unwrap_err(), "game_run_authorization_required");
 
         // 停用安装翻转 Run 记录：轮询看到 stopped，字节通道失败关闭。
         let listed = list(&home, &json!({"cityId":city_id})).unwrap();
@@ -558,7 +568,8 @@ mod tests {
             "city.game.run.read", &json!({"runId":run["runId"]})).unwrap();
         assert_eq!(after["status"], "stopped");
         assert_eq!(crate::creator_projects::dispatch_city_runtime(&home, "city-instance",
-            "city.game.run.bytes", &json!({"runId":run["runId"],"path":"game.js","offset":0})).unwrap_err(), "game_run_not_active");
+            "city.game.run.bytes", &json!({"runId":run["runId"],"path":"game.js","offset":0})).unwrap_err(), "game_run_authorization_required");
+        drop(activated);
         std::fs::remove_dir_all(home).ok();
     }
 
@@ -571,6 +582,8 @@ mod tests {
         let stored: String = database(&home).unwrap().query_row("SELECT build_id FROM city_game_runs WHERE run_id=?1",
             [run["runId"].as_str().unwrap()], |row| row.get(0)).unwrap();
         assert_eq!(stored, build_id);
+        assert_eq!(crate::creator_projects::dispatch_city_runtime(&home, "city-instance", "city.game.run.start",
+            &json!({"cityId":"city-freerun","gameId":"community.other-game","buildId":build_id})).unwrap_err(), "game_package_integrity_failed");
         let forged = format!("{:064}", 0xf);
         assert_eq!(crate::creator_projects::dispatch_city_runtime(&home, "city-instance", "city.game.run.start",
             &json!({"cityId":"city-freerun","gameId":"community.freerun-test","buildId":forged})).unwrap_err(), "game_package_integrity_failed");
@@ -653,5 +666,60 @@ mod tests {
         assert!(columns.contains(&"build_id".to_string()));
         assert!(columns.contains(&"city_revision".to_string()));
         std::fs::remove_dir_all(home).ok();
+    }
+
+    #[test]
+    fn requested_permissions_are_bounded_and_unambiguous() {
+        assert_eq!(requested_permissions(&json!({"permissions":["world.read","storage.game"]})).unwrap(), vec!["world.read", "storage.game"]);
+        for manifest in [json!({}), json!({"permissions":["world.read", "world.read"]}),
+            json!({"permissions":["bad permission"]}), json!({"permissions":[1]}), json!({"permissions":vec!["world.read"; 65]})] {
+            assert_eq!(requested_permissions(&manifest), Err("game_manifest_invalid"));
+        }
+    }
+
+    #[test]
+    fn old_schema_backfill_is_atomic_and_retryable() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE creator_cities(city_id TEXT PRIMARY KEY, revision INTEGER NOT NULL);
+            INSERT INTO creator_cities VALUES ('city',7);
+            CREATE TABLE city_game_installations(installation_id TEXT PRIMARY KEY,city_id TEXT NOT NULL,game_id TEXT NOT NULL,build_id TEXT NOT NULL,status TEXT NOT NULL,installed_at_ms INTEGER NOT NULL,updated_at_ms INTEGER NOT NULL);
+            INSERT INTO city_game_installations VALUES ('install','city','game','build','installed',1,1);
+            CREATE TRIGGER fail_backfill BEFORE UPDATE ON city_game_installations BEGIN SELECT RAISE(ABORT,'injected'); END;").unwrap();
+        assert_eq!(migrate(&db), Err("creator_store_unavailable"));
+        assert!(!has_column(&db, "city_game_installations", "city_revision").unwrap());
+        db.execute_batch("DROP TRIGGER fail_backfill").unwrap();
+        migrate(&db).unwrap();
+        migrate(&db).unwrap();
+        let revision: u64 = db.query_row("SELECT city_revision FROM city_game_installations WHERE installation_id='install'", [], |row| row.get(0)).unwrap();
+        assert_eq!(revision, 7);
+    }
+
+    #[test]
+    fn concurrent_old_schema_migrations_keep_backfilled_revision() {
+        let home = std::env::temp_dir().join(format!("city-install-migration-{}-{}", std::process::id(), now_ms()));
+        std::fs::create_dir_all(&home).unwrap();
+        let path = home.join("legacy.sqlite");
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("CREATE TABLE creator_cities(city_id TEXT PRIMARY KEY, revision INTEGER NOT NULL);
+            INSERT INTO creator_cities VALUES ('city',7);
+            CREATE TABLE city_game_installations(installation_id TEXT PRIMARY KEY,city_id TEXT NOT NULL,game_id TEXT NOT NULL,build_id TEXT NOT NULL,status TEXT NOT NULL,installed_at_ms INTEGER NOT NULL,updated_at_ms INTEGER NOT NULL);
+            INSERT INTO city_game_installations VALUES ('install','city','game','build','installed',1,1);").unwrap();
+        drop(db);
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let workers: Vec<_> = (0..2).map(|_| {
+            let path = path.clone(); let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                let db = Connection::open(path).unwrap();
+                db.busy_timeout(std::time::Duration::from_secs(3)).unwrap();
+                barrier.wait();
+                migrate(&db)
+            })
+        }).collect();
+        for worker in workers { assert_eq!(worker.join().unwrap(), Ok(())); }
+        let db = Connection::open(&path).unwrap();
+        let revision: u64 = db.query_row("SELECT city_revision FROM city_game_installations WHERE installation_id='install'", [], |row| row.get(0)).unwrap();
+        assert_eq!(revision, 7);
+        drop(db);
+        std::fs::remove_dir_all(home).unwrap();
     }
 }

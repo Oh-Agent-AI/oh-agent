@@ -203,9 +203,37 @@ fn request_string(request: &Value, key: &str, max: usize) -> Result<String, Stri
 /// 大小超限即完整性失败。构建核验与预置安装的 CAS 复制共用同一防护。
 pub(crate) fn sealed_file(root: &Path, relative: &str, max: usize) -> Result<Vec<u8>, String> {
     let segments: Vec<&str> = relative.split('/').collect();
-    if segments.is_empty() || segments.iter().any(|segment| segment.is_empty() || matches!(*segment, "." | "..")) {
+    if relative.contains(['\\', ':']) || segments.is_empty() || segments.iter().any(|segment| segment.is_empty() || matches!(*segment, "." | "..")) {
         return Err("game_package_integrity_failed".to_string());
     }
+    sealed_file_segments(root, &segments, max)
+}
+
+#[cfg(unix)]
+fn sealed_file_segments(root: &Path, segments: &[&str], max: usize) -> Result<Vec<u8>, String> {
+    use rustix::fs::{open, openat, Mode, OFlags};
+    use std::io::Read;
+    let fail = |_| "game_package_integrity_failed".to_string();
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::DIRECTORY;
+    let mut directory = open(root, flags, Mode::empty()).map_err(fail)?;
+    for segment in &segments[..segments.len() - 1] {
+        directory = openat(&directory, *segment, flags, Mode::empty()).map_err(fail)?;
+    }
+    // NONBLOCK prevents a substituted FIFO or device from hanging the Host;
+    // metadata is checked on the opened descriptor, not a separate path.
+    let fd = openat(&directory, segments[segments.len() - 1],
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK, Mode::empty()).map_err(fail)?;
+    let file = std::fs::File::from(fd);
+    let metadata = file.metadata().map_err(|_| "game_package_integrity_failed".to_string())?;
+    if !metadata.is_file() || metadata.len() > max as u64 { return Err("game_package_integrity_failed".to_string()); }
+    let mut bytes = Vec::new();
+    file.take(max as u64 + 1).read_to_end(&mut bytes).map_err(|_| "game_package_integrity_failed".to_string())?;
+    if bytes.len() > max { return Err("game_package_integrity_failed".to_string()); }
+    Ok(bytes)
+}
+
+#[cfg(not(unix))]
+fn sealed_file_segments(root: &Path, segments: &[&str], max: usize) -> Result<Vec<u8>, String> {
     let root_metadata = std::fs::symlink_metadata(root).map_err(|_| "game_package_integrity_failed".to_string())?;
     if !root_metadata.is_dir() || root_metadata.file_type().is_symlink() { return Err("game_package_integrity_failed".to_string()); }
     let mut current = root.to_path_buf();
@@ -1142,6 +1170,40 @@ fn playtest_status_projection(home: &Path, preview_id: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn sealed_reads_do_not_follow_swapped_directory_links() {
+        use std::os::unix::fs::symlink;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let home = std::env::temp_dir().join(format!("sealed-open-race-{}-{}", now_ms(), std::process::id()));
+        let root = home.join("root"); let outside = home.join("outside");
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(root.join("assets/file"), b"safe").unwrap();
+        std::fs::write(outside.join("file"), b"outside").unwrap();
+        symlink(outside.join("file"), root.join("link")).unwrap();
+        assert!(sealed_file(&root, "link", 100).is_err());
+        assert!(sealed_file(&root, "../outside/file", 100).is_err());
+        assert!(sealed_file(&root, "assets\\file", 100).is_err());
+        assert_eq!(sealed_file(&root, "assets/file", 100).unwrap(), b"safe");
+        let done = std::sync::Arc::new(AtomicBool::new(false));
+        let worker_root = root.clone(); let worker_outside = outside.clone(); let worker_done = done.clone();
+        let worker = std::thread::spawn(move || {
+            while !worker_done.load(Ordering::Relaxed) {
+                std::fs::rename(worker_root.join("assets"), worker_root.join("held")).unwrap();
+                symlink(&worker_outside, worker_root.join("assets")).unwrap();
+                std::fs::remove_file(worker_root.join("assets")).unwrap();
+                std::fs::rename(worker_root.join("held"), worker_root.join("assets")).unwrap();
+            }
+        });
+        for _ in 0..1_000 {
+            if let Ok(bytes) = sealed_file(&root, "assets/file", 100) { assert_eq!(bytes, b"safe"); }
+        }
+        done.store(true, Ordering::Relaxed);
+        worker.join().unwrap();
+        std::fs::remove_dir_all(home).unwrap();
+    }
 
     #[test]
     fn state_is_bounded_atomic_and_whitelisted() {

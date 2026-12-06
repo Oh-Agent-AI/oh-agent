@@ -47,10 +47,17 @@ export class CodeGameHostV2 {
   private statusValue: CodeGameHostStatusV2 = "created";
 
   constructor(options: CodeGameHostOptionsV2) {
-    this.options = options;
-    this.manifest = options.manifest;
+    const parsed = validateCodeGameManifestV2(options.manifest);
+    if (!parsed.ok) throw new GameSdkError("game_manifest_invalid", parsed.diagnostics[0]?.message ?? "Invalid V2 manifest.", "static");
+    const declared = [...parsed.value.permissions].sort();
+    const requested = [...options.access.requestedPermissions].sort();
+    if (declared.length !== requested.length || declared.some((permission, index) => permission !== requested[index])) {
+      throw new GameSdkError("game_permission_denied", "Access permissions do not match the game manifest.", "prepare");
+    }
+    this.options = { ...options, manifest: parsed.value };
+    this.manifest = parsed.value;
     this.runId = options.runId;
-    this.inner = createCodeGameHostV1(v1Manifest(options.manifest), {
+    this.inner = createCodeGameHostV1(v1Manifest(this.manifest), {
       world: createV1WorldFromV2(options.world),
       seed: options.seed,
       runId: options.runId,
@@ -150,6 +157,9 @@ export class CodeGameHostV2 {
 
   private checkPermission(permission: GamePermissionV2, surface = "capability"): void {
     if (this.controller.signal.aborted) throw new GameSdkError("game_run_cancelled", "The V2 run is cancelled.", "runtime");
+    if (!this.manifest.permissions.includes(permission)) {
+      throw new GameSdkError("game_permission_denied", `V2 ${surface} access denied: permission-not-requested.`, "runtime");
+    }
     const decision = evaluateGameInvocation(permission, {
       runId: this.runId,
       ...(this.options.playerScope ? { playerScope: this.options.playerScope } : {}),

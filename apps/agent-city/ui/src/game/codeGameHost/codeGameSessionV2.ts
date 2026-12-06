@@ -3,7 +3,7 @@ import type { PlayerScopeV1 } from "@oh-agent/city-sdk/contracts";
 import { CodeGameHostV2 } from "@oh-agent/city-game-sdk/host";
 import type { CodeGameHostOptionsV2, CodeGameHostStatusV2 } from "@oh-agent/city-game-sdk/host";
 import type { GameTelemetryV1 } from "@oh-agent/city-game-sdk/host";
-import { GameSdkError, asGameSdkError } from "@oh-agent/city-game-sdk/protocol";
+import { GameSdkError, asGameSdkError, validGameInvocationIdentity } from "@oh-agent/city-game-sdk/protocol";
 import { FixedStepClock } from "../runtime/FixedStepClock";
 import type { CodeGameActivityCoordinatorV1, CodeGameActivityLeaseV1, CodeGameRenderFactoryV1, CodeGameSceneLeaseV1, CodeGameScenePortV1 } from "./codeGameSession";
 
@@ -29,8 +29,15 @@ export type CodeGameRunOptionsV2<Visual> = Readonly<{
   onStop?: (event: Readonly<{ reason: string; telemetry: CodeGameTelemetryV2 }>) => void;
 }>;
 
+function launchFingerprint<Visual>(options: CodeGameRunOptionsV2<Visual>): string {
+  return JSON.stringify({ manifest: options.manifest, worldHeader: options.world.header(), seed: options.seed, fixedDtSeconds: options.fixedDtSeconds ?? 1 / 60,
+    installationId: options.grant.installationId, runId: options.grant.runId, playerScope: options.access.playerScope,
+    requested: [...options.access.requestedPermissions].sort(), granted: [...options.access.grantedPermissions].sort(),
+    liveGranted: [...options.grant.grantedPermissions].sort(), capabilities: [...options.access.availableCapabilities].sort() });
+}
+
 export class CodeGameRunV2<Visual> {
-  private static readonly active = new Map<string, Promise<CodeGameRunV2<never>>>();
+  private static readonly active = new Map<string, { fingerprint: string; valid: () => boolean; run: Promise<CodeGameRunV2<never>> }>();
 
   private disposed = false;
   private stopNotified = false;
@@ -43,6 +50,7 @@ export class CodeGameRunV2<Visual> {
     private readonly activity: CodeGameActivityLeaseV1,
     private readonly render: { port: unknown; dispose(): void },
     private readonly clock: FixedStepClock,
+    private readonly authorizationValid: () => boolean,
     private readonly onStop: CodeGameRunOptionsV2<Visual>["onStop"],
   ) {}
 
@@ -58,7 +66,9 @@ export class CodeGameRunV2<Visual> {
   /** PR08 自动化试玩的有界输入推送（宿主侧 setInput 白名单归一化，游戏经
    * ctx.input.actions() 读取；run 已停止时静默忽略）。 */
   setInput(actions: Readonly<Record<string, number | boolean>>): void {
-    if (!this.disposed) this.host.setInput(actions);
+    if (this.disposed) return;
+    if (!this.authorizationValid()) { void this.stop("authorization_revoked"); return; }
+    this.host.setInput(actions);
   }
 
   stop(reason = "stopped"): Promise<void> {
@@ -90,6 +100,10 @@ export class CodeGameRunV2<Visual> {
       void this.stop("world_changed");
       return;
     }
+    if (!this.authorizationValid()) {
+      void this.stop("authorization_revoked");
+      return;
+    }
     try {
       const frame = this.clock.advance(frameSeconds, false, () => this.host.step());
       if (frame.pauseRequired) {
@@ -104,10 +118,26 @@ export class CodeGameRunV2<Visual> {
   }
 
   static async start<Visual>(options: CodeGameRunOptionsV2<Visual>): Promise<CodeGameRunV2<Visual>> {
+    if (!options.launchId || options.definition.id !== options.manifest.gameId
+      || !validGameInvocationIdentity({ runId: options.launchId, playerScope: options.playerScope }, options.access, options.grant)) {
+      throw new GameSdkError("game_permission_denied", "The launch identity or grant is invalid.", "prepare");
+    }
+    const fingerprint = launchFingerprint(options);
     const existing = CodeGameRunV2.active.get(options.launchId);
-    if (existing) return existing as Promise<CodeGameRunV2<Visual>>;
-    const pending = CodeGameRunV2.startInternal(options);
-    CodeGameRunV2.active.set(options.launchId, pending as Promise<CodeGameRunV2<never>>);
+    if (existing) {
+      if (!existing.valid() || existing.fingerprint !== fingerprint) throw new GameSdkError("game_permission_denied", "The launch identity is already in use or revoked.", "prepare");
+      const run = await existing.run as CodeGameRunV2<Visual>;
+      if (!existing.valid() || !validGameInvocationIdentity({ runId: options.launchId, playerScope: options.playerScope }, options.access, options.grant)
+        || launchFingerprint(options) !== fingerprint) {
+        throw new GameSdkError("game_permission_denied", "The launch grant changed while waiting.", "prepare");
+      }
+      return run;
+    }
+    const pending = CodeGameRunV2.startInternal(options, fingerprint);
+    CodeGameRunV2.active.set(options.launchId, { fingerprint,
+      valid: () => validGameInvocationIdentity({ runId: options.launchId, playerScope: options.playerScope }, options.access, options.grant)
+        && launchFingerprint(options) === fingerprint,
+      run: pending as Promise<CodeGameRunV2<never>> });
     try {
       return await pending;
     } catch (error) {
@@ -116,7 +146,7 @@ export class CodeGameRunV2<Visual> {
     }
   }
 
-  private static async startInternal<Visual>(options: CodeGameRunOptionsV2<Visual>): Promise<CodeGameRunV2<Visual>> {
+  private static async startInternal<Visual>(options: CodeGameRunOptionsV2<Visual>, fingerprint: string): Promise<CodeGameRunV2<Visual>> {
     const admission = options.coordinator.tryAcquire("code-game");
     if (!admission.ok) throw new GameSdkError("game_activity_busy", `City activity "${admission.active.activityId}" is already running.`, "prepare");
     const activity = admission.lease;
@@ -165,6 +195,10 @@ export class CodeGameRunV2<Visual> {
         ...(options.nowMs !== undefined ? { nowMs: options.nowMs } : {}),
       });
       await Promise.race([host.prepare(options.definition), timeout]);
+      if (!validGameInvocationIdentity({ runId: options.launchId, playerScope: options.playerScope }, options.access, options.grant)
+        || launchFingerprint(options) !== fingerprint) {
+        throw new GameSdkError("game_permission_denied", "The launch grant changed during preparation.", "prepare");
+      }
       if (!activity.activate()) throw new GameSdkError("game_activity_busy", "The activity lease was lost before the run started.", "prepare");
     } catch (error) {
       controller.abort();
@@ -177,6 +211,7 @@ export class CodeGameRunV2<Visual> {
       clearTimeout(deadline);
     }
     if (!lease || !render || !host) throw new GameSdkError("game_runtime_fault", "Code game acquisition did not produce a scene lease.", "prepare");
+    const grantedPermissions = JSON.stringify([...options.grant.grantedPermissions].sort());
     const run = new CodeGameRunV2(
       host,
       options.launchId,
@@ -184,6 +219,12 @@ export class CodeGameRunV2<Visual> {
       activity,
       render,
       new FixedStepClock(options.fixedDtSeconds ?? 1 / 60, 10, 1),
+      () => {
+        try {
+          return validGameInvocationIdentity({ runId: options.launchId, playerScope: options.playerScope }, options.access, options.grant)
+            && JSON.stringify([...options.grant.grantedPermissions].sort()) === grantedPermissions;
+        } catch { return false; }
+      },
       options.onStop,
     );
     try {

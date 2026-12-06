@@ -1,6 +1,6 @@
 import { embedded, invokeHost } from "../../host";
 import type { PluginResponseV1 } from "@agent-vitals/app-sdk";
-import { builtinGameScope, gameStorageGetMigrated } from "../../data/gameStorage";
+import { builtinGameScope, gameStorageCas, gameStorageGetMigrated, type GameStorageIo } from "../../data/gameStorage";
 import { SEQUENTIAL_REPLAY_LIBRARY_LIMIT, ReplayStorageError } from "./replayStorage";
 
 export type ReplayRow = { key: string; raw: string };
@@ -87,36 +87,59 @@ const REPLAY_PREFIX = "agent-city:mecha-sequential-replay-entry:v1:";
 type ReplayPointer = { schemaVersion: 1 | 2; scopeHandle: string };
 let nativeBackendCache: { instanceId: string; promise: Promise<ReplayBackend> } | null = null;
 
+function validatePointer(value: unknown): ReplayPointer | null {
+  if (value === null) return null;
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new ReplayStorageError("storage");
+  const pointer = value as Record<string, unknown>;
+  if (Object.keys(pointer).length !== 2 || (pointer.schemaVersion !== 1 && pointer.schemaVersion !== 2)
+      || typeof pointer.scopeHandle !== "string" || !/^sc_[a-f0-9]{32}$/.test(pointer.scopeHandle)) throw new ReplayStorageError("storage");
+  return pointer as ReplayPointer;
+}
+
+export function createReplayPointerStore(
+  readLegacy: () => Promise<{ revision: number; value: unknown }>, io?: GameStorageIo,
+) {
+  return {
+    async read() {
+      try {
+        const state = await gameStorageGetMigrated(MECHA_SCOPE, REPLAY_INDEX_KEY, async () => {
+          const legacy = await readLegacy();
+          if (!Number.isSafeInteger(legacy.revision) || legacy.revision < 0) throw new ReplayStorageError("storage");
+          return { revision: legacy.revision, value: validatePointer(legacy.value) };
+        }, io);
+        // A deleted pointer cannot safely be recreated from the older replay list.
+        if (state.value === null && state.revision !== 0) throw new ReplayStorageError("storage");
+        return { revision: state.revision, value: validatePointer(state.value) };
+      } catch { throw new ReplayStorageError("storage"); }
+    },
+    async write(revision: number, value: ReplayPointer) {
+      try {
+        validatePointer(value);
+        await gameStorageCas(MECHA_SCOPE, REPLAY_INDEX_KEY, revision, value, `city-replay-index-${crypto.randomUUID()}`, io);
+      } catch { throw new ReplayStorageError("storage"); }
+    },
+  };
+}
+
 async function createNativeReplayBackend(): Promise<ReplayBackend> {
   const instanceId = window.__AV_PLUGIN_INSTANCE__;
   if (!instanceId) throw new ReplayStorageError("storage");
   const [{ createTypedObjectClient }] = await Promise.all([import("@agent-vitals/app-sdk")]);
   const objects = createTypedObjectClient(instanceId, request =>
     invokeHost<PluginResponseV1<import("@agent-vitals/app-sdk").TypedObjectResultV1>>("plugin_request", { request }));
-  const requestState = async <T,>(method: "plugin.state.read" | "plugin.state.write", payload: object): Promise<T> => {
+  const requestState = async <T,>(payload: object): Promise<T> => {
     const requestId = `city-replay-index-${crypto.randomUUID()}`;
     const response = await invokeHost<PluginResponseV1<T>>("plugin_request", { request: {
-      version: 1, instanceId, requestId, method, payload,
+      version: 1, instanceId, requestId, method: "plugin.state.read", payload,
     } });
     if (response.version !== 1 || response.requestId !== requestId || !response.ok || !response.result) {
       throw new ReplayStorageError("storage");
     }
     return response.result;
   };
-  const readPointer = async () => {
-    const state = await requestState<{ revision: number; value: unknown }>("plugin.state.read", { key: REPLAY_INDEX_KEY });
-    if (!Number.isSafeInteger(state.revision) || state.revision < 0) throw new ReplayStorageError("storage");
-    if (state.value === null) return { revision: state.revision, value: null as ReplayPointer | null };
-    const value = state.value as Record<string, unknown>;
-    if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== 2
-        || (value.schemaVersion !== 1 && value.schemaVersion !== 2)
-        || typeof value.scopeHandle !== "string" || !/^sc_[a-f0-9]{32}$/.test(value.scopeHandle)) throw new ReplayStorageError("storage");
-    return { revision: state.revision, value: value as ReplayPointer };
-  };
-  const writePointer = async (revision: number, value: ReplayPointer) => {
-    const result = await requestState<{ revision: number }>("plugin.state.write", { key: REPLAY_INDEX_KEY, revision, value });
-    if (result.revision !== revision + 1) throw new ReplayStorageError("storage");
-  };
+  const pointerStore = createReplayPointerStore(() => requestState<{ revision: number; value: unknown }>({ key: REPLAY_INDEX_KEY }));
+  const readPointer = pointerStore.read;
+  const writePointer = pointerStore.write;
   const legacyRows = async (): Promise<ReplayRow[]> => {
     const result = await nativeReplayRequest("list", {}, "sequential-v1");
     if (!Array.isArray(result.entries) || result.entries.length > SEQUENTIAL_REPLAY_LIBRARY_LIMIT

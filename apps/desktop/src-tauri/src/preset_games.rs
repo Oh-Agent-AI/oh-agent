@@ -491,7 +491,11 @@ mod tests {
         assert!(crate::creator_code_game::studio_builds(&fixture.home, 20).unwrap()["builds"].as_array().unwrap().is_empty());
         assert_eq!(prepare(&launch).err(), Some("game_package_integrity_failed"));
 
-        let run = prepared.activate("city-instance", now).unwrap();
+        let activated = prepared.activate("city-instance", now).unwrap();
+        std::fs::write(cas_build_dir(&fixture.home, &build_id).join("game.js"), b"tampered-again").unwrap();
+        assert_eq!(activated.sealed().bundle.as_slice(), b"export default {};");
+        assert_eq!(activated.sealed().content_digest, content_digest);
+        let run = activated.run();
         assert_eq!(competing.activate("city-instance", now).unwrap_err(), "game_activity_busy");
         assert_eq!(run_count(), 1);
         assert_eq!(run["installationId"], installation_id);
@@ -501,6 +505,23 @@ mod tests {
         let run_id = run["runId"].as_str().unwrap();
         let stored_id: String = db.query_row("SELECT installation_id FROM city_game_runs WHERE run_id=?1", [run_id], |row| row.get(0)).unwrap();
         assert_eq!(stored_id, installation_id);
+        let identity = crate::city_runtime::active_installed_run(&db, "city-instance", run_id, now).unwrap();
+        assert_eq!(identity.installation_id, installation_id);
+        assert_eq!(identity.city_id, city_id);
+        assert_eq!(identity.game_id, "preset.city");
+        assert_eq!(identity.build_id, build_id);
+        assert_eq!(identity.player_id, run["playerScope"]["playerId"].as_str().unwrap());
+        assert_eq!(identity.city_revision, revision);
+        assert_eq!(crate::city_runtime::active_installed_run(&db, "other-instance", run_id, now).unwrap_err(), "game_run_mismatch");
+        assert_eq!(crate::city_runtime::active_installed_run(&db, "city-instance", run_id, now + crate::city_runtime::RUN_TTL_MS).unwrap_err(), "game_run_cancelled");
+        db.execute("UPDATE city_game_installations SET build_id='different-build' WHERE installation_id=?1", [installation_id]).unwrap();
+        assert_eq!(crate::city_runtime::active_installed_run(&db, "city-instance", run_id, now).unwrap_err(), "game_run_cancelled");
+        db.execute("UPDATE city_game_installations SET build_id=?2 WHERE installation_id=?1", rusqlite::params![installation_id,build_id]).unwrap();
+        db.execute("UPDATE creator_cities SET revision=?2,document_json=json_set(document_json,'$.revision',?2) WHERE city_id=?1",
+            rusqlite::params![city_id,revision + 1]).unwrap();
+        assert_eq!(crate::city_runtime::active_installed_run(&db, "city-instance", run_id, now).unwrap_err(), "creator_city_revision_conflict");
+        db.execute("UPDATE creator_cities SET revision=?2,document_json=json_set(document_json,'$.revision',?2) WHERE city_id=?1",
+            rusqlite::params![city_id,revision]).unwrap();
 
         let scope = json!({"runId":run_id});
         assert_eq!(crate::city_runtime::read_story(&fixture.home, "city-instance", &scope).unwrap_err(), "game_run_not_found");
@@ -509,6 +530,7 @@ mod tests {
         for _ in 0..2 {
             assert_eq!(crate::city_runtime::stop_run(&fixture.home, "city-instance", &scope).unwrap()["status"], "stopped");
         }
+        assert_eq!(crate::city_runtime::active_installed_run(&db, "city-instance", run_id, now).unwrap_err(), "game_run_cancelled");
 
         assert_eq!(read_scenery(), scenery);
         std::fs::write(cas_build_dir(&fixture.home, &build_id).join("game.js"), b"export default {};").unwrap();
@@ -528,6 +550,15 @@ mod tests {
         crate::creator_city_lifecycle::archive_restore(&fixture.home, "local",
             &json!({"cityId":city_id,"operationId":"archive-restore"})).unwrap();
         assert_eq!(read_scenery(), scenery);
+        let mut explicit = prepare(&launch).unwrap().activate("city-instance", now).unwrap();
+        assert_eq!(explicit.stop().unwrap()["status"], "stopped");
+        assert_eq!(explicit.stop().unwrap()["status"], "stopped");
+        drop(explicit);
+        let disposable = prepare(&launch).unwrap().activate("city-instance", now).unwrap();
+        let disposable_id = disposable.run()["runId"].as_str().unwrap().to_owned();
+        drop(disposable);
+        let dropped_status: String = db.query_row("SELECT status FROM city_game_runs WHERE run_id=?1", [disposable_id], |row| row.get(0)).unwrap();
+        assert_eq!(dropped_status, "stopped");
         let waiting = prepare(&launch).unwrap();
         let second = prepare(&launch).unwrap().activate("city-instance", now).unwrap();
         let city_before = crate::creator_cities::read_city(&fixture.home, city_id).unwrap();
@@ -543,8 +574,9 @@ mod tests {
         assert_eq!(prepare(&launch).err(), Some("city_game_installation_not_found"));
         assert_eq!(waiting.activate("city-instance", now).unwrap_err(), "city_game_installation_not_found");
         let second_status: String = db.query_row("SELECT status FROM city_game_runs WHERE run_id=?1",
-            [second["runId"].as_str().unwrap()], |row| row.get(0)).unwrap();
+            [second.run()["runId"].as_str().unwrap()], |row| row.get(0)).unwrap();
         assert_eq!(second_status, "stopped");
+        assert_eq!(crate::city_runtime::active_installed_run(&db, "city-instance", second.run()["runId"].as_str().unwrap(), now).unwrap_err(), "game_run_cancelled");
         assert_eq!(read_scenery(), scenery);
 
         assert_eq!(crate::city_game_install::commit(&fixture.home, &json!({"previewId":pending["previewId"],"operationId":"stale-commit",

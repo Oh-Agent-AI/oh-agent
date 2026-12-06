@@ -15,6 +15,7 @@
 //! 损坏文件读取报错、写入前保留 `.corrupt-*` 可恢复副本（§9 不静默覆盖）。
 //! 本模块不实现游戏规则，也不进 authority DB。
 use serde_json::Value;
+use rusqlite::{params, Connection, OptionalExtension};
 use std::sync::MutexGuard;
 
 /// 单值预算：与 creator_code_workspace 的 MAX_WRITE_BYTES 同量级，覆盖既有
@@ -28,6 +29,8 @@ const MAX_KEYS: usize = 128;
 const MAX_SCOPE_BYTES: usize = 4 * 1024 * 1024;
 /// listKeys 单次返回上限；超出部分以 truncated 标记（正常写入受 MAX_KEYS 约束）。
 const MAX_LIST_KEYS: usize = 128;
+/// Match the typed object store's durable idempotency ledger budget.
+const MAX_OPERATION_RECEIPTS: u64 = 200_000;
 
 /// 全部游戏存储操作的串行化锁：CAS 的「读版本→校验→临时文件→原子替换」在进程级
 /// 互斥下串行执行，同 key 并发请求不会同时通过同一 revision 检查。
@@ -57,7 +60,7 @@ fn valid_scope_component(value: &str, max: usize) -> bool {
         && bytes.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'-' | b'_'))
 }
 
-/// operationId（GameStorageAPIV1 契约字段）：本宿主不建重放账本，仅做形状校验。
+/// operationId（GameStorageAPIV1 契约字段）：校验重放账本使用的标识。
 fn valid_operation_id(value: &str) -> bool {
     !value.is_empty() && value.len() <= 128
         && value.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
@@ -166,7 +169,7 @@ fn check_budgets(dir: &std::path::Path, key: &str, value: &Value, document: &Val
         total += size;
         if name == target { exists = true; target_deleted = is_deleted; existing_bytes = size; }
     }
-    if (!exists || target_deleted) && count + 1 > MAX_KEYS { return Err("storage_key_budget"); }
+    if !value.is_null() && (!exists || target_deleted) && count + 1 > MAX_KEYS { return Err("storage_key_budget"); }
     if total - existing_bytes + document_bytes as u64 > MAX_SCOPE_BYTES as u64 {
         return Err("storage_scope_full");
     }
@@ -179,8 +182,85 @@ fn commit_document(path: &std::path::Path, document: &Value) -> Result<(), &'sta
     std::fs::create_dir_all(path.parent().expect("game storage dir")).map_err(|_| "storage_unavailable")?;
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
     let temp = path.with_extension(format!("tmp-{nanos}"));
-    std::fs::write(&temp, &bytes).map_err(|_| "storage_unavailable")?;
-    std::fs::rename(&temp, path).map_err(|_| "storage_unavailable")
+    use std::io::Write;
+    let mut file = std::fs::File::create(&temp).map_err(|_| "storage_unavailable")?;
+    file.write_all(&bytes).map_err(|_| "storage_unavailable")?;
+    file.sync_all().map_err(|_| "storage_unavailable")?;
+    std::fs::rename(&temp, path).map_err(|_| "storage_unavailable")?;
+    #[cfg(unix)]
+    std::fs::File::open(path.parent().expect("game storage dir"))
+        .and_then(|directory| directory.sync_all()).map_err(|_| "storage_unavailable")?;
+    Ok(())
+}
+
+/// Journal the intended file replacement before applying it. The caller holds
+/// the cross-process storage lock until both the file and receipt are durable.
+fn journal(data_home: &std::path::Path) -> Result<Connection, &'static str> {
+    let db = Connection::open(data_home.join("state/game-storage/.operations.sqlite")).map_err(|_| "storage_unavailable")?;
+    db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+        CREATE TABLE IF NOT EXISTS operations (
+            installation TEXT NOT NULL, player TEXT NOT NULL, game TEXT NOT NULL, operation TEXT NOT NULL,
+            request_hash TEXT NOT NULL, key TEXT NOT NULL, document TEXT, result TEXT NOT NULL,
+            PRIMARY KEY(installation,player,game,operation)
+        );
+        CREATE INDEX IF NOT EXISTS operations_pending ON operations(document) WHERE document IS NOT NULL;").map_err(|_| "storage_unavailable")?;
+    Ok(db)
+}
+
+fn recover_operations(data_home: &std::path::Path, db: &Connection) -> Result<(), &'static str> {
+    let mut stmt = db.prepare("SELECT installation,player,game,operation,key,document FROM operations WHERE document IS NOT NULL")
+        .map_err(|_| "storage_unavailable")?;
+    let rows = stmt.query_map([], |row| Ok((row.get::<_,String>(0)?, row.get::<_,String>(1)?,
+        row.get::<_,String>(2)?, row.get::<_,String>(3)?, row.get::<_,String>(4)?, row.get::<_,String>(5)?)))
+        .map_err(|_| "storage_unavailable")?;
+    for row in rows {
+        let (installation, player, game, operation, key, raw) = row.map_err(|_| "storage_unavailable")?;
+        if !valid_scope_component(&installation, 128) || !valid_scope_component(&game, 128)
+            || !valid_scope_component(&player, 256) || !valid_operation_id(&operation) || !valid_key(&key) {
+            return Err("storage_unavailable");
+        }
+        if raw.len() > MAX_VALUE_BYTES + ENVELOPE_SLACK_BYTES { return Err("storage_unavailable"); }
+        let document: Value = serde_json::from_str(&raw).map_err(|_| "storage_unavailable")?;
+        if document["revision"].as_u64().filter(|revision| *revision > 0).is_none()
+            || !document.get("value").is_some_and(|value| value.is_null() || value.is_object()) {
+            return Err("storage_unavailable");
+        }
+        commit_document(&doc_path(&scope_dir(data_home, &installation, &player, &game), &key), &document)?;
+        db.execute("UPDATE operations SET document=NULL WHERE installation=?1 AND player=?2 AND game=?3 AND operation=?4",
+            params![installation,player,game,operation]).map_err(|_| "storage_unavailable")?;
+    }
+    Ok(())
+}
+
+fn previous_operation(db: &Connection, payload: &Value, action: &str) -> Result<Option<Value>, &'static str> {
+    let (installation, player, game) = scope(payload)?;
+    let operation = payload["operationId"].as_str().filter(|id| valid_operation_id(id)).ok_or("invalid_operation_id")?;
+    let hash = crate::creator_store::digest(&format!("{action}:{}", crate::creator_store::canonical_json(payload).map_err(|_| "storage_unavailable")?));
+    let row: Option<(String, String)> = db.query_row(
+        "SELECT request_hash,result FROM operations WHERE installation=?1 AND player=?2 AND game=?3 AND operation=?4",
+        params![installation,player,game,operation], |row| Ok((row.get(0)?,row.get(1)?)))
+        .optional().map_err(|_| "storage_unavailable")?;
+    match row {
+        Some((existing, result)) if existing == hash => serde_json::from_str(&result).map(Some).map_err(|_| "storage_unavailable"),
+        Some(_) => Err("operation_id_conflict"),
+        None => Ok(None),
+    }
+}
+
+fn commit_operation(data_home: &std::path::Path, db: &Connection, payload: &Value, action: &str,
+    document: &Value, result: &Value) -> Result<(), &'static str> {
+    let (installation, player, game) = scope(payload)?;
+    let operation = payload["operationId"].as_str().filter(|id| valid_operation_id(id)).ok_or("invalid_operation_id")?;
+    let key = payload["key"].as_str().filter(|key| valid_key(key)).ok_or("invalid_storage_key")?;
+    let hash = crate::creator_store::digest(&format!("{action}:{}", crate::creator_store::canonical_json(payload).map_err(|_| "storage_unavailable")?));
+    let count: u64 = db.query_row("SELECT COUNT(*) FROM operations", [], |row| row.get(0))
+        .map_err(|_| "storage_unavailable")?;
+    if count >= MAX_OPERATION_RECEIPTS { return Err("idempotency_capacity"); }
+    db.execute("INSERT INTO operations(installation,player,game,operation,request_hash,key,document,result) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        params![installation,player,game,operation,hash,key,document.to_string(),result.to_string()]).map_err(|_| "storage_unavailable")?;
+    #[cfg(test)]
+    if std::env::var_os("OH_CITY_STORAGE_CRASH_AFTER_JOURNAL").is_some() { std::process::exit(27); }
+    recover_operations(data_home, db)
 }
 
 /// 通用入口：`plugin.storage.game.<action>`，enabled 由 plugins.json 描述表声明。
@@ -197,11 +277,13 @@ pub fn handle(enabled: bool, data_home: &std::path::Path, method: &str, payload:
     lock_db.busy_timeout(std::time::Duration::from_secs(3)).map_err(|_| "storage_unavailable")?;
     let _transaction = lock_db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|_| "storage_unavailable")?;
+    let journal = journal(data_home)?;
+    recover_operations(data_home, &journal)?;
     match action {
         "get" => get(data_home, payload),
         "put" => put(data_home, payload),
-        "cas" => compare_and_set(data_home, payload),
-        "delete" => delete(data_home, payload),
+        "cas" => compare_and_set(data_home, &journal, payload),
+        "delete" => delete(data_home, &journal, payload),
         "listKeys" => list_keys(data_home, payload),
         _ => Err("method_unavailable"),
     }
@@ -221,20 +303,21 @@ fn get(data_home: &std::path::Path, payload: &Value) -> Result<Value, &'static s
 
 fn put(data_home: &std::path::Path, payload: &Value) -> Result<Value, &'static str> {
     if !exact_payload(payload, &["gameId", "installationId", "playerScope", "key", "value"]) { return Err("invalid_storage_scope"); }
-    write_at_current(data_home, payload, None)
+    write_at_current(data_home, None, payload, None)
 }
 
-fn compare_and_set(data_home: &std::path::Path, payload: &Value) -> Result<Value, &'static str> {
+fn compare_and_set(data_home: &std::path::Path, db: &Connection, payload: &Value) -> Result<Value, &'static str> {
     if !exact_payload(payload, &["gameId", "installationId", "playerScope", "key", "expectedRevision", "value", "operationId"]) {
         return Err("invalid_storage_scope");
     }
     let expected = payload["expectedRevision"].as_u64().ok_or("revision_required")?;
-    write_at_current(data_home, payload, Some(expected))
+    if let Some(result) = previous_operation(db, payload, "cas")? { return Ok(result); }
+    write_at_current(data_home, Some(db), payload, Some(expected))
 }
 
 /// put（无条件覆盖）与 cas（expectedRevision 命中才写）共用落盘路径；冲突时
 /// fail-closed 拒绝，当前 revision 由调用方 get 重读取得。
-fn write_at_current(data_home: &std::path::Path, payload: &Value, expected: Option<u64>) -> Result<Value, &'static str> {
+fn write_at_current(data_home: &std::path::Path, db: Option<&Connection>, payload: &Value, expected: Option<u64>) -> Result<Value, &'static str> {
     let (installation_id, player, game_id) = scope(payload)?;
     let key = payload["key"].as_str().ok_or("invalid_storage_key")?;
     if !valid_key(key) { return Err("invalid_storage_key"); }
@@ -256,11 +339,13 @@ fn write_at_current(data_home: &std::path::Path, payload: &Value, expected: Opti
     let next = current.checked_add(1).ok_or("storage_unavailable")?;
     let document = serde_json::json!({"revision": next, "value": value});
     check_budgets(&path.parent().expect("game storage dir"), key, &Value::Object(value.clone()), &document)?;
-    commit_document(&path, &document)?;
-    Ok(serde_json::json!({"revision": next}))
+    let result = serde_json::json!({"revision": next});
+    if let Some(db) = db { commit_operation(data_home, db, payload, "cas", &document, &result)?; }
+    else { commit_document(&path, &document)?; }
+    Ok(result)
 }
 
-fn delete(data_home: &std::path::Path, payload: &Value) -> Result<Value, &'static str> {
+fn delete(data_home: &std::path::Path, db: &Connection, payload: &Value) -> Result<Value, &'static str> {
     if !exact_payload(payload, &["gameId", "installationId", "playerScope", "key", "expectedRevision", "operationId"]) {
         return Err("invalid_storage_scope");
     }
@@ -270,15 +355,16 @@ fn delete(data_home: &std::path::Path, payload: &Value) -> Result<Value, &'stati
     let expected = payload["expectedRevision"].as_u64().ok_or("revision_required")?;
     let operation_id = payload["operationId"].as_str().ok_or("invalid_operation_id")?;
     if !valid_operation_id(operation_id) { return Err("invalid_operation_id"); }
+    if let Some(result) = previous_operation(db, payload, "delete")? { return Ok(result); }
     let path = doc_path(&scope_dir(data_home, &installation_id, &player, &game_id), key);
     let current = load(&path)?.map_or(0, |(revision, _)| revision);
     if current != expected { return Err("revision_conflict"); }
-    if current == 0 { return Ok(serde_json::json!({"deleted": true})); }
     let next = current.checked_add(1).ok_or("storage_unavailable")?;
-    // Keep the revision with the deletion so a stale CAS cannot recreate a
-    // value after another client has deleted and replaced it.
-    commit_document(&path, &serde_json::json!({"revision": next, "value": null}))?;
-    Ok(serde_json::json!({"deleted": true}))
+    let result = serde_json::json!({"deleted": true});
+    let document = serde_json::json!({"revision": next, "value": null});
+    check_budgets(path.parent().expect("game storage dir"), key, &Value::Null, &document)?;
+    commit_operation(data_home, db, payload, "delete", &document, &result)?;
+    Ok(result)
 }
 
 /// 有界键盘点：文件名投影（键中冒号存储为连字符），prefix 按投影匹配。
@@ -419,11 +505,78 @@ mod tests {
     }
 
     #[test]
+    fn operation_replay_and_interrupted_write_recover() {
+        let home = temp_home();
+        let base = scope_payload("journal:v1");
+        let request = extend(&base, json!({"expectedRevision": 0, "value": {"n": 1}, "operationId": "op-one"}));
+        let expected = json!({"revision": 1});
+        assert_eq!(handle(true, &home, "plugin.storage.game.cas", &request).unwrap(), expected);
+        assert_eq!(handle(true, &home, "plugin.storage.game.cas", &request).unwrap(), expected);
+        let mut changed = request.clone();
+        changed["value"] = json!({"n": 2});
+        assert_eq!(handle(true, &home, "plugin.storage.game.cas", &changed), Err("operation_id_conflict"));
+        let db = journal(&home).unwrap();
+        let (installation, player, game) = scope(&base).unwrap();
+        let pending = extend(&base, json!({"expectedRevision": 1, "value": {"n": 2}, "operationId": "op-two"}));
+        let hash = crate::creator_store::digest(&format!("cas:{}", crate::creator_store::canonical_json(&pending).unwrap()));
+        db.execute("INSERT INTO operations(installation,player,game,operation,request_hash,key,document,result) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![installation,player,game,"op-two",hash,"journal:v1",json!({"revision":2,"value":{"n":2}}).to_string(),json!({"revision":2}).to_string()]).unwrap();
+        drop(db);
+        // A new request first completes the persisted operation, then returns
+        // its original receipt on replay.
+        assert_eq!(handle(true, &home, "plugin.storage.game.cas", &pending).unwrap(), json!({"revision":2}));
+        assert_eq!(handle(true, &home, "plugin.storage.game.get", &base).unwrap(), json!({"revision":2,"value":{"n":2}}));
+        let delete_request = extend(&base, json!({"expectedRevision":2,"operationId":"op-delete"}));
+        assert_eq!(handle(true, &home, "plugin.storage.game.delete", &delete_request).unwrap(), json!({"deleted":true}));
+        assert_eq!(handle(true, &home, "plugin.storage.game.delete", &delete_request).unwrap(), json!({"deleted":true}));
+        assert_eq!(handle(true, &home, "plugin.storage.game.get", &base).unwrap(), json!({"revision":3,"value":null}));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn recovery_uses_pending_operation_index() {
+        let home = temp_home();
+        std::fs::create_dir_all(home.join("state/game-storage")).unwrap();
+        let db = journal(&home).unwrap();
+        let mut stmt = db.prepare("EXPLAIN QUERY PLAN SELECT installation,player,game,operation,key,document FROM operations WHERE document IS NOT NULL").unwrap();
+        let plan: Vec<String> = stmt.query_map([], |row| row.get(3)).unwrap().collect::<Result<_, _>>().unwrap();
+        assert!(plan.iter().any(|line| line.contains("operations_pending")), "unexpected plan: {plan:?}");
+        drop(stmt);
+        drop(db);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn journal_crash_worker() {
+        let Some(home) = std::env::var_os("OH_CITY_STORAGE_CRASH_HOME") else { return; };
+        let home = std::path::Path::new(&home);
+        let base = scope_payload("crash:v1");
+        let request = extend(&base, json!({"expectedRevision": 0, "value": {"n": 7}, "operationId": "crash-op"}));
+        handle(true, home, "plugin.storage.game.cas", &request).expect("worker should exit during commit");
+        panic!("crash injection was not triggered");
+    }
+
+    #[test]
+    fn process_exit_after_journal_commit_recovers_the_write() {
+        let home = temp_home();
+        let base = scope_payload("crash:v1");
+        let request = extend(&base, json!({"expectedRevision": 0, "value": {"n": 7}, "operationId": "crash-op"}));
+        let status = crate::cli_process::cli_command(std::env::current_exe().unwrap())
+            .args(["--exact", "game_storage::tests::journal_crash_worker", "--nocapture"])
+            .env("OH_CITY_STORAGE_CRASH_HOME", &home)
+            .env("OH_CITY_STORAGE_CRASH_AFTER_JOURNAL", "1").status().unwrap();
+        assert_eq!(status.code(), Some(27));
+        assert_eq!(handle(true, &home, "plugin.storage.game.cas", &request).unwrap(), json!({"revision":1}));
+        assert_eq!(handle(true, &home, "plugin.storage.game.get", &base).unwrap(), json!({"revision":1,"value":{"n":7}}));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
     fn cross_process_cas_worker() {
         let Some(home) = std::env::var_os("OH_CITY_STORAGE_TEST_HOME") else { return; };
         let base = scope_payload("concurrent:v1");
         let result = handle(true, std::path::Path::new(&home), "plugin.storage.game.cas", &extend(&base,
-            json!({"expectedRevision": 0, "value": {"n": 1}, "operationId": "cross-process"})));
+            json!({"expectedRevision": 0, "value": {"n": 1}, "operationId": format!("cross-process-{}", std::process::id())})));
         match result {
             Ok(_) => println!("CROSS_PROCESS_WRITE_WON"),
             Err("revision_conflict") => println!("CROSS_PROCESS_WRITE_CONFLICT"),
@@ -435,7 +588,7 @@ mod tests {
     fn cross_process_cas_serializes_revision_checks() {
         let home = temp_home();
         let binary = std::env::current_exe().unwrap();
-        let start = || std::process::Command::new(&binary)
+        let start = || crate::cli_process::cli_command(&binary)
             .args(["--exact", "game_storage::tests::cross_process_cas_worker", "--nocapture"])
             .env("OH_CITY_STORAGE_TEST_HOME", &home)
             .stdout(std::process::Stdio::piped()).spawn().unwrap();
@@ -499,8 +652,8 @@ mod tests {
         let home = temp_home();
         let base = scope_payload("counter:v1");
         let home_clone = home.clone();
-        let handles: Vec<_> = (0..8).map(|_| {
-            let payload = extend(&base, json!({"expectedRevision": 0, "value": {"n": 1}, "operationId": "op-race"}));
+        let handles: Vec<_> = (0..8).map(|index| {
+            let payload = extend(&base, json!({"expectedRevision": 0, "value": {"n": 1}, "operationId": format!("op-race-{index}")}));
             let home = home_clone.clone();
             std::thread::spawn(move || handle(true, &home, "plugin.storage.game.cas", &payload))
         }).collect();
