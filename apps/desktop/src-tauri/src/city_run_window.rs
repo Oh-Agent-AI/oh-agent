@@ -199,6 +199,13 @@ fn open(app: &AppHandle, run_id: &str, bootstrap: &Value) -> Result<(), &'static
         .inner_size(1100.0, 760.0)
         .incognito(true)
         .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+        // 导航边界（SPEC v1.1 P0-3 的一部分）：Runner 窗口只允许应用自身页面
+        // 与空页；第三方游戏代码把页面导航到任意 URL 的尝试一律拒绝。IPC/文件/
+        // 网络的其余边界见 SPEC §5.6，本窗口不因此宣称完整沙箱。
+        .on_navigation(|url| url.as_str() == "about:blank"
+            || url.scheme() == "tauri" && url.host_str() == Some("localhost")
+            || url.scheme() == "http" && url.host_str() == Some("tauri.localhost")
+            || url.scheme() == "https" && url.host_str() == Some("tauri.localhost"))
         .initialization_script(&script)
         .build().map_err(|_| "run_window_unavailable")?;
     Ok(())
