@@ -20,3 +20,13 @@
 - A05 在并行隔离实例中完成 20 轮 Studio 场景编辑：每轮移除 BoomBox、经场景预览、保存，再恢复 BoomBox 并预览保存。Host r8–r47 有 40 条连续操作回执，最终 r47 原生视口抓帧成功（`receipts/a05-parallel-operations-r8-r47.json`、`receipts/a05-parallel-rev47.json`、`screenshots/a05-parallel-rev47.jpg`）。结论仍为部分完成：不能证明每轮移除前模型都已实际装载渲染；载入中关闭、租约释放及 GPU 指标未测，故 A05 不通过。
 - F08 首次 run `playtest-7f99f7c97342aa4a1b3a5e07d4da18ce` 在到期前以 `creator_minigame_failed` 结束，见 `receipts/f08-terminal.json`，未自然过期。
 - F08 第二次 run `playtest-6900a0f96b478e2b35e317cf874018ba` 进入 City 并由真实 UI Escape 暂停。启动后 Host 为 claimed、活动槽占用，真实 expiresAt 为 2026-12-02 11:26:30.347 +08:00；证据 `receipts/f08-pause-start.json`、`receipts/f08-pause-observed.json`。自然到期后的 Host/UI 恢复及新 run 检查仍未完成。
+
+## 模型视图代码与构建（后续工作区）
+
+在 `f741d68c` 后的未提交工作区，Studio 已新增模型标签与独立 AssetStage；城市官方工厂模型和项目授权 GLB 通过各自作用域选择。城市存在但无模型或数据无效时不回退项目模型。模型来源测试 2 项通过，Studio 全量测试 167 项通过，类型检查和 Vite 构建通过，`scripts/build-macos-app.sh` release 构建退出码 0。构建包含未提交代码，不能视为已发布版本。当前会话无桌面操作工具，新构建尚未在真实 Studio 中操作；V01–V04 的真实渲染、候选隔离、相机和资源释放验收仍未完成。
+
+F08 第二次试玩的隔离进程已退出，数据库只读观察仍为 claimed；到期后的 Host 状态更新、UI 恢复与新 run 未验证，F08 不通过。
+
+## 模型视图桌面首验（2026-12-02 晚）
+
+使用从新 release 包复制并重签的隔离应用 `/private/tmp/oh-agent-model-accept.VHTwFD/Model Acceptance.app`，隔离项目 r47，真实 Studio 窗口出现城市/模型/玩法/剧情/测试五个标签。选择模型后，下拉列出 DamagedHelmet 与 BoomBox，切换两者时界面均显示“模型已加载”；但窗口截图中模型舞台呈空白，未观察到模型。故模型渲染验收 **FAIL**，加载状态文案不能作为渲染成功证据。尚未完成跨视图候选、资源释放和其他 V 组检查。
