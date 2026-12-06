@@ -46,3 +46,10 @@
 回滚按变更提交处理。Host 安装生命周期和 Studio 按钮须一起回滚。Run 身份列可空，历史数据迁移保留。已卸载记录的保留标记和历史回执不得通过清库回滚。SDK 与 Preview 适配可一起回退，Cinema 和 MCP 修复可单独回退。注册表 JSON、TypeScript 与 Driving 封存产物须一起回退。默认预置清单应保持当前选择，直到正式玩法验收。
 
 管理式模板构建与干净检出依赖准备应一起回退；归档限制可独立回退且不涉及 schema。
+
+## 合入门禁续验（2026-12-06）
+
+- `738e216f` 修复四个 Preview 壳的启动时序、Studio 管理式模块解析和 sourcemap 白名单。SDK 保留能放入宿主上限的完整调试图，只在超限时移除可选的 `sourcesContent`。Driving 封存 `12e415f95211…` sourcemap 从 5,665,410 降到 670,862 字节，`game.js` 为 1,413,800 字节。封存摘要和注册表核验通过。把该 build 单独送入预置选择器时返回 `preset_preview_only`，通过体积检查后的玩法门禁仍然有效。回退该提交时一起回退模板索引、注册表和 Driving 封存目录。
+- `873f5b84` 将安装兼容性检查绑定到目标 City revision。预备 Run 在准备及激活事务中均复核，当前布局缺失不再沿用旧 revision 能力。用例验证移除布局后没有活动槽或残留 Run。此提交可以独立回退，无 schema 迁移。
+- macOS 26.5.2（25F84）隔离 debug `.app` 成功构建。调用 MCP `creator_code_project_create` → `creator_code_build` → `creator_code_preview`，四个模板都通过实际 WKWebView 窗口回报 `finished/success`，记录各自的 Build、Preview 和 Run。Flight `a74152948440…`，Driving `01287808bc62…`，Mecha `453a6c1ec96e…`，Cinema `638fc2d964ab…`。四项都在 tick 0 结束，覆盖 Studio 到独立 Preview 的启动和回收。可复跑脚本 `/tmp/oh-city-merge-desktop-smoke.py`，每个预览的回执见 `/tmp/oh-city-merge-desktop.l6IkA1/data/state/creator/code-games/previews/<previewId>/state.json`，构建日志 `/tmp/oh-city-merge-app.log`。
+- SDK 91/91，Desktop Host 637 通过、2 项忽略，Studio 166/166，City 运行入口和注册表 13/13，Cinema/场景选择性回归 10/10，轮询 4/4，集成测试执行分支的 Creator MCP 260/260（此前变更后验证）。Flight 物理与会话、Driving 过桥碰撞、电影后端任务、嵌入校验器、Creator 生成物、GR-01、导入边界及四组整城 golden 通过。以 `git merge-tree --write-tree dev HEAD` 核对，结果与候选树相同（`dev@3928ee49` 是祖先）。

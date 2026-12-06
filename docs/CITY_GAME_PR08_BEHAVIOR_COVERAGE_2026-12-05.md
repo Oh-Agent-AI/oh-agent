@@ -25,3 +25,14 @@
 
 - 启动超时增加了两层自动化覆盖。Host 预备快照到期、丢弃或窗口身份不符时不写入 Run，也不会占用活动槽。V2 Preview 在准备超时后终止会话，即使 setup 迟到返回也会回收资源。正式已安装游戏的 UI、Host 授权与隔离运行器之间仍缺端到端握手。
 - 本轮重封存六包并重跑 City 的注册表和运行入口守卫，共 13 项通过。macOS 隔离应用能够打开工作台、Creator Studio 和 revision 0 的 City 视口。兼容入口的 Flight 自由飞行、Driving 加速和 Cinema 航拍证据见集成记录。穿环、正式已安装包运行、Mecha 回合、Cinema 成片及持久景观的真机生命周期仍是旧入口删除门禁。[集成记录](CITY_GAME_INTEGRATION_PROGRESS_2026-12-05.md)
+
+## 相对 dev 的生产删除核对
+
+以 `dev@3928ee49` 的生产文件为基线。现有 City 按钮仍调用各活动原来的会话实现。
+
+| 已删除生产文件 | 现存调用点与覆盖 | 仍需验证 |
+| --- | --- | --- |
+| `cityInteractionRuntime.ts` | 旧类用合成安装身份检查 Router；实际活动由 `CityApp.tsx` 调用。目前 `InteractionRouter` 在独立 Preview 中使用，运行时包测试覆盖身份和重复启动。 | 真实安装身份、授权、已验证世界和运行握手。 |
+| `miamiActivityEntries.ts` | `useCityGame.ts`、Driving 和 Mecha 会话处理各自的准备与停止，Cinema 保留 City 相机入口。Flight 会话脚本验证拒绝、重试和回收；独立 Preview 另有准备超时。 | 各正式活动的就绪、超时和重试行为。 |
+| `miamiActivityHost.ts` | 旧宿主只转发活动名称。City 工具栏和地图事件通过 `CityApp.tsx` 分派到实际活动；注册表测试验证四个封存身份。 | 通过受信安装记录选择并运行对应的正式入口。 |
+| `packages/agent-vitals-city-game-runtime/src/adapters.ts` | 旧 SDK 适配器只包装应用回调。活动租约由 City 的协调器和会话实现，扑翼入口复用通用飞行练习。 | 同构建的真实遥测、重复停止、场景恢复；Cinema 的能力入口独立验收。 |
