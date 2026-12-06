@@ -1291,7 +1291,7 @@ pub async fn plugin_open(app: tauri::AppHandle, webview: Webview, state: tauri::
         }
         // suspend 只是藏起 webview，实例 id 还在，试玩认领继续有效。真正拆掉
         // 之后 City 不会再 finish，claimed 槽位必须在这里收成可恢复的终态。
-        settle_destroyed_city_instance(&old.plugin_id, &old.id);
+        settle_destroyed_city_instance(&app, &old.plugin_id, &old.id);
     }
     let id = {
         let mut host = state.0.lock().unwrap();
@@ -1493,7 +1493,7 @@ pub async fn plugin_close(app: tauri::AppHandle, webview: Webview, state: tauri:
                 agent_vitals_runtime::logging::log_warn("plugin_host", &format!("view.close() [plugin_close] id={} reason={reason}", old.id));
                 view.close().map_err(|_| "plugin_close_failed")
             } else { Ok(()) };
-            settle_destroyed_city_instance(&old.plugin_id, &old.id);
+            settle_destroyed_city_instance(&app, &old.plugin_id, &old.id);
             close_result?;
         }
     }
@@ -1501,8 +1501,11 @@ pub async fn plugin_close(app: tauri::AppHandle, webview: Webview, state: tauri:
 }
 
 /// 只在 Host 移除实例身份后调用。suspend 保留同一实例的身份和运行。
-fn settle_destroyed_city_instance(plugin_id: &str, instance_id: &str) {
+fn settle_destroyed_city_instance(app: &tauri::AppHandle, plugin_id: &str, instance_id: &str) {
     if plugin_id != "city" { return; }
+    // 正式 Runner 窗口随发起它的 City 实例一起释放（RUN-01 SPEC §8.2）；DB 侧
+    // 的 run 落停由 finalize_retired_city_runs 完成。
+    crate::city_run_window::retire_city_instance(app, instance_id);
     let home = crate::overview::data_home();
     if let Err(code) = crate::city_runtime::finalize_retired_city_runs(&home, instance_id) {
         agent_vitals_runtime::logging::log_warn("city_runtime", &format!("run retire city={instance_id} failed={code}"));
@@ -1785,6 +1788,21 @@ pub async fn plugin_request(app: tauri::AppHandle, webview: Webview, state: taur
     }
     let method = request.method.clone();
     let payload = request.payload.clone();
+    // 正式 Run 的启动（RUN-01 SPEC §5.2）：在通用 Runtime 分流之前拦截，复用同
+    // 一套授权判定。对话框期间不持有任何宿主锁，因此不走 state.1 串行锁。
+    if method == "city.game.run.launch" {
+        {
+            let host = state.0.lock().unwrap();
+            if !city_creator_runtime_authorized(&host, &plugin_id, &request.instance_id, &local_calls, &method) {
+                agent_vitals_runtime::logging::log_warn("city_run", &format!("launch denied instance={}", request.instance_id));
+                return Err("plugin_instance_mismatch".into());
+            }
+        }
+        return Ok(match crate::city_run_window::launch(app.clone(), webview.clone(), request.instance_id.clone(), payload).await {
+            Ok(value) => PluginResponseV1 { version: 1, request_id: request.request_id, ok: true, result: Some(value), error: None },
+            Err(code) => plugin_request_error(request.request_id, code, matches!(code, "creator_store_unavailable")),
+        });
+    }
     if crate::creator_city_host::classify_local_call(&method) == Some(crate::creator_city_host::LocalCall::LayoutPublish) {
         let _operation = state.1.lock().unwrap();
         {

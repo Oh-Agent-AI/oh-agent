@@ -33,6 +33,7 @@ mod city_scheduler;
 mod city_game_install;
 mod preset_games;
 mod code_preview_window;
+mod city_run_window;
 // 宿主侧规则复算器（City SDK V3 S-6b / V3-16）：镜像 city-sdk runtime.ts 子集，
 // 供 creator_playtest 的 finish 路径把结算证据升级为 host-verified。
 mod rule_replay;
@@ -5844,6 +5845,18 @@ fn start_code_game_preview_tick(app: AppHandle) {
     });
 }
 
+/// 正式 Run 的 Host 主导清扫（RUN-01 SPEC v1.1 P0-2）：Runner 自停是正常路径，
+/// 这里是兜底——握手超时、撤销、过期由 Host 释放条目并强制关窗，不依赖
+/// Runner 自己的轮询。
+fn start_city_run_sweep_tick(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(5_000));
+        let main = app.clone();
+        let now = creator_store::now_ms();
+        let _ = app.run_on_main_thread(move || city_run_window::sweep_pending(&main, now));
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let context = tauri::generate_context!();
@@ -5886,6 +5899,7 @@ pub fn run() {
             if let WindowEvent::Destroyed = event {
                 agent_vitals_runtime::logging::log_warn("workbench", &format!("window destroyed: {}", window.label()));
                 code_preview_window::close_for_window(window.label());
+                city_run_window::close_for_window(window.app_handle(), window.label());
             }
             // 工作台 × 按钮 → 隐藏不销毁。config-created 窗口被 × 关掉会 destroy，
             // 之后 reopen 是 no-op（get_webview_window 返回 None）；hide 保状态——
@@ -5903,6 +5917,7 @@ pub fn run() {
             }
         })
         .manage(plugin_host::PluginHost::default())
+        .manage(city_run_window::CityRunRegistry::default())
         .manage(remote_gateway::RemoteGateway::default())
         .invoke_handler({
             let handler: Box<dyn Fn(tauri::ipc::Invoke) -> bool + Send + Sync> = Box::new(tauri::generate_handler![
@@ -6057,11 +6072,12 @@ pub fn run() {
             capture_workbench_screenshot,
             creator_code_game::code_game_preview_state,
             code_preview_window::code_game_preview_request,
+            city_run_window::city_game_run_request,
             ]);
             move |invoke: tauri::ipc::Invoke| {
-                // The official fixture plugin must not inherit authority/log APIs.
-                if invoke.message.webview().label().starts_with("plugin-")
-                    && !matches!(invoke.message.command(), "plugin_message" | "plugin_request") {
+                // 闸门（RUN-01 SPEC §5.5）：plugin-* webview 只许信封两命令；隔离
+                // Runner 窗口只许本模块命令面；其余窗口不变。
+                if !city_run_window::command_allowed(invoke.message.webview().label(), invoke.message.command()) {
                     invoke.resolver.reject("plugin_command_unavailable");
                     return true;
                 }
@@ -6165,6 +6181,7 @@ pub fn run() {
             // （Studio 缺席时由宿主内嵌 city-sdk 闸作答窄名单方法，见 plugin_host.rs）。
             crate::plugin_host::start_headless_creator_tick(app.handle().clone());
             start_code_game_preview_tick(app.handle().clone());
+            start_city_run_sweep_tick(app.handle().clone());
             Ok(())
         })
         .build(context)

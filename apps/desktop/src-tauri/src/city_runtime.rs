@@ -248,7 +248,7 @@ pub(crate) struct InstalledRunEntry {
     pub(crate) presentation: String,
 }
 
-fn installed_run_entry(manifest: &Value, id: &str, presentation: &str) -> Result<InstalledRunEntry, &'static str> {
+pub(crate) fn installed_run_entry(manifest: &Value, id: &str, presentation: &str) -> Result<InstalledRunEntry, &'static str> {
     if manifest["schemaVersion"].as_u64() != Some(2) || id.len() > 64 || !valid_id(id)
         || id.bytes().any(|byte| byte.is_ascii_uppercase() || byte == b':') { return Err("game_entry_invalid"); }
     let entries = manifest["entries"].as_array().ok_or("game_manifest_invalid")?;
@@ -305,6 +305,10 @@ impl std::fmt::Debug for ActivatedInstalledRun {
 
 impl ActivatedInstalledRun {
     pub(crate) fn run(&self) -> &Value { &self.run }
+    /// 只读 manifest：Runner 窗口 claim 时需要原始清单。字节仍只能经 read_chunk。
+    pub(crate) fn manifest(&self) -> &Value { &self.sealed.manifest }
+    /// Run 绑定的 City 实例（发起启动的 webview label）。
+    pub(crate) fn city_instance(&self) -> &str { &self.city_instance }
     /// One-shot handoff to a runner authenticated by the caller.
     pub(crate) fn take_grant(&mut self, city_instance: &str, run_id: &str, now: u64) -> Result<Value, &'static str> {
         let mut db = database(&self.home)?;
@@ -361,6 +365,9 @@ impl PreparedInstalledRun {
     fn requested_permissions(&self) -> Result<Vec<String>, &'static str> {
         crate::city_game_install::requested_permissions(&self.sealed.manifest)
     }
+
+    /// 校验过的 manifest（launch 的权限支持检查在确认框之前读取）。
+    pub(crate) fn manifest(&self) -> &Value { &self.sealed.manifest }
 
     /// Use an OS dialog parented to the authenticated City webview's window.
     /// No runtime request supplies the approval decision or the dialog text.
@@ -457,6 +464,28 @@ pub(crate) fn read_run(home: &Path, city_instance: &str, payload: &Value) -> Res
 /// would not serve the bytes frozen during preparation.
 pub(crate) fn read_run_bytes(_home: &Path, _city_instance: &str, _payload: &Value) -> Result<Value, &'static str> {
     Err("game_run_authorization_required")
+}
+
+/// 已安装 Run 的冻结字节只存在于发起进程的内存里（RUN-01 SPEC §5.2 步 3）：
+/// 绑定到本 City 实例、状态 active、但不在本进程注册表内的已安装 Run 不可能
+/// 再有人服务。崩溃残留会占住 `active_slot` 并与重启后的同名实例撞车，因此在
+/// 每次新的准备之前把它们落为 stopped。自由 Run 的残留是既有行为，不动（D-9）。
+pub(crate) fn reconcile_orphan_installed_runs(home: &Path, city_instance: &str, live_run_ids: &[String]) -> Result<u64, &'static str> {
+    if !valid_id(city_instance) { return Err("game_argument_invalid"); }
+    let mut db = database(home)?;
+    migrate(&db)?;
+    let now = now_ms();
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_| "creator_store_unavailable")?;
+    let mut sql = "UPDATE city_game_runs SET status='stopped',active_slot=NULL,finished_at_ms=?1
+        WHERE city_instance_id=?2 AND status='active' AND installation_id IS NOT NULL".to_owned();
+    if !live_run_ids.is_empty() {
+        sql.push_str(&format!(" AND run_id NOT IN ({})", vec!["?"; live_run_ids.len()].join(",")));
+    }
+    let mut bindings: Vec<&dyn rusqlite::ToSql> = vec![&now, &city_instance];
+    for run_id in live_run_ids { bindings.push(run_id); }
+    let retired = tx.execute(&sql, bindings.as_slice()).map_err(|_| "creator_store_unavailable")?;
+    tx.commit().map_err(|_| "creator_store_unavailable")?;
+    Ok(retired as u64)
 }
 
 /// This internal preparation does not issue a game capability grant. IPC
