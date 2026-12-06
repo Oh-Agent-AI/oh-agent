@@ -238,6 +238,36 @@ struct InstalledRunBinding {
     build_id: String,
     city_revision: u64,
     installation_updated_at_ms: u64,
+    entry: InstalledRunEntry,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct InstalledRunEntry {
+    pub(crate) id: String,
+    pub(crate) export: String,
+    pub(crate) presentation: String,
+}
+
+fn installed_run_entry(manifest: &Value, id: &str, presentation: &str) -> Result<InstalledRunEntry, &'static str> {
+    if manifest["schemaVersion"].as_u64() != Some(2) || id.len() > 64 || !valid_id(id)
+        || id.bytes().any(|byte| byte.is_ascii_uppercase() || byte == b':') { return Err("game_entry_invalid"); }
+    let entries = manifest["entries"].as_array().ok_or("game_manifest_invalid")?;
+    let mut matched = entries.iter().filter(|entry| entry["id"].as_str() == Some(id));
+    let entry = matched.next().ok_or("game_entry_invalid")?;
+    if matched.next().is_some() { return Err("game_manifest_invalid"); }
+    let export = entry["export"].as_str().filter(|name| {
+        let mut bytes = name.bytes();
+        bytes.next().is_some_and(|first| first.is_ascii_alphabetic() || matches!(first, b'_' | b'$'))
+            && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$'))
+    }).ok_or("game_manifest_invalid")?;
+    let preview_id = |id: &str| id.rsplit(['-', '_', '.']).next().is_some_and(|segment| segment.eq_ignore_ascii_case("preview"));
+    if preview_id(id) || entries.iter().any(|candidate| candidate["export"].as_str() == Some(export)
+        && candidate["id"].as_str().is_some_and(preview_id)) { return Err("game_entry_preview_only"); }
+    let supports_mode = |modes: &Value| modes.as_array().is_some_and(|values| values.iter().any(|value| value.as_str() == Some(presentation)));
+    if !supports_mode(&entry["presentation"]) || !supports_mode(&manifest["presentation"]["supported"]) {
+        return Err("game_presentation_unsupported");
+    }
+    Ok(InstalledRunEntry { id: id.to_owned(), export: export.to_owned(), presentation: presentation.to_owned() })
 }
 
 /// Held by the Host while it prepares a runner. The manifest, bundle and
@@ -342,8 +372,8 @@ impl PreparedInstalledRun {
         let permission_text = if permissions.is_empty() { "No game permissions requested.".to_owned() }
             else { permissions.join("\n") };
         let binding = &self.binding;
-        let description = format!("Game: {}\nCity: {}\nCity revision: {}\nBuild: {}\n\nAllow these permissions for this launch?\n{}",
-            binding.game_id, binding.city_id, binding.city_revision, binding.build_id, permission_text);
+        let description = format!("Game: {}\nEntry: {} ({})\nCity: {}\nCity revision: {}\nBuild: {}\n\nAllow these permissions for this launch?\n{}",
+            binding.game_id, binding.entry.id, binding.entry.presentation, binding.city_id, binding.city_revision, binding.build_id, permission_text);
         let decision = rfd::AsyncMessageDialog::new()
             .set_parent(&webview.window())
             .set_title("Run installed City game")
@@ -368,8 +398,8 @@ impl PreparedInstalledRun {
 }
 
 impl ApprovedInstalledRun {
-    pub(crate) fn sealed(&self) -> &crate::creator_code_game::SealedBuild {
-        &self.prepared.sealed
+    pub(crate) fn snapshot(&self) -> (&crate::creator_code_game::SealedBuild, &InstalledRunEntry) {
+        (&self.prepared.sealed, &self.prepared.binding.entry)
     }
 
     /// The trusted runner calls this after setup. Dropping a preparation on
@@ -383,6 +413,9 @@ impl ApprovedInstalledRun {
         let mut run = start_scoped_run_at(&prepared.home, city_instance, &request, now, None, Some((&binding, &prepared.sealed.manifest)))?;
         run["cityRevision"] = json!(binding.city_revision);
         run["contentDigest"] = json!(prepared.sealed.content_digest);
+        run["entry"] = json!(binding.entry.id);
+        run["entryExport"] = json!(binding.entry.export);
+        run["presentation"] = json!(binding.entry.presentation);
         let grant = json!({"installationId":binding.installation_id,"runId":run["runId"],"playerScope":run["playerScope"],
             "grantedPermissions":permissions,"status":"active"});
         Ok(ActivatedInstalledRun { run, grant: Some(grant), sealed: prepared.sealed, home: prepared.home, city_instance: prepared.city_instance, closed: false })
@@ -432,6 +465,9 @@ pub(crate) fn prepare_installed_run(home: &Path, city_instance: &str, payload: &
     let installation_id = required(payload, "installationId")?;
     let city_id = required(payload, "cityId")?;
     let city_revision = payload.get("expectedCityRevision").and_then(Value::as_u64).ok_or("game_argument_invalid")?;
+    let entry_id = required(payload, "entry")?;
+    let presentation = required(payload, "presentation")?;
+    if !matches!(presentation, "overlay" | "exclusive") { return Err("game_presentation_unsupported"); }
     let db = database(home)?;
     let (game_id, build_id, updated_at): (String, String, u64) = db.query_row(
         "SELECT game_id,build_id,updated_at_ms FROM city_game_installations WHERE installation_id=?1 AND city_id=?2 AND status='installed'",
@@ -441,11 +477,12 @@ pub(crate) fn prepare_installed_run(home: &Path, city_instance: &str, payload: &
     if !valid_id(&game_id) { return Err("game_manifest_invalid"); }
     let sealed = crate::creator_code_game::load_sealed_build(home, &build_id).map_err(|_| "game_package_integrity_failed")?;
     if sealed.manifest.get("gameId").and_then(Value::as_str) != Some(game_id.as_str()) { return Err("game_package_integrity_failed"); }
+    let entry = installed_run_entry(&sealed.manifest, entry_id, presentation)?;
     let (compatible, _) = crate::city_game_install::compatibility(&db, &sealed.manifest, city_id, city_revision)?;
     if !compatible { return Err("city_game_incompatible"); }
     Ok(PreparedInstalledRun {
         binding: InstalledRunBinding { installation_id: installation_id.to_owned(), city_id: city_id.to_owned(),
-            game_id, build_id, city_revision, installation_updated_at_ms: updated_at },
+            game_id, build_id, city_revision, installation_updated_at_ms: updated_at, entry },
         home: home.to_path_buf(),
         city_instance: city_instance.to_owned(),
         deadline_ms: now.saturating_add(INSTALLED_RUN_PREPARE_TTL_MS),
@@ -786,6 +823,24 @@ pub(crate) fn story_evidence(home: &Path, run_id: &str) -> Result<Value, &'stati
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn official_preview_entries_and_aliases_cannot_be_prepared_as_installed_runs() {
+        for manifest in [
+            include_str!("../../../../games/miami-flight/game.manifest.json"),
+            include_str!("../../../../games/miami-driving/game.manifest.json"),
+            include_str!("../../../../games/miami-mecha/game.manifest.json"),
+            include_str!("../../../../games/miami-cinema/game.manifest.json"),
+        ] {
+            let mut manifest: Value = serde_json::from_str(manifest).unwrap();
+            let preview = manifest["entries"][0].clone();
+            let id = preview["id"].as_str().unwrap();
+            let mode = preview["presentation"][0].as_str().unwrap();
+            assert_eq!(installed_run_entry(&manifest, id, mode), Err("game_entry_preview_only"));
+            manifest["entries"].as_array_mut().unwrap().push(json!({"id":"alternate","export":preview["export"],"presentation":[mode]}));
+            assert_eq!(installed_run_entry(&manifest, "alternate", mode), Err("game_entry_preview_only"));
+        }
+    }
 
     #[test]
     fn run_migration_preserves_existing_rows_and_is_repeatable() {

@@ -381,8 +381,10 @@ mod tests {
     /// 在资源根写一个完整合法的 sealed bundle（与 city_game_install 测试同一配方），
     /// 返回 (buildId, contentDigest)。root 即 `games/<gameId>` 资源键布局。
     fn write_bundle(root: &Path, game_id: &str, version: &str, bundle_text: &str) -> (String, String) {
-        let manifest = json!({"schemaVersion":1,"kind":"code-game","gameId":game_id,"displayName":"Preset Test","version":version,
-            "entry":"src/index.ts","sdk":{"name":"@oh-agent/city-game-sdk","apiMajor":1},"world":{"requiredCapabilities":["world.read"]},
+        let manifest = json!({"schemaVersion":2,"kind":"code-game","gameId":game_id,"displayName":"Preset Test","version":version,
+            "entry":"src/index.ts","sdk":{"name":"@oh-agent/city-game-sdk","apiMajor":2},"world":{"requiredCapabilities":["world.snapshot"],"binding":"capability-based"},
+            "citySdk":{"name":"@oh-agent/city-sdk","schemaMajor":2},"render":{"compatibleProfiles":[]},
+            "presentation":{"supported":["exclusive"],"default":"exclusive"},"entries":[{"id":"main","export":"default","presentation":["exclusive"]}],
             "permissions":["world.read"],"limits":{"maxEntities":1,"maxProjectiles":0},"assets":[]});
         let bundle = bundle_text.as_bytes();
         let map = b"{}";
@@ -400,7 +402,7 @@ mod tests {
         std::fs::write(dir.join("game.js"), bundle).unwrap();
         std::fs::write(dir.join("game.js.map"), map).unwrap();
         let record = json!({"schemaVersion":2,"kind":"code-game-build","buildId":build_id,"gameId":game_id,"gameVersion":version,
-            "manifestSchemaVersion":1,"sdk":manifest["sdk"],"entry":"src/index.ts","bundle":"game.js","byteLength":bundle.len(),
+            "manifestSchemaVersion":2,"sdk":manifest["sdk"],"entry":"src/index.ts","bundle":"game.js","byteLength":bundle.len(),
             "bundleDigest":bundle_digest,"sourceMapDigest":map_digest,"manifestDigest":manifest_digest,"assetDigests":{},
             "contentDigest":content_digest,"sourceRevision":"source","sdkVersion":"1","toolchainVersion":"tool","bundler":"test"});
         std::fs::write(dir.join("build.json"), canonical_json(&record).unwrap()).unwrap();
@@ -469,14 +471,22 @@ mod tests {
         assert_eq!(listed["installations"][0]["buildId"], build_id);
         let installation_id = committed["installationId"].as_str().unwrap();
         let revision = city["revision"].as_u64().unwrap();
-        let launch = json!({"installationId":installation_id,"cityId":city_id,"expectedCityRevision":revision});
+        let launch = json!({"installationId":installation_id,"cityId":city_id,"expectedCityRevision":revision,"entry":"main","presentation":"exclusive"});
         let now = crate::creator_store::now_ms();
         let request_approval = |payload: &Value| crate::city_runtime::prepare_installed_run(&fixture.home, "city-instance", payload, now);
         let prepare = |payload: &Value| request_approval(payload)?.approve_for_test(Some(&["world.read"]));
-        let foreign = json!({"installationId":installation_id,"cityId":"city-other","expectedCityRevision":revision});
+        let mut foreign = launch.clone();
+        foreign["cityId"] = json!("city-other");
         assert_eq!(prepare(&foreign).err(), Some("city_game_installation_not_found"));
-        let stale = json!({"installationId":installation_id,"cityId":city_id,"expectedCityRevision":revision+1});
+        let mut stale = launch.clone();
+        stale["expectedCityRevision"] = json!(revision + 1);
         assert_eq!(prepare(&stale).err(), Some("creator_city_revision_conflict"));
+        let mut bad_entry = launch.clone();
+        bad_entry["entry"] = json!("other");
+        assert_eq!(request_approval(&bad_entry).err(), Some("game_entry_invalid"));
+        let mut wrong_mode = launch.clone();
+        wrong_mode["presentation"] = json!("overlay");
+        assert_eq!(request_approval(&wrong_mode).err(), Some("game_presentation_unsupported"));
         assert_eq!(prepare(&launch).unwrap().activate("other-instance", now).unwrap_err(), "game_run_mismatch");
         assert_eq!(prepare(&launch).unwrap().activate("city-instance", now + 31_000).unwrap_err(), "game_launch_expired");
         drop(prepare(&launch).unwrap());
@@ -490,8 +500,10 @@ mod tests {
         let prepared = prepare(&launch).unwrap();
         let competing = prepare(&launch).unwrap();
         std::fs::write(cas_build_dir(&fixture.home, &build_id).join("game.js"), b"tampered").unwrap();
-        assert_eq!(prepared.sealed().bundle.as_slice(), b"export default {};");
-        assert_eq!(prepared.sealed().content_digest, content_digest);
+        let (snapshot, entry) = prepared.snapshot();
+        assert_eq!(snapshot.bundle.as_slice(), b"export default {};");
+        assert_eq!(snapshot.content_digest, content_digest);
+        assert_eq!(entry.export, "default");
         assert!(crate::creator_code_game::studio_builds(&fixture.home, 20).unwrap()["builds"].as_array().unwrap().is_empty());
         assert_eq!(prepare(&launch).err(), Some("game_package_integrity_failed"));
 
@@ -503,6 +515,9 @@ mod tests {
         assert_eq!(run["installationId"], installation_id);
         assert_eq!(run["buildId"], build_id);
         assert_eq!(run["gameId"], "preset.city");
+        assert_eq!(run["entry"], "main");
+        assert_eq!(run["entryExport"], "default");
+        assert_eq!(run["presentation"], "exclusive");
         assert_eq!(run["contentDigest"], content_digest);
         let run_id = run["runId"].as_str().unwrap();
         let original = activated.read_chunk("city-instance", run_id, "game.js", 0, now).unwrap();

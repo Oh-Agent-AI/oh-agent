@@ -311,8 +311,10 @@ mod tests {
     use crate::creator_store::bytes_digest;
 
     fn write_build(home: &Path, game_id: &str, game_version: &str) -> String {
-        let manifest = json!({"schemaVersion":1,"kind":"code-game","gameId":game_id,"displayName":"Install Test","version":game_version,
-            "entry":"src/index.ts","sdk":{"name":"@oh-agent/city-game-sdk","apiMajor":1},"world":{"requiredCapabilities":["world.read","roads.read"]},
+        let manifest = json!({"schemaVersion":2,"kind":"code-game","gameId":game_id,"displayName":"Install Test","version":game_version,
+            "entry":"src/index.ts","sdk":{"name":"@oh-agent/city-game-sdk","apiMajor":2},"world":{"requiredCapabilities":["world.snapshot","roads.graph"],"binding":"capability-based"},
+            "citySdk":{"name":"@oh-agent/city-sdk","schemaMajor":2},"render":{"compatibleProfiles":[]},
+            "presentation":{"supported":["exclusive"],"default":"exclusive"},"entries":[{"id":"main","export":"default","presentation":["exclusive"]}],
             "permissions":["world.read","roads.read"],"limits":{"maxEntities":1,"maxProjectiles":0},"assets":[]});
         let bundle = b"export default {}";
         let map = b"{}";
@@ -327,7 +329,7 @@ mod tests {
         let root = home.join("code-games/builds").join(&build_id);
         std::fs::create_dir_all(&root).unwrap();
         let record = json!({"schemaVersion":2,"kind":"code-game-build","buildId":build_id,"gameId":game_id,"gameVersion":game_version,
-            "manifestSchemaVersion":1,"sdk":manifest["sdk"],"entry":"src/index.ts","bundle":"game.js","byteLength":bundle.len(),
+            "manifestSchemaVersion":2,"sdk":manifest["sdk"],"entry":"src/index.ts","bundle":"game.js","byteLength":bundle.len(),
             "bundleDigest":bundle_digest,"sourceMapDigest":map_digest,"manifestDigest":manifest_digest,"assetDigests":{},
             "contentDigest":content_digest,"sourceRevision":"source","sdkVersion":"1","toolchainVersion":"tool","bundler":"test"});
         std::fs::write(root.join("manifest.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
@@ -497,7 +499,7 @@ mod tests {
         assert_eq!(preview(&home, &request).unwrap(), checked);
         let newer = preview(&home, &install_request(&build_id, &document, "newer-revision-preview")).unwrap();
         assert_eq!(newer["canInstall"], false);
-        assert_eq!(newer["diagnostics"][0]["code"], "city_capability_missing:roads.read");
+        assert_eq!(newer["diagnostics"][0]["code"], "city_capability_missing:roads.graph");
         assert_eq!(table_count(&home, "city_game_installations"), 0);
         let db = database(&home).unwrap();
         let status: String = db.query_row("SELECT status FROM city_game_install_previews WHERE preview_id=?1", [checked["previewId"].as_str().unwrap()], |row| row.get(0)).unwrap();
@@ -515,7 +517,7 @@ mod tests {
         let city = create_install_city(&home, "Install City", "city-create");
         let city_id = city["cityId"].as_str().unwrap();
         let installed = install(&home, &build_id, &city, "install");
-        let launch = json!({"cityId":city_id,"installationId":installed["installationId"],"expectedCityRevision":city["revision"]});
+        let launch = json!({"cityId":city_id,"installationId":installed["installationId"],"expectedCityRevision":city["revision"],"entry":"main","presentation":"exclusive"});
         let now = now_ms();
         let prepared = crate::city_runtime::prepare_installed_run(&home, "city-instance", &launch, now).unwrap();
         database(&home).unwrap().execute("DELETE FROM creator_city_layouts_v2 WHERE city_id=?1", [city_id]).unwrap();
@@ -534,7 +536,7 @@ mod tests {
         let installed = install(&home, &build_id, &city, "grant");
         let now = now_ms();
         let prepared = crate::city_runtime::prepare_installed_run(&home, "city-instance",
-            &json!({"cityId":city_id,"installationId":installed["installationId"],"expectedCityRevision":city["revision"]}), now).unwrap();
+            &json!({"cityId":city_id,"installationId":installed["installationId"],"expectedCityRevision":city["revision"],"entry":"main","presentation":"exclusive"}), now).unwrap();
         let mut activated = prepared.approve_for_test(Some(&["world.read", "roads.read"])).unwrap().activate("city-instance", now).unwrap();
         let run = activated.run().clone();
         assert!(run.get("grant").is_none());
