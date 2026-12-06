@@ -349,6 +349,18 @@ pub(crate) fn load_sealed_build(home: &Path, build_id: &str) -> Result<SealedBui
     Ok(verified)
 }
 
+/// 只读 manifest（RUN-01 玩家面安装列表）：不做摘要校验、读取有界，供列表
+/// 判定可启动性与展示字段。权威校验仍由 `load_sealed_build` 在 prepare 时完成，
+/// 因此这里的失败只影响列表展示，绝不产生字节通道。
+pub(crate) fn read_build_manifest(home: &Path, build_id: &str) -> Result<Value, &'static str> {
+    if build_id.len() != 64 || !build_id.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) {
+        return Err("game_argument_invalid");
+    }
+    let bytes = sealed_file(&home.join("code-games").join("builds").join(build_id), "manifest.json", 1_000_000)
+        .map_err(|_| "game_package_integrity_failed")?;
+    serde_json::from_slice(&bytes).map_err(|_| "game_package_integrity_failed")
+}
+
 fn migrate_legacy_preview_request(home: &Path) -> Result<(), String> {
     let legacy_path = code_games_root(home).join("preview-request.json");
     let Some(mut request) = read_json(&legacy_path, MAX_PREVIEW_REQUEST_BYTES)? else { return Ok(()); };

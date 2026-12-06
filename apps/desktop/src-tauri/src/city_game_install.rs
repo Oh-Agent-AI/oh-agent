@@ -305,6 +305,84 @@ pub(crate) fn list(home: &Path, payload: &Value) -> Result<Value, &'static str> 
     Ok(json!({"installations":rows,"installedCount":installed_count}))
 }
 
+/// 玩家面安装列表（RUN-01 SPEC §5.1）：City 主窗口据此列出可启动的安装。
+/// 只含 status='installed' 的行；manifest 只解析、不做摘要校验（权威校验在
+/// prepare 的 load_sealed_build），失败只体现为 launchable=false 的原因码。
+/// `launchable` 逐条复用 city_runtime 的入口校验与布局兼容性判定，不在这里
+/// 另立一套规则。
+pub(crate) fn player_list(home: &Path, payload: &Value) -> Result<Value, &'static str> {
+    let limit = payload.get("limit").and_then(Value::as_u64).unwrap_or(20);
+    if !(1..=50).contains(&limit) { return Err("game_argument_invalid"); }
+    let city = payload.get("cityId").and_then(Value::as_str);
+    if city.is_some_and(|value| !valid_id(value)) { return Err("game_argument_invalid"); }
+    let mut db = database(home)?;
+    migrate(&db)?;
+    let tx = db.transaction().map_err(|_| "creator_store_unavailable")?;
+    let sql = "SELECT i.installation_id,i.city_id,i.game_id,i.build_id,COALESCE(i.city_revision,0),
+        i.installed_at_ms,i.updated_at_ms,COALESCE(json_extract(c.document_json,'$.name'),'')
+        FROM city_game_installations i LEFT JOIN creator_cities c ON c.city_id=i.city_id
+        WHERE i.status='installed' AND (?1 IS NULL OR i.city_id=?1)
+        ORDER BY i.updated_at_ms DESC,i.installation_id LIMIT ?2";
+    let mut statement = tx.prepare(sql).map_err(|_| "creator_store_unavailable")?;
+    let raw = statement.query_map(params![city,limit], |row| Ok((
+        row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?,
+        row.get::<_, u64>(4)?, row.get::<_, u64>(5)?, row.get::<_, u64>(6)?, row.get::<_, String>(7)?)))
+        .map_err(|_| "creator_store_unavailable")?.collect::<Result<Vec<_>,_>>().map_err(|_| "creator_store_unavailable")?;
+    drop(statement);
+    let mut rows = Vec::with_capacity(raw.len());
+    for (installation_id, city_id, game_id, build_id, installed_revision, installed_at, updated_at, city_name) in raw {
+        let (launchable, reason, current_revision, display, entries) =
+            launch_readiness(&tx, home, &city_id, installed_revision, &game_id, &build_id);
+        rows.push(json!({"installationId":installation_id,"cityId":city_id,"cityName":city_name,
+            "gameId":game_id,"displayName":display,"buildId":build_id,
+            "installedCityRevision":installed_revision,"currentCityRevision":current_revision,
+            "status":"installed","installedAtMs":installed_at,"updatedAtMs":updated_at,
+            "entries":entries,"launchable":launchable,"reason":reason}));
+    }
+    Ok(json!({"installations":rows}))
+}
+
+/// 单行的可启动性判定（RUN-01 SPEC §5.1）：归档/缺城 → 原因码；manifest 只读
+/// 解析 → 完整性原因码；入口与布局能力沿用 city_runtime::installed_run_entry
+/// 与 city_game_install::compatibility，保证列表口径与启动口径一致。
+fn launch_readiness(tx: &Connection, home: &Path, city_id: &str, installed_revision: u64,
+    game_id: &str, build_id: &str) -> (bool, Option<&'static str>, Option<u64>, String, Value) {
+    let current = match current_city_revision(tx, city_id) {
+        Ok(revision) => Some(revision),
+        Err(reason) => return (false, Some(reason), None, game_id.to_owned(), json!([])),
+    };
+    let manifest = match crate::creator_code_game::read_build_manifest(home, build_id) {
+        Ok(manifest) => manifest,
+        Err(_) => return (false, Some("game_package_integrity_failed"), current, game_id.to_owned(), json!([])),
+    };
+    let display = manifest.get("displayName").and_then(Value::as_str).filter(|name| !name.is_empty() && name.len() <= 96)
+        .unwrap_or(game_id).to_owned();
+    let entries = manifest.get("entries").and_then(Value::as_array)
+        .map(|list| json!(list.iter().filter_map(|entry| entry.get("id").and_then(Value::as_str)
+            .map(|id| json!({"id":id,"presentation":entry.get("presentation").cloned().unwrap_or(json!([]))})))
+            .collect::<Vec<_>>()))
+        .unwrap_or_else(|| json!([]));
+    let mut entry_reason = None;
+    let mut launchable = false;
+    if let Some(list) = manifest.get("entries").and_then(Value::as_array) {
+        for entry in list {
+            let Some(id) = entry.get("id").and_then(Value::as_str) else { continue };
+            match crate::city_runtime::installed_run_entry(&manifest, id, "exclusive") {
+                Ok(_) => { launchable = true; entry_reason = None; break; }
+                Err(reason) => { entry_reason.get_or_insert(reason); }
+            }
+        }
+    } else { entry_reason = Some("game_manifest_invalid"); }
+    if !launchable {
+        return (false, entry_reason.or(Some("game_entry_invalid")), current, display, entries);
+    }
+    match compatibility(tx, &manifest, city_id, installed_revision) {
+        Ok((true, _)) => (true, None, current, display, entries),
+        Ok((false, _)) | Err("city_game_incompatible") => (false, Some("city_game_incompatible"), current, display, entries),
+        Err(reason) => (false, Some(reason), current, display, entries),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

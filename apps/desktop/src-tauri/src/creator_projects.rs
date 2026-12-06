@@ -2397,6 +2397,9 @@ pub fn dispatch_city_runtime(home: &Path, city_instance: &str, method: &str, pay
         "city.code.preview.read" if exact_payload(payload, &["snapshotId", "path", "offset"]) => crate::creator_code_game::read_preview(city_instance, payload),
         "city.code.preview.close" if exact_payload(payload, &["snapshotId"]) => crate::creator_code_game::close_preview(city_instance, payload),
         "city.time.read" if exact_payload(payload, &["cityId"]) => crate::city_runtime::read_clock(home, payload),
+        "city.game.install.list" if exact_payload(payload, &[]) || exact_payload(payload, &["cityId"])
+            || exact_payload(payload, &["limit"]) || exact_payload(payload, &["cityId", "limit"])
+            => crate::city_game_install::player_list(home, payload),
         "city.game.run.start" if exact_payload(payload, &["cityId", "gameId"])
             || exact_payload(payload, &["cityId", "gameId", "buildId"])
             || exact_payload(payload, &["cityId", "gameId", "storyRunId"])
