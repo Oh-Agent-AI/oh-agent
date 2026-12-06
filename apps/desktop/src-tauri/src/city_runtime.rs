@@ -544,6 +544,20 @@ pub(crate) fn stop_preview_runs(home: &Path, preview_id: &str) -> Result<u64, &'
     Ok(stopped as u64)
 }
 
+/// Retire only the destroyed City instance's runs. Hiding a retained
+/// WebView leaves its run alive, and other City/Preview instances are untouched.
+pub(crate) fn finalize_retired_city_runs(home: &Path, city_instance: &str) -> Result<u64, &'static str> {
+    if !valid_id(city_instance) { return Err("game_argument_invalid"); }
+    let db = database(home)?;
+    migrate(&db)?;
+    let now = now_ms();
+    let count = db.execute("UPDATE city_game_runs
+        SET status=CASE WHEN expires_at_ms<=?2 THEN 'expired' ELSE 'stopped' END,active_slot=NULL,finished_at_ms=?2
+        WHERE city_instance_id=?1 AND status='active'", params![city_instance,now])
+        .map_err(|_| "creator_store_unavailable")?;
+    Ok(count as u64)
+}
+
 pub(crate) fn active_run(db: &Connection, city_instance: &str, run_id: &str, now: u64) -> Result<(String, String, String), &'static str> {
     expire_runs(db, now)?;
     let row = db.query_row("SELECT city_instance_id,city_id,game_id,player_id,status FROM city_game_runs WHERE run_id=?1 AND installation_id IS NULL", [run_id],
@@ -803,6 +817,24 @@ mod tests {
     }
     fn start(home: &Path, now: u64) -> Value {
         start_run_at(home, "city-instance", &json!({"cityId":"city:one","gameId":"game.romance"}), now).unwrap()
+    }
+
+    #[test]
+    fn retiring_a_city_releases_its_run_without_stopping_other_instances() {
+        let home = home();
+        let now = now_ms();
+        let run = start(&home, now);
+        let request = json!({"cityId":"city:one","gameId":"game.romance"});
+        let other = start_run_at(&home, "other-instance", &request, now).unwrap();
+        let preview = start_preview_run(&home, "preview-retirement", &request).unwrap();
+        assert_eq!(finalize_retired_city_runs(&home, "city-instance"), Ok(1));
+        assert_eq!(finalize_retired_city_runs(&home, "city-instance"), Ok(0));
+        for (instance, record, expected) in [("city-instance", &run, "stopped"),
+            ("other-instance", &other, "active"), ("preview-retirement", &preview, "active")] {
+            assert_eq!(read_run(&home, instance, &json!({"runId":record["runId"]})).unwrap()["status"], expected);
+        }
+        assert_ne!(start(&home, now_ms())["runId"], run["runId"]);
+        std::fs::remove_dir_all(home).unwrap();
     }
     fn commit_payload(run: &Value, clock: &Value, story_revision: &str) -> Value {
         json!({"runId":run["runId"],"operationId":"operation-1","eventId":"event-1","residentId":"resident:xia",

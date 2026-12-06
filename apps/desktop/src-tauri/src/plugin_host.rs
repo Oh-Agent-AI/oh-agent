@@ -1291,7 +1291,7 @@ pub async fn plugin_open(app: tauri::AppHandle, webview: Webview, state: tauri::
         }
         // suspend 只是藏起 webview，实例 id 还在，试玩认领继续有效。真正拆掉
         // 之后 City 不会再 finish，claimed 槽位必须在这里收成可恢复的终态。
-        settle_destroyed_playtest(&old.plugin_id, &old.id);
+        settle_destroyed_city_instance(&old.plugin_id, &old.id);
     }
     let id = {
         let mut host = state.0.lock().unwrap();
@@ -1489,20 +1489,24 @@ pub async fn plugin_close(app: tauri::AppHandle, webview: Webview, state: tauri:
         {
             publish_presence(&presence_closed(&old, generation));
             crate::remote_gateway::close_sessions_for_instance(&app, &old.id);
-            if let Some(view) = app.get_webview(&old.id) {
+            let close_result = if let Some(view) = app.get_webview(&old.id) {
                 agent_vitals_runtime::logging::log_warn("plugin_host", &format!("view.close() [plugin_close] id={} reason={reason}", old.id));
-                view.close().map_err(|_| "plugin_close_failed")?;
-            }
-            settle_destroyed_playtest(&old.plugin_id, &old.id);
+                view.close().map_err(|_| "plugin_close_failed")
+            } else { Ok(()) };
+            settle_destroyed_city_instance(&old.plugin_id, &old.id);
+            close_result?;
         }
     }
     Ok(())
 }
 
-/// 只在 webview 被销毁时调用。suspend 隐藏同一实例，认领仍然有效，不能在这里收口。
-fn settle_destroyed_playtest(plugin_id: &str, instance_id: &str) {
+/// 只在 Host 移除实例身份后调用。suspend 保留同一实例的身份和运行。
+fn settle_destroyed_city_instance(plugin_id: &str, instance_id: &str) {
     if plugin_id != "city" { return; }
     let home = crate::overview::data_home();
+    if let Err(code) = crate::city_runtime::finalize_retired_city_runs(&home, instance_id) {
+        agent_vitals_runtime::logging::log_warn("city_runtime", &format!("run retire city={instance_id} failed={code}"));
+    }
     if let Err(code) = crate::creator_playtest::finalize_retired_city_claim(&home, instance_id) {
         agent_vitals_runtime::logging::log_warn("plugin_host", &format!("playtest retire city={instance_id} failed={code}"));
     }
