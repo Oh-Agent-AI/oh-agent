@@ -411,7 +411,8 @@ pub(crate) fn prepare_remote_bootstrap(plugin_id: &str, capability_id: &str, pay
 pub(crate) fn apply_plugin_webview_platform(app: &tauri::AppHandle, builder: WebviewBuilder<tauri::Wry>) -> WebviewBuilder<tauri::Wry> {
     #[cfg(target_os = "linux")]
     {
-        let dir = app.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir()).join("plugin-webview");
+        let _ = app;
+        let dir = crate::overview::data_home().join("state/plugin-webview");
         if let Err(error) = std::fs::create_dir_all(&dir) {
             agent_vitals_runtime::logging::log_warn("plugin_host", &format!("plugin webview data dir: {error}"));
         }
