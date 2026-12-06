@@ -53,3 +53,9 @@
 - `873f5b84` 将安装兼容性检查绑定到目标 City revision。预备 Run 在准备及激活事务中均复核，当前布局缺失不再沿用旧 revision 能力。用例验证移除布局后没有活动槽或残留 Run。此提交可以独立回退，无 schema 迁移。
 - macOS 26.5.2（25F84）隔离 debug `.app` 成功构建。调用 MCP `creator_code_project_create` → `creator_code_build` → `creator_code_preview`，四个模板都通过实际 WKWebView 窗口回报 `finished/success`，记录各自的 Build、Preview 和 Run。Flight `a74152948440…`，Driving `01287808bc62…`，Mecha `453a6c1ec96e…`，Cinema `638fc2d964ab…`。四项都在 tick 0 结束，覆盖 Studio 到独立 Preview 的启动和回收。可复跑脚本 `/tmp/oh-city-merge-desktop-smoke.py`，每个预览的回执见 `/tmp/oh-city-merge-desktop.l6IkA1/data/state/creator/code-games/previews/<previewId>/state.json`，构建日志 `/tmp/oh-city-merge-app.log`。
 - SDK 91/91，Desktop Host 637 通过、2 项忽略，Studio 166/166，City 运行入口和注册表 13/13，Cinema/场景选择性回归 10/10，轮询 4/4，集成测试执行分支的 Creator MCP 260/260（此前变更后验证）。Flight 物理与会话、Driving 过桥碰撞、电影后端任务、嵌入校验器、Creator 生成物、GR-01、导入边界及四组整城 golden 通过。以 `git merge-tree --write-tree dev HEAD` 核对，结果与候选树相同（`dev@3928ee49` 是祖先）。
+
+## 后续审查（2026-12-06）
+
+- `npm run typecheck --prefix packages/agent-vitals-city-game-runtime` 与该包 12 项测试通过。`node scripts/verify-city-driving-collision-differential.mjs` 通过。日志分别为 `/tmp/city-integration-runtime-recheck.log` 和 `/tmp/city-integration-driving-differential.log`。
+- 正式运行授权仍需覆盖 `plugin.storage.game.*`。现有插件存储入口只核对插件描述表及客户端给出的安装、玩家、游戏作用域，尚未按正式 Run 绑定核验授权。当前 CAS 的 `operationId` 只验证格式，没有持久重放记录；删除文件后 revision 重置为 0，存在旧 revision 再次命中的 ABA 情况。正式 GameStorage 接线前须设计事务性版本和重放记录，覆盖重试、删除重建、并发及旧文件迁移。原有插件调用方和已存文档需保留兼容。
+- 航拍导出期间 Mac 锁屏，桌面成片结果待核验。按用户要求先推进无需解锁的任务。
