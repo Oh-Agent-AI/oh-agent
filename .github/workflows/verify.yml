@@ -294,6 +294,7 @@ jobs:
       - name: 构建游戏及资源依赖
         run: |
           npm run build --prefix packages/city-game-sdk
+          npm ci --prefix packages/agent-vitals-city-game-runtime
           npm ci --prefix packages/agent-vitals-asset-runtime
           npm run build --prefix packages/agent-vitals-asset-runtime
           npm ci --prefix packages/agent-vitals-camera-runtime
@@ -385,6 +386,7 @@ jobs:
         run: |
           npm ci --prefix packages/city-game-sdk
           npm run build --prefix packages/city-game-sdk
+          npm ci --prefix packages/agent-vitals-city-game-runtime
           npm ci --prefix packages/agent-vitals-asset-runtime
           npm run build --prefix packages/agent-vitals-asset-runtime
           npm ci --prefix packages/agent-vitals-camera-runtime
@@ -468,6 +470,7 @@ jobs:
         run: |
           npm ci --prefix apps/agent-city/ui
           npm ci --prefix packages/agent-vitals-camera-runtime
+          npm ci --prefix packages/agent-vitals-city-game-runtime
       - name: 契约测试与构建
         working-directory: packages/city-game-sdk
         run: |
@@ -542,6 +545,14 @@ jobs:
           node-version: "22"
       - name: 安装战棋测试依赖
         run: |
+          npm ci --prefix packages/agent-vitals-city-sdk
+          npm run build --prefix packages/agent-vitals-city-sdk
+          npm ci --prefix packages/city-game-sdk
+          npm run build --prefix packages/city-game-sdk
+          npm ci --prefix packages/agent-vitals-city-game-runtime
+          npm ci --prefix packages/agent-vitals-asset-runtime
+          npm run build --prefix packages/agent-vitals-asset-runtime
+          npm ci --prefix packages/agent-vitals-camera-runtime
           npm ci --prefix apps/agent-city/ui
           npm ci --prefix games/miami-mecha
       - name: 规则与地形（同步/异步等价、确定性、取消）
@@ -554,15 +565,6 @@ jobs:
           node --experimental-strip-types --import ./scripts/mecha-ts-register.mjs --test scripts/verify-mecha-controller.ts
           node --experimental-strip-types --import ./scripts/mecha-ts-register.mjs --test scripts/verify-mecha-search-runner.ts
           node --experimental-strip-types --import ./scripts/mecha-ts-register.mjs --test scripts/verify-mecha-layers.ts
-      - name: 安装 City 插件依赖
-        working-directory: apps/agent-city/ui
-        run: npm ci
-      - name: 安装 City SDK 依赖
-        working-directory: packages/agent-vitals-city-sdk
-        run: npm ci
-      - name: 构建 City SDK（types + dist）
-        working-directory: packages/agent-vitals-city-sdk
-        run: npm run build
       # 与 prepare-desktop-bundle 同一条解析：snapshotWorld.ts 的
       # @oh-agent/city-sdk 只从 city-game-sdk 自己的 node_modules 找到。
       - name: 安装 City Game SDK 依赖

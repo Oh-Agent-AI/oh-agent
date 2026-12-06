@@ -61,7 +61,7 @@ assert.match(mecha, /working-directory: packages\/city-game-sdk\n\s+run: npm ci/
 
 const lock = JSON.parse(read("apps/desktop/src-tauri/embedded_city_sdk/bundle.lock.json"));
 for (const [name, digest] of Object.entries(lock.entrySources)) {
-  assert.equal(sha256(`apps/creator-studio/ui/src/${name}`), digest, `${name} drifted from the committed gate lock`);
+  assert.equal(sha256(`packages/agent-vitals-city-sdk/src/${name}`), digest, `${name} drifted from the committed gate lock`);
 }
 assert.equal(sha256("apps/desktop/src-tauri/embedded_city_sdk/city-sdk-gate.iife.js"), lock.bundleSha256);
 
