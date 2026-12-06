@@ -377,17 +377,13 @@ impl PreparedInstalledRun {
         if now_ms() >= self.deadline_ms { return Err("game_launch_expired"); }
         let permissions = self.requested_permissions()?;
         let permission_text = if permissions.is_empty() { "No game permissions requested.".to_owned() }
-            else { permissions.join("\n") };
+            else { permissions.iter().map(|permission| crate::run_confirm_dialog::permission_line(permission)).collect::<Vec<_>>().join("\n") };
         let binding = &self.binding;
         let description = format!("Game: {}\nEntry: {} ({})\nCity: {}\nCity revision: {}\nBuild: {}\n\nAllow these permissions for this launch?\n{}",
             binding.game_id, binding.entry.id, binding.entry.presentation, binding.city_id, binding.city_revision, binding.build_id, permission_text);
-        let decision = rfd::AsyncMessageDialog::new()
-            .set_parent(&webview.window())
-            .set_title("Run installed City game")
-            .set_description(description)
-            .set_buttons(rfd::MessageButtons::YesNo)
-            .show().await;
-        if decision != rfd::MessageDialogResult::Yes { return Err("game_run_authorization_required"); }
+        let remaining_ms = self.deadline_ms.saturating_sub(now_ms());
+        crate::run_confirm_dialog::confirm(&webview.window(), "Run installed City game", &description, remaining_ms)
+            .await.into_result()?;
         if webview.app_handle().get_webview(&self.city_instance).is_none() { return Err("game_run_mismatch"); }
         if now_ms() >= self.deadline_ms { return Err("game_launch_expired"); }
         Ok(ApprovedInstalledRun { prepared: self, permissions })
