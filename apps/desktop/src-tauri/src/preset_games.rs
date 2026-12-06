@@ -472,7 +472,7 @@ mod tests {
         let launch = json!({"installationId":installation_id,"cityId":city_id,"expectedCityRevision":revision});
         let now = crate::creator_store::now_ms();
         let request_approval = |payload: &Value| crate::city_runtime::prepare_installed_run(&fixture.home, "city-instance", payload, now);
-        let prepare = |payload: &Value| request_approval(payload)?.approve(Some(&["world.read"]));
+        let prepare = |payload: &Value| request_approval(payload)?.approve_for_test(Some(&["world.read"]));
         let foreign = json!({"installationId":installation_id,"cityId":"city-other","expectedCityRevision":revision});
         assert_eq!(prepare(&foreign).err(), Some("city_game_installation_not_found"));
         let stale = json!({"installationId":installation_id,"cityId":city_id,"expectedCityRevision":revision+1});
@@ -482,9 +482,8 @@ mod tests {
         drop(prepare(&launch).unwrap());
         let db = database(&fixture.home).unwrap();
         let run_count = || db.query_row("SELECT COUNT(*) FROM city_game_runs", [], |row| row.get::<_, u64>(0)).unwrap();
-        assert_eq!(request_approval(&launch).unwrap().requested_permissions().unwrap(), vec!["world.read"]);
         for rejected in [None, Some(&[][..]), Some(&["roads.read"][..]), Some(&["world.read", "roads.read"][..])] {
-            assert_eq!(request_approval(&launch).unwrap().approve(rejected).err(), Some("game_run_authorization_required"));
+            assert_eq!(request_approval(&launch).unwrap().approve_for_test(rejected).err(), Some("game_run_authorization_required"));
         }
         assert_eq!(run_count(), 0);
 

@@ -519,7 +519,7 @@ mod tests {
         let now = now_ms();
         let prepared = crate::city_runtime::prepare_installed_run(&home, "city-instance", &launch, now).unwrap();
         database(&home).unwrap().execute("DELETE FROM creator_city_layouts_v2 WHERE city_id=?1", [city_id]).unwrap();
-        assert_eq!(prepared.approve(Some(&["world.read", "roads.read"])).unwrap().activate("city-instance", now).unwrap_err(), "city_game_incompatible");
+        assert_eq!(prepared.approve_for_test(Some(&["world.read", "roads.read"])).unwrap().activate("city-instance", now).unwrap_err(), "city_game_incompatible");
         assert_eq!(crate::city_runtime::prepare_installed_run(&home, "city-instance", &launch, now).err(), Some("city_game_incompatible"));
         assert_eq!(table_count(&home, "city_game_runs"), 0);
         std::fs::remove_dir_all(home).unwrap();
@@ -535,7 +535,7 @@ mod tests {
         let now = now_ms();
         let prepared = crate::city_runtime::prepare_installed_run(&home, "city-instance",
             &json!({"cityId":city_id,"installationId":installed["installationId"],"expectedCityRevision":city["revision"]}), now).unwrap();
-        let mut activated = prepared.approve(Some(&["world.read", "roads.read"])).unwrap().activate("city-instance", now).unwrap();
+        let mut activated = prepared.approve_for_test(Some(&["world.read", "roads.read"])).unwrap().activate("city-instance", now).unwrap();
         let run = activated.run().clone();
         assert!(run.get("grant").is_none());
         let run_id = run["runId"].as_str().unwrap();

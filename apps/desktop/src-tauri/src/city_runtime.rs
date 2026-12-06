@@ -328,13 +328,36 @@ impl Drop for ActivatedInstalledRun {
 }
 
 impl PreparedInstalledRun {
-    pub(crate) fn requested_permissions(&self) -> Result<Vec<String>, &'static str> {
+    fn requested_permissions(&self) -> Result<Vec<String>, &'static str> {
         crate::city_game_install::requested_permissions(&self.sealed.manifest)
     }
 
-    /// Only trusted Host UI may supply the user's decision. An explicit empty
-    /// grant is distinct from cancellation for a build declaring no permissions.
-    pub(crate) fn approve(self, approved: Option<&[&str]>) -> Result<ApprovedInstalledRun, &'static str> {
+    /// Use an OS dialog parented to the authenticated City webview's window.
+    /// No runtime request supplies the approval decision or the dialog text.
+    pub(crate) async fn confirm_in_city(self, webview: &tauri::Webview) -> Result<ApprovedInstalledRun, &'static str> {
+        use tauri::Manager;
+        if webview.label() != self.city_instance { return Err("game_run_mismatch"); }
+        if now_ms() >= self.deadline_ms { return Err("game_launch_expired"); }
+        let permissions = self.requested_permissions()?;
+        let permission_text = if permissions.is_empty() { "No game permissions requested.".to_owned() }
+            else { permissions.join("\n") };
+        let binding = &self.binding;
+        let description = format!("Game: {}\nCity: {}\nCity revision: {}\nBuild: {}\n\nAllow these permissions for this launch?\n{}",
+            binding.game_id, binding.city_id, binding.city_revision, binding.build_id, permission_text);
+        let decision = rfd::AsyncMessageDialog::new()
+            .set_parent(&webview.window())
+            .set_title("Run installed City game")
+            .set_description(description)
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .show().await;
+        if decision != rfd::MessageDialogResult::Yes { return Err("game_run_authorization_required"); }
+        if webview.app_handle().get_webview(&self.city_instance).is_none() { return Err("game_run_mismatch"); }
+        if now_ms() >= self.deadline_ms { return Err("game_launch_expired"); }
+        Ok(ApprovedInstalledRun { prepared: self, permissions })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn approve_for_test(self, approved: Option<&[&str]>) -> Result<ApprovedInstalledRun, &'static str> {
         let approved = approved.ok_or("game_run_authorization_required")?;
         let requested = self.requested_permissions()?;
         if approved.len() != requested.len() || requested.iter().any(|permission| !approved.contains(&permission.as_str())) {
@@ -415,6 +438,7 @@ pub(crate) fn prepare_installed_run(home: &Path, city_instance: &str, payload: &
         params![installation_id,city_id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
     ).optional().map_err(|_| "creator_store_unavailable")?.ok_or("city_game_installation_not_found")?;
     if crate::city_game_install::current_city_revision(&db, city_id)? != city_revision { return Err("creator_city_revision_conflict"); }
+    if !valid_id(&game_id) { return Err("game_manifest_invalid"); }
     let sealed = crate::creator_code_game::load_sealed_build(home, &build_id).map_err(|_| "game_package_integrity_failed")?;
     if sealed.manifest.get("gameId").and_then(Value::as_str) != Some(game_id.as_str()) { return Err("game_package_integrity_failed"); }
     let (compatible, _) = crate::city_game_install::compatibility(&db, &sealed.manifest, city_id, city_revision)?;
