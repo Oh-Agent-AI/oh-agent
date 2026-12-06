@@ -143,6 +143,32 @@ test("V2 session supports fixed-step gameplay and cleans all leases on finish", 
   assert.equal(render.state.disposed, 1);
 });
 
+test("a V2 preview that finishes during onStart reports its outcome and releases leases", async () => {
+  const sceneFake = scene();
+  const activity = coordinator();
+  const render = renderer();
+  const results: Array<{ reason: string; outcome: string | null }> = [];
+  const run = await CodeGameRunV2.start({
+    ...options(),
+    definition: defineGameV2({
+      id: "test.session-v2",
+      setup: (ctx) => {
+        ctx.onStart(async () => { ctx.finish("success", "preview_complete"); });
+      },
+    }),
+    scenePort: sceneFake.port,
+    coordinator: activity.coordinator,
+    createRender: render.factory,
+    onStop: ({ reason, telemetry }) => results.push({ reason, outcome: telemetry.outcome }),
+  });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(run.isDisposed, true);
+  assert.deepEqual(results, [{ reason: "preview_complete", outcome: "success" }]);
+  assert.equal(sceneFake.state.released, 1);
+  assert.equal(activity.state.released, 1);
+  assert.equal(render.state.disposed, 1);
+});
+
 test("V2 session is idempotent by launchId", async () => {
   const first = await CodeGameRunV2.start({ ...options(), scenePort: scene().port, coordinator: coordinator().coordinator, createRender: renderer().factory });
   const second = await CodeGameRunV2.start({ ...options(), scenePort: scene().port, coordinator: coordinator().coordinator, createRender: renderer().factory });

@@ -78,7 +78,9 @@ export class CodeGameRunV2<Visual> {
     CodeGameRunV2.active.delete(this.launchId);
     if (!this.stopNotified) {
       this.stopNotified = true;
-      try { this.onStop?.({ reason, telemetry: this.host.telemetry() }); } catch { /* observers cannot retain resources */ }
+      const telemetry = this.host.telemetry();
+      const reportedReason = reason === "game_finished" ? telemetry.reason ?? reason : reason;
+      try { this.onStop?.({ reason: reportedReason, telemetry }); } catch { /* observers cannot retain resources */ }
     }
   }
 
