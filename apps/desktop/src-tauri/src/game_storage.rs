@@ -116,10 +116,13 @@ fn load(path: &std::path::Path) -> Result<Option<(u64, Value)>, &'static str> {
 }
 
 /// 损坏文档：保留可恢复副本（不静默覆盖，§9），按空作用域继续。
-fn preserve_corrupt(path: &std::path::Path) {
+fn preserve_corrupt(path: &std::path::Path) -> Result<(), &'static str> {
+    // Distinct names prevent two repairs in the same second overwriting the
+    // previous backup. If preservation fails, do not replace the original.
     let backup = path.with_extension(format!("corrupt-{}", std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()));
-    let _ = std::fs::rename(path, &backup);
+        .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()));
+    if backup.exists() { return Err("storage_unavailable"); }
+    std::fs::rename(path, &backup).map_err(|_| "storage_unavailable")
 }
 
 /// 当前 revision：缺失按 0；损坏先备份再按 0（写入自愈路径与 plugin.state 一致）。
@@ -128,7 +131,7 @@ fn current_revision(path: &std::path::Path) -> Result<u64, &'static str> {
         Ok(Some((revision, _))) => Ok(revision),
         Ok(None) => Ok(0),
         Err(_) => {
-            preserve_corrupt(path);
+            preserve_corrupt(path)?;
             Ok(0)
         }
     }
@@ -529,6 +532,13 @@ mod tests {
             json!({"value": {"fresh": true}}))).unwrap();
         assert!(path.parent().unwrap().read_dir().unwrap().any(|entry| entry.unwrap().file_name().to_string_lossy().contains("corrupt-")));
         assert_eq!(handle(true, &home, "plugin.storage.game.get", &base).unwrap()["value"]["fresh"], true);
+        std::fs::write(&path, "damaged again").unwrap();
+        handle(true, &home, "plugin.storage.game.put", &extend(&base, json!({"value": {"fresh": true}}))).unwrap();
+        let backups: Vec<_> = path.parent().unwrap().read_dir().unwrap().map(|entry| entry.unwrap().path())
+            .filter(|entry| entry.file_name().unwrap().to_string_lossy().contains("corrupt-")).collect();
+        assert_eq!(backups.len(), 2);
+        assert!(backups.iter().any(|path| std::fs::read(path).unwrap() == b"not json"));
+        assert!(backups.iter().any(|path| std::fs::read(path).unwrap() == b"damaged again"));
         // 不残留临时文件。
         assert!(!path.parent().unwrap().read_dir().unwrap().any(|entry| entry.unwrap().file_name().to_string_lossy().contains("tmp-")));
         // listKeys 前缀过滤 + 投影说明（键中冒号存储为连字符）。
