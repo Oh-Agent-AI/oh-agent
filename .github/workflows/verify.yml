@@ -14,7 +14,7 @@ name: Verify
 
 on:
   push:
-    branches: [main, "refactor/**", "merge/**"]
+    branches: [main, dev, "refactor/**", "merge/**"]
   pull_request:
   workflow_dispatch:
     inputs:
