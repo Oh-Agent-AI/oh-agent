@@ -259,7 +259,7 @@ impl PreparedInstalledRun {
         if now >= self.deadline_ms { return Err("game_launch_expired"); }
         let binding = self.binding;
         let request = json!({"cityId":binding.city_id,"gameId":binding.game_id,"buildId":binding.build_id});
-        let mut run = start_scoped_run_at(&self.home, city_instance, &request, now, None, Some(&binding))?;
+        let mut run = start_scoped_run_at(&self.home, city_instance, &request, now, None, Some((&binding, &self.sealed.manifest)))?;
         run["contentDigest"] = json!(self.sealed.content_digest);
         Ok(run)
     }
@@ -279,6 +279,8 @@ pub(crate) fn prepare_installed_run(home: &Path, city_instance: &str, payload: &
     if crate::city_game_install::current_city_revision(&db, city_id)? != city_revision { return Err("creator_city_revision_conflict"); }
     let sealed = crate::creator_code_game::load_sealed_build(home, &build_id).map_err(|_| "game_package_integrity_failed")?;
     if sealed.manifest.get("gameId").and_then(Value::as_str) != Some(game_id.as_str()) { return Err("game_package_integrity_failed"); }
+    let (compatible, _) = crate::city_game_install::compatibility(&db, &sealed.manifest, city_id, city_revision)?;
+    if !compatible { return Err("city_game_incompatible"); }
     Ok(PreparedInstalledRun {
         binding: InstalledRunBinding { installation_id: installation_id.to_owned(), city_id: city_id.to_owned(),
             game_id, build_id, city_revision, installation_updated_at_ms: updated_at },
@@ -289,7 +291,7 @@ pub(crate) fn prepare_installed_run(home: &Path, city_instance: &str, payload: &
     })
 }
 
-fn start_scoped_run_at(home: &Path, city_instance: &str, payload: &Value, now: u64, preview_player: Option<String>, installed: Option<&InstalledRunBinding>) -> Result<Value, &'static str> {
+fn start_scoped_run_at(home: &Path, city_instance: &str, payload: &Value, now: u64, preview_player: Option<String>, installed: Option<(&InstalledRunBinding, &Value)>) -> Result<Value, &'static str> {
     let city_id = required(payload, "cityId")?;
     let game_id = required(payload, "gameId")?;
     let build_id = payload.get("buildId").and_then(Value::as_str).filter(|value| valid_id(value));
@@ -303,11 +305,13 @@ fn start_scoped_run_at(home: &Path, city_instance: &str, payload: &Value, now: u
     let player_kind = if is_preview { "preview" } else { "local-profile" };
     let run_id = new_id("game-run")?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_| "creator_store_unavailable")?;
-    if let Some(binding) = installed {
+    if let Some((binding, manifest)) = installed {
         if crate::city_game_install::current_city_revision(&tx, &binding.city_id)? != binding.city_revision { return Err("creator_city_revision_conflict"); }
         let current = tx.query_row("SELECT 1 FROM city_game_installations WHERE installation_id=?1 AND city_id=?2 AND game_id=?3 AND build_id=?4 AND status='installed' AND updated_at_ms=?5",
             params![binding.installation_id,binding.city_id,binding.game_id,binding.build_id,binding.installation_updated_at_ms], |_| Ok(())).optional().map_err(|_| "creator_store_unavailable")?;
         if current.is_none() { return Err("city_game_installation_not_found"); }
+        let (compatible, _) = crate::city_game_install::compatibility(&tx, manifest, &binding.city_id, binding.city_revision)?;
+        if !compatible { return Err("city_game_incompatible"); }
     }
     let player_id = match preview_player { Some(player) => player, None => local_player(&tx, now)? };
     let story_binding = if let Some(story_run_id) = story_run_id {
@@ -319,7 +323,7 @@ fn start_scoped_run_at(home: &Path, city_instance: &str, payload: &Value, now: u
     } else { None };
     tx.execute("INSERT INTO city_game_runs(run_id,city_instance_id,city_id,game_id,player_id,build_id,status,active_slot,created_at_ms,expires_at_ms,installation_id)
         VALUES (?1,?2,?3,?4,?5,?6,'active',?2,?7,?8,?9)",
-        params![run_id,city_instance,city_id,game_id,player_id,build_id,now,now + RUN_TTL_MS,installed.map(|binding| binding.installation_id.as_str())])
+        params![run_id,city_instance,city_id,game_id,player_id,build_id,now,now + RUN_TTL_MS,installed.map(|(binding, _)| binding.installation_id.as_str())])
         .map_err(|error| if matches!(error, rusqlite::Error::SqliteFailure(_, _)) { "game_activity_busy" } else { "creator_store_unavailable" })?;
     if let Some((story_id, story_run_id)) = &story_binding {
         tx.execute("INSERT INTO city_game_story_bindings(run_id,story_id,story_run_id) VALUES (?1,?2,?3)",
@@ -331,7 +335,7 @@ fn start_scoped_run_at(home: &Path, city_instance: &str, payload: &Value, now: u
     else if installed.is_none() { read_clock_at(home, city_id, now)?; }
     let mut result = json!({"runId":run_id,"cityId":city_id,"gameId":game_id,"playerScope":{"playerId":player_id,"kind":player_kind},
         "status":"active","expiresAtMs":now + RUN_TTL_MS});
-    if let Some(binding) = installed { result["installationId"] = json!(binding.installation_id); result["buildId"] = json!(binding.build_id); }
+    if let Some((binding, _)) = installed { result["installationId"] = json!(binding.installation_id); result["buildId"] = json!(binding.build_id); }
     if let Some((story_id, story_run_id)) = story_binding {
         result["storyId"] = json!(story_id);
         result["storyRunId"] = json!(story_run_id);

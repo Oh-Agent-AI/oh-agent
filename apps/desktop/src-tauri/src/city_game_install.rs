@@ -83,10 +83,10 @@ pub(crate) fn current_city_revision(db: &Connection, city_id: &str) -> Result<u6
     Ok(revision)
 }
 
-fn compatibility(db: &Connection, manifest: &Value, city_id: &str) -> Result<(bool, Vec<String>), &'static str> {
+pub(crate) fn compatibility(db: &Connection, manifest: &Value, city_id: &str, revision: u64) -> Result<(bool, Vec<String>), &'static str> {
     let required = manifest.get("world").and_then(Value::as_object).and_then(|world| world.get("requiredCapabilities"))
         .and_then(Value::as_array).ok_or("game_manifest_invalid")?;
-    let snapshot = db.query_row("SELECT snapshot_json FROM creator_city_layouts_v2 WHERE city_id=?1 ORDER BY city_revision DESC LIMIT 1", [city_id],
+    let snapshot = db.query_row("SELECT snapshot_json FROM creator_city_layouts_v2 WHERE city_id=?1 AND city_revision=?2", params![city_id,revision],
         |row| row.get::<_, String>(0)).optional().map_err(|_| "creator_store_unavailable")?;
     let anchors = snapshot.as_deref().and_then(|raw| serde_json::from_str::<Value>(raw).ok())
         .and_then(|snapshot| snapshot.get("layout").and_then(Value::as_object).and_then(|layout| layout.get("anchors")).and_then(Value::as_array).cloned())
@@ -125,7 +125,7 @@ pub(crate) fn preview(home: &Path, payload: &Value) -> Result<Value, &'static st
     let manifest = crate::creator_code_game::sealed_build_manifest(home, build_id)?;
     let game_id = manifest.get("gameId").and_then(Value::as_str).ok_or("game_manifest_invalid")?;
     if current_city_revision(&tx, city_id)? != revision { return Err("city_install_revision_conflict"); }
-    let (can_install, diagnostics) = compatibility(&tx, &manifest, city_id)?;
+    let (can_install, diagnostics) = compatibility(&tx, &manifest, city_id, revision)?;
     let existing = tx.query_row("SELECT installation_id,build_id,updated_at_ms FROM city_game_installations WHERE city_id=?1 AND game_id=?2", [city_id,game_id],
         |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,u64>(2)?))).optional().map_err(|_| "creator_store_unavailable")?;
     let current_build = existing.as_ref().map(|(_, build, _)| build.as_str());
@@ -180,7 +180,7 @@ pub(crate) fn commit(home: &Path, payload: &Value) -> Result<Value, &'static str
     let manifest = crate::creator_code_game::sealed_build_manifest(home, &build_id)?;
     let game_id = manifest.get("gameId").and_then(Value::as_str).ok_or("game_manifest_invalid")?;
     if current_city_revision(&tx, &city_id)? != expected_revision { return Err("city_install_revision_conflict"); }
-    let (compatible, _) = compatibility(&tx, &manifest, &city_id)?;
+    let (compatible, _) = compatibility(&tx, &manifest, &city_id, expected_revision)?;
     if !compatible { return Err("city_game_incompatible"); }
     let existing = tx.query_row("SELECT installation_id,build_id,updated_at_ms FROM city_game_installations WHERE city_id=?1 AND game_id=?2", [&city_id, game_id],
         |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,u64>(2)?))).optional().map_err(|_| "creator_store_unavailable")?;
@@ -477,6 +477,9 @@ mod tests {
         let commit_request = json!({"previewId":checked["previewId"],"operationId":"revision-commit"});
         assert_eq!(commit(&home, &commit_request).unwrap_err(), "city_install_revision_conflict");
         assert_eq!(preview(&home, &request).unwrap(), checked);
+        let newer = preview(&home, &install_request(&build_id, &document, "newer-revision-preview")).unwrap();
+        assert_eq!(newer["canInstall"], false);
+        assert_eq!(newer["diagnostics"][0]["code"], "city_capability_missing:roads.read");
         assert_eq!(table_count(&home, "city_game_installations"), 0);
         let db = database(&home).unwrap();
         let status: String = db.query_row("SELECT status FROM city_game_install_previews WHERE preview_id=?1", [checked["previewId"].as_str().unwrap()], |row| row.get(0)).unwrap();
@@ -485,6 +488,23 @@ mod tests {
         assert_eq!(commit_receipts, 0);
         drop(db);
         std::fs::remove_dir_all(home).ok();
+    }
+
+    #[test]
+    fn installed_run_requires_a_compatible_layout_at_preparation_and_activation() {
+        let home = std::env::temp_dir().join(crate::creator_store::new_id("city-install-layout-").unwrap());
+        let build_id = write_build(&home, "community.install-test", "1.0.0");
+        let city = create_install_city(&home, "Install City", "city-create");
+        let city_id = city["cityId"].as_str().unwrap();
+        let installed = install(&home, &build_id, &city, "install");
+        let launch = json!({"cityId":city_id,"installationId":installed["installationId"],"expectedCityRevision":city["revision"]});
+        let now = now_ms();
+        let prepared = crate::city_runtime::prepare_installed_run(&home, "city-instance", &launch, now).unwrap();
+        database(&home).unwrap().execute("DELETE FROM creator_city_layouts_v2 WHERE city_id=?1", [city_id]).unwrap();
+        assert_eq!(prepared.activate("city-instance", now).unwrap_err(), "city_game_incompatible");
+        assert_eq!(crate::city_runtime::prepare_installed_run(&home, "city-instance", &launch, now).err(), Some("city_game_incompatible"));
+        assert_eq!(table_count(&home, "city_game_runs"), 0);
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
