@@ -103,19 +103,22 @@ export class RaceMission {
 
   /**
    * 一个物理步：推进任务时钟并做穿环/超时判定。
-   * teleport=true（碰撞温和重置产生的瞬移）不参与穿环检测（§7.2）。
+   * teleport=true 不参与穿环检测。发生碰撞时，impactTime 是原始飞行段
+   * 中的碰撞比例，只计入撞击前实际穿过的环，任务时钟仍只推进一次。
    */
-  step(prev: Vec3, next: Vec3, dtMs: number, teleport = false): RaceStepEvent[] {
+  step(prev: Vec3, next: Vec3, dtMs: number, teleport = false, impactTime?: number): RaceStepEvent[] {
     if (this.status !== "racing") return [];
     this.protectionRemainingMs = Math.max(0, this.protectionRemainingMs - dtMs);
     const events: RaceStepEvent[] = [];
     if (!teleport) {
+      let previousCrossingTime = 0;
       // 同一步可能跨多个相邻环：按交点时间升序处理（帧率无关）。
       for (let guard = 0; guard < this.course.rings.length; guard += 1) {
         // 2026-10-09：安全半径减半（planeRadius * 0.5）——全值时环半径 8.2 减 2.4
         // 只剩 5.8 有效区，视觉上穿了环但判定说擦边不算。
         const crossing = ringCrossing(this.course.rings[this.targetIndex], prev, next, this.params.planeRadius * 0.5);
-        if (!crossing) break;
+        if (!crossing || crossing.t < previousCrossingTime || (impactTime !== undefined && crossing.t >= impactTime)) break;
+        previousCrossingTime = crossing.t;
         this.progress += 1;
         events.push({ type: "ring-passed", index: this.targetIndex, progress: this.progress });
         if (this.targetIndex === this.course.rings.length - 1) {

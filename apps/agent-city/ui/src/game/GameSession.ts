@@ -667,7 +667,6 @@ export class GameSession {
     if (!sim || !params || !world) return;
     const next = stepFlight(sim, input, FIXED_DT, params);
     const hit = sweepFlight(world, sim, next, params.planeRadius);
-    let teleported = false;
     if (hit) {
       // 温和重置（§6.3）：回到最近安全点、减速、短反馈；任务侧记罚时。
       this.collisions += 1;
@@ -680,7 +679,6 @@ export class GameSession {
       this.sim = { ...sim, x: safe.x, y: safe.y, z: safe.z, speed: Math.max(params.minSpeed, sim.speed * 0.4), verticalSpeed: 0, turnRate: 0, bank: 0 };
       this.prevSim = this.sim;
       this.lastSafe = { ...safe };
-      teleported = true;
     } else {
       this.prevSim = sim;
       this.sim = next;
@@ -691,31 +689,14 @@ export class GameSession {
       const distance = Math.hypot(next.x - world.bounds.centerX, next.z - world.bounds.centerZ);
       this.softOutside = distance > world.bounds.softRadius;
     }
-    if (this.mission) {
-      // 穿环检测优先用碰撞前的真实飞行段（sim→next）；碰撞瞬移（sim→safe）跳过。
-      // 2026-10-09 修复：环放在建筑旁（v2 路线），穿环同时擦楼会触发碰撞瞬移，
-      // 旧实现 teleported=true 直接跳过环检测——用户穿过了环但没反应。
-      if (teleported) {
-        // 先用真实飞行段检测穿环（飞到碰撞点为止的路径可能穿过环）。
-        for (const event of this.mission.step(sim, next, FIXED_DT * 1000, false)) {
-          if (event.type === "finished") { this.finishRace(event.result); return; }
-          else if (event.type === "failed") { this.finishRace(event.result); return; }
-          else if (event.type === "ring-passed") this.sfx.ringPass();
-        }
-        // 推进任务时钟（不重复穿环检测——位置已瞬移回安全点）。
-        for (const event of this.mission.step(this.sim, this.sim, FIXED_DT * 1000, true)) {
-          if (event.type === "failed") this.finishRace(event.result);
-        }
-      } else {
-        for (const event of this.mission.step(sim, this.sim, FIXED_DT * 1000, false)) {
-          if (event.type === "finished") this.finishRace(event.result);
-          else if (event.type === "failed") this.finishRace(event.result);
-          else {
-            if (event.type === "ring-passed") this.sfx.ringPass();
-            this.emit(true);
-          }
-        }
+    // The reset to lastSafe is presentation and recovery, never race traversal.
+    for (const event of this.mission?.step(sim, next, FIXED_DT * 1000, false, hit?.t) ?? []) {
+      if (event.type === "finished" || event.type === "failed") {
+        this.finishRace(event.result);
+        return;
       }
+      if (event.type === "ring-passed") this.sfx.ringPass();
+      this.emit(true);
     }
     if (this.creator && !this.creatorFinished) {
       // 门触发用的是米制世界的真实航迹（含高度），与驾驶同一条共享触发路径。

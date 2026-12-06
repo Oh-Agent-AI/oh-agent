@@ -3,7 +3,7 @@
   "kind": "builtin-games-registry",
   "generatedBy": "scripts/build-builtin-games-registry.mjs",
   "digestFormat": "city-sdk canonical sha256 (packages/city-game-sdk/scripts/buildArtifact.ts: canonicalJson + sha256:<hex>)",
-  "registryDigest": "sha256:a6cd34269f44840aff65fe1a80a6861e0e9d7f80c9f1158704694d044799a41b",
+  "registryDigest": "sha256:3ad870cbd2f9f8566a900781c1d13b7ec9cc8f9c6cf84dbffa78774eb7cf96fd",
   "entries": [
     {
       "gameId": "community.hello-city",
@@ -327,15 +327,15 @@
           ]
         }
       },
-      "buildId": "92723c36b5e69de88a81b4cd1d621ee60b6beeb46027e8b42c5dae2d0fbbf163",
-      "bundlePath": "games/miami-flight/dist/92723c36b5e69de88a81b4cd1d621ee60b6beeb46027e8b42c5dae2d0fbbf163/game.js",
-      "bundleDigest": "sha256:a555854cbe16c84a093e7a395350009d8358fcb248b596ff263124498d59919e",
-      "sourceMapDigest": "sha256:6c3ca4d8b354405b1c32b0f34767e01939db99b3468d05d3ba3ef0a78797e9ae",
+      "buildId": "d3d093579313a064badbda445262359ffa9933967acccf3421c5ee9e840beb6d",
+      "bundlePath": "games/miami-flight/dist/d3d093579313a064badbda445262359ffa9933967acccf3421c5ee9e840beb6d/game.js",
+      "bundleDigest": "sha256:fa6f0febb72d8a3318f84e87d770fa2cfbe476c73f9833bf685f6530fc647474",
+      "sourceMapDigest": "sha256:e145aae18aae2d228e26565e46c14ba92125a66f210d12a73ff3fa68f4b05ea4",
       "manifestDigest": "sha256:4d779b87688e014c1e3b871dd350137875622ce284d982cb0b71dc10e56b4e10",
-      "contentDigest": "sha256:bfa2990f6e9ff7fa421d63d15051b1b0730f5fc906622f105fe4c9913fbc0970",
+      "contentDigest": "sha256:ab7d546f62e0bd3ba0f7117b97959f6f2d7f0cdf8b93961242c8822db515150f",
       "assetDigests": {},
-      "byteLength": 39436,
-      "sourceRevision": "sha256:22a410749dbc19aa1c3fd31d2343268d9fedbc9115f2ca6c794e636be744f868",
+      "byteLength": 39714,
+      "sourceRevision": "sha256:8c0c0722c207c85b5df7708ba2766e594aff775e3fa2a9081306af20828fa12b",
       "sdkVersion": "0.1.0",
       "toolchainVersion": "esbuild@0.25.12;typescript@7.0.2;target=es2022;format=esm;platform=browser",
       "sealed": true,

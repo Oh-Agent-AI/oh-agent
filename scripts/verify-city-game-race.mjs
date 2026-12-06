@@ -194,6 +194,25 @@ const params10 = flightParamsFor(350);
   mission.step({ x: -5, y: 100, z: 0 }, { x: 5, y: 100, z: 0 }, 16.67, true);
   assert.equal(mission.snapshot().progress, 0, "瞬移步不判穿环");
 }
+{
+  const first = { ...RING, x: 0 };
+  const second = { ...RING, x: 4 };
+  const mission = new RaceMission(courseOf([first, second]), params10);
+  mission.tickCountdown(COUNTDOWN_MS);
+  mission.onCollision();
+  mission.step({ x: -2, y: 100, z: 0 }, { x: 8, y: 100, z: 0 }, 20, false, 0.4);
+  assert.equal(mission.snapshot().progress, 1, "只计撞击前实际穿过的环");
+  assert.equal(mission.snapshot().elapsedMs, 20, "碰撞恢复不能重复推进同一帧的计时");
+  assert.equal(mission.snapshot().penaltyMs, COLLISION_PENALTY_MS);
+  const events = mission.step({ x: 2, y: 100, z: 0 }, { x: 6, y: 100, z: 0 }, 20);
+  assert.equal(events.find(event => event.type === "finished")?.result.elapsedMs, 30);
+}
+{
+  const mission = new RaceMission(courseOf([{ ...RING, x: 4 }, { ...RING, x: 0 }]), params10);
+  mission.tickCountdown(COUNTDOWN_MS);
+  mission.step({ x: -2, y: 100, z: 0 }, { x: 8, y: 100, z: 0 }, 20);
+  assert.equal(mission.snapshot().progress, 1, "同帧中先越序穿过的环不补计");
+}
 
 // ── 3) 计时与罚时 ──
 {

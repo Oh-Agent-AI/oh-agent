@@ -110,7 +110,7 @@ export const CREATOR_CODE_TEMPLATES_V1: readonly CreatorCodeTemplateV1[] = [
       "physics"
     ],
     "source": {
-      "digest": "sha256:3ffdbaca8a65daac49e6ba70f494000fe46d10091b246549b8f73de9262cd54c",
+      "digest": "sha256:8855c010f4458f32e418ebc3b22191e28e52949634ce06d5e038f921bff407d4",
       "entry": "games/miami-flight"
     },
     "compatibility": {
