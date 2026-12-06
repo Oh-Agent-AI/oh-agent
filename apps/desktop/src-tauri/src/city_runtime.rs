@@ -250,10 +250,17 @@ pub(crate) struct PreparedInstalledRun {
     sealed: crate::creator_code_game::SealedBuild,
 }
 
+/// Owns the one-shot preparation and the exact permissions approved for it.
+pub(crate) struct ApprovedInstalledRun {
+    prepared: PreparedInstalledRun,
+    permissions: Vec<String>,
+}
+
 /// The activated run retains the exact verified bytes; a runner must consume
 /// this snapshot rather than reopening the mutable build directory.
 pub(crate) struct ActivatedInstalledRun {
     run: Value,
+    grant: Option<Value>,
     sealed: crate::creator_code_game::SealedBuild,
     home: std::path::PathBuf,
     city_instance: String,
@@ -268,17 +275,32 @@ impl std::fmt::Debug for ActivatedInstalledRun {
 
 impl ActivatedInstalledRun {
     pub(crate) fn run(&self) -> &Value { &self.run }
+    /// One-shot handoff to a runner authenticated by the caller.
+    pub(crate) fn take_grant(&mut self, city_instance: &str, run_id: &str, now: u64) -> Result<Value, &'static str> {
+        let mut db = database(&self.home)?;
+        let tx = db.transaction().map_err(|_| "creator_store_unavailable")?;
+        self.check_active_binding(&tx, city_instance, run_id, now)?;
+        tx.commit().map_err(|_| "creator_store_unavailable")?;
+        self.grant.take().ok_or("game_run_authorization_required")
+    }
 
     /// Internal reader for the Host that owns this handle. The caller must
     /// authenticate the isolated runner before handing it any returned bytes.
     pub(crate) fn read_chunk(&self, city_instance: &str, run_id: &str, path: &str, offset: u64, now: u64) -> Result<Value, &'static str> {
+        let mut db = database(&self.home)?;
+        let tx = db.transaction().map_err(|_| "creator_store_unavailable")?;
+        self.check_active_binding(&tx, city_instance, run_id, now)?;
+        let chunk = crate::creator_code_game::read_snapshot_chunk(&self.sealed.bundle, &self.sealed.assets, path, offset)?;
+        tx.commit().map_err(|_| "creator_store_unavailable")?;
+        Ok(chunk)
+    }
+
+    fn check_active_binding(&self, db: &Connection, city_instance: &str, run_id: &str, now: u64) -> Result<(), &'static str> {
         if self.city_instance != city_instance || self.run["runId"].as_str() != Some(run_id) {
             return Err("game_run_mismatch");
         }
         if self.closed { return Err("game_run_cancelled"); }
-        let mut db = database(&self.home)?;
-        let tx = db.transaction().map_err(|_| "creator_store_unavailable")?;
-        let identity = active_installed_run(&tx, city_instance, run_id, now)?;
+        let identity = active_installed_run(db, city_instance, run_id, now)?;
         if self.run["installationId"].as_str() != Some(identity.installation_id.as_str())
             || self.run["cityId"].as_str() != Some(identity.city_id.as_str())
             || self.run["cityRevision"].as_u64() != Some(identity.city_revision)
@@ -287,9 +309,7 @@ impl ActivatedInstalledRun {
             || self.run["playerScope"]["playerId"].as_str() != Some(identity.player_id.as_str()) {
             return Err("game_run_mismatch");
         }
-        let chunk = crate::creator_code_game::read_snapshot_chunk(&self.sealed.bundle, &self.sealed.assets, path, offset)?;
-        tx.commit().map_err(|_| "creator_store_unavailable")?;
-        Ok(chunk)
+        Ok(())
     }
 
     /// Explicit stop reports durable errors and may be retried.
@@ -308,21 +328,41 @@ impl Drop for ActivatedInstalledRun {
 }
 
 impl PreparedInstalledRun {
+    pub(crate) fn requested_permissions(&self) -> Result<Vec<String>, &'static str> {
+        crate::city_game_install::requested_permissions(&self.sealed.manifest)
+    }
+
+    /// Only trusted Host UI may supply the user's decision. An explicit empty
+    /// grant is distinct from cancellation for a build declaring no permissions.
+    pub(crate) fn approve(self, approved: Option<&[&str]>) -> Result<ApprovedInstalledRun, &'static str> {
+        let approved = approved.ok_or("game_run_authorization_required")?;
+        let requested = self.requested_permissions()?;
+        if approved.len() != requested.len() || requested.iter().any(|permission| !approved.contains(&permission.as_str())) {
+            return Err("game_run_authorization_required");
+        }
+        Ok(ApprovedInstalledRun { prepared: self, permissions: requested })
+    }
+}
+
+impl ApprovedInstalledRun {
     pub(crate) fn sealed(&self) -> &crate::creator_code_game::SealedBuild {
-        &self.sealed
+        &self.prepared.sealed
     }
 
     /// The trusted runner calls this after setup. Dropping a preparation on
     /// cancellation or setup failure leaves no run row or active slot.
     pub(crate) fn activate(self, city_instance: &str, now: u64) -> Result<ActivatedInstalledRun, &'static str> {
-        if self.city_instance != city_instance { return Err("game_run_mismatch"); }
-        if now >= self.deadline_ms { return Err("game_launch_expired"); }
-        let binding = self.binding;
+        let Self { prepared, permissions } = self;
+        if prepared.city_instance != city_instance { return Err("game_run_mismatch"); }
+        if now >= prepared.deadline_ms { return Err("game_launch_expired"); }
+        let binding = prepared.binding;
         let request = json!({"cityId":binding.city_id,"gameId":binding.game_id,"buildId":binding.build_id});
-        let mut run = start_scoped_run_at(&self.home, city_instance, &request, now, None, Some((&binding, &self.sealed.manifest)))?;
+        let mut run = start_scoped_run_at(&prepared.home, city_instance, &request, now, None, Some((&binding, &prepared.sealed.manifest)))?;
         run["cityRevision"] = json!(binding.city_revision);
-        run["contentDigest"] = json!(self.sealed.content_digest);
-        Ok(ActivatedInstalledRun { run, sealed: self.sealed, home: self.home, city_instance: self.city_instance, closed: false })
+        run["contentDigest"] = json!(prepared.sealed.content_digest);
+        let grant = json!({"installationId":binding.installation_id,"runId":run["runId"],"playerScope":run["playerScope"],
+            "grantedPermissions":permissions,"status":"active"});
+        Ok(ActivatedInstalledRun { run, grant: Some(grant), sealed: prepared.sealed, home: prepared.home, city_instance: prepared.city_instance, closed: false })
     }
 }
 

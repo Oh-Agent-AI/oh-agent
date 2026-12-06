@@ -57,7 +57,7 @@ fn flag(request: &Value, key: &str) -> Result<bool, &'static str> {
     match request.get(key) { None => Ok(false), Some(value) => value.as_bool().ok_or("game_argument_invalid") }
 }
 
-fn requested_permissions(manifest: &Value) -> Result<Vec<String>, &'static str> {
+pub(crate) fn requested_permissions(manifest: &Value) -> Result<Vec<String>, &'static str> {
     let permissions = manifest.get("permissions").and_then(Value::as_array).ok_or("game_manifest_invalid")?;
     if permissions.len() > 64 { return Err("game_manifest_invalid"); }
     let mut result = Vec::with_capacity(permissions.len());
@@ -519,7 +519,7 @@ mod tests {
         let now = now_ms();
         let prepared = crate::city_runtime::prepare_installed_run(&home, "city-instance", &launch, now).unwrap();
         database(&home).unwrap().execute("DELETE FROM creator_city_layouts_v2 WHERE city_id=?1", [city_id]).unwrap();
-        assert_eq!(prepared.activate("city-instance", now).unwrap_err(), "city_game_incompatible");
+        assert_eq!(prepared.approve(Some(&["world.read", "roads.read"])).unwrap().activate("city-instance", now).unwrap_err(), "city_game_incompatible");
         assert_eq!(crate::city_runtime::prepare_installed_run(&home, "city-instance", &launch, now).err(), Some("city_game_incompatible"));
         assert_eq!(table_count(&home, "city_game_runs"), 0);
         std::fs::remove_dir_all(home).unwrap();
@@ -535,9 +535,17 @@ mod tests {
         let now = now_ms();
         let prepared = crate::city_runtime::prepare_installed_run(&home, "city-instance",
             &json!({"cityId":city_id,"installationId":installed["installationId"],"expectedCityRevision":city["revision"]}), now).unwrap();
-        let activated = prepared.activate("city-instance", now).unwrap();
-        let run = activated.run();
+        let mut activated = prepared.approve(Some(&["world.read", "roads.read"])).unwrap().activate("city-instance", now).unwrap();
+        let run = activated.run().clone();
         assert!(run.get("grant").is_none());
+        let run_id = run["runId"].as_str().unwrap();
+        assert_eq!(activated.take_grant("other-instance", run_id, now).unwrap_err(), "game_run_mismatch");
+        let grant = activated.take_grant("city-instance", run_id, now).unwrap();
+        assert_eq!(activated.take_grant("city-instance", run_id, now).unwrap_err(), "game_run_authorization_required");
+        assert_eq!(grant["installationId"], installed["installationId"]);
+        assert_eq!(grant["runId"], run["runId"]);
+        assert_eq!(grant["playerScope"], run["playerScope"]);
+        assert_eq!(grant["grantedPermissions"], json!(["world.read", "roads.read"]));
 
         // F3：Run 状态轮询是运行期生命周期信令的 Host 半。
         let read = crate::creator_projects::dispatch_city_runtime(&home, "city-instance",
@@ -567,6 +575,7 @@ mod tests {
         let after = crate::creator_projects::dispatch_city_runtime(&home, "city-instance",
             "city.game.run.read", &json!({"runId":run["runId"]})).unwrap();
         assert_eq!(after["status"], "stopped");
+        assert_eq!(activated.take_grant("city-instance", run_id, now).unwrap_err(), "game_run_cancelled");
         assert_eq!(crate::creator_projects::dispatch_city_runtime(&home, "city-instance",
             "city.game.run.bytes", &json!({"runId":run["runId"],"path":"game.js","offset":0})).unwrap_err(), "game_run_authorization_required");
         drop(activated);
