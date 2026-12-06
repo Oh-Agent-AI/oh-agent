@@ -312,3 +312,25 @@ test("V2 disposes a renderer that resolves after the preparation deadline", asyn
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(render.state.disposed, 1);
 });
+
+test("V2 session passes an injected storage port only through the permission gate", async () => {
+  const base = options();
+  const game = { ...base.manifest, permissions: [...base.manifest.permissions, "storage.game" as const] };
+  const grant = { ...base.grant, runId: "storage-session", grantedPermissions: game.permissions };
+  let read!: () => Promise<unknown>;
+  let calls = 0;
+  const sceneFake = scene(), activity = coordinator(), render = renderer();
+  const run = await CodeGameRunV2.start({ ...base, launchId: grant.runId, manifest: game, grant,
+    access: createGameAccessV1(game, ["world.snapshot"], grant),
+    definition: defineGameV2({ id: game.gameId, setup(ctx) { read = () => ctx.storage!.get("profile:v1"); } }),
+    storage: {
+      get: async <T>(_key: string) => { calls++; return { value: null as T | null, revision: "0" }; },
+      compareAndSet: async () => ({ revision: "1" }),
+      delete: async () => undefined,
+    }, scenePort: sceneFake.port, coordinator: activity.coordinator, createRender: render.factory });
+  assert.deepEqual(await read(), { value: null, revision: "0" });
+  assert.equal(calls, 1);
+  await run.stop();
+  await assert.rejects(read, /cancelled/);
+  assert.equal(calls, 1);
+});

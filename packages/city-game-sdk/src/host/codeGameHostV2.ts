@@ -2,7 +2,7 @@ import type {
   PlayerScopeV1,
   RoadEdgeDtoV2,
 } from "@oh-agent/city-sdk/contracts";
-import { defineGameV2, type DialogueAPIV1, type GameAbortSignalV1, type GameContextV2, type GameDefinitionV2, type StoryEventAPIV1, type WorldAPIV2 } from "../api/v2";
+import { defineGameV2, type DialogueAPIV1, type GameAbortSignalV1, type GameContextV2, type GameDefinitionV2, type GameStorageAPIV1, type StoryEventAPIV1, type WorldAPIV2 } from "../api/v2";
 import type { GameContextV1, WorldAnchorV1, WorldBoundsV1 } from "../api/types";
 import { evaluateGameInvocation, type GameAccessV1, type HostGrantV1 } from "../protocol/access";
 import { GameSdkError } from "../protocol/errors";
@@ -30,6 +30,7 @@ export type CodeGameHostOptionsV2 = Readonly<{
   cleanupTimeoutMs?: number;
   story?: StoryEventAPIV1;
   dialogue?: DialogueAPIV1;
+  storage?: GameStorageAPIV1;
 }>;
 
 export class CodeGameHostV2 {
@@ -191,6 +192,26 @@ export class CodeGameHostV2 {
     const world = grantCheckedWorld(this.options.world, (permission) => this.checkPermission(permission, "world"));
     const story = this.options.story;
     const dialogue = this.options.dialogue;
+    const storage = this.options.storage;
+    const checkedStorage: GameStorageAPIV1 | undefined = storage ? {
+      get: async <T>(key: string) => {
+        this.checkPermission("storage.game");
+        const result = await storage.get<T>(key);
+        this.checkPermission("storage.game");
+        return result;
+      },
+      compareAndSet: async <T>(input: Parameters<GameStorageAPIV1["compareAndSet"]>[0] & { value: T }) => {
+        this.checkPermission("storage.game");
+        const result = await storage.compareAndSet(input);
+        this.checkPermission("storage.game");
+        return result;
+      },
+      delete: async (input) => {
+        this.checkPermission("storage.game");
+        await storage.delete(input);
+        this.checkPermission("storage.game");
+      },
+    } : undefined;
     const checkedDialogue: DialogueAPIV1 | undefined = dialogue ? {
       open: async (input) => {
         this.checkPermission("ui.dialogue");
@@ -239,6 +260,7 @@ export class CodeGameHostV2 {
         };
       },
       ...(checkedDialogue ? { dialogue: checkedDialogue } : {}),
+      ...(checkedStorage ? { storage: checkedStorage } : {}),
       ...(checkedStory ? { story: checkedStory } : {}),
     }) as GameContextV2;
   }
