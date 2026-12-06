@@ -84,6 +84,8 @@ export function AgentWorkspace(props: Readonly<{
     {taskController.connectionError && <p className="agent-connection-note" role="alert">连接异常：{taskController.connectionError}。请检查连接后重试。</p>}
     {agentCommit && <AgentDecisionCard title="确认外部 Agent 修改">
         <p>{agentCommit.proposal.summary}</p>{agentCommit.proposal.details.length > 0 && <ul>{agentCommit.proposal.details.map((detail, index) => <li key={index}>{detail}</li>)}</ul>}<details><summary>查看真实差异与修改内容</summary><pre className="agent-proposal-content">{agentCommit.proposal.changes}</pre></details><p className="muted">项目 {agentCommit.projectId}。{agentCommit.proposal.requiresCityPreview ? !agentCityPreview ? "无法显示该城市修改：请打开对应项目、等待基准布局就绪，并将单个城市补丁单独预览。" : agentPreviewStatus?.context !== agentCityPreview || agentPreviewStatus.status === "loading" ? "正在准备三维临时预览。" : agentPreviewStatus.status === "failed" ? "预览失败或包含失效项，不能保存。" : "基准路网已匹配，三维临时预览已显示；确认后才会保存。" : "此修改尚未提供三维预览，确认后才会保存。"}</p>
+        {project?.projectId !== agentCommit.projectId && <p className="muted">请先打开此修改所属的项目，再确认保存。</p>}
+        {project?.projectId === agentCommit.projectId && project.revision !== agentCommit.expectedRevision && <p className="muted">项目版本已变化，请重新预览修改后再确认。</p>}
         <div className="actions"><button disabled={busy || project?.projectId !== agentCommit.projectId || project.revision !== agentCommit.expectedRevision || (agentCommit.proposal.requiresCityPreview && (!agentCityPreview || agentPreviewStatus?.context !== agentCityPreview || agentPreviewStatus.status !== "ready"))} onClick={() => onResolve(true)}>确认保存</button><button className="secondary" disabled={busy} onClick={() => onResolve(false)}>取消</button></div>
     </AgentDecisionCard>}
 

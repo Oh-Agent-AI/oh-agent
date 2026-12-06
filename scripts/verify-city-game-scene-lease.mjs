@@ -80,6 +80,7 @@ const selection = { vehicle: "plane", activity: "practice" };
   assert.equal(second.status, "ready");
   pending.resolve({ status: "ready", capture: { revision: "late", snapshot: {}, isCurrent: () => true, release: () => { state.capturesReleased++; } } });
   assert.equal((await first).status, "cancelled");
+  assert.equal(state.capturesReleased, 1, "late capture is released exactly once before current lease cleanup");
   if (second.status === "ready") second.lease.release();
   assert.equal(state.capturesReleased, 2, "both late and current static pins release");
   assert.equal(state.restores, 1, "cancelled preparing lease does not restore over the next lease");

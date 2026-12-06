@@ -4,7 +4,25 @@
  */
 export type GameLocale = "zh-Hans" | "en";
 
+export function spawnCandidateProgress(completed: number, limit: number, locale: GameLocale): string {
+  return locale === "en" ? `Checked ${completed} / ${limit} candidate locations` : `已检查 ${completed} / ${limit} 个候选位置`;
+}
+
 const ENGLISH: Record<string, string> = {
+  "区域寻宝": "Zone treasure hunt",
+  "寻宝完成": "Treasure hunt complete",
+  "小游戏": "Mini-game",
+  "小游戏运行出错": "Mini-game error",
+  "寻宝准备就绪": "Treasure hunt ready",
+  "驾驶穿过三个区域，收集全部目标即可完成。": "Drive through three zones and collect all targets to finish.",
+  "按游戏目标完成已发布小游戏。": "Complete the published mini-game's objectives.",
+  "寻宝": "Treasure hunt",
+  "试玩通过！": "Playtest passed!",
+  "试玩未通过": "Playtest failed",
+  "结果由发布玩法自身的规则判定，已随证据一起回传给 Creator Studio。": "The published game's rules determined the result, which was sent to Creator Studio with the evidence.",
+  "通过": "Passed",
+  "原因": "Reason",
+  "Creator 试玩": "Creator playtest",
   "选择战斗规则": "Choose battle rules",
   "机甲战棋 1.5 使用逐台行动与即时结算。": "Mecha tactics 1.5 resolves each mech action immediately.",
   "机甲战棋 1.5 使用逐台行动与即时结算；经典模式仍可用于兼容的远程对局。": "Mecha tactics 1.5 resolves each mech's move and action immediately. Classic mode remains available for compatible remote matches.",
@@ -734,6 +752,12 @@ export function planFaultText(
 export function gameText(text: string, locale: GameLocale): string {
   if (locale !== "en") return text;
   const translated = ENGLISH[text];
+  if (translated) return translated;
+  const activity = /^(.*?) · (准备就绪|完成|未完成)$/.exec(text);
+  if (activity) {
+    const state = { "准备就绪": "Ready", "完成": "Complete", "未完成": "Incomplete" }[activity[2]];
+    return `${ENGLISH[activity[1]] ?? activity[1]} · ${state}`;
+  }
   // Keep dynamic error/reason text inspectable when a new source phrase has no
   // translation yet; make the missing translation explicit without dropping it.
   return translated ?? (/\p{Script=Han}/u.test(text) ? `Translation unavailable: ${text}` : text);

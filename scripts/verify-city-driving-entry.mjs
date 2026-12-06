@@ -209,6 +209,10 @@ for (const vtol of [false,true]) {
   const spawn = m.diagnosticSpawn(road, regions, environment, { x: 190, z: 0 });
   assert.ok(spawn, "a safe pose near the entrance exists");
   assert.ok(Math.hypot(spawn.x - 190, spawn.z) <= 40, "long road search must consider the point nearest the entrance");
+  const reverse = m.diagnosticSpawn(road, regions, environment, { x: 0, z: 0, target: { x: -50, z: 0 } });
+  const forward = m.diagnosticSpawn(road, regions, environment, { x: 0, z: 0, target: { x: 50, z: 0 } });
+  assert.ok(reverse && Math.cos(reverse.heading) < -0.99, "target behind the road axis selects the reverse heading");
+  assert.ok(forward && Math.cos(forward.heading) > 0.99, "target ahead selects the forward heading");
 }
 console.log("Driving entry: paused start, resume/pause/exit, stale-world paths, diagnostic placement, blocked-spawn refusal, and directional clearance passed.");
 

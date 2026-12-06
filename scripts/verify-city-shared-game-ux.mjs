@@ -48,10 +48,15 @@ for (const [speed, expected] of [[0, 0], [13, 93.6], [-13, 93.6]]) {
 }
 const englishKeys = new Set([...copy.matchAll(/^\s*"([^\"]+)"\s*:/gm)].map((match) => match[1]));
 for (const source of [hud, flightHud]) {
-  for (const [, text] of source.matchAll(/"([^"\n]*\p{Script=Han}[^"\n]*)"/gu)) {
+  for (const [, text] of source.matchAll(/"([^"`\n]*\p{Script=Han}[^"`\n]*)"/gu)) {
     assert.ok(englishKeys.has(text), `English translation missing for ${text}`);
   }
 }
-const { gameText } = await loadCity({ "game/gameCopy.ts": ["gameText"] });
+const { gameText, spawnCandidateProgress } = await loadCity({ "game/gameCopy.ts": ["gameText", "spawnCandidateProgress"] });
 assert.equal(gameText("未知中文文案", "en"), "Translation unavailable: 未知中文文案", "missing translations retain source text for diagnosis");
+assert.equal(gameText("小游戏 · 准备就绪", "en"), "Mini-game · Ready");
+assert.equal(gameText("My Game · 完成", "en"), "My Game · Complete");
+assert.equal(gameText("小游戏 · 未完成", "zh-Hans"), "小游戏 · 未完成");
+assert.equal(spawnCandidateProgress(3, 512, "en"), "Checked 3 / 512 candidate locations");
+assert.equal(spawnCandidateProgress(3, 512, "zh-Hans"), "已检查 3 / 512 个候选位置");
 console.log("Shared game UX: shared shell, vehicle telemetry, focused input, pause commands, bilingual free drive and km/h conversion passed.");

@@ -28,7 +28,7 @@ export function workspaceNextStep(input: Readonly<{
     case "created": return { status: "候选待试玩", action: "test", label: "开始试玩" };
     case "testing": return { status: candidate.latestRun?.status === "claimed" ? "City 正在试玩" : "正在准备试玩", action: "details", label: "查看进度" };
     case "test-failed": return { status: "上次试玩未完成", evidence, action: "test", label: "重新试玩" };
-    case "tested": return { status: canAcceptCandidate(candidate) ? "试玩完成 · 待复核" : "已有试玩结果", evidence, action: "details", label: "查看试玩结果" };
+    case "tested": return { status: input.published ? (canAcceptCandidate(candidate) ? "当前修订已发布 · 候选待复核" : "当前修订已发布 · 已有试玩结果") : canAcceptCandidate(candidate) ? "试玩完成 · 待复核" : "已有试玩结果", evidence, action: "details", label: "查看试玩结果" };
     case "unknown": return { status: "候选状态未知", action: "refresh", label: "重新读取试玩状态" };
   }
   if (input.published) return { status: "当前修订已发布", evidence, action: "release", label: "试玩正式版" };

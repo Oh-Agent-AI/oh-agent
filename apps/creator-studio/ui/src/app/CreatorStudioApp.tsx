@@ -7,7 +7,7 @@ import { canonicalJson, completionThresholdOverrides, validateCityInstance, vali
 import { buildGameValidation, buildSceneValidation, describeError } from "@oh-agent/city-sdk/gate";
 import { loadStudioAtStartup } from "../startupLoad";
 import { forgetStudioProject, projectIdAfterStudioReload, readStoredStudioProject, rememberStudioProject } from "../studioRestore";
-import { releaseIdForOpenRevision, type ProjectPublicationV1 } from "../publicationSync";
+import { publicationRefreshTick, releaseIdForOpenRevision, type ProjectPublicationV1 } from "../publicationSync";
 import { resolveProjectCity } from "../projectCityScope";
 import { parseWorldPackageInspection, type WorldPackageInspection } from "../contentPackageInspect";
 import { parseInstalledPackages, parseInstallResult, type InstalledContentPackage } from "../installedContent";
@@ -382,7 +382,7 @@ export function CreatorStudioApp() {
   const hasDrafts = (p: Project | null) => p !== null && Object.values(dirtyRegions(p)).some(Boolean);
   const publicationEpoch = useRef(0);
   const candidateEpoch = useRef(0);
-  const syncPublicationRef = useRef<(projectId: string, revision: number) => void>(() => {});
+  const syncPublicationRef = useRef<(projectId: string, revision: number) => Promise<void>>(async () => {});
   const syncCandidateRef = useRef<(projectId: string, revision: number) => void>(() => {});
   const applyProject = (next: Project, mode: "preserve" | "replace", previous: Project | null) => {
     const sameProject = previous !== null && previous.projectId === next.projectId;
@@ -427,20 +427,40 @@ export function CreatorStudioApp() {
   };
   const projectRef = useRef<Project | null>(null);
   projectRef.current = project;
-  syncPublicationRef.current = (projectId, revision) => {
+  syncPublicationRef.current = async (projectId, revision) => {
     const epoch = ++publicationEpoch.current;
-    void creatorRequest<ProjectPublicationV1>("creator.project.publication", { projectId, revision }).then(publication => {
+    await creatorRequest<ProjectPublicationV1>("creator.project.publication", { projectId, revision }).then(publication => {
       if (epoch !== publicationEpoch.current) return;
       const current = projectRef.current;
-      if (current && (current.projectId !== projectId || current.revision !== revision)) return;
+      if (!current || current.projectId !== projectId || current.revision !== revision) return;
       setPublishedReleaseId(releaseIdForOpenRevision(publication, projectId, revision));
     }).catch(() => {
       if (epoch !== publicationEpoch.current) return;
       const current = projectRef.current;
-      if (current && (current.projectId !== projectId || current.revision !== revision)) return;
+      if (!current || current.projectId !== projectId || current.revision !== revision) return;
       setPublishedReleaseId(null);
     });
   };
+  useEffect(() => {
+    if (!project || browserPreview) return;
+    const { projectId, revision } = project;
+    let active = true;
+    const tick = publicationRefreshTick(async () => {
+      const current = projectRef.current;
+      if (active && document.visibilityState === "visible" && current?.projectId === projectId && current.revision === revision) {
+        await syncPublicationRef.current(projectId, revision);
+      }
+    });
+    const timer = window.setInterval(tick, 5_000);
+    document.addEventListener("visibilitychange", tick);
+    tick();
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+      ++publicationEpoch.current;
+    };
+  }, [project?.projectId, project?.revision]);
   syncCandidateRef.current = (projectId, revision) => {
     const epoch = ++candidateEpoch.current;
     void creatorRequest<unknown>("creator.project.candidate.read", { projectId, revision }).then(raw => {
@@ -824,7 +844,7 @@ export function CreatorStudioApp() {
       } else {
         // Retry rebuilt the WebView after the one-shot return was already consumed.
         // Reopen the last project only. Do not start another playtest.
-        void openProject(projectId, "replace");
+        void openProject(projectId, "replace", true);
       }
     }, { isCancelled: () => cancelled, delay: ms => new Promise(resolve => window.setTimeout(resolve, ms)) }).catch(error => {
         const code = errorCode(error, "creator_playtest_return_failed");
@@ -833,7 +853,7 @@ export function CreatorStudioApp() {
     return () => { cancelled = true; };
   }, []);
 
-  const openProject = async (projectId: string, mode: "replace" | "preserve" = "replace") => {
+  const openProject = async (projectId: string, mode: "replace" | "preserve" = "replace", restoring = false) => {
     setInstalledWorldView(null);
     setBusy(true); setMessage(""); setPreviewId(null); setPreviewKind(null);
     try {
@@ -846,7 +866,10 @@ export function CreatorStudioApp() {
       return true;
     } catch (error) {
       const code = errorCode(error, "creator_read_failed");
-      if (code === "creator_project_not_found" || code === "not_found") forgetStudioProject(window.localStorage);
+      if (code === "creator_project_not_found" || code === "not_found") {
+        forgetStudioProject(window.localStorage);
+        if (restoring) return false;
+      }
       setMessage(error instanceof Error ? error.message : "creator_read_failed");
       return false;
     }

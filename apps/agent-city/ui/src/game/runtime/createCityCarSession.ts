@@ -20,7 +20,7 @@ import { GAMEPLAY_COLLISION_INSET, GAMEPLAY_DRIVING_FOOTPRINT } from "../driving
 import { createCameraCollisionQuery } from "../driving/cameraCollisionQuery";
 import { CarAdapter, type CarPresentation } from "./CarAdapter";
 import { GameRuntime } from "./GameRuntime";
-import { diagnosticSpawnAsync } from "./diagnosticSpawn";
+import { diagnosticSpawnAsync, type SpawnNear } from "./diagnosticSpawn";
 import { measurePreparation, preparationCheckpoint, preparationNow, type PreparationMetric, type PreparationProgress } from "./Preparation";
 import { isVerifiedSpawnCredential, type VerifiedSpawnCredential } from "../driving/spawnPoints";
 import type { GameSceneLease, GameScenePort, RuntimeSceneLease } from "./GameScenePort";
@@ -44,7 +44,7 @@ type CityCarRequestBase = Readonly<{
   /** VTOL 推进器会话（玩法专属）：地面段与默认完全一致，注入空中体制物理。 */
   vtol?: boolean;
   /** 自由驾驶的出发点：点了地标停车场里的车，出生点搜索从离这里最近的路开始（不改搜索的校验，只改先试哪里）。 */
-  near?: Readonly<{ x: number; z: number }>;
+  near?: SpawnNear;
   /** Release-scoped creator geometry; only declared static boxes enter the frozen collision world. */
   additionalSolids?: readonly SolidInput[];
   additionalSolidsRevision?: string;

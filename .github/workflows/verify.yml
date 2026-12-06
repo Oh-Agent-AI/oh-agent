@@ -291,6 +291,13 @@ jobs:
       - name: 安装 City Game SDK 依赖
         working-directory: packages/city-game-sdk
         run: npm ci
+      - name: 构建游戏及资源依赖
+        run: |
+          npm run build --prefix packages/city-game-sdk
+          npm ci --prefix packages/agent-vitals-asset-runtime
+          npm run build --prefix packages/agent-vitals-asset-runtime
+          npm ci --prefix packages/agent-vitals-camera-runtime
+          for game in miami-flight miami-driving miami-mecha miami-cinema; do npm ci --prefix "games/$game"; done
       # esbuild 从 creator-studio 源文件向上找 @oh-agent/city-sdk。本 job 只装了
       # city-sdk 与 city 插件时，这条解析在进 bundle 字节比较之前就失败。
       - name: 安装 Creator Studio 依赖
@@ -311,6 +318,13 @@ jobs:
         run: node scripts/verify-city-initial-loading.mjs
       - name: Flight 档案持久化与损坏保护
         run: node scripts/verify-city-game-profile.mjs
+      - name: 游戏场景租约生命周期
+        run: node scripts/verify-city-game-scene-lease.mjs
+      - name: 驾驶入口与双语文案
+        run: |
+          node scripts/verify-city-driving-entry.mjs
+          node scripts/verify-city-shared-game-ux.mjs
+          node scripts/verify-city-i18n-catalog.mjs
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -365,6 +379,14 @@ jobs:
       - name: 构建 City SDK（types + dist）
         working-directory: packages/agent-vitals-city-sdk
         run: npm run build
+      - name: 安装游戏及资源依赖
+        run: |
+          npm ci --prefix packages/city-game-sdk
+          npm run build --prefix packages/city-game-sdk
+          npm ci --prefix packages/agent-vitals-asset-runtime
+          npm run build --prefix packages/agent-vitals-asset-runtime
+          npm ci --prefix packages/agent-vitals-camera-runtime
+          for game in miami-flight miami-driving miami-mecha miami-cinema; do npm ci --prefix "games/$game"; done
       - name: 运行独立守卫
         working-directory: apps/desktop/ui-dev
         env:
@@ -403,10 +425,11 @@ jobs:
       - name: 构建 City SDK（types + dist）
         working-directory: packages/agent-vitals-city-sdk
         run: npm run build
-      - name: 链接游戏运行时 SDK 到 City SDK
+      - name: 安装游戏运行时依赖
         run: |
-          mkdir -p packages/agent-vitals-city-game-runtime/node_modules/@oh-agent
-          ln -s ../../../agent-vitals-city-sdk packages/agent-vitals-city-game-runtime/node_modules/@oh-agent/city-sdk
+          npm ci --prefix packages/city-game-sdk
+          npm run build --prefix packages/city-game-sdk
+          npm ci --prefix packages/agent-vitals-city-game-runtime
       - name: 游戏运行时 SDK 测试与类型检查
         run: |
           npm test --prefix packages/agent-vitals-city-game-runtime
@@ -449,7 +472,10 @@ jobs:
           npm test
           npm run build
       - name: hello-city 纵向切片（构建 + 无头运行）
-        run: node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test games/hello-city/tests/hello-city.test.ts games/tower-defense/tests/tower-defense.test.ts games/tower-defense/tests/tower-defense.test.ts
+        run: |
+          npm ci --prefix games/hello-city
+          npm ci --prefix games/tower-defense
+          node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test games/hello-city/tests/hello-city.test.ts games/tower-defense/tests/tower-defense.test.ts
       - name: City layout → WorldSource 投影
         run: node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/code-game-world-source.test.ts
       - name: Code Game 会话租约
@@ -512,6 +538,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: 安装战棋测试依赖
+        run: |
+          npm ci --prefix apps/agent-city/ui
+          npm ci --prefix games/miami-mecha
       - name: 规则与地形（同步/异步等价、确定性、取消）
         run: |
           node --experimental-strip-types --import ./scripts/mecha-ts-register.mjs --test scripts/verify-mecha-tactics.ts

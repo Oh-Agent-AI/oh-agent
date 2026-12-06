@@ -1,8 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { releaseIdForOpenRevision, resolveSceneCaptureRevision, type ProjectPublicationV1 } from "../src/publicationSync.ts";
+import { publicationRefreshTick, releaseIdForOpenRevision, resolveSceneCaptureRevision, type ProjectPublicationV1 } from "../src/publicationSync.ts";
 
 const published: ProjectPublicationV1 = { projectId: "project-1", revision: 2, releaseId: "release-1", status: "published" };
+
+test("publication refresh never overlaps and resumes after a failed request", async () => {
+  let calls = 0;
+  let reject!: (error: Error) => void;
+  const pending = new Promise<void>((_, fail) => { reject = fail; });
+  const tick = publicationRefreshTick(async () => { calls++; if (calls === 1) await pending; });
+  tick(); tick();
+  await Promise.resolve();
+  assert.equal(calls, 1);
+  reject(new Error("offline"));
+  await new Promise(resolve => setImmediate(resolve));
+  tick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls, 2);
+});
 
 test("publication status follows the authoritative revision", () => {
   assert.equal(releaseIdForOpenRevision(published, "project-1", 2), "release-1");

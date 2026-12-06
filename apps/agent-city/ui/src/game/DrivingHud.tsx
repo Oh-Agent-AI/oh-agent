@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { gameText, type GameLocale } from "./gameCopy";
+import { gameText, spawnCandidateProgress, type GameLocale } from "./gameCopy";
 import { METERS_PER_UNIT } from "../engine/worldScale";
 import { GameHudShell } from "./ui/GameHudShell";
 import { GameControlsHelp, type GameControlRow } from "./ui/GameControlsHelp";
@@ -99,8 +99,8 @@ export function DrivingHud({ model, actions, locale, sound }: {
       "surface-regions": "分析道路连通区域", "static-solids": "整理建筑与障碍物", "collision-world": "准备碰撞世界", "diagnostic-spawn": "寻找安全出生点",
     };
     const detail = progress?.stage === "diagnostic-spawn" && progress.completedCandidates !== undefined
-      ? `已检查 ${progress.completedCandidates} / ${progress.candidateLimit ?? 512} 个候选位置` : t("正在寻找支撑有效、前后通畅的道路位置");
-    panel = <GameSessionPanel locale={locale} title={progress ? `${stageLabels[progress.stage]}…` : "正在准备驾驶场景…"}
+      ? spawnCandidateProgress(progress.completedCandidates, progress.candidateLimit ?? 512, locale) : t("正在寻找支撑有效、前后通畅的道路位置");
+    panel = <GameSessionPanel locale={locale} title={progress ? `${t(stageLabels[progress.stage])}…` : "正在准备驾驶场景…"}
       description={detail} children={<div className="city-preparation-track" role="progressbar" aria-label={t(progress ? stageLabels[progress.stage] : "正在准备驾驶场景")}><span /></div>}
       actions={[{ label: "取消准备", tone: "danger", onAction: actions.exit }]} />;
   }

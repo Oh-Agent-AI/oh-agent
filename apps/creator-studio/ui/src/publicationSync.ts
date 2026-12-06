@@ -13,6 +13,16 @@ export function releaseIdForOpenRevision(publication: ProjectPublicationV1 | nul
   return publication.releaseId;
 }
 
+/** Refresh external publications without overlapping slow host requests. */
+export function publicationRefreshTick(refresh: () => Promise<void>): () => void {
+  let pending = false;
+  return () => {
+    if (pending) return;
+    pending = true;
+    void Promise.resolve().then(refresh).catch(() => { /* refresh reports its own failure */ }).finally(() => { pending = false; });
+  };
+}
+
 export type SceneCaptureDecision =
   | { ok: true; revision: number; refreshViewport: boolean }
   | { ok: false; code: "creator_capture_requires_project" | "revision_conflict" };

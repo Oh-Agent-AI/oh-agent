@@ -28,8 +28,10 @@ for (const platform of ['windows', 'linux']) {
   // The Tauri parser test resolve_binary_platform_config_matches_packaged_resource
   // already expects that pair.
   assert.deepEqual(config.bundle.resources, windows
-    ? { '../../../target/release/agent-vitals.exe': 'bin/agent-vitals.exe', 'code-game': 'code-game' }
-    : { '../../../target/release/agent-vitals': 'bin/agent-vitals', 'code-game': 'code-game' });
+    ? { '../../../target/release/agent-vitals.exe': 'bin/agent-vitals.exe', 'code-game': 'code-game',
+        'builtin-game-resources/builtin-games.json': 'builtin-games.json', 'builtin-game-resources/games': 'games' }
+    : { '../../../target/release/agent-vitals': 'bin/agent-vitals', 'code-game': 'code-game',
+        'builtin-game-resources/builtin-games.json': 'builtin-games.json', 'builtin-game-resources/games': 'games' });
 }
 console.log('Windows/Linux bundle config contracts: OK');
 

@@ -175,7 +175,12 @@ export class HostGameScenePort<Snapshot, VisualObject> implements GameScenePort<
       const outcome: CaptureRaceOutcome<Snapshot> = await Promise.race([
         this.host.capture(selection, signal).then(
           (value): CaptureRaceOutcome<Snapshot> => {
-            if (state.released && value.status === "ready") value.capture.release();
+            if (state.released && value.status === "ready") {
+              value.capture.release();
+              // The continuation owns this late capture. Do not hand it to the
+              // awaiting branch as ready, which would release the same pin again.
+              return { kind: "settled", value: { status: "cancelled", reason: "cancelled" } };
+            }
             return { kind: "settled", value };
           },
           (error): CaptureRaceOutcome<Snapshot> => {

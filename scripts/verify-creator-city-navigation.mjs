@@ -43,6 +43,7 @@ try {
     let latestOperations = [];
     window.__testResponses = []; window.__testCommits = 0;
     window.__testTask = null;
+    window.__testPublication = false;
     const sessionId = "session-test";
     window.__bindTestCity = revision => { project.cityId = city.cityId; project.cityRevision = city.revision; project.cityLayout = { seed: city.seed, worldRevision: revision, layout: { schemaVersion: 1, id: "synthetic-layout", coordinateSystem: "city-local-m-v1", anchors: [], links: [] } }; window.dispatchEvent(new Event("__CREATOR_PROJECT_CHANGED__")); };
     window.__AV_PLUGIN_INSTANCE__ = "studio-test";
@@ -57,6 +58,7 @@ try {
       }
       const results = { "creator.city.list": { cities: [{ cityId: city.cityId, revision: 0, name: city.name }], nextCursor: null },
         "creator.city.read": city, "creator.city.world_package.read": { worldPackage: null }, "creator.city.diagnostic.record": {}, "creator.project.list": { projects: [{ projectId: project.projectId, revision: project.revision, title: project.title }, { projectId: otherProject.projectId, revision: otherProject.revision, title: otherProject.title }] }, "creator.project.read": structuredClone(request.payload?.projectId === otherProject.projectId ? otherProject : project), "creator.layout.list": { layouts: [] },
+        "creator.project.publication": { projectId: request.payload?.projectId, revision: request.payload?.revision, status: window.__testPublication ? "published" : "unpublished", releaseId: window.__testPublication ? "release-test" : null },
         "creator.scene.preview": { previewId: "preview-test", projectId: project.projectId, baseRevision: request.payload.baseRevision, expiresInMs: 600000, changedObjects: [{ id: "skinId", action: "updated" }] },
         "creator.session.list": { sessions: [{ sessionId, label: "回归会话", state: "open", createdAtMs: 1, updatedAtMs: 1, latestTask: null }] },
         "creator.session.open": { sessionId, jobs: window.__testTask ? [window.__testTask] : [] },
@@ -88,6 +90,19 @@ try {
     detail: { version: 1, instanceId: "studio-test", requestId: "test-projects", commandId: "creator.project.back" },
   })));
   await page.getByRole("button", { name: "继续编辑 测试项目" }).click();
+  // A host-side publish can bypass the Studio bridge event entirely. The open
+  // project must observe the authoritative record and enable release actions.
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("__AV_PLUGIN_COMMAND__", {
+    detail: { version: 1, instanceId: "studio-test", requestId: "test-release-panel", commandId: "creator.workspace.release" },
+  })));
+  const releaseButton = page.locator(".candidate-panel button").filter({ hasText: "试玩正式版" });
+  await releaseButton.waitFor({ state: "attached" });
+  await page.waitForFunction(() => [...document.querySelectorAll(".candidate-panel button")].some(button => button.textContent === "试玩正式版" && button.disabled));
+  await page.evaluate(() => { window.__testPublication = true; });
+  await page.waitForFunction(() => [...document.querySelectorAll(".candidate-panel button")].some(button => button.textContent === "试玩正式版" && !button.disabled), null, { timeout: 12_000 });
+  await page.evaluate(() => { window.__testPublication = false; });
+  await page.waitForFunction(() => [...document.querySelectorAll(".candidate-panel button")].some(button => button.textContent === "试玩正式版" && button.disabled), null, { timeout: 12_000 });
+  await page.getByRole("tab", { name: "城市", exact: true }).click();
   const sendCall = async (id, method, payload) => page.evaluate(({ id, method, payload }) => {
     window.dispatchEvent(new CustomEvent("__AV_PLUGIN_EVENT__", { detail: { version: 1, source: "host", payload: { kind: "plugin.call.request", call: { callId: `pc_${id.repeat(32)}`, method, payload } } } }));
   }, { id, method, payload });

@@ -55,5 +55,6 @@ test("workspace next step respects draft, read-only, browser and evidence gates"
   assert.equal(workspaceNextStep({ ...context, browserPreview: true, published: true }).action, "details");
   assert.equal(workspaceNextStep({ ...context, candidate: parseProjectCandidate({ ...tested, status: "created" }) }).action, "test");
   assert.equal(workspaceNextStep({ ...context, candidate: parseProjectCandidate(tested) }).status, "试玩完成 · 待复核");
+  assert.equal(workspaceNextStep({ ...context, candidate: parseProjectCandidate(tested), published: true }).status, "当前修订已发布 · 候选待复核");
   assert.equal(workspaceNextStep({ ...context, candidate: parseProjectCandidate({ ...tested, latestRun: null }) }).status, "已有试玩结果");
 });

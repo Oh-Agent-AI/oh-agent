@@ -277,7 +277,9 @@ export function useCityDrivingPlay(engine: RefObject<CityEngine | null>, host: R
     setRace(controller.snapshot); setActivityKind("creator"); setActivityTitle(experience.title); setRaceEntryError(null);
     setChoosingVehicle(false); setVtol(false); setInitialPaused(false); carColorRef.current = undefined;
     const startPosition = { x: worldUnits(entryGeometry.positionMeters.x), z: worldUnits(entryGeometry.positionMeters.z) };
-    void car.enterFreeDrive({ vtol: false }, startPosition).then(ready => {
+    const nearestZone = Object.values(plan.value.zones).flat().map(zone => ({ x: worldUnits(zone.x), z: worldUnits(zone.z) }))
+      .sort((a, b) => Math.hypot(a.x - startPosition.x, a.z - startPosition.z) - Math.hypot(b.x - startPosition.x, b.z - startPosition.z))[0];
+    void car.enterFreeDrive({ vtol: false }, { ...startPosition, ...(nearestZone ? { target: nearestZone } : {}) }).then(ready => {
       if (ready) {
         const actualSpawn = car.getSpawnPose();
         const spawnFailure = spawnDistanceFailure(actualSpawn, startPosition);

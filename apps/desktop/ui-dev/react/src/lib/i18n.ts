@@ -188,7 +188,7 @@ const english = {
   "nav.label": "Main navigation",
   "sidebar.workspace": "Local workspace",
   "sidebar.offline": "Offline first",
-  "sidebar.local": "Your data stays on this Mac",
+  "sidebar.local": "Your data stays on this device",
   "toolbar.expand": "Show sidebar",
   "toolbar.collapse": "Hide sidebar",
   "toolbar.loading": "Loading",

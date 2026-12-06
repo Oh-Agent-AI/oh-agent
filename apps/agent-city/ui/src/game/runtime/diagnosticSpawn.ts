@@ -19,7 +19,8 @@ type SpawnStep = Readonly<{ kind: "candidate" }> | Readonly<{ kind: "move"; star
 const SPAWN_PROBE_DISTANCE = 6;
 const DIAGNOSTIC_SPAWN_CANDIDATE_LIMIT = 512;
 
-type Near = Readonly<{ x: number; z: number }>;
+export type SpawnNear = Readonly<{ x: number; z: number; target?: Readonly<{ x: number; z: number }> }>;
+type Near = SpawnNear;
 const patchDistance = (v: ArrayLike<number>, near: Near) => {
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (let i = 0; i < v.length; i += 3) { minX = Math.min(minX, v[i]); maxX = Math.max(maxX, v[i]); minZ = Math.min(minZ, v[i + 2]); maxZ = Math.max(maxZ, v[i + 2]); }
@@ -89,7 +90,8 @@ function* diagnosticSpawnSteps(surface: CompiledCitySurface, regions: Extract<Su
       return [meanX + axisX * along, meanZ + axisZ * along] as const;
     })];
     for (const [x, z] of positions) {
-      for (const angle of [heading, heading + Math.PI]) {
+      const towardTarget = near?.target && (near.target.x - x) * axisX + (near.target.z - z) * axisZ < 0;
+      for (const angle of towardTarget ? [heading + Math.PI, heading] : [heading, heading + Math.PI]) {
         if (budget <= 0) return forwardOnly;
         yield { kind: "candidate" };
         const state = tryPose(x, z, angle, patch.layerId);

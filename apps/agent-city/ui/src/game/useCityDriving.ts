@@ -6,6 +6,7 @@ import { EMPTY_DRIVING_INPUT, DRIVING_DT, type DrivingState, type DrivingInputSt
 import { GameRuntime } from "./runtime/GameRuntime";
 import type { CityActivityCoordinator, CityActivityLease } from "./activity/CityActivityCoordinator";
 import { createCityCarSession, createCityCarDiagnosticSession, createCityCarFreeDriveSession, type CityCarSceneCapability } from "./runtime/createCityCarSession";
+import type { SpawnNear } from "./runtime/diagnosticSpawn";
 import type { CollisionDimensions, SolidInput } from "./driving/CollisionIndex";
 import type { CarPresentation } from "./runtime/CarAdapter";
 import type { CameraClearanceQuery, ChaseCameraSafety } from "./VehicleChaseCamera";
@@ -106,7 +107,7 @@ export function useCityDriving(engine: RefObject<CityEngine | null>, options: Re
     return () => window.clearInterval(timer);
   }, [hud.phase, publish]);
 
-  const start = useCallback(async (mode: "formal" | "free-drive" | "diagnostic", vehicle?: Readonly<{ vtol: boolean }>, near?: Readonly<{ x: number; z: number }>): Promise<boolean> => {
+  const start = useCallback(async (mode: "formal" | "free-drive" | "diagnostic", vehicle?: Readonly<{ vtol: boolean }>, near?: SpawnNear): Promise<boolean> => {
     lastEntryFailure.current = null;
     spawnPoseRef.current = null;
     const host = engine.current;
@@ -220,5 +221,5 @@ export function useCityDriving(engine: RefObject<CityEngine | null>, options: Re
   const getSpawnPose = useCallback(() => spawnPoseRef.current, []);
   return { hud, entryError, preparationProgress, events, clearEntryError: () => setEntryError(null), spawnConfirmation,
     deriveSpawnCandidates, validateSpawnCandidate, confirmSpawn, cancelSpawn, invalidateSpawn, getLastEntryFailure, getSpawnPose,
-    enter: () => start("formal"), enterFreeDrive: (vehicle?: Readonly<{ vtol: boolean }>, near?: Readonly<{ x: number; z: number }>) => start("free-drive", vehicle, near), enterDiagnostic: () => start("diagnostic"), exit, pause, resume, toggle, setInput, diagnostics, physicsStep: DRIVING_DT };
+    enter: () => start("formal"), enterFreeDrive: (vehicle?: Readonly<{ vtol: boolean }>, near?: SpawnNear) => start("free-drive", vehicle, near), enterDiagnostic: () => start("diagnostic"), exit, pause, resume, toggle, setInput, diagnostics, physicsStep: DRIVING_DT };
 }
