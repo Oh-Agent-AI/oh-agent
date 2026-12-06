@@ -50,6 +50,7 @@ test("two entities sharing one GLB get isolated materials but shared geometry an
     return fabricated.gltf;
   });
   const [first, second] = await Promise.all([pool.acquire(modelRef(digest).ref), pool.acquire(modelRef(digest).ref)]);
+  await assert.rejects(pool.acquire({ ...modelRef(digest).ref, assetId: "unregistered" }), /creator_scene_asset_ref_invalid/);
   assert.equal(parses, 1);
   assert.equal(pool.stats().loadedAssets, 1);
   assert.equal(pool.stats().activeLeases, 2);

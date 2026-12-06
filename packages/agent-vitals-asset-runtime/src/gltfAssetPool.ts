@@ -125,6 +125,8 @@ export class GltfAssetPool {
   /** 取一个实例 lease；同一 digest 的第一个调用解析，其余等待同一个 Promise。 */
   async acquire(ref: ModelAssetRefV1): Promise<GltfInstance> {
     if (this.disposed) throw new Error("scene_asset_pool_disposed");
+    const resolved = this.entryFor(ref);
+    if ("error" in resolved) throw new Error(resolved.error);
     let entry = this.entries.get(ref.digest);
     if (!entry) {
       let pending = this.loading.get(ref.digest);
