@@ -1,0 +1,148 @@
+/**
+ * 正式 Run 的启动器（RUN-01 SPEC §7）：与 Preview 共用 CodeGameRunV2 会话与
+ * InteractionRouter，但授权语义不同——原样消费 Host 发放的 grant 与 run，绝不
+ * 调用 city.game.run.start，也绝不自行拼装授权。runId / playerScope 不一致即
+ * 拒绝启动（T-U4）。Story、storage 在 RUN-01 不接入（SPEC D-8 / P1-5）。
+ */
+import type { Object3D } from "three";
+import type { CodeGameManifestV2 } from "@oh-agent/city-game-sdk/protocol";
+import { createGameAccessV1, type HostGrantV1 } from "@oh-agent/city-game-sdk/protocol";
+import { createSnapshotWorldAPIV2 } from "@oh-agent/city-game-sdk/host";
+import { defineGameV2, type DialogueAPIV1 } from "@oh-agent/city-game-sdk";
+import type { PlayerScopeV1 } from "@oh-agent/city-sdk/contracts";
+import type { CodeGameTelemetryV2 } from "./codeGameSessionV2";
+import { CodeGameRunV2 } from "./codeGameSessionV2";
+import { InstalledGameRegistryV1, InteractionRouter, type GameLaunchRequestV1 } from "@agent-vitals/city-game-runtime";
+import { createCitySnapshotV4 } from "./citySnapshot";
+import { createThreeCodeGameRender } from "./threeRenderPort";
+import type { CityEngine } from "../../engine/CityEngine";
+import type { CityActivityCoordinator } from "../activity/CityActivityCoordinator";
+import { stopRunnerRun, type CityGameRunClaimV1 } from "./cityRuntimeCalls";
+
+export type CodeGameRunStartV2 = Readonly<{
+  definition: unknown;
+  manifest: CodeGameManifestV2;
+  claim: CityGameRunClaimV1;
+  engine: CityEngine;
+  coordinator: CityActivityCoordinator;
+  seed: number;
+  cityId: string;
+  cityRevision: number;
+  assetBytes: Readonly<Record<string, Uint8Array>>;
+  dialogue?: DialogueAPIV1;
+  onStop: (event: Readonly<{ reason: string; telemetry: CodeGameTelemetryV2 }>) => void;
+}>;
+
+/** claim 结果的 run 与 grant 必须互相同意（RUN-01 T-U4）：正式通道绝不接受
+ * 客户端拼装的授权，配对不一致视为授权失败。 */
+export function validateRunGrantPairing(claim: CityGameRunClaimV1): boolean {
+  const { run, grant } = claim;
+  return typeof run?.runId === "string" && run.runId.length > 0
+    && grant?.runId === run.runId
+    && grant.installationId === run.installationId
+    && !!run.playerScope && !!grant.playerScope
+    && run.playerScope.playerId === grant.playerScope.playerId
+    && run.playerScope.kind === grant.playerScope.kind
+    && grant.status === "active";
+}
+
+export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<CodeGameRunV2<Object3D>> {
+  if (!validateRunGrantPairing(input.claim)) throw new Error("game_run_authorization_required");
+  const definition = defineGameV2(input.definition as Parameters<typeof defineGameV2>[0]);
+  const entry = input.manifest.entries.find((candidate) =>
+    candidate.export === "default" && candidate.presentation.includes(input.manifest.presentation.default));
+  if (!entry) throw new Error("The Code Game does not expose a default export for its default presentation.");
+  const view = input.engine.getCitySdkLayoutView();
+  const layout = input.engine.currentLayout;
+  if (!view || !layout) throw new Error("City layout is not ready.");
+  const snapshot = createCitySnapshotV4({ cityId: input.cityId, cityRevision: input.cityRevision, layout, view });
+  const world = createSnapshotWorldAPIV2(snapshot, {
+    terrain: (x, z) => ({
+      height: layout.terrain.height(x, z),
+      normal: [0, 1, 0],
+      walkable: layout.terrain.buildable(x, z),
+    }),
+  });
+  const grant = { ...input.claim.grant, status: "active" as const } as HostGrantV1<PlayerScopeV1>;
+  const playerScope = grant.playerScope as PlayerScopeV1;
+  const registry = new InstalledGameRegistryV1();
+  registry.register({
+    installationId: grant.installationId,
+    gameId: input.manifest.gameId,
+    gameVersion: input.manifest.version,
+    kind: "code",
+    buildId: input.claim.run.buildId,
+    contentDigest: input.claim.contentDigest,
+    trustLevel: "local-trusted",
+    status: "installed",
+    entries: input.manifest.entries.map((candidate) => ({ id: candidate.id, presentations: candidate.presentation })),
+  });
+  let launched: CodeGameRunV2<Object3D> | null = null;
+  const router = new InteractionRouter(registry, {
+    declarative: { launch: start },
+    "legacy-runtime": { launch: start },
+    code: { launch: start },
+    revisions: () => ({
+      worldRevision: snapshot.header.revisions.worldRevision,
+      interactionRevision: snapshot.header.revisions.interactionRevision,
+    }),
+  });
+  const request: GameLaunchRequestV1 = {
+    launchId: grant.runId,
+    cityId: snapshot.header.cityId,
+    cityRevision: snapshot.header.cityRevision,
+    worldRevision: snapshot.header.revisions.worldRevision,
+    snapshotDigest: snapshot.header.snapshotDigest,
+    interactionRevision: snapshot.header.revisions.interactionRevision,
+    target: { kind: "world-object", id: "object:run" },
+    gameId: input.manifest.gameId,
+    entry: entry.id,
+    presentation: input.manifest.presentation.default,
+    playerScope,
+  };
+  try {
+    await router.launch(request, createGameAccessV1(input.manifest, snapshot.header.capabilities, grant), grant);
+    if (!launched) throw new Error("Code Game launch did not produce a run.");
+    return launched;
+  } catch (error) {
+    // 启动失败：Host 侧 Run 一并落停，不留半启动残留。
+    void stopRunnerRun();
+    throw error;
+  }
+
+  function start(request: GameLaunchRequestV1) {
+    return (async () => {
+      launched = await CodeGameRunV2.start({
+        launchId: request.launchId,
+        definition,
+        manifest: input.manifest,
+        world,
+        seed: input.seed,
+        access: createGameAccessV1(input.manifest, snapshot.header.capabilities, grant),
+        grant,
+        playerScope,
+        ...(input.dialogue ? { dialogue: input.dialogue } : {}),
+        scenePort: input.engine.gameScenePort,
+        coordinator: input.coordinator,
+        createRender: (lease) => createThreeCodeGameRender(lease, {
+          assets: input.manifest.assets,
+          assetBaseUrl: new URL(".", location.href).href,
+          assetBytes: input.assetBytes,
+        }),
+        nowMs: () => performance.now(),
+        onStop: (event) => {
+          void stopRunnerRun();
+          input.onStop(event);
+        },
+      });
+      return {
+        launchId: request.launchId,
+        runId: launched.host.runId,
+        installationId: grant.installationId,
+        gameId: request.gameId,
+        entry: request.entry,
+        presentation: request.presentation,
+      };
+    })();
+  }
+}

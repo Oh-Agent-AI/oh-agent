@@ -1,0 +1,123 @@
+/**
+ * 正式 Runner 的启动编排（RUN-01 SPEC §7）：claim（一次性 grant）→ 等引擎
+ * 首帧（≤60s）→ 冻结字节分块读取 → 启动会话 → 每秒轮询 Host 状态。轮询非
+ * active 或连续失败即 Host 主导兜底之外的自停路径；pagehide 主动停止。授权
+ * 语义与 Preview 完全不同：这里绝不调用 city.game.run.start，也绝不自行拼装
+ * grant。
+ */
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import type { Object3D } from "three";
+import type { CodeGameManifest } from "@oh-agent/city-game-sdk/protocol";
+import { validateCodeGameManifest } from "@oh-agent/city-game-sdk/protocol";
+import type { CityEngine } from "../engine/CityEngine";
+import type { CityActivityCoordinator } from "../game/activity/CityActivityCoordinator";
+import {
+  claimCityGameRun, readCityGameRunBytes, readCityGameRunStatus, stopRunnerRun, type CityGameRunClaimV1,
+} from "../game/codeGameHost/cityRuntimeCalls";
+import { startCodeGameRunV2 } from "../game/codeGameHost/codeGameRunV2";
+import { createRunStatusPoller } from "./runStatusPoller";
+
+export type CodeGameRunPhase = "claiming" | "preparing" | "starting" | "running" | "finished" | "revoked" | "error";
+
+async function importGameModule(bundleText: string): Promise<unknown> {
+  const blobUrl = URL.createObjectURL(new Blob([bundleText], { type: "text/javascript" }));
+  try {
+    return ((await import(/* @vite-ignore */ blobUrl)) as { default?: unknown }).default;
+  } finally {
+    URL.revokeObjectURL(blobUrl);
+  }
+}
+
+export function useCodeGameRun(options: Readonly<{
+  engineRef: RefObject<CityEngine | null>;
+  coordinator: CityActivityCoordinator;
+  seed: number;
+}>) {
+  const { engineRef, coordinator } = options;
+  const [phase, setPhase] = useState<CodeGameRunPhase>("claiming");
+  const [message, setMessage] = useState<string | null>(null);
+  const [granted, setGranted] = useState<readonly string[]>([]);
+  const runRef = useRef<import("../game/codeGameHost/codeGameSessionV2").CodeGameRunV2<Object3D> | null>(null);
+  const stoppedRef = useRef(false);
+
+  const stop = useCallback((reason: string): void => {
+    stoppedRef.current = true;
+    if (runRef.current) {
+      const run = runRef.current;
+      runRef.current = null;
+      void run.stop(reason);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let pollTimer = 0;
+    const finish = (next: CodeGameRunPhase, text: string | null): void => {
+      if (!active) return;
+      stoppedRef.current = true;
+      setPhase(next);
+      setMessage(text);
+    };
+    void (async () => {
+      try {
+        const claim: CityGameRunClaimV1 = await claimCityGameRun();
+        if (!active) return;
+        setGranted(claim.grant.grantedPermissions);
+        setPhase("preparing");
+        // 等引擎首帧（与 Preview 同源城市构建）；超时按启动失败处理。
+        let ready = false;
+        for (let attempt = 0; attempt < 240; attempt += 1) {
+          const engine = engineRef.current;
+          if (engine?.currentLayout && engine.getCitySdkLayoutView()) { ready = true; break; }
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+        if (!active) return;
+        if (!ready) throw new Error("city_layout_not_ready");
+        const parsed = validateCodeGameManifest(claim.manifest);
+        if (!parsed.ok) throw new Error(parsed.diagnostics[0]?.code ?? "game_manifest_invalid");
+        const manifest: CodeGameManifest = parsed.value;
+        // 正式 Run 只接受 V2（Host 的入口绑定同样要求 schemaVersion 2）。
+        if (manifest.schemaVersion !== 2) throw new Error("game_manifest_invalid");
+        setPhase("starting");
+        const bundleBytes = await readCityGameRunBytes("game.js");
+        const assetBytes: Record<string, Uint8Array> = {};
+        for (const asset of manifest.assets) assetBytes[asset.id] = await readCityGameRunBytes(`asset:${asset.id}`);
+        const definition = await importGameModule(new TextDecoder("utf-8", { fatal: true }).decode(bundleBytes));
+        const run = await startCodeGameRunV2({
+          definition, manifest, claim, engine: engineRef.current!, coordinator,
+          seed: options.seed, cityId: claim.run.cityId, cityRevision: claim.run.cityRevision, assetBytes,
+          onStop: ({ reason }) => {
+            if (!active) return;
+            finish("finished", reason === "game_finished" ? null : reason);
+          },
+        });
+        if (!active || stoppedRef.current) { void run.stop("superseded"); return; }
+        runRef.current = run;
+        setPhase("running");
+        const poller = createRunStatusPoller({ readStatus: readCityGameRunStatus });
+        pollTimer = window.setInterval(() => {
+          void poller.tick().then((outcome) => {
+            if (!active || stoppedRef.current) return;
+            if (outcome === "revoked") { stop("authorization_revoked"); void stopRunnerRun(); finish("revoked", "运行已撤销。"); }
+            if (outcome === "unconfirmed") { stop("authorization_unknown"); finish("error", "无法确认运行状态，已停止。"); }
+          });
+        }, 1_000);
+      } catch (error) {
+        void stopRunnerRun();
+        finish("error", error instanceof Error ? error.message : String(error));
+      }
+    })();
+    const onHide = (): void => { stop("page_hidden"); void stopRunnerRun(); };
+    window.addEventListener("pagehide", onHide);
+    return () => {
+      active = false;
+      window.clearInterval(pollTimer);
+      window.removeEventListener("pagehide", onHide);
+      stop("unmounted");
+      void stopRunnerRun();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return { phase, message, granted };
+}

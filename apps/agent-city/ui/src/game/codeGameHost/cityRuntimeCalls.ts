@@ -43,13 +43,19 @@ export async function takeCityCodePreview(): Promise<CityCodePreviewEnvelopeV1 |
   return hostCall("city.code.preview.next", {});
 }
 
-export async function readCityCodePreviewBytes(snapshotId: string, path: string): Promise<Uint8Array> {
+export async function closeCityCodePreview(snapshotId: string): Promise<void> {
+  await hostCall("city.code.preview.close", { snapshotId });
+}
+
+/// 预览与正式 Run 共用的分块读取循环（RUN-01）：512 KiB base64 分块按序拼接，
+/// 形状异常一律按完整性失败处理，绝不静默截断。
+type ChunkFetcher = (path: string, offset: number) => Promise<Readonly<{ contentBase64: string; byteLength: number; nextOffset: number; complete: boolean }>>;
+
+export async function readChunkedBase64(fetchChunk: ChunkFetcher, path: string): Promise<Uint8Array> {
   const chunks: Uint8Array[] = [];
   let offset = 0;
   for (let count = 0; count < 64; count += 1) {
-    const chunk = await hostCall<Readonly<{ contentBase64: string; byteLength: number; nextOffset: number; complete: boolean }>>(
-      "city.code.preview.read", { snapshotId, path, offset },
-    );
+    const chunk = await fetchChunk(path, offset);
     if (!/^[A-Za-z0-9+/]*={0,2}$/.test(chunk.contentBase64) || chunk.contentBase64.length % 4 !== 0 || chunk.nextOffset <= offset && !chunk.complete) {
       throw new Error("game_package_integrity_failed");
     }
@@ -67,9 +73,69 @@ export async function readCityCodePreviewBytes(snapshotId: string, path: string)
   throw new Error("game_package_integrity_failed");
 }
 
-export async function closeCityCodePreview(snapshotId: string): Promise<void> {
-  await hostCall("city.code.preview.close", { snapshotId });
+export async function readCityCodePreviewBytes(snapshotId: string, path: string): Promise<Uint8Array> {
+  return readChunkedBase64((path, offset) => hostCall("city.code.preview.read", { snapshotId, path, offset }), path);
 }
+
+// ── 正式 Run（RUN-01）────────────────────────────────────────────
+// Runner 窗口里 invokeHost 整体改道到 city_game_run_request（ui-host），因此
+// 这里普通 hostCall 即可达窄命令面；claim 是命令面自己的顶层命令（无信封）。
+
+export async function claimCityGameRun(): Promise<CityGameRunClaimV1> {
+  return invokeHost<CityGameRunClaimV1>("claim", {});
+}
+
+export async function readCityGameRunBytes(path: string): Promise<Uint8Array> {
+  return readChunkedBase64((path, offset) => hostCall("city.game.run.bytes", { path, offset }), path);
+}
+
+export type CityGameRunStatusV1 = Readonly<{ runId: string; status: string; expiresAtMs: number; installationId: string | null }>;
+
+export async function readCityGameRunStatus(): Promise<CityGameRunStatusV1 | null> {
+  if (!desktopAvailable()) return null;
+  return hostCall<CityGameRunStatusV1>("city.game.run.read", {});
+}
+
+/** Runner 主动停止：幂等（Host 对已停 Run 是 no-op），失败不阻断自停流程。 */
+export async function stopRunnerRun(): Promise<void> {
+  if (desktopAvailable()) await hostCall("city.game.run.stop", {}).catch(() => undefined);
+}
+
+export type CityGameInstallRowV1 = Readonly<{
+  installationId: string; cityId: string; cityName: string; gameId: string; displayName: string; buildId: string;
+  installedCityRevision: number; currentCityRevision: number | null; status: "installed";
+  installedAtMs: number; updatedAtMs: number;
+  entries: readonly Readonly<{ id: string; presentation: readonly string[] }>[];
+  launchable: boolean; reason: string | null;
+}>;
+
+export async function listCityGameInstallations(input: Readonly<{ cityId?: string; limit?: number }> = {}): Promise<readonly CityGameInstallRowV1[]> {
+  if (!desktopAvailable()) return [];
+  const result = await hostCall<Readonly<{ installations: readonly CityGameInstallRowV1[] }>>("city.game.install.list", {
+    ...(input.cityId ? { cityId: input.cityId } : {}),
+    ...(input.limit !== undefined ? { limit: input.limit } : {}),
+  });
+  return result.installations;
+}
+
+export type CityGameLaunchSummaryV1 = Readonly<{
+  runId: string; cityId: string; gameId: string; installationId: string; buildId: string; entry: string; entryExport: string;
+  presentation: string; cityRevision: number; contentDigest: string; status: "active"; expiresAtMs: number;
+  playerScope: Readonly<{ playerId: string; kind: "local-profile" | "preview" }>;
+}>;
+
+export function launchCityGameRun(input: Readonly<{
+  installationId: string; cityId: string; expectedCityRevision: number; entry: string; presentation: string;
+}>): Promise<CityGameLaunchSummaryV1> {
+  return hostCall<CityGameLaunchSummaryV1>("city.game.run.launch", { ...input });
+}
+
+export type CityGameRunClaimV1 = Readonly<{
+  run: CityGameLaunchSummaryV1;
+  grant: Readonly<{ installationId: string; runId: string; playerScope: Readonly<{ playerId: string; kind: "local-profile" | "preview" }>; grantedPermissions: readonly string[]; status: string }>;
+  manifest: Record<string, unknown>;
+  contentDigest: string;
+}>;
 
 export async function startCityGameRun(input: Readonly<{ cityId: string; gameId: string; buildId?: string; storyRunId?: string }>): Promise<CityGameRunHandleV1 | null> {
   if (!desktopAvailable()) return null;

@@ -1,0 +1,20 @@
+/* 正式 Runner 页面（RUN-01）：与独立 Preview 同一套暗色基调的最小样式。 */
+.city-run { position: fixed; inset: 0; display: flex; flex-direction: column; background: #080e18; color: #e8eefc; font-family: system-ui, -apple-system, "PingFang SC", sans-serif; }
+.city-run-header { position: absolute; top: 16px; left: 16px; right: 16px; display: flex; align-items: flex-start; justify-content: space-between; pointer-events: none; z-index: 5; }
+.city-run-header p { margin: 0 0 4px; font-size: 11px; letter-spacing: 0.14em; color: #8fa3c8; }
+.city-run-header h1 { margin: 0; font-size: 20px; font-weight: 650; }
+.city-run-badge { padding: 6px 12px; border-radius: 999px; font-size: 12px; background: rgba(15, 26, 48, 0.85); border: 1px solid rgba(120, 150, 200, 0.35); }
+.city-run-badge.is-running { color: #7ce2a7; border-color: rgba(124, 226, 167, 0.5); }
+.city-run-badge.is-error, .city-run-badge.is-revoked { color: #ff9d9d; border-color: rgba(255, 157, 157, 0.5); }
+.city-run-permissions { position: absolute; right: 16px; top: 72px; z-index: 5; background: rgba(15, 26, 48, 0.85); border: 1px solid rgba(120, 150, 200, 0.3); border-radius: 12px; padding: 10px 14px; max-width: 220px; }
+.city-run-permissions p { margin: 0 0 6px; font-size: 11px; color: #8fa3c8; }
+.city-run-permissions ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.city-run-permissions code { font-size: 11px; color: #b8c8ea; }
+.city-run-status { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 6; background: rgba(15, 26, 48, 0.92); border: 1px solid rgba(120, 150, 200, 0.3); border-radius: 14px; padding: 22px 30px; text-align: center; max-width: 420px; }
+.city-run-status.is-error, .city-run-status.is-revoked { border-color: rgba(255, 157, 157, 0.45); }
+.city-run-status strong { display: block; margin-bottom: 8px; font-size: 15px; }
+.city-run-status p { margin: 0 0 8px; font-size: 13px; color: #b8c8ea; word-break: break-all; }
+.city-run-status code { font-size: 11px; color: #8fa3c8; }
+.city-run-footer { position: absolute; left: 16px; right: 16px; bottom: 14px; display: flex; align-items: center; justify-content: space-between; z-index: 5; font-size: 12px; color: #8fa3c8; }
+.city-run-footer button { padding: 6px 16px; border-radius: 999px; border: 1px solid rgba(120, 150, 200, 0.4); background: rgba(15, 26, 48, 0.85); color: #e8eefc; cursor: pointer; }
+.city-run-footer button:hover { border-color: rgba(160, 190, 240, 0.7); }

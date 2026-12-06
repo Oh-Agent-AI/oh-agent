@@ -3,6 +3,7 @@ export type Command = { version: number; instanceId: string; requestId: string; 
 declare global { interface Window {
   __AV_PLUGIN_INSTANCE__?: string;
   __AV_CODE_PREVIEW_ID__?: string;
+  __AV_RUN_ID__?: string;
   __AV_PLUGIN_LOCALE__?: "en" | "zh-Hans";
   __TAURI__?: { core?: { invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>; }; };
 } }
@@ -47,6 +48,11 @@ export async function invokeHost<T>(command: string, args: Record<string, unknow
   if (!browserInstance) {
     const invoke = window.__TAURI__?.core?.invoke;
     if (!invoke) throw new Error("plugin_backend_unavailable");
+    // 隔离正式 Runner 窗口（RUN-01）：一切调用改道到本模块的窄命令面，与
+    // Preview 的改道互斥（一个窗口只注入一个身份）。
+    if (window.__AV_RUN_ID__) {
+      return invoke<T>("city_game_run_request", { request: { runId: window.__AV_RUN_ID__, command, args } });
+    }
     if (window.__AV_CODE_PREVIEW_ID__) {
       return invoke<T>("code_game_preview_request", { request: { previewId: window.__AV_CODE_PREVIEW_ID__, command, args } });
     }

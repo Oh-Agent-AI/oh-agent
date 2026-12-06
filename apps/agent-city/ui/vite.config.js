@@ -22,6 +22,7 @@ export default defineConfig(({ mode }) => ({
         index: path.join(here, "index.html"),
         remote: path.join(here, "remote.html"),
         preview: path.join(here, "preview.html"),
+        run: path.join(here, "run.html"),
       },
     },
   },
