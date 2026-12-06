@@ -151,16 +151,18 @@ fn check_budgets(dir: &std::path::Path, key: &str, value: &Value, document: &Val
     let mut total = 0u64;
     let mut existing_bytes = 0u64;
     let mut exists = false;
+    let mut target_deleted = false;
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy().to_string();
         if !name.ends_with(".json") { continue; }
-        count += 1;
+        let is_deleted = matches!(load(&entry.path()), Ok(Some((_, Value::Null))));
+        if !is_deleted { count += 1; }
         let size = entry.metadata().map(|meta| meta.len()).unwrap_or(0);
         total += size;
-        if name == target { exists = true; existing_bytes = size; }
+        if name == target { exists = true; target_deleted = is_deleted; existing_bytes = size; }
     }
-    if !exists && count + 1 > MAX_KEYS { return Err("storage_key_budget"); }
+    if (!exists || target_deleted) && count + 1 > MAX_KEYS { return Err("storage_key_budget"); }
     if total - existing_bytes + document_bytes as u64 > MAX_SCOPE_BYTES as u64 {
         return Err("storage_scope_full");
     }
@@ -182,6 +184,15 @@ pub fn handle(enabled: bool, data_home: &std::path::Path, method: &str, payload:
     let _serialized = storage_lock();
     if !enabled { return Err("permission_denied"); }
     let action = method.strip_prefix("plugin.storage.game.").ok_or("method_unavailable")?;
+    // Serialise file-backed revision checks across desktop processes. SQLite
+    // releases this lock when a process exits, including after a crash.
+    let directory = data_home.join("state/game-storage");
+    std::fs::create_dir_all(&directory).map_err(|_| "storage_unavailable")?;
+    let mut lock_db = rusqlite::Connection::open(directory.join(".storage-lock.sqlite"))
+        .map_err(|_| "storage_unavailable")?;
+    lock_db.busy_timeout(std::time::Duration::from_secs(3)).map_err(|_| "storage_unavailable")?;
+    let _transaction = lock_db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|_| "storage_unavailable")?;
     match action {
         "get" => get(data_home, payload),
         "put" => put(data_home, payload),
@@ -234,10 +245,11 @@ fn write_at_current(data_home: &std::path::Path, payload: &Value, expected: Opti
     if let Some(expected) = expected {
         if current != expected { return Err("revision_conflict"); }
     }
-    let document = serde_json::json!({"revision": current + 1, "value": value});
+    let next = current.checked_add(1).ok_or("storage_unavailable")?;
+    let document = serde_json::json!({"revision": next, "value": value});
     check_budgets(&path.parent().expect("game storage dir"), key, &Value::Object(value.clone()), &document)?;
     commit_document(&path, &document)?;
-    Ok(serde_json::json!({"revision": current + 1}))
+    Ok(serde_json::json!({"revision": next}))
 }
 
 fn delete(data_home: &std::path::Path, payload: &Value) -> Result<Value, &'static str> {
@@ -254,7 +266,10 @@ fn delete(data_home: &std::path::Path, payload: &Value) -> Result<Value, &'stati
     let current = current_revision(&path)?;
     if current != expected { return Err("revision_conflict"); }
     if current == 0 { return Ok(serde_json::json!({"deleted": true})); }
-    std::fs::remove_file(&path).map_err(|_| "storage_unavailable")?;
+    let next = current.checked_add(1).ok_or("storage_unavailable")?;
+    // Keep the revision with the deletion so a stale CAS cannot recreate a
+    // value after another client has deleted and replaced it.
+    commit_document(&path, &serde_json::json!({"revision": next, "value": null}))?;
     Ok(serde_json::json!({"deleted": true}))
 }
 
@@ -277,6 +292,7 @@ fn list_keys(data_home: &std::path::Path, payload: &Value) -> Result<Value, &'st
     };
     let mut keys: Vec<String> = entries.flatten()
         .filter(|entry| entry.file_name().to_string_lossy().ends_with(".json"))
+        .filter(|entry| !matches!(load(&entry.path()), Ok(Some((_, Value::Null)))))
         .map(|entry| entry.file_name().to_string_lossy().trim_end_matches(".json").to_owned())
         .filter(|stem| stem.starts_with(&prefix))
         .take(MAX_LIST_KEYS + 1)
@@ -395,6 +411,53 @@ mod tests {
     }
 
     #[test]
+    fn cross_process_cas_worker() {
+        let Some(home) = std::env::var_os("OH_CITY_STORAGE_TEST_HOME") else { return; };
+        let base = scope_payload("concurrent:v1");
+        let result = handle(true, std::path::Path::new(&home), "plugin.storage.game.cas", &extend(&base,
+            json!({"expectedRevision": 0, "value": {"n": 1}, "operationId": "cross-process"})));
+        match result {
+            Ok(_) => println!("CROSS_PROCESS_WRITE_WON"),
+            Err("revision_conflict") => println!("CROSS_PROCESS_WRITE_CONFLICT"),
+            other => panic!("unexpected result: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn cross_process_cas_serializes_revision_checks() {
+        let home = temp_home();
+        let binary = std::env::current_exe().unwrap();
+        let start = || std::process::Command::new(&binary)
+            .args(["--exact", "game_storage::tests::cross_process_cas_worker", "--nocapture"])
+            .env("OH_CITY_STORAGE_TEST_HOME", &home)
+            .stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let first = start();
+        let second = start();
+        let output = [first.wait_with_output().unwrap(), second.wait_with_output().unwrap()];
+        assert!(output.iter().all(|child| child.status.success()));
+        let texts: Vec<_> = output.iter().map(|child| String::from_utf8_lossy(&child.stdout)).collect();
+        assert_eq!(texts.iter().filter(|text| text.contains("CROSS_PROCESS_WRITE_WON")).count(), 1);
+        assert_eq!(texts.iter().filter(|text| text.contains("CROSS_PROCESS_WRITE_CONFLICT")).count(), 1);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn deleting_a_key_frees_live_capacity_without_resetting_its_revision() {
+        let home = temp_home();
+        for index in 0..MAX_KEYS {
+            let key = format!("slot{index}:v1");
+            handle(true, &home, "plugin.storage.game.put", &extend(&scope_payload(&key), json!({"value": {}}))).unwrap();
+        }
+        let first = scope_payload("slot0:v1");
+        handle(true, &home, "plugin.storage.game.delete", &extend(&first,
+            json!({"expectedRevision": 1, "operationId": "delete-slot"}))).unwrap();
+        handle(true, &home, "plugin.storage.game.put", &extend(&scope_payload("new:v1"), json!({"value": {}}))).unwrap();
+        assert_eq!(handle(true, &home, "plugin.storage.game.get", &first).unwrap()["revision"], 2);
+        assert_eq!(handle(true, &home, "plugin.storage.game.put", &extend(&first, json!({"value": {}}))), Err("storage_key_budget"));
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
     fn delete_semantics_match_revision_and_missing_key() {
         let home = temp_home();
         let base = scope_payload("checkpoint:v1");
@@ -406,10 +469,18 @@ mod tests {
         assert_eq!(handle(true, &home, "plugin.storage.game.delete", &extend(&base,
             json!({"expectedRevision": 1, "operationId": "op-del-2"}))).unwrap(), json!({"deleted": true}));
         let read = handle(true, &home, "plugin.storage.game.get", &base).unwrap();
-        assert_eq!(read, json!({"value": Value::Null, "revision": 0}));
-        // 缺失键按 expectedRevision 0 幂等成功；非 0 expected 冲突。
+        assert_eq!(read, json!({"value": Value::Null, "revision": 2}));
+        assert_eq!(handle(true, &home, "plugin.storage.game.listKeys", &list_payload(None)).unwrap(),
+            json!({"keys": [], "truncated": false}));
+        let path = doc_path(&scope_dir(&home, "installation-abc123", "local-profile-local-profile-v1", "fixture-flight"), "checkpoint:v1");
+        assert_eq!(load(&path).unwrap(), Some((2, Value::Null)));
+        assert_eq!(handle(true, &home, "plugin.storage.game.cas", &extend(&base,
+            json!({"expectedRevision": 0, "value": {"stale": true}, "operationId": "op-stale"}))), Err("revision_conflict"));
+        assert_eq!(handle(true, &home, "plugin.storage.game.cas", &extend(&base,
+            json!({"expectedRevision": 2, "value": {"fresh": true}, "operationId": "op-recreate"}))).unwrap(), json!({"revision": 3}));
+        // 已删除键的版本不会回到 0。
         assert_eq!(handle(true, &home, "plugin.storage.game.delete", &extend(&base,
-            json!({"expectedRevision": 0, "operationId": "op-del-3"}))).unwrap(), json!({"deleted": true}));
+            json!({"expectedRevision": 0, "operationId": "op-del-3"}))), Err("revision_conflict"));
         assert_eq!(handle(true, &home, "plugin.storage.game.delete", &extend(&base,
             json!({"expectedRevision": 5, "operationId": "op-del-4"}))), Err("revision_conflict"));
         std::fs::remove_dir_all(&home).unwrap();

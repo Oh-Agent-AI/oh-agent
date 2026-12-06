@@ -98,7 +98,9 @@ export async function gameStorageListKeys(scope: GameStorageScopeV1, prefix: str
 export async function gameStorageGetMigrated(scope: GameStorageScopeV1, key: string,
   readLegacy: () => Promise<GameStorageRecordV1 | null>, io: GameStorageIo = defaultIo): Promise<GameStorageRecordV1> {
   const current = await gameStorageGet(scope, key, io);
-  if (current.value !== null) return current;
+  // A nonzero revision with a null value is a deletion marker. Reading the
+  // old channel again would resurrect data that the user already deleted.
+  if (current.value !== null || current.revision !== 0) return current;
   const legacy = await readLegacy();
   if (!legacy || legacy.value === null || legacy.value === undefined) return current;
   try {
