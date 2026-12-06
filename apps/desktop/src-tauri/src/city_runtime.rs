@@ -302,17 +302,32 @@ impl PreparedInstalledRun {
     }
 }
 
-/// F3 轮询合同：runner 定期读取自己 Run 的权威状态；deactivate/替换构建/
-/// TTL 过期（expire_runs）翻转记录后，下一次轮询即看到非 active 并自行停止。
-/// 这是运行期生命周期信令的 Host 半——WebView 侧订阅随正式 runner 接线。
+/// Recheck an installed run's binding before reporting it active. Persist
+/// revocation in the same transaction so restoring the old binding cannot
+/// reactivate the run or leave its activity slot occupied.
 pub(crate) fn read_run(home: &Path, city_instance: &str, payload: &Value) -> Result<Value, &'static str> {
     let run_id = required(payload, "runId")?;
-    let db = database(home)?;
-    expire_runs(&db, now_ms())?;
-    let (status, expires_at, installation_id): (String, u64, Option<String>) = db.query_row(
+    let mut db = database(home)?;
+    migrate(&db)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_| "creator_store_unavailable")?;
+    let now = now_ms();
+    expire_runs(&tx, now)?;
+    let (mut status, expires_at, installation_id): (String, u64, Option<String>) = tx.query_row(
         "SELECT status,expires_at_ms,installation_id FROM city_game_runs WHERE run_id=?1 AND city_instance_id=?2",
         params![run_id,city_instance], |row| Ok((row.get(0)?,row.get::<_,u64>(1)?,row.get(2)?)),
     ).optional().map_err(|_| "creator_store_unavailable")?.ok_or("game_run_not_found")?;
+    if status == "active" && installation_id.is_some() {
+        match active_installed_run(&tx, city_instance, run_id, now) {
+            Ok(_) => {}
+            Err("game_run_cancelled" | "creator_city_revision_conflict" | "creator_city_not_found" | "creator_city_already_archived") => {
+                tx.execute("UPDATE city_game_runs SET status='stopped',active_slot=NULL,finished_at_ms=?2 WHERE run_id=?1",
+                    params![run_id,now]).map_err(|_| "creator_store_unavailable")?;
+                status = "stopped".to_owned();
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    tx.commit().map_err(|_| "creator_store_unavailable")?;
     Ok(json!({"runId":run_id,"status":status,"expiresAtMs":expires_at,
         "installationId":installation_id}))
 }

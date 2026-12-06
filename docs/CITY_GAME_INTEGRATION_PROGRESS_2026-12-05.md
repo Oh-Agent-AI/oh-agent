@@ -88,3 +88,6 @@
 - `f02b6eda` 的安装激活将 manifest 声明直接作为运行授权，字节接口每次重新打开构建路径，不能证明用户逐项授权或提供已冻结的同一份字节。整合结果不再自动签发该 grant，`city.game.run.bytes` 一律返回 `game_run_authorization_required`，直到有独立可撤销的授权证据、绑定 Run 的快照 broker 和隔离运行器。这是有意的功能降级，不能作为正式启动完成的证据。
 - 自由 Run 的构建 ID 除封存验证外也必须匹配 manifest 的 gameId；启动路由对空权限集合仍核验玩家及安装身份，导航权限按可用 surface/volume 能力检查。隔离工作树验证：SDK 95/95 和 typecheck；运行路由包 16/16 和 typecheck；City 会话及迁移 17/17；Studio 库测试 8/8；City 与 Studio typecheck；Rust 安装 15/15、运行 10/10、预置 10/10、存储 14/14、封存构建 17/17。日志分别位于 `/tmp/oh-finalize-sdk.log`、`/tmp/oh-finalize-ui.log`、`/tmp/oh-finalize-studio.log`、`/tmp/oh-finalize-install.log` 和 `/tmp/oh-finalize-rust.log`。
 - 在 `f02b6eda` 的 macOS 隔离环境中，使用 CLI `agent-vitals data-mcp serve` 完成四模板的 create/build/preview 并由实际 WKWebView 消费；四项均 `finished/success`，Build ID 与请求一致。早先握手失败来自把 menubar GUI 当成 MCP 服务端，已用 CLI 复跑排除。桌面航拍成片、正式游戏的实际操作、Living World 跨停止/卸载/重启和完整生成物及 golden 验收仍待完成。
+
+- 本地 `dev@6c7c08be` 重封六包，注册表与已跟踪封存产物无变化。City 场景四组 golden（380/1600 × 日夜）全部匹配，未更新基线。预置选择仍为空，四个 Miami 预览壳不满足预置安装的正式入口检查。
+- Host 的 Run 状态读取在事务内复核已安装 Run 的城市版本与安装身份。绑定失效时保存 `stopped` 并释放活动槽；恢复旧绑定不会复活该 Run，其他窗口无法触发该 Run 的状态变更。正式 runner 仍需接入该状态面并释放渲染、输入等资源。

@@ -520,10 +520,15 @@ mod tests {
         db.execute("UPDATE creator_cities SET revision=?2,document_json=json_set(document_json,'$.revision',?2) WHERE city_id=?1",
             rusqlite::params![city_id,revision + 1]).unwrap();
         assert_eq!(crate::city_runtime::active_installed_run(&db, "city-instance", run_id, now).unwrap_err(), "creator_city_revision_conflict");
+        let scope = json!({"runId":run_id});
+        assert_eq!(crate::city_runtime::read_run(&fixture.home, "other-instance", &scope).unwrap_err(), "game_run_not_found");
+        assert_eq!(crate::city_runtime::read_run(&fixture.home, "city-instance", &scope).unwrap()["status"], "stopped");
+        let slot: Option<String> = db.query_row("SELECT active_slot FROM city_game_runs WHERE run_id=?1", [run_id], |row| row.get(0)).unwrap();
+        assert_eq!(slot, None);
         db.execute("UPDATE creator_cities SET revision=?2,document_json=json_set(document_json,'$.revision',?2) WHERE city_id=?1",
             rusqlite::params![city_id,revision]).unwrap();
+        assert_eq!(crate::city_runtime::read_run(&fixture.home, "city-instance", &scope).unwrap()["status"], "stopped");
 
-        let scope = json!({"runId":run_id});
         assert_eq!(crate::city_runtime::read_story(&fixture.home, "city-instance", &scope).unwrap_err(), "game_run_not_found");
         assert_eq!(crate::city_runtime::read_story_run(&fixture.home, "city-instance", &scope).unwrap_err(), "game_run_not_found");
         assert_eq!(crate::city_runtime::stop_run(&fixture.home, "other-instance", &scope).unwrap_err(), "game_run_mismatch");
