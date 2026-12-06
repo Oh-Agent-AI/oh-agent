@@ -1118,7 +1118,12 @@ var flightRun = defineGameV2({
       seed: header.seed,
       anchors: anchors.map((anchor) => ({ position: anchor.position }))
     });
-    const entities = [];
+    const plane = context.entities.spawn("plane", {
+      position: [trial.state.x, trial.state.y, trial.state.z],
+      rotation: [0, -trial.state.heading, 0],
+      scale: [1.4, 1.4, 1.4]
+    });
+    const entities = [plane];
     for (const gate of trial.course.rings) {
       entities.push(context.entities.spawn("gate", {
         position: [gate.x, gate.y, gate.z],
@@ -1126,12 +1131,6 @@ var flightRun = defineGameV2({
         scale: [gate.radius, gate.radius, gate.radius]
       }));
     }
-    const plane = context.entities.spawn("plane", {
-      position: [trial.state.x, trial.state.y, trial.state.z],
-      rotation: [0, -trial.state.heading, 0],
-      scale: [1.4, 1.4, 1.4]
-    });
-    entities.push(plane);
     context.ui.setHud(flightHud(trial));
     let finished = false;
     context.onFixedUpdate((dtSeconds) => {

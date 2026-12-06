@@ -119,7 +119,7 @@
 
 - `games/miami-flight` 新增正式 V2 入口 `flight-run`（导出 `flightRun`），保留 `flight-preview` / `default` 供 Studio 预览。正式入口在 `setup` 里读取 City 锚点质心，建立确定性的 8 环航线，生成 `plane`/`gate` 两个 `model/glb` 实体，逐固定步推进既有 `FlightSimulation` + `RaceMission`，并把速度/环数/倒计时写入 HUD；完成或超时调用 `finish`。占位 GLB 由 `scripts/make-placeholder-assets.py` 生成（纸飞机 21 顶点、环 256 顶点），构建摘要可复现。
 - 边界如实记录：本片没有障碍物碰撞、没有电影相机，追尾相机由渲染端跟随第一个实体、偏移固定；`storage.game` 仍未接入。它不是完整 Miami Flight，但已经是可操作、可计分、可结束的固定步游戏，不再是 preview 壳。
-- 封存与注册：`games/miami-flight/dist/70523ce5…`（bundle `sha256:e8fecd82…`，content `sha256:a665d0f0…`）已纳入仓库；`builtin-games.json` 的 Flight 条目改为正式入口，预置选择器已实测接受该构建（此前 preview-only 会被 `preset_preview_only` 拒绝）。默认 `preset-games.selection.json` 仍为空，未把原型当发布内容装进产品。
+- 封存与注册：`games/miami-flight/dist/59498598…`（bundle `sha256:667bb8dd…`，content `sha256:cbaaa5e4…`）已纳入仓库；`builtin-games.json` 的 Flight 条目改为正式入口，预置选择器已实测接受该构建（此前 preview-only 会被 `preset_preview_only` 拒绝）。默认 `preset-games.selection.json` 仍为空，未把原型当发布内容装进产品。
 - 启动链路：`InstalledGamesShelf` 改为只选非 `*preview` 的 exclusive 入口（`pickLaunchEntry`），没有正式入口时明确报 `game_entry_preview_only`，不再悄悄启动 preview 壳。
 - 验证：Flight 包 8/8（含纯内核自动飞完、真实 V2 Host 由输入飞完、**封存 bundle** 逐字节校验后由输入飞完）；注册表 10/10；Creator 模板 `--check` 通过；City UI typecheck、Studio 168/168 通过。
 - 仍未完成：RUN-01 A1–A17 真机验收；Driving/Mecha/Cinema 三款正式入口；真实障碍/相机与美术资产；`storage.game` Host 签发与注入；Cinema 成片、Living World 生命周期、Linux/Windows。

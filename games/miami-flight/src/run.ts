@@ -44,7 +44,14 @@ export const flightRun = defineGameV2({
       anchors: anchors.map(anchor => ({ position: anchor.position })),
     });
 
-    const entities: string[] = [];
+    // Spawn the plane first: the render port's chase camera focuses the first
+    // owned entity, and focusing gate 0 would leave the plane off-screen.
+    const plane = context.entities.spawn("plane", {
+      position: [trial.state.x, trial.state.y, trial.state.z],
+      rotation: [0, -trial.state.heading, 0],
+      scale: [1.4, 1.4, 1.4],
+    });
+    const entities: string[] = [plane];
     for (const gate of trial.course.rings) {
       // Torus axis is +Z, so yaw = atan2(nx, nz) aims the hole along the tangent.
       entities.push(context.entities.spawn("gate", {
@@ -53,12 +60,6 @@ export const flightRun = defineGameV2({
         scale: [gate.radius, gate.radius, gate.radius],
       }));
     }
-    const plane = context.entities.spawn("plane", {
-      position: [trial.state.x, trial.state.y, trial.state.z],
-      rotation: [0, -trial.state.heading, 0],
-      scale: [1.4, 1.4, 1.4],
-    });
-    entities.push(plane);
 
     context.ui.setHud(flightHud(trial));
     let finished = false;
