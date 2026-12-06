@@ -241,7 +241,11 @@ fn write_at_current(data_home: &std::path::Path, payload: &Value, expected: Opti
         if !valid_operation_id(operation_id) { return Err("invalid_operation_id"); }
     }
     let path = doc_path(&scope_dir(data_home, &installation_id, &player, &game_id), key);
-    let current = current_revision(&path)?;
+    let current = if expected.is_some() {
+        load(&path)?.map_or(0, |(revision, _)| revision)
+    } else {
+        current_revision(&path)?
+    };
     if let Some(expected) = expected {
         if current != expected { return Err("revision_conflict"); }
     }
@@ -263,7 +267,7 @@ fn delete(data_home: &std::path::Path, payload: &Value) -> Result<Value, &'stati
     let operation_id = payload["operationId"].as_str().ok_or("invalid_operation_id")?;
     if !valid_operation_id(operation_id) { return Err("invalid_operation_id"); }
     let path = doc_path(&scope_dir(data_home, &installation_id, &player, &game_id), key);
-    let current = current_revision(&path)?;
+    let current = load(&path)?.map_or(0, |(revision, _)| revision);
     if current != expected { return Err("revision_conflict"); }
     if current == 0 { return Ok(serde_json::json!({"deleted": true})); }
     let next = current.checked_add(1).ok_or("storage_unavailable")?;
@@ -517,9 +521,12 @@ mod tests {
         std::fs::write(&path, "not json").unwrap();
         // 读路径：损坏报错（retryable），不整读进内存。
         assert_eq!(handle(true, &home, "plugin.storage.game.get", &base), Err("storage_unavailable"));
-        // 写路径：先备份再自愈。
-        handle(true, &home, "plugin.storage.game.cas", &extend(&base,
-            json!({"expectedRevision": 0, "value": {"fresh": true}, "operationId": "op-heal"}))).unwrap();
+        // CAS must fail closed: corruption cannot reset a known revision to 0.
+        assert_eq!(handle(true, &home, "plugin.storage.game.cas", &extend(&base,
+            json!({"expectedRevision": 0, "value": {"fresh": true}, "operationId": "op-heal"}))), Err("storage_unavailable"));
+        // Explicit unconditional put retains the existing backup and recovery behavior.
+        handle(true, &home, "plugin.storage.game.put", &extend(&base,
+            json!({"value": {"fresh": true}}))).unwrap();
         assert!(path.parent().unwrap().read_dir().unwrap().any(|entry| entry.unwrap().file_name().to_string_lossy().contains("corrupt-")));
         assert_eq!(handle(true, &home, "plugin.storage.game.get", &base).unwrap()["value"]["fresh"], true);
         // 不残留临时文件。
