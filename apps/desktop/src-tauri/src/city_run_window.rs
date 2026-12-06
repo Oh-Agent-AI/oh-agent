@@ -16,6 +16,9 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Manager, Webview, WebviewWindow};
 
 const RUNNER_WINDOW_PREFIX: &str = "city-run-";
+/// Linux Runner WebView 的按 Run 存储根（app cache 下，见 apply_runner_webview_storage）。
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const RUNNER_WEBVIEW_DIR: &str = "city-run-webview";
 /// 握手超时（SPEC v1.1 P0-2）：窗口创建后必须在此期限内 claim，否则视为未成功
 /// 启动的残留，由 Host 清扫释放条目并关闭窗口，而不是占住运行槽 30 分钟。
 const RUN_CLAIM_TIMEOUT_MS: u64 = 60_000;
@@ -193,11 +196,11 @@ fn open(app: &AppHandle, run_id: &str, bootstrap: &Value) -> Result<(), &'static
     let script = format!("window.__AV_RUN_ID__={};window.__AV_PLUGIN_INSTANCE__={};window.__AV_RUN_BOOT__={};",
         serde_json::to_string(run_id).map_err(|_| "run_request_invalid")?,
         serde_json::to_string(&window_label).map_err(|_| "run_request_invalid")?, bootstrap);
-    tauri::WebviewWindowBuilder::new(app, &window_label,
+    let builder = tauri::WebviewWindowBuilder::new(app, &window_label,
         tauri::WebviewUrl::App("plugins/AgentCity.plugin/ui/run.html".into()))
         .title("City Game")
-        .inner_size(1100.0, 760.0)
-        .incognito(true)
+        .inner_size(1100.0, 760.0);
+    apply_runner_webview_storage(app, run_id, builder)?
         .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
         // 导航边界（SPEC v1.1 P0-3 的一部分）：Runner 窗口只允许应用自身页面
         // 与空页；第三方游戏代码把页面导航到任意 URL 的尝试一律拒绝。IPC/文件/
@@ -330,6 +333,72 @@ fn bound_city_id(registry: &CityRunRegistry, run_id: &str) -> Result<String, &'s
 pub(crate) fn close_for_window(app: &AppHandle, window_label: &str) {
     let Some(run_id) = window_label.strip_prefix(RUNNER_WINDOW_PREFIX) else { return };
     app.state::<CityRunRegistry>().release(run_id);
+    #[cfg(target_os = "linux")]
+    if let Some(dir) = runner_webview_cache_root(app).and_then(|root| runner_webview_data_dir(&root, run_id)) {
+        // WebKit 进程可能还在收尾；删不掉的残留由下一次 open 的清扫兜底。
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Runner WebView 存储的平台差异（F19，RUN-01 Linux 真机验收）。
+///
+/// Linux WebKitGTK：`.incognito(true)` 让 wry 丢弃共享 WebContext 另建临时
+/// 上下文，tauri-runtime-wry 随之跳过 custom protocol 注册，`tauri://localhost/
+/// …/run.html` 没有处理器，WebKit 显示 "The URL can't be shown"（与
+/// `plugin_host::apply_plugin_webview_platform` 修过的是同一个坑）。这里给
+/// **每个 Run** 一个独立的 data directory 并关闭 incognito：协议得以注册，
+/// 存储仍按 Run 隔离——不与工作台、插件或其他 Run 共用 OS 用户级存储（F1），
+/// 窗口销毁即删除，残留在下一次 open 时清扫。
+/// macOS / Windows 没有这个跳过，保持非持久存储。
+fn apply_runner_webview_storage<'a>(app: &AppHandle, run_id: &str,
+    builder: tauri::WebviewWindowBuilder<'a, tauri::Wry, AppHandle>) -> Result<tauri::WebviewWindowBuilder<'a, tauri::Wry, AppHandle>, &'static str> {
+    #[cfg(target_os = "linux")]
+    {
+        let root = runner_webview_cache_root(app).ok_or("run_window_unavailable")?;
+        let live: BTreeSet<String> = app.state::<CityRunRegistry>().runs.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()).keys().cloned().collect();
+        purge_stale_runner_webview_dirs(&root, &live, run_id);
+        let dir = runner_webview_data_dir(&root, run_id).ok_or("run_request_invalid")?;
+        // 同名目录只可能是崩溃残留：先清空，保证每次 Run 从空存储开始。
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|error| {
+            agent_vitals_runtime::logging::log_warn("city_run", &format!("runner webview data dir: {error}"));
+            "run_window_unavailable"
+        })?;
+        Ok(builder.data_directory(dir).incognito(false))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (app, run_id);
+        Ok(builder.incognito(true))
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn runner_webview_cache_root(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_cache_dir().ok().map(|dir| dir.join(RUNNER_WEBVIEW_DIR))
+}
+
+/// Runner WebView 存储目录：`<cache>/city-run-webview/<runId>`。runId 只接受
+/// `[A-Za-z0-9_-]`（1..=128），拒绝任何路径成分，目录永远落在 root 之下。
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn runner_webview_data_dir(root: &Path, run_id: &str) -> Option<PathBuf> {
+    let valid = !run_id.is_empty() && run_id.len() <= 128
+        && run_id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
+    valid.then(|| root.join(run_id))
+}
+
+/// 清扫不属于任何存活 Run 的残留目录（崩溃或删除失败留下的）。只动 root 下
+/// 名字合法的子目录；`keep` 是即将打开的 Run。
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn purge_stale_runner_webview_dirs(root: &Path, live: &BTreeSet<String>, keep: &str) {
+    let Ok(entries) = std::fs::read_dir(root) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if name == keep || live.contains(name) || runner_webview_data_dir(root, name).is_none() { continue; }
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) { let _ = std::fs::remove_dir_all(entry.path()); }
+    }
 }
 
 /// City 实例被移除（既有 finalize_retired_city_runs 的补充步骤）：释放该实例的
@@ -785,5 +854,44 @@ mod tests {
         let cut = handle_run_request(&registry, &home, &label, &bytes_request(&active_id)).unwrap();
         assert_eq!(cut["error"]["code"], "game_run_authorization_required");
         std::fs::remove_dir_all(home).ok();
+    }
+
+    /// F19：Runner WebView 存储目录按 Run 隔离，且 runId 不能逃出 root。
+    #[test]
+    fn runner_webview_dirs_are_per_run_and_confined() {
+        let root = std::path::Path::new("/cache/city-run-webview");
+        assert_eq!(runner_webview_data_dir(root, "game-run85ba2a41").unwrap(), root.join("game-run85ba2a41"));
+        assert_ne!(runner_webview_data_dir(root, "game-run-a"), runner_webview_data_dir(root, "game-run-b"));
+        for bad in ["", "..", "../x", "a/b", "a b", ".hidden", &"x".repeat(129)] {
+            assert!(runner_webview_data_dir(root, bad).is_none(), "{bad:?} must be rejected");
+        }
+    }
+
+    /// F19：只清扫残留——存活 Run 与即将打开的 Run 保留，root 外与非法名不动。
+    #[test]
+    fn stale_runner_webview_dirs_are_purged() {
+        let root = temp_home("city-run-webview-purge");
+        for name in ["game-run-live", "game-run-next", "game-run-stale"] { std::fs::create_dir_all(root.join(name).join("WebKit")).unwrap(); }
+        std::fs::create_dir_all(root.join("not valid")).unwrap();
+        let live: BTreeSet<String> = ["game-run-live".to_owned()].into_iter().collect();
+        purge_stale_runner_webview_dirs(&root, &live, "game-run-next");
+        assert!(root.join("game-run-live").is_dir());
+        assert!(root.join("game-run-next").is_dir());
+        assert!(!root.join("game-run-stale").exists());
+        assert!(root.join("not valid").is_dir(), "names outside the runId alphabet are never touched");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// F19 回归：Runner 窗口不再无条件 `.incognito(true)`——Linux WebKitGTK 上那会
+    /// 跳过 custom protocol 注册，run.html 显示 "The URL can't be shown"。
+    #[test]
+    fn runner_window_uses_platform_storage_policy() {
+        let source = include_str!("city_run_window.rs");
+        let open = source.split("fn open(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(open.contains("apply_runner_webview_storage(app, run_id, builder)"));
+        assert!(!open.contains(".incognito("), "open() must delegate storage policy to apply_runner_webview_storage");
+        let policy = source.split("fn apply_runner_webview_storage").nth(1).unwrap().split("\n}\n").next().unwrap();
+        let linux = policy.split("#[cfg(not(target_os = \"linux\"))]").next().unwrap();
+        assert!(linux.contains(".data_directory(dir).incognito(false)"));
     }
 }
