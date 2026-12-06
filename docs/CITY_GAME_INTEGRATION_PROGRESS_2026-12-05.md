@@ -97,3 +97,20 @@
 - Flight 兼容入口修正比赛碰撞计分：只计算撞击前、按顺序通过的门，安全重置不参与计分，固定帧只推进一次任务时钟。六包重新封存，只有 Flight 的构建及 Creator 模板源摘要变化；正式封存入口仍为 preview。City 全量首次停在增量挂载脚本，原因为验证脚本仍按旧构造签名创建场景。增量挂载和回放都已改用生产停驻载具工厂。
 - Host 关闭或替换 City 实例时，现在同时结束该实例的 Game Run 和试玩认领。Run 记录释放活动槽，保留终态。暂时挂起继续保留实例身份。隔离测试检查同一个城市的其他实例和独立 Preview 都保持运行；整进程失常退出和正式 runner 的桌面资源释放仍待验证。
 - 正式启动准备现在从已核验的 V2 清单锁定请求的入口、导出符号和展示方式，并把这些信息绑定到原生确认和激活句柄。当前四个 Miami 清单的 preview 入口及其导出别名都不能走正式启动准备。Flight 比赛和会话守卫已通过。City 后续复跑已通过增量挂载与五种子航拍规划；成片导出和相机恢复仍待真机验证。
+
+## 2026-12-06 发布门禁复核（DSH 接手）
+
+- `da325731` 的远端 Verify 已在 21:58 全绿（此前 `5f1c6853` 的四个依赖/路径失败、`8fee9f47` 的 Mecha 构建顺序失败均已修复），说明“合入 dev 的 CI 门禁”本身已经通过；这不等同于发布验收。
+- 本轮新增并推送 `dev`（`da325731` → `1d24ea74`）：
+  - `3f31588e`：历史失败回合显示失败码与「恢复指令」，MCP `failureCode` 只放行标识符形态（Studio 168/168、typecheck 通过）。
+  - `1e917040`：预览画布宽度撑满预览栏（修复真机截图里 3D 画面只占左半边）。
+  - `27040a94` → `6dba56d3`：V2 注入式 `storage` 端口，宿主在每次异步调用前后复核 grant；SDK 96/96、V2 会话 12/12、City UI typecheck 通过。
+  - `a48de8ee`：F04 重入已计分检查点不重复加分、F08 pending 试玩过期释放活动槽的回归。
+  - `3c5871c4` / `1d24ea74`：窗口失焦/页面隐藏释放按键的 WebView 守卫，并接入 City 快速检查（3/3）。
+- 本地复核通过：`verify-desktop-platforms.mjs`（F8）、City i18n 目录（F4）、Flight 档案、场景租约、共享游戏 UX、`verify-city-game-profile`；Studio 构建通过。
+- 仍未完成（发布门禁，按阻塞度）：
+  1. 四个 Miami 清单只有 `*-preview` 入口，`preset-games.selection.json` 的 `games` 仍为空；正式玩法入口/预置安装尚不存在。
+  2. RUN-01 A1–A17 未执行（原生确认、拒绝、撤销、过期、双实例、60s 清扫都需要真机交互）。
+  3. Host 逐次签发的 Run grant、冻结快照 broker、隔离执行器仍未接通；`city.game.run.bytes` 继续返回 `game_run_authorization_required`。`storage.game` 本轮只落 SDK 端口，Host 侧签发与注入未做。
+  4. Cinema 成片导出/相机恢复、Living World 带动态实体的停止/卸载/重启、Linux WebView 数据隔离（改动仍在 `codex/release-readiness` 工作树未提交）以及 Windows/Linux 验收未完成。
+- 主工作树仍有未提交的审计/SPEC 文档修订与历史验收 artifact；本次未纳入提交。
