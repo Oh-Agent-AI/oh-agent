@@ -111,7 +111,8 @@ fn load(path: &std::path::Path) -> Result<Option<(u64, Value)>, &'static str> {
     if bytes.len() > bound { return Err("storage_unavailable"); }
     let parsed: Value = serde_json::from_slice(&bytes).map_err(|_| "storage_unavailable")?;
     let revision = parsed["revision"].as_u64().ok_or("storage_unavailable")?;
-    let value = parsed.get("value").cloned().unwrap_or(Value::Null);
+    let value = parsed.get("value").cloned().ok_or("storage_unavailable")?;
+    if !value.is_null() && !value.is_object() { return Err("storage_unavailable"); }
     Ok(Some((revision, value)))
 }
 
@@ -521,6 +522,10 @@ mod tests {
         let base = scope_payload("flight-profile:v1");
         let path = doc_path(&scope_dir(&home, "installation-abc123", "local-profile-local-profile-v1", "fixture-flight"), "flight-profile:v1");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"revision":1}"#).unwrap();
+        assert_eq!(handle(true, &home, "plugin.storage.game.get", &base), Err("storage_unavailable"));
+        assert_eq!(handle(true, &home, "plugin.storage.game.cas", &extend(&base,
+            json!({"expectedRevision": 1, "value": {"fresh": true}, "operationId": "missing-value"}))), Err("storage_unavailable"));
         std::fs::write(&path, "not json").unwrap();
         // 读路径：损坏报错（retryable），不整读进内存。
         assert_eq!(handle(true, &home, "plugin.storage.game.get", &base), Err("storage_unavailable"));
