@@ -756,6 +756,19 @@ fn session_payload(data_home: &Path, session_id: &str, project_id: Option<&str>,
             let task_id = task["taskId"].as_str().unwrap_or_default().to_owned();
             if !task_id.is_empty() && finalize_executor_lost(&db, &task_id) { task["phase"] = json!("failed"); }
         }
+        // 失败回合带上失败码（可选字段）：历史里只有一个「失败」徽标时，用户看不到原因、
+        // 也无从判断该重试还是换 Agent（2026-12-06 真机：连续三条「失败」全无说明）。
+        // 只取最近一条 failure 事件的 code，且只放行标识符形态——message 等自由文本不进历史面。
+        if task["phase"] == json!("failed") {
+            let code = task["taskId"].as_str().and_then(|task_id| db.query_row(
+                "SELECT data_json FROM creator_task_events WHERE task_id=?1 AND kind='failure' ORDER BY event_id DESC LIMIT 1",
+                [task_id], |row| row.get::<_, String>(0)).ok())
+                .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                .and_then(|data| data.get("code").and_then(Value::as_str).map(str::to_owned))
+                .filter(|code| !code.is_empty() && code.len() <= 64
+                    && code.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'));
+            if let Some(code) = code { task["failureCode"] = json!(code); }
+        }
     }
     Ok(json!({"ok":true,"data":{"sessionId":session_id,"agentId":agent_id,"state":state,
         "scope":{"projectId":scope_project,"cityId":scope_city},
@@ -3632,6 +3645,11 @@ mod tests {
             let state: String = db.query_row("SELECT state FROM creator_agent_connections WHERE agent_id=?1", [format!("codex-cli:{task_id}")], |row| row.get(0)).unwrap();
             assert_eq!(state, "offline");
         }
+        // 会话历史带上失败码：时间线据此给出原因，而不是只有一个「失败」徽标。
+        let status = session_status(&home, &json!({"sessionId":&session_id})).unwrap();
+        let entry = status["data"]["tasks"].as_array().unwrap().iter().find(|task| task["taskId"] == json!(task_id)).unwrap().clone();
+        assert_eq!(entry["phase"], json!("failed"));
+        assert_eq!(entry["failureCode"], json!("executor_lost"));
         // 幂等：重复读取不追加 failure 事件。
         let _ = task_dispatch(&home, "creator.task.status", &json!({"taskId":&task_id}), None).unwrap();
         {

@@ -398,6 +398,8 @@ export type StudioSessionTask = Readonly<{
   artifactKind: string;
   expectedRevision: number | null;
   updatedAtMs: number | null;
+  /** 失败回合的失败码（宿主取最近一条 failure 事件）；旧宿主与非失败回合没有这个字段。 */
+  failureCode?: string;
 }>;
 export type StudioSessionHistory = Readonly<{ tasks: readonly StudioSessionTask[]; truncated: boolean }>;
 
@@ -414,6 +416,7 @@ export function parseStudioSessionHistory(value: unknown): StudioSessionHistory 
       artifactKind: text(task.artifactKind) ?? "unknown",
       expectedRevision: count(task.expectedRevision),
       updatedAtMs: count(task.updatedAtMs),
+      ...(/^[A-Za-z0-9_-]{1,64}$/.test(text(task.failureCode) ?? "") ? { failureCode: task.failureCode as string } : {}),
     });
   }) : [];
   return Object.freeze({ tasks: Object.freeze(tasks), truncated: row?.tasksTruncated === true });
@@ -421,9 +424,10 @@ export function parseStudioSessionHistory(value: unknown): StudioSessionHistory 
 
 /** 把活动任务折算成历史条目（本会话内连续创作时落史；重开由宿主水合）。
  *  会话历史面仍是数字修订号投影：code-game 的内容摘要不进该面（PR14 会话面扩展）。 */
-export function studioSessionTaskFromTask(task: Pick<StudioTask, "taskId" | "phase" | "humanRequest" | "artifact">): StudioSessionTask {
+export function studioSessionTaskFromTask(task: Pick<StudioTask, "taskId" | "phase" | "humanRequest" | "artifact">, failureCode = ""): StudioSessionTask {
   return Object.freeze({ taskId: task.taskId, phase: task.phase, humanRequest: task.humanRequest,
-    artifactKind: task.artifact.kind, expectedRevision: typeof task.artifact.expectedRevision === "number" ? task.artifact.expectedRevision : null, updatedAtMs: Date.now() });
+    artifactKind: task.artifact.kind, expectedRevision: typeof task.artifact.expectedRevision === "number" ? task.artifact.expectedRevision : null, updatedAtMs: Date.now(),
+    ...(task.phase === "failed" && failureCode ? { failureCode } : {}) });
 }
 
 /** 会话侧栏状态（T3 Sidebar.logic 优先级语义：待确认 > 失败 > 进行中 > 已结束 > 空闲）。 */

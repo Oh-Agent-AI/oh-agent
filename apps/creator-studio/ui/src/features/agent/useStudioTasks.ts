@@ -5,6 +5,7 @@ import {
   parseStudioTask, studioSessionTaskFromTask,
   type StudioCapabilityStatus, type StudioConnection, type StudioSessionHistory, type StudioTargetRef, type StudioTask, type StudioTaskEvent,
 } from "../../contracts/studioTask";
+import { failureFromEvents } from "./taskErrorLabel";
 
 /**
  * 任务作用域（PR10 起 4 种）。code-game 的 revision 是 64-hex 工作区内容摘要；
@@ -23,6 +24,9 @@ export function useStudioTasks(request: CreatorRequest, scope: TaskScope, enable
   const [connections, setConnections] = useState<readonly StudioConnection[]>([]);
   const [capabilities, setCapabilities] = useState<StudioCapabilityStatus | null>(null);
   const [events, setEvents] = useState<readonly StudioTaskEvent[]>([]);
+  // 落史时要读「上一条任务」的事件：applyTask 可能在事件流回调里被调用，闭包里的 events 是旧的。
+  const eventsRef = useRef(events);
+  eventsRef.current = events;
   const [history, setHistory] = useState<StudioSessionHistory>({ tasks: [], truncated: false });
   const [subscriptionStatus, setSubscriptionStatus] = useState<StudioSubscriptionStatus>("idle");
   const [subscriptionError, setSubscriptionError] = useState("");
@@ -46,12 +50,14 @@ export function useStudioTasks(request: CreatorRequest, scope: TaskScope, enable
   const taskRef = useRef<StudioTask | null>(null);
   const applyTask = (next: StudioTask) => {
     if (taskIdRef.current !== next.taskId) {
+      // 先取失败码再清事件：setHistory 的 updater 延后执行，那时 eventsRef 已是新任务的空列表。
+      const previousFailure = failureFromEvents(eventsRef.current).code;
       eventCursorRef.current = 0; setEvents([]);
       // 上一条任务落史：本会话内连续创作不断线；重开会话时由宿主历史水合。
       const previous = taskRef.current;
       if (previous) {
         setHistory(current => ({ ...current,
-          tasks: [studioSessionTaskFromTask(previous), ...current.tasks.filter(item => item.taskId !== previous.taskId)] }));
+          tasks: [studioSessionTaskFromTask(previous, previousFailure), ...current.tasks.filter(item => item.taskId !== previous.taskId)] }));
       }
     }
     taskIdRef.current = next.taskId;

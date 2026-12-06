@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { turnOutcomeLabel, type SessionTimelineRow } from "./sessionTimeline";
+import { taskErrorLabel } from "./taskErrorLabel";
 import { findApplyQuery, findCounter, findInitialState, findMove, highlightRanges, type FindState, type FindableRow } from "./threadFind";
 import { useTimelineFollow } from "./useTimelineFollow";
 
@@ -12,7 +13,11 @@ const rowElementId = (rowId: string) => `find-row-${rowId.replace(/[^a-zA-Z0-9_-
  * 搜索范围是行模型可见文本（回合请求与 settle 行）；活动块的富内容不参与
  * 高亮，如实限定（T3 find-in-thread 的领域化简化）。
  */
-export function SessionTimeline({ rows, followKey, renderActive, header, emptyHint }: Readonly<{
+export function SessionTimeline({ rows, followKey, renderActive, header, emptyHint, onRestoreRequest, restoreDisabledReason }: Readonly<{
+  /** 把历史回合的原指令填回输入框；不传则不显示入口。 */
+  onRestoreRequest?: (humanRequest: string) => void;
+  /** 入口不可用的原因（例如输入区已有草稿），直接显示在按钮旁。 */
+  restoreDisabledReason?: string | null;
   rows: readonly SessionTimelineRow[];
   followKey: unknown;
   renderActive?: () => ReactNode;
@@ -88,6 +93,11 @@ export function SessionTimeline({ rows, followKey, renderActive, header, emptyHi
               ? <mark key={index} className="agent-find-mark">{segment.text}</mark>
               : <span key={index}>{segment.text}</span>)}</div>
             <span className={`agent-turn-outcome is-${row.outcome.state}`}>{turnOutcomeLabel[row.outcome.state]}</span>
+            {row.failureCode && <p className="agent-turn-reason">{taskErrorLabel(row.failureCode)}</p>}
+            {row.settled && onRestoreRequest && <div className="agent-turn-actions">
+              <button type="button" className="secondary" disabled={!!restoreDisabledReason} onClick={() => onRestoreRequest(row.humanRequest)}>恢复指令</button>
+              {restoreDisabledReason && <small className="muted">{restoreDisabledReason}</small>}
+            </div>}
           </article>;
         }
         if (row.kind === "active") {

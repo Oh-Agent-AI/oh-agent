@@ -9,7 +9,8 @@ export type TurnOutcome = Readonly<{ state: TurnOutcomeState }>;
 export type SettleTone = "working" | "info";
 
 export type SessionTimelineRow =
-  | Readonly<{ kind: "turn"; taskId: string; humanRequest: string; outcome: TurnOutcome }>
+  // failureCode 只在「历史里的失败回合且宿主给了失败码」时出现；活动任务的原因由失败卡表达。
+  | Readonly<{ kind: "turn"; taskId: string; humanRequest: string; outcome: TurnOutcome; failureCode?: string; settled?: true }>
   | Readonly<{ kind: "active"; taskId: string }>
   | Readonly<{ kind: "settle"; id: string; label: string; detail: string | null; tone: SettleTone }>
   | Readonly<{ kind: "truncated" }>;
@@ -158,7 +159,12 @@ export function buildSessionTimelineRows(input: Readonly<{
   // 宿主历史是 newest-first → 时间线翻转成 oldest-first；活动任务由 active 块完整表达。
   for (const entry of [...input.history].reverse()) {
     if (entry.taskId === activeId) continue;
-    rows.push(Object.freeze({ kind: "turn", taskId: entry.taskId, humanRequest: entry.humanRequest, outcome: turnOutcome(entry.phase) }));
+    const outcome = turnOutcome(entry.phase);
+    // settled：已结束且没成功的历史回合，时间线给「恢复指令」入口（失败/取消/退回都可以原样再发）。
+    const retryable = outcome.state === "failed" || outcome.state === "cancelled" || outcome.state === "rejected";
+    rows.push(Object.freeze({ kind: "turn", taskId: entry.taskId, humanRequest: entry.humanRequest, outcome,
+      ...(outcome.state === "failed" && entry.failureCode ? { failureCode: entry.failureCode } : {}),
+      ...(retryable ? { settled: true as const } : {}) }));
   }
   if (input.activeTask) {
     rows.push(Object.freeze({ kind: "turn", taskId: input.activeTask.taskId, humanRequest: input.activeTask.humanRequest, outcome: turnOutcome(input.activeTask.phase) }));

@@ -209,3 +209,27 @@ test("render receipt evidence projects the latest host-observed row for the pane
   assert.equal(latestRenderEvidence([evidence("render", "host-observed", { ...good, generation: 0 })]), null);
   assert.equal(latestRenderEvidence([evidence("render", "host-observed", { ...good, frameId: "41" })]), null);
 });
+
+test("failed history turns carry the host failure code and a restore entry; other turns do not invent one", () => {
+  const parsed = parseStudioSessionHistory({ tasks: [
+    { ...historyTask("t-fail", "failed"), failureCode: "acp_quota_exhausted" },
+    { ...historyTask("t-bad", "failed"), failureCode: "free text <b>not a code</b>" },
+    { ...historyTask("t-ok", "accepted"), failureCode: "acp_quota_exhausted" },
+    historyTask("t-cancel", "cancelled"),
+  ] });
+  assert.equal(parsed.tasks[0].failureCode, "acp_quota_exhausted");
+  // 非标识符形态的失败码不进 UI（宿主也只放行标识符；这里兜住旧宿主或被改写的载荷）。
+  assert.equal("failureCode" in parsed.tasks[1], false);
+  const rows = buildSessionTimelineRows({ history: parsed.tasks, truncated: false, activeTask: null, events: [], subscriptionStatus: "live" });
+  const byId = new Map(rows.flatMap(row => row.kind === "turn" ? [[row.taskId, row] as const] : []));
+  assert.deepEqual(byId.get("t-fail"), { kind: "turn", taskId: "t-fail", humanRequest: "需求 t-fail", outcome: { state: "failed" }, failureCode: "acp_quota_exhausted", settled: true });
+  // 失败但宿主没给码：只给恢复入口，不编原因。
+  assert.deepEqual(byId.get("t-bad"), { kind: "turn", taskId: "t-bad", humanRequest: "需求 t-bad", outcome: { state: "failed" }, settled: true });
+  // 已保存的回合即使载荷里混进失败码也不显示，更没有恢复入口。
+  assert.deepEqual(byId.get("t-ok"), { kind: "turn", taskId: "t-ok", humanRequest: "需求 t-ok", outcome: { state: "saved" } });
+  assert.equal(byId.get("t-cancel")?.settled, true);
+  // 本会话内落史：只有失败任务带码。
+  const task = { taskId: "t-live", humanRequest: "x", artifact: { kind: "creator-project", expectedRevision: 3 } };
+  assert.equal(studioSessionTaskFromTask({ ...task, phase: "failed" } as never, "executor_lost").failureCode, "executor_lost");
+  assert.equal("failureCode" in studioSessionTaskFromTask({ ...task, phase: "accepted" } as never, "executor_lost"), false);
+});

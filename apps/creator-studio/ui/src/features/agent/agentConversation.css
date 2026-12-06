@@ -62,6 +62,9 @@
 .agent-turn-outcome.is-saved { color: #17483b; background: #e8f4ed; border-color: #77a993; }
 .agent-turn-outcome.is-failed { color: #a84937; background: #fff3ee; border-color: #e0b3a5; }
 .agent-turn-outcome.is-cancelled, .agent-turn-outcome.is-rejected { color: #6b6350; background: #f7f4ec; border-color: #ddd3ba; }
+.agent-turn-reason { margin: 0; max-width: 86%; color: #8a4636; font-size: 12px; line-height: 1.5; }
+.agent-turn-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.agent-turn-actions button { padding: 3px 10px; font-size: 12px; }
 .agent-settle { display: flex; align-items: center; gap: 6px; color: #506b61; font-size: 13px; }
 .agent-settle .muted { font-size: 12px; }
 .agent-settle-dot { width: 8px; height: 8px; border-radius: 50%; background: #8aa79b; flex-shrink: 0; }
