@@ -1,8 +1,9 @@
 # City Game 正式隔离 Runner（RUN-01）实施 SPEC
 
-> 版本：v1.0 · 2026-12-06  
-> 状态：**草案，待评审，尚未实施。** 下文“已核事实”是对 `dev@1122e4ba` 的静态代码核查，不是测试或真机运行结果；标“待验证”的条目在实施或验收时确认。本文不宣称任何验收已通过。  
-> 基线：`dev@1122e4ba`（本地与 `origin/dev` 一致）。工作区另有未提交的 CI 触发修复（§11 CI-1）。  
+> 版本：v1.1 · 2026-12-06（v1.0 草案经评审后修订并实施）  
+> 状态：**RUN-01.0–01.3 已实施提交，真机验收（RUN-01.4）待执行。** 下文“已核事实”是对 `dev@1122e4ba` 的静态代码核查；实施结果与检查记录见 §11.4，未执行项见 §11.5。  
+> 基线：`dev@1122e4ba`。实施提交：CI-1 `9bbc0df6`、R-1 `b1657c32`、R-2 `6e018efd`、导航守卫 `a894f85d`、U-1 `7729a5f1`、U-2 `69083f7d`。  
+> v1.1 修订（评审合同）：保留孤儿回收、City 实例退休与资源释放；新增进程所有权锁（P0-1，§5.2 步 3a）、claim 握手 60 s 超时与 Host 主导清扫（P0-2，§5.3/§8.2）、启动前权限支持检查（P1-5，§5.2 步 3b）、Runner 窗口导航边界（P0-3，§5.6）；明确本窗口不构成完整第三方代码沙箱；RUN-02 前必须让 Runner 消费同一 City revision 的已提交世界快照与 Scene Overlay（P0-4，§13）；验收夹具必须是持续运行、响应输入、读取世界、可主动退出的非 preview V2 游戏（P1-6，§10.2）。  
 > 关联：[解耦执行 SPEC](CITY_GAME_DECOUPLING_EXECUTION_SPEC_2026-12-05.md)、[桌面验收记录](CITY_GAME_DESKTOP_ACCEPTANCE_2026-12-05.md)、[数据处理策略](DATA_HANDLING_POLICY.md)、[开发指南](DEVELOPMENT.md)。  
 > 范围：RUN-01 把 PR-08 已就绪的授权链接成生产调用链（玩家入口 → 原生确认 → 冻结字节 → 隔离 Runner → 释放）。RUN-02（Flight 真实玩法）在本文只写与 RUN-01 的接口约定，玩法设计另立 SPEC。
 
@@ -130,14 +131,16 @@ RUN-01 完成需同时满足：
 |---|---|---|
 | 1 | 校验 payload 形状；`presentation` 不是 `exclusive` 直接拒绝 | `game_argument_invalid`、`game_presentation_unsupported` |
 | 2 | 同一 `city_instance` 已有启动在进行 → 拒绝，不弹第二个对话框 | `game_activity_busy` |
-| 3 | `spawn_blocking`：先回收孤儿（见下），再 `prepare_installed_run` | 见 §5.4 |
+| 3 | `spawn_blocking`：**3a 所有权锁**（下文）；**3b 孤儿回收**（下文）；`prepare_installed_run`；**3c 权限支持检查**：manifest 声明了 Runner 未实现的权限 → `game_permission_unsupported`（确认框之前拒绝，绝不请用户批准没有实现的能力；RUN-01 支持集 = `world.read`/`roads.read`/`input.read`/`ui.hud`） | 见 §5.4 |
 | 4 | `confirm_in_city(&webview).await`：原生对话框。**此期间不持有任何 Host 锁** | `game_run_authorization_required`（选 No）、`game_launch_expired`、`game_run_mismatch` |
 | 5 | `spawn_blocking`：`activate`，事务内复核安装行、revision 与兼容性 | 见 §5.4；失败则无 Run 行 |
 | 6 | 写入注册表 `[runId] = ActivatedInstalledRun` | — |
 | 7 | 读 City 来源（`read_city_revision`，按 Run 绑定的 revision）并组装 bootstrap；失败则移出注册表（`Drop` 即 stop） | `run_city_source_unavailable` |
 | 8 | 创建 Runner 窗口；失败则移出注册表 | `run_window_unavailable` |
 
-**孤儿回收**（步 3，`city_runtime.rs` 新增 `reconcile_orphan_installed_runs(home, city_instance, live_run_ids)`）：已安装 Run 的字节只存在于发起它的进程的注册表里。因此“绑定到本 `city_instance`、状态 active、但不在本进程注册表内”的已安装 Run 不可能有人服务，在一个 Immediate 事务内把它们落为 stopped 并清空 slot。只动 `installation_id IS NOT NULL` 的行；自由 Run 的残留是既有行为，本轮不改（D-9）。
+**所有权锁（步 3a，P0-1）**：实例 label 每个进程都从 `plugin-city-1` 起算，两个并发进程会互相同名；“仅凭本进程注册表不存在就判孤儿”会误杀另一进程的活 Run。因此同一数据目录只允许一个进程持有宿主身份：`state/creator/code-games/run-host.lock` 上的进程生命周期 `flock(LOCK_EX|LOCK_NB)`（`city_run_window::acquire_run_host_lock`），未持有者连孤儿回收都不进入，直接 `game_run_host_busy`。持锁进程内，“active 且不在本进程注册表内”才严格等于无人服务。
+
+**孤儿回收**（步 3b，`city_runtime.rs` 新增 `reconcile_orphan_installed_runs(home, city_instance, live_run_ids)`）：已安装 Run 的字节只存在于发起它的进程的注册表里。因此“绑定到本 `city_instance`、状态 active、但不在本进程注册表内”的已安装 Run 不可能有人服务，在一个 Immediate 事务内把它们落为 stopped 并清空 slot。只动 `installation_id IS NOT NULL` 的行；自由 Run 的残留是既有行为，本轮不改（D-9）。
 
 - bootstrap 由初始化脚本注入，键集固定为 `{runId, cityId, cityRevision, gameId, entry, entryExport, presentation, contentDigest, source:{cityId, cityRevision, seed, profile, planPatch}}`。**不含 grant，不含权限，不含字节。**
 
@@ -150,7 +153,7 @@ RUN-01 完成需同时满足：
 
 | command | 处理 |
 |---|---|
-| `claim` | 一次性。取注册表条目调用 `take_grant`，成功返回 `{run, grant, manifest, contentDigest}`；已领取或条目不存在返回 `game_run_authorization_required` |
+| `claim` | 一次性。取注册表条目调用 `take_grant`，成功返回 `{run, grant, manifest, contentDigest}` 并标记已领取；已领取或条目不存在返回 `game_run_authorization_required`。**握手超时**：窗口创建后 60 s（`RUN_CLAIM_TIMEOUT_MS`）内未 claim，Host 清扫释放条目并强制关窗（§8.2）——未成功启动的窗口不得占用运行槽 30 分钟 |
 | `plugin_request` | `args.request.{requestId, method, payload}`，method 白名单见下表；结果按 `{version:1, requestId, ok, result | error}` 信封返回 |
 | `plugin_message` | `args.message.type` 白名单：`code-game.state`、`plugin.performance` |
 | `close` | 关闭本窗口 |
@@ -168,11 +171,13 @@ RUN-01 完成需同时满足：
 - `code-game.state` 消息：Host 把 label 的 runId 写入消息，记录有界字段（status、reason ≤ 120 字符、tick、entities）到本地日志；状态为 `finished` 或 `error` 时把条目移出注册表（`Drop` 兜底 stop）。不落新的持久化状态。
 - 其余 command → `run_command_unavailable`；其余消息类型 → `run_message_unavailable`；信封形状错误 → `run_request_invalid`。
 
+**Host 主导清扫（P0-2）**：`lib.rs::start_city_run_sweep_tick` 每 5 s 调 `city_run_window::sweep_pending`——未按期 claim 的条目、claimed 但绑定已失效（撤销/过期/停用）的条目由 Host 释放（条目 `Drop` 即 stop）并强制关闭窗口。Runner 自停是正常路径；Runner 死循环、主线程阻塞或忽略撤销时，这条兜底仍然生效。状态读取瞬时失败不误杀，下个周期重试。
+
 ### 5.4 稳定错误码
 
 复用既有码，不新增同义码：`game_argument_invalid`、`game_launch_expired`、`game_run_authorization_required`、`game_run_mismatch`、`game_run_cancelled`、`game_run_not_found`、`game_activity_busy`、`game_entry_invalid`、`game_entry_preview_only`、`game_presentation_unsupported`、`game_package_integrity_failed`、`game_manifest_invalid`、`game_asset_invalid`、`city_game_installation_not_found`、`city_game_incompatible`、`creator_city_revision_conflict`、`creator_city_not_found`、`creator_city_already_archived`、`creator_store_unavailable`、`plugin_instance_mismatch`。
 
-新增 6 个：`run_window_unavailable`、`run_city_source_unavailable`、`run_command_unavailable`、`run_method_unavailable`、`run_message_unavailable`、`run_request_invalid`。
+新增 8 个：`run_window_unavailable`、`run_city_source_unavailable`、`run_command_unavailable`、`run_method_unavailable`、`run_message_unavailable`、`run_request_invalid`、`game_run_host_busy`（另一进程持有宿主身份）、`game_permission_unsupported`（声明了未实现的权限）。
 
 ### 5.5 窗口命令闸门
 
@@ -187,6 +192,20 @@ fn command_allowed(webview_label: &str, command: &str) -> bool {
 ```
 
 Runner 前缀的闸门是 RUN-01 的必做项。Preview 前缀是否同批收紧见 D-5。
+
+### 5.6 安全边界与“不是完整沙箱”的声明（v1.1 P0-3）
+
+隔离窗口 + 命令闸门是必要条件，不是充分条件。RUN-01 已建立与已声明的边界：
+
+| 维度 | RUN-01 状态 |
+|---|---|
+| IPC | `city-run-*` 窗口只达 `city_game_run_request`（§5.5，T-R9 + 真机 A9） |
+| Navigation | `on_navigation` 只放行应用自身页面与 `about:blank`（`a894f85d`）；游戏代码导航任意 URL 被拒绝 |
+| Identity | 游戏代码只能消费 Host 一次性签发并配对校验的 grant；bootstrap 不含授权信息（T-R10） |
+| Host 权威 | 字节/状态/时钟全部经 Host 逐请求重查绑定（I-4）；第三方代码不能改 Host 权威状态 |
+| Filesystem | Runner 页面与应用其余窗口同等（Tauri 默认），**无额外文件授权**；游戏字节只能经 `read_chunk` 流出 |
+| Network | **无专项限制**：窗口继承应用默认网络栈（全局 CSP 为 null）。有节制的游戏下载面属后续任务 |
+| Realm | 可信启动页与游戏 bundle 运行在同一 JS Realm——游戏代码技术上可干扰页面内状态与轮询。**因此本窗口不构成完整的第三方代码沙箱**； realm 分离/CSP 是 UGC 阶段的独立任务 |
 
 ## 6. 实现清单：Rust
 
@@ -235,7 +254,9 @@ Runner 的启动页不使用 Preview 的队列轮询，也不上报 `city.snapsh
 | I-5 | 主 City webview 调 `city.game.run.bytes` 恒得 `game_run_authorization_required` |
 | I-6 | 审批之后、activate 之前安装被停用或 City 被编辑，activate 失败且不留下 Run 行 |
 | I-7 | 注册表条目离开注册表即 stop（`Drop`），`active_slot` 随之释放 |
-| I-8 | 不在本进程注册表内的 active 已安装 Run 会在下一次启动前被回收；回收只涉及已安装 Run，不碰自由 Run |
+| I-8 | 不在本进程注册表内的 active 已安装 Run 会在下一次启动前被回收；回收只涉及已安装 Run，不碰自由 Run；**仅限持有宿主所有权锁的进程**（v1.1 P0-1） |
+| I-9 | 未在 60 s 内 claim 的窗口由 Host 清扫释放并强制关窗（v1.1 P0-2） |
+| I-10 | claimed 条目的绑定失效（撤销/过期/停用）由 Host 清扫兜底释放，不依赖 Runner 自身轮询（v1.1 P0-2） |
 
 ### 8.2 终止与释放矩阵
 
@@ -248,7 +269,9 @@ Runner 的启动页不使用 Preview 的队列轮询，也不上报 `city.snapsh
 | City revision 变化 | `read_run` 在轮询时把 Run 落为 stopped（F-7） | 自停，显示“运行已撤销” |
 | City 实例被移除 | `finalize_retired_city_runs` + `retire_city_instance`（移出条目并关闭其 Runner 窗口） | 窗口被关闭 |
 | Run 超时（30 min） | `expire_runs` | 轮询看到 expired → 自停 |
-| App 被强杀 | Run 行残留为 active。下一次启动时由孤儿回收落为 stopped（§5.2 步 3） | 随进程消失 |
+| Runner 死循环 / 忽略撤销 / 主线程挂死 | Host 清扫（每 5 s）发现绑定失效 → 释放条目并**强制关窗**（v1.1 P0-2） | 窗口被 Host 关闭 |
+| 窗口打开后未 claim | 60 s 握手超时 → Host 清扫释放并关窗（I-9） | 窗口被 Host 关闭 |
+| App 被强杀 | Run 行残留为 active。下一次启动时由持有所有权锁的进程孤儿回收落为 stopped（§5.2 步 3a/3b） | 随进程消失 |
 
 ### 8.3 竞态处理
 
@@ -261,7 +284,7 @@ Runner 的启动页不使用 Preview 的队列轮询，也不上报 `city.snapsh
 | Runner 页面被刷新或导航 | grant 已被消费 → `game_run_authorization_required` → 终止态，不会再次拿到 grant |
 | 撤销后继续读字节 | `read_chunk` 重查 → `game_run_cancelled` 或 `creator_city_revision_conflict` |
 | App 被强杀后重启 | 新进程的 City 实例与残留 Run 同名（F-18）。步 3 的孤儿回收先清掉残留，再 prepare，因此正式启动不受影响。自由 Run 的残留仍会阻塞到 TTL，属既有行为 |
-| 同一数据目录有两个 App 进程 | 两边的 City 实例同名，后启动的一方会回收另一方的 active 已安装 Run，对方在下次轮询自停。这是 fail-closed 的结果，但是一个需要知晓的副作用（D-9） |
+| 同一数据目录有两个 App 进程 | 宿主所有权锁（P0-1）：只有持有 flock 的进程能启动/回收；后启动方 `game_run_host_busy`，不会误杀先启动方的活 Run。锁随进程退出释放 |
 | 对话框打开期间 | 发起请求处于在途，`refresh_fault` 对该 City 实例整体不判故障（F-20）：不会误报无响应，也检测不到真实故障。对话框结束后恢复 |
 
 ## 9. 测试计划
@@ -281,7 +304,11 @@ Runner 的启动页不使用 Preview 的队列轮询，也不上报 `city.snapsh
 | T-R9 | `command_allowed`：`plugin-*`、`city-run-*`、其他 label 三类矩阵 | §5.5 |
 | T-R10 | bootstrap 键集固定，且不含 grant、权限、字节 | §5.2 |
 | T-R11 | `classify_local_call` 覆盖两个新方法 | §6 |
-| T-R12 | 孤儿回收：不在注册表内的 active 已安装 Run 被落为 stopped 且 slot 清空；注册表内的不受影响；自由 Run 不受影响；别的 City 实例的不受影响 | I-8、G-8 |
+| T-R12 | 孤儿回收：存活名单保护、空名单回收、自由 Run 豁免、按实例隔离、非法实例名拒绝 | I-8 |
+| T-R13 | 宿主所有权锁：同进程幂等；第二个 fd（模拟并发进程）非阻塞加锁失败；多 Home 各自持有 | P0-1 |
+| T-R14 | Host 清扫：未 claim 超时释放；claimed 且失效释放；claimed 且 active 保留；清扫后字节面拒绝 | I-9、I-10 |
+| T-R15 | 权限支持检查：支持集内为空；`storage.game`/`story.write`/`audio.play.assets` 被列出 | P1-5 |
+| T-R16 | Runner 窗口导航守卫（实现于 `open()`；窗口构建不可单测，行为由真机 A9 覆盖） | §5.6 |
 
 T-R3 到 T-R8、T-R12 用 `approve_for_test` 走通授权链，不依赖 rfd。对话框路径无法单测，由 §10 覆盖。
 
@@ -289,12 +316,12 @@ T-R3 到 T-R8、T-R12 用 `approve_for_test` 走通授权链，不依赖 rfd。�
 
 | # | 测试 | 位置 |
 |---|---|---|
-| T-U1 | `invokeHost` 在 Runner 窗口改道到 `city_game_run_request` | `packages/agent-vitals-app-sdk/tests` |
-| T-U2 | `readCodeRunBoot` 的形状校验 | `apps/agent-city/ui/tests/code-run-boot.test.ts` |
-| T-U3 | 状态轮询：非 active → `authorization_revoked`；瞬时错误不停，连续 5 次失败才停 | `apps/agent-city/ui/tests/code-run-status-poller.test.ts` |
-| T-U4 | `startCodeGameRunV2` 原样使用 Host grant；runId 或 playerScope 不一致即拒绝 | `apps/agent-city/ui/tests` |
-| T-U5 | 共用分块读取：畸形 base64 → `game_package_integrity_failed` | 同上 |
-| T-U6 | 面板：不可启动行禁用并显示原因；错误码到文案的映射 | 同上 |
+| T-U1 | `invokeHost` 在 Runner 窗口改道到 `city_game_run_request`（实现评审通过；改道逻辑与 Preview 分支互斥） | `packages/agent-vitals-app-sdk/src/ui-host.ts`；行为由真机 A9 覆盖 |
+| T-U2 | `readCodeRunBoot` 的形状校验（身份不完整/来源缺失/补丁不匹配全部拒绝） | `apps/agent-city/ui/tests/code-run-boot.test.ts` ✅ 2 用例 |
+| T-U3 | 状态轮询：非 active 即撤销；瞬时失败计数、连续到上限才 fail-closed；null（宿主不可达）按失败计数 | `apps/agent-city/ui/tests/code-run-status-poller.test.ts` ✅ 2 用例 |
+| T-U4 | `validateRunGrantPairing`：runId/installationId/playerScope/status 任一不一致即拒绝 | `apps/agent-city/ui/tests/code-run-grant.test.ts` ✅ |
+| T-U5 | 共用分块读取：按序拼接；畸形 base64/错序 offset → `game_package_integrity_failed` | 同上 ✅ |
+| T-U6 | 原因码到文案映射（`launchBlockers.ts`，未知码透传） | 同上 ✅ |
 
 回归：`verify:game-runtime-host`、`verify:code-game-browser`、`tests/preview-launch-poller.test.ts`、GR-01 守卫、i18n 目录守卫。
 
@@ -306,7 +333,7 @@ T-R3 到 T-R8、T-R12 用 `approve_for_test` 走通授权链，不依赖 rfd。�
 
 ### 10.2 夹具
 
-仓库内没有可正式启动的包（F-9）。验收用一个一次性 Code Game 项目：经既有验收驱动（`target/release/agent-vitals data-mcp serve`）从 V2 模板创建项目，把入口 id 改成非 preview 的 `main`，用分支构建器构建，再经 `creator.code.install.preview` + `commit` 装进一座 Registry 城市。全程使用隔离的 `AGENT_VITALS_HOME`。
+仓库内没有可正式启动的包（F-9）。**夹具必须是真实的非 preview V2 游戏（v1.1 P1-6），不允许只把 `flight-preview` 改名为 `main`**。夹具要求：实际进入 running 并持续 tick；HUD 显示实时计数；至少响应一种输入（`ctx.input`）；经 SDK 读取一项世界数据（实体/地表）；提供主动结束入口（`finish`）；不声明未实现权限（不含 `storage.game`）。夹具源码与构建、安装、验收步骤见 `artifacts/acceptance-2026-12-06/run01/`（README + 构建/驱动脚本）。全程使用隔离的 `AGENT_VITALS_HOME` 与 `target/release/agent-vitals`（不是 menubar 二进制）。
 
 ### 10.3 步骤
 
@@ -325,6 +352,10 @@ T-R3 到 T-R8、T-R12 用 `approve_for_test` 走通授权链，不依赖 rfd。�
 | A11 | 运行中 `kill -9` 结束 App，重启后再次启动 | 残留 Run 行被回收为 stopped；正式启动成功，不出现 `game_activity_busy` |
 | A12 | Preview 回归：四个模板预览 | 仍为 `finished/success` |
 | A13 | 对话框打开状态下关闭主窗口再重新打开 | 记录对话框返回值与 City 实例状态；不应留下 active Run 行 |
+| A14 | （v1.1）夹具在 Runner 内：tick 计数持续增长、按键有反应、世界读取返回值、点“结束”后 `finished` | 证明正式入口跑的是真实玩法，不是改名壳（P1-6） |
+| A15 | （v1.1）Runner 运行中用页面脚本 `location.href` 导航到外部 URL | 导航被拒绝，页面保持在应用页（§5.6） |
+| A16 | （v1.1）启动后不做任何操作，等 60 s | Host 清扫释放未 claim 条目并关窗；Run 行 stopped |
+| A17 | （v1.1）同一 `AGENT_VITALS_HOME` 起第二个 App 实例并尝试启动 | 第二实例 `game_run_host_busy`；第一实例运行不受影响（P0-1） |
 
 ### 10.4 证据与缺口声明
 
@@ -335,30 +366,34 @@ T-R3 到 T-R8、T-R12 用 `approve_for_test` 走通授权链，不依赖 rfd。�
 
 ## 11. 提交与检查
 
-### 11.1 提交序列
+### 11.1 提交序列（已实施，v1.1 记录）
 
-每一步全绿后再进行下一步。Conventional Commit，scope 限定。
+| # | 提交 | 内容 | 状态 |
+|---|---|---|---|
+| D-0 | `96552f00` | SPEC v1.0 草案 | ✅ 已推送 |
+| CI-1 | `9bbc0df6` | `ci(verify): run the workflow on dev pushes` | ✅ |
+| R-1 | `b1657c32` | `feat(city-game): list installed games on the City player face` | ✅ |
+| R-2 | `6e018efd` | `feat(city-game): launch approved installed runs in an isolated runner`（含所有权锁、权限检查、清扫 tick、T-R1–R15） | ✅ |
+| N-1 | `a894f85d` | `feat(city-game): restrict runner window navigation to app pages` | ✅ |
+| U-1 | `7729a5f1` | `feat(city-game): add the formal runner page`（含 verify.yml 新测试步骤） | ✅ |
+| U-2 | `69083f7d` | `feat(city-game): add the installed games shelf to the City toolbar` | ✅ |
+| D-1 | 本次提交 | SPEC v1.1 | ✅ |
+| A-1 | 后续 | `docs(city-game): record RUN-01 acceptance evidence` | ⏳ 待真机 |
 
-| # | 提交 | 内容 |
+### 11.2 检查与实际结果（2026-12-06，本机 macOS arm64）
+
+| 对象 | 命令 | 结果 |
 |---|---|---|
-| CI-1 | `ci(verify): run the workflow on dev pushes` | 已改未提交：`verify.yml` 的 push 分支加入 `dev` |
-| R-1 | `feat(city-game): list installed games on the City player face` | §5.1、`classify_local_call`、`plugins.json` 的 `localCalls` |
-| R-2 | `feat(city-game): launch approved installed runs in an isolated runner` | §5.2、§5.3、§5.5、§6 其余部分、T-R1 到 T-R11 |
-| U-1 | `feat(city-game): add the formal runner page` | §7 的 app-sdk、`run.html`、`useCodeGameRun`、`codeGameRunV2`、T-U1 到 T-U5 |
-| U-2 | `feat(city-game): add the installed games shelf to the City toolbar` | 面板、`CityApp.tsx`、i18n、`maxToolbarItems` 12、T-U6 |
-| A-1 | `docs(city-game): record RUN-01 acceptance evidence` | §10 的截图、回执、结果 |
+| Desktop host | `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib` | ✅ **665 通过 / 0 失败**（基线 654；新增 11 个 `city_run_window` 测试 + 既有测试随迁移 +1） |
+| Desktop lint | clippy `--all-targets -D warnings` | ⏳ 未执行（CI `desktop-platforms.yml` 覆盖；本地未跑） |
+| City UI typecheck | `npm run typecheck --prefix apps/agent-city/ui` | ✅ **0 错误**（需先补齐环境：`npm ci` 于 ui / miami-driving / miami-flight，`npm run build` 于 asset-runtime——此为本地环境既有缺失，非本次引入） |
+| 新增 RUN-01 测试 | `node --test code-run-{boot,status-poller,grant}.test.ts` | ✅ **7/7** |
+| Preview/会话/存储回归 | `preview-launch-poller` + `code-game-session-v2` + `game-storage-migration` | ✅ **17/17** |
+| 运行时宿主回归 | `game-runtime-host` + `builtin-games-registry` | ✅ **23/23**（registry 需先 `node scripts/seal-builtin-games.mjs` 重建本地未跟踪的 sealed dist；buildId 与 pin 逐位一致，未改动 tracked 文件） |
+| app-sdk contracts | `npm run verify:contracts --prefix packages/agent-vitals-app-sdk` | ✅ **53/53**（ui-host 增加改道分支未破坏契约） |
+| 守卫 | GR-01、i18n 目录守卫 | ✅ 新代码无 `miami` 标识符；catalog 未动 |
 
-### 11.2 检查（依 `docs/DEVELOPMENT.md#checks`）
-
-| 对象 | 命令 |
-|---|---|
-| Desktop host | `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib`。合并后本地基线为 654 通过；完成后记录新计数 |
-| Desktop lint | 按 `.github/workflows/desktop-platforms.yml` 的做法执行 clippy |
-| City UI | `npm run typecheck --prefix apps/agent-city/ui`；`npm run verify:game-runtime-host --prefix apps/agent-city/ui`；`npm run verify:code-game-browser --prefix apps/agent-city/ui`；新增的 node 测试 |
-| app-sdk | `npm run verify:contracts --prefix packages/agent-vitals-app-sdk` |
-| 守卫 | GR-01、i18n 目录守卫（在 `verify.yml` 内） |
-
-city-game-sdk 与 city-game-runtime 在 RUN-01 内不改代码，不要求重跑。
+city-game-sdk 与 city-game-runtime 在 RUN-01 内不改代码，未重跑。
 
 ### 11.3 PR 里必须写明的合同变更
 
@@ -366,11 +401,33 @@ city-game-sdk 与 city-game-runtime 在 RUN-01 内不改代码，不要求重跑
 - 新 Tauri 命令 `city_game_run_request`；新 Vite 入口 `run.html`；应用命令闸门扩展到 `city-run-` 前缀。
 - City 面新增 `city.game.install.list`、`city.game.run.launch`。
 - 无数据库迁移、无 golden 变更。
-- 降级与未执行项：Windows/Linux 真机未执行；`storage.game` 仍是声明而未实现；预置游戏仍不可启动（RUN-01b）。
+- 新增稳定错误码：`game_run_host_busy`、`game_permission_unsupported`。
+- 新增宿主所有权锁文件：`<home>/state/creator/code-games/run-host.lock`（flock，进程生命周期）。
+- 降级与未执行项见 §11.5。
 
-## 12. 决策点
+### 11.4 实施与 SPEC 的已知偏差（如实记录）
 
-每项给出建议默认值。未回复时按默认值实施。
+| # | 偏差 | 说明 |
+|---|---|---|
+| B-1 | claim 握手超时 60 s 是新增常量，SPEC v1.0 没有此参数 | 评审 P0-2 要求；超时值 60 s 为实施取值，可在真机后调整 |
+| B-2 | `player_list` 保留了 `launchable/reason` 计算（评审说“可以简化”） | 评审 P1-5/入口需要不可启动原因；实现按 §5.1 轻量口径（只读 manifest、复用既有判定），未建缓存/索引 |
+| B-3 | 清扫 tick 的 DB 轮询发生在主线程（与 preview tick 同模式） | 每 5 s 每条目一次 SQLite 读；条目数受 `active_slot` 唯一约束天然有界 |
+| B-4 | `city.game.run.stop` 保留注册表条目（v1.0 SPEC 写的是移出） | 保留让 Runner 继续能读到 stopped 状态展示终态；窗口关闭时 Drop 对已停 Run 幂等 |
+| B-5 | ui-host 改道未加单元测试（T-U1） | 改道是三行路由，真机 A9 直接验证端到端行为；node 侧 stub `__TAURI__` 的收益低于成本。如实记录 |
+
+### 11.5 未执行项
+
+| # | 项 | 原因 |
+|---|---|---|
+| P-1 | 真机验收 A1–A17（含原生 rfd 对话框交互） | 需要人在桌面点击系统对话框；runbook 与夹具见 `artifacts/acceptance-2026-12-06/run01/` |
+| P-2 | Windows / Linux 桌面 | 本轮仅 macOS；CI 覆盖其余平台编译 |
+| P-3 | clippy `--all-targets -D warnings` 本地执行 | CI 覆盖；`cargo check --lib --tests` 无新警告（`snapshot` 未用警告为 test-only 方法的既有现象） |
+| P-4 | 四组 Golden | RUN-01 未触碰输出契约；`golden_runner` 未重跑 |
+| P-5 | storage.game SDK 接线、Story 绑定、预置桥（RUN-01b）、Scene Overlay 消费（RUN-02 前） | 按评审范围裁出 |
+
+## 12. 决策点（v1.1：全部已由评审裁定）
+
+评审决定：D-1/D-2/D-3/D-4/D-5/D-7/D-8 按建议执行；D-6 有条件同意（RUN-01 夹具用基础城市，RUN-02 前必须补齐已提交世界快照与 Scene Overlay，复用 W05，不建平行世界状态协议）；D-9 必须保留孤儿回收并先明确进程所有权（→ §5.2 步 3a）。以下为原建议存档。
 
 | # | 决策 | 建议 | 理由与代价 |
 |---|---|---|---|
@@ -407,6 +464,8 @@ Flight 换掉 `flight-preview` 壳时须满足：
 - 退出有两条路：游戏 `finish`，或用户关窗 / 主窗口停止；两条都通向 §8.2 的释放。
 - 重新封存并更新 `apps/agent-city/ui/src/game/runtime/builtin-games.json`。要进打包预置还需 `preset-games.selection.json`，而预置游戏能启动依赖 RUN-01b。
 
+**Scene Overlay（v1.1 P0-4，RUN-02 的前置条件）**：RUN-01 的 Runner 城市来源是 seed/profile/planPatch（D-6），不含已提交的 Scene Overlay——用户在 City 里创作的实体（邮轮、飞机、建筑）在游戏里不可见。RUN-02 正式玩法验收之前，Runner 必须消费与 Run 绑定的同一 City revision 的已提交世界快照、Scene Overlay 与资产引用，复用 W05 Scene Runtime，不新建世界状态协议。这是 Living World 与 Game 统一世界状态目标的一部分。
+
 `1122e4ba` 把入口绑定与正式启动锁在一起：Flight 换上真实入口的同时，正式启动才对它解锁。
 
 ## 14. 风险
@@ -419,4 +478,4 @@ Flight 换掉 `flight-preview` 壳时须满足：
 | R-4 | 共用启动函数的重构可能改变 Preview 行为 | Preview 的 grant 构造留在原处；A12 回归 |
 | R-5 | 对话框打开期间该 City 实例的故障检测被抑制（F-20），真实故障要到对话框结束才会被发现 | 对话框期间实例无响应的概率低；A13 记录行为。若 unacceptable，可在 `refresh_fault` 里对 launch 请求单独豁免，属 `plugin_host.rs` 的独立改动 |
 | R-6 | G-6 的判断来自静态阅读，未经运行验证 | A9 直接验证；D-5 同批时 Preview 也验证 |
-| R-7 | 孤儿回收按 `city_instance` 判定，同一数据目录的两个 App 进程会互相回收对方的已安装 Run | 结果是 fail-closed。验收使用隔离的 `AGENT_VITALS_HOME`，只运行一个 App 实例；双进程场景在 PR 里写明未验证 |
+| R-7 | 同一数据目录双进程 | 已由宿主所有权锁解决（P0-1，T-R13 + A17）：未持锁进程直接 `game_run_host_busy` |
