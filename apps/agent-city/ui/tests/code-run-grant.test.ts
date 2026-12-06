@@ -31,11 +31,42 @@ test("validateRunGrantPairing requires run and grant to agree", async () => {
     (claim: ReturnType<typeof VALID_CLAIM>) => { claim.grant.status = "revoked"; },
     (claim: ReturnType<typeof VALID_CLAIM>) => { claim.grant.playerScope.playerId = "someone-else"; },
     (claim: ReturnType<typeof VALID_CLAIM>) => { claim.run.runId = ""; },
+    (claim: ReturnType<typeof VALID_CLAIM>) => { claim.contentDigest = "other"; },
   ]) {
     const claim = VALID_CLAIM();
     mutate(claim);
     assert.equal(validateRunGrantPairing(claim), false, JSON.stringify(claim.grant));
   }
+});
+
+test("boot must match the claimed run and frozen content identity", async () => {
+  const { validateRunBootPairing } = await import("../src/game/codeGameHost/codeGameRunV2");
+  const claim = VALID_CLAIM();
+  const boot = { ...claim.run };
+  assert.equal(validateRunBootPairing(boot, claim), true);
+  for (const field of ["runId", "cityId", "gameId", "entry", "entryExport", "presentation", "contentDigest"] as const) {
+    assert.equal(validateRunBootPairing({ ...boot, [field]: "different" }, claim), false, field);
+  }
+  assert.equal(validateRunBootPairing({ ...boot, cityRevision: 8 }, claim), false);
+  assert.equal(validateRunBootPairing(boot, { ...claim, contentDigest: "other" }), false);
+});
+
+test("only the claimed entry and presentation can be selected", async () => {
+  const { selectAuthorizedEntry } = await import("../src/game/codeGameHost/codeGameRunV2");
+  const { validateCodeGameManifestV2 } = await import("@oh-agent/city-game-sdk/protocol");
+  const manifest = validateCodeGameManifestV2({ schemaVersion: 2, kind: "code-game", gameId: "game.test", displayName: "Test", version: "1.0.0", entry: "src/index.ts",
+    sdk: { name: "@oh-agent/city-game-sdk", apiMajor: 2 }, citySdk: { name: "@oh-agent/city-sdk", schemaMajor: 2 },
+    world: { requiredCapabilities: [], binding: "capability-based" }, render: { compatibleProfiles: [] },
+    presentation: { supported: ["exclusive", "overlay"], default: "exclusive" }, permissions: ["ui.hud"],
+    entries: [{ id: "main", export: "default", presentation: ["exclusive"] }, { id: "other", export: "default", presentation: ["overlay"] }],
+    limits: { maxEntities: 1, maxProjectiles: 0 }, assets: [] });
+  assert.ok(manifest.ok, manifest.ok ? "" : JSON.stringify(manifest.diagnostics));
+  const run = VALID_CLAIM().run;
+  assert.equal(selectAuthorizedEntry(manifest.value, run)?.id, "main");
+  assert.equal(selectAuthorizedEntry(manifest.value, { ...run, entry: "other", presentation: "overlay" })?.id, "other");
+  assert.equal(selectAuthorizedEntry(manifest.value, { ...run, entry: "other" }), undefined);
+  assert.equal(selectAuthorizedEntry(manifest.value, { ...run, entry: "missing" }), undefined);
+  assert.equal(selectAuthorizedEntry(manifest.value, { ...run, entryExport: "other" }), undefined);
 });
 
 test("readChunkedBase64 joins ordered chunks and rejects malformed payloads", async () => {

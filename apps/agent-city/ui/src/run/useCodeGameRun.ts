@@ -14,7 +14,8 @@ import type { CityActivityCoordinator } from "../game/activity/CityActivityCoord
 import {
   claimCityGameRun, readCityGameRunBytes, readCityGameRunStatus, stopRunnerRun, type CityGameRunClaimV1,
 } from "../game/codeGameHost/cityRuntimeCalls";
-import { startCodeGameRunV2 } from "../game/codeGameHost/codeGameRunV2";
+import { startCodeGameRunV2, validateRunBootPairing } from "../game/codeGameHost/codeGameRunV2";
+import type { CodeRunBoot } from "./boot";
 import { createRunStatusPoller } from "./runStatusPoller";
 import { createRunnerKeyboard } from "./runnerKeyboard";
 
@@ -33,6 +34,7 @@ export function useCodeGameRun(options: Readonly<{
   engineRef: RefObject<CityEngine | null>;
   coordinator: CityActivityCoordinator;
   seed: number;
+  boot: CodeRunBoot | null;
 }>) {
   const { engineRef, coordinator } = options;
   const [phase, setPhase] = useState<CodeGameRunPhase>("claiming");
@@ -64,6 +66,7 @@ export function useCodeGameRun(options: Readonly<{
       try {
         const claim: CityGameRunClaimV1 = await claimCityGameRun();
         if (!active) return;
+        if (!options.boot || !validateRunBootPairing(options.boot, claim)) throw new Error("game_run_authorization_required");
         setGranted(claim.grant.grantedPermissions);
         setPhase("preparing");
         // 等引擎首帧（与 Preview 同源城市构建）；超时按启动失败处理。

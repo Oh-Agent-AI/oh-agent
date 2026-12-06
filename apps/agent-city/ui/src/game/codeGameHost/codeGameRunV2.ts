@@ -43,14 +43,31 @@ export function validateRunGrantPairing(claim: CityGameRunClaimV1): boolean {
     && !!run.playerScope && !!grant.playerScope
     && run.playerScope.playerId === grant.playerScope.playerId
     && run.playerScope.kind === grant.playerScope.kind
+    && run.status === "active" && typeof claim.contentDigest === "string" && claim.contentDigest.length > 0
+    && claim.contentDigest === run.contentDigest
     && grant.status === "active";
+}
+
+export function validateRunBootPairing(boot: Readonly<{ runId: string; cityId: string; cityRevision: number; gameId: string; entry: string; entryExport: string; presentation: string; contentDigest: string }>, claim: CityGameRunClaimV1): boolean {
+  const run = claim.run;
+  return !!run && boot.runId === run.runId && boot.cityId === run.cityId && boot.cityRevision === run.cityRevision
+    && boot.gameId === run.gameId && boot.entry === run.entry && boot.entryExport === run.entryExport
+    && boot.presentation === run.presentation && boot.contentDigest === run.contentDigest
+    && claim.contentDigest === run.contentDigest;
+}
+
+export function selectAuthorizedEntry(manifest: CodeGameManifestV2, run: CityGameRunClaimV1["run"]) {
+  return manifest.entries.find((candidate) => candidate.id === run.entry
+    && candidate.export === run.entryExport && candidate.export === "default"
+    && candidate.presentation.includes(run.presentation as "exclusive" | "overlay"));
 }
 
 export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<CodeGameRunV2<Object3D>> {
   if (!validateRunGrantPairing(input.claim)) throw new Error("game_run_authorization_required");
+  if (input.manifest.gameId !== input.claim.run.gameId || input.cityId !== input.claim.run.cityId
+    || input.cityRevision !== input.claim.run.cityRevision) throw new Error("game_run_authorization_required");
   const definition = defineGameV2(input.definition as Parameters<typeof defineGameV2>[0]);
-  const entry = input.manifest.entries.find((candidate) =>
-    candidate.export === "default" && candidate.presentation.includes(input.manifest.presentation.default));
+  const entry = selectAuthorizedEntry(input.manifest, input.claim.run);
   if (!entry) throw new Error("The Code Game does not expose a default export for its default presentation.");
   const view = input.engine.getCitySdkLayoutView();
   const layout = input.engine.currentLayout;
@@ -97,7 +114,7 @@ export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<Cod
     target: { kind: "world-object", id: "object:run" },
     gameId: input.manifest.gameId,
     entry: entry.id,
-    presentation: input.manifest.presentation.default,
+    presentation: input.claim.run.presentation as "exclusive" | "overlay",
     playerScope,
   };
   try {

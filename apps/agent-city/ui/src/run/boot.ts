@@ -71,6 +71,9 @@ export function readCodeRunBoot(): CodeRunBootResult {
     || typeof seed !== "number" || !Number.isFinite(seed)) {
     return { ok: false, error: "运行城市来源无效，请重新启动。" };
   }
+  if (sourceCityId !== cityId || sourceRevision !== cityRevision) {
+    return { ok: false, error: "运行城市身份不一致，请重新启动。" };
+  }
   let profile: CityWorldProfileV1 = MIAMI_CITY_WORLD_V1;
   if (source.profile !== undefined) {
     const parsed = validateCityWorldProfile(source.profile);

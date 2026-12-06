@@ -28,7 +28,7 @@ export function RunnerApp() {
   const boot = useMemo(readCodeRunBoot, []);
   const engineRef = useRef<CityEngine | null>(null);
   const [coordinator] = useState(() => new CityActivityCoordinator());
-  const run = useCodeGameRun({ engineRef, coordinator, seed: boot.ok ? boot.value.source.seed : 0 });
+  const run = useCodeGameRun({ engineRef, coordinator, seed: boot.ok ? boot.value.source.seed : 0, boot: boot.ok ? boot.value : null });
   if (!boot.ok) {
     return <main className="city-run city-run--unavailable">
       <section className="city-run-status is-error" role="alert"><strong>无法启动正式游戏</strong><p>{boot.error}</p></section>

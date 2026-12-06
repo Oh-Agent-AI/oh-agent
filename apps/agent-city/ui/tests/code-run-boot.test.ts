@@ -37,6 +37,8 @@ test("readCodeRunBoot rejects incomplete identity or source", async () => {
     { ...VALID_BOOT, source: { ...VALID_SOURCE, seed: "42" } },
     { ...VALID_BOOT, source: { ...VALID_SOURCE, cityRevision: "7" } },
     { ...VALID_BOOT, source: { ...VALID_SOURCE, cityId: "" } },
+    { ...VALID_BOOT, source: { ...VALID_SOURCE, cityId: "city:other" } },
+    { ...VALID_BOOT, source: { ...VALID_SOURCE, cityRevision: 8 } },
   ]) {
     withWindow(boot);
     const result = readCodeRunBoot();
