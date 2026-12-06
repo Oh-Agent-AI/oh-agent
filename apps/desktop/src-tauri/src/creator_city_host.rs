@@ -18,6 +18,7 @@ pub(crate) fn classify_local_call(method: &str) -> Option<LocalCall> {
             | "city.creator.world.package.snapshot.open" | "city.creator.world.package.snapshot.read"
             | "city.creator.world.package.snapshot.close" | "city.time.read" | "city.game.run.start"
             | "city.game.install.list" | "city.game.run.launch"
+            | "city.game.preset.list" | "city.game.city.list" | "city.game.install.preset"
             | "city.game.run.stop" | "city.game.run.read" | "city.game.run.bytes"
             | "city.story.read" | "city.story.commit"
             | "city.story.prepared.list" | "city.story.run.read" | "city.story.playtest.complete"
@@ -41,6 +42,9 @@ mod tests {
         assert_eq!(classify_local_call("city.game.run.start"), Some(LocalCall::Runtime));
         assert_eq!(classify_local_call("city.game.install.list"), Some(LocalCall::Runtime));
         assert_eq!(classify_local_call("city.game.run.launch"), Some(LocalCall::Runtime));
+        assert_eq!(classify_local_call("city.game.preset.list"), Some(LocalCall::Runtime));
+        assert_eq!(classify_local_call("city.game.city.list"), Some(LocalCall::Runtime));
+        assert_eq!(classify_local_call("city.game.install.preset"), Some(LocalCall::Runtime));
         assert_eq!(classify_local_call("city.story.commit"), Some(LocalCall::Runtime));
         assert_eq!(classify_local_call("city.story.prepared.list"), Some(LocalCall::Runtime));
         assert_eq!(classify_local_call("city.story.run.read"), Some(LocalCall::Runtime));

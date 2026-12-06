@@ -174,8 +174,7 @@ fn require_update_confirmation(payload: &Value, current_build_id: &str, target_b
     Ok(())
 }
 
-pub(crate) fn commit(home: &Path, payload: &Value) -> Result<Value, &'static str> {
-    let preview_id = text(payload, "previewId")?;
+pub(crate) fn commit(home: &Path, payload: &Value) -> Result<Value, &'static str> {    let preview_id = text(payload, "previewId")?;
     let operation = text(payload, "operationId")?;
     let hash = digest(&canonical_json(payload).map_err(|_| "game_argument_invalid")?);
     let now = now_ms();
@@ -234,6 +233,50 @@ pub(crate) fn commit(home: &Path, payload: &Value) -> Result<Value, &'static str
     save_receipt(&tx, operation, &hash, &result, now)?;
     tx.commit().map_err(|_| "creator_store_unavailable")?;
     Ok(result)
+}
+
+/// 玩家面城市列表（RUN-01b SPEC §3.3）：预置安装的目标选择。只读元数据
+/// （id/名称/当前修订/归档态），不含文档内容；归档城市照列，面板禁选。
+pub(crate) fn player_city_list(home: &Path, payload: &Value) -> Result<Value, &'static str> {
+    let limit = payload.get("limit").and_then(Value::as_u64).unwrap_or(20);
+    if !(1..=50).contains(&limit) { return Err("game_argument_invalid"); }
+    let mut db = database(home)?;
+    migrate(&db)?;
+    let tx = db.transaction().map_err(|_| "creator_store_unavailable")?;
+    let mut statement = tx.prepare("SELECT c.city_id,COALESCE(json_extract(c.document_json,'$.name'),''),c.revision,
+        EXISTS(SELECT 1 FROM creator_city_archives a WHERE a.city_id=c.city_id)
+        FROM creator_cities c ORDER BY c.updated_at_ms DESC,c.city_id LIMIT ?1")
+        .map_err(|_| "creator_store_unavailable")?;
+    let rows = statement.query_map(params![limit], |row| Ok((
+        row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, u64>(2)?, row.get::<_, bool>(3)?)))
+        .map_err(|_| "creator_store_unavailable")?
+        .collect::<Result<Vec<_>, _>>().map_err(|_| "creator_store_unavailable")?;
+    drop(statement);
+    let cities = rows.into_iter().map(|(city_id, name, revision, archived)| {
+        json!({"cityId":city_id,"name":name,"revision":revision,"archived":archived})
+    }).collect::<Vec<_>>();
+    Ok(json!({"cities":cities}))
+}
+
+/// 玩家面预置安装（RUN-01b SPEC §3.2）：把 `city_preset_games` 的钉住构建经
+/// 既有 preview→commit 管线装进指定城市。安装落库、幂等回执、兼容性与修订
+/// 校验全部复用既有语义，本函数只做预置解析与编排；替换/更新不在此路径
+/// （既有 `city_install_existing_game` 原样返回，更新走 Studio）。权限的批准
+/// 门仍是启动时的原生确认（RUN-01）。
+pub(crate) fn install_preset(home: &Path, payload: &Value) -> Result<Value, &'static str> {
+    let game_id = text(payload, "gameId")?;
+    let city_id = text(payload, "cityId")?;
+    let revision = payload.get("expectedCityRevision").and_then(Value::as_u64).ok_or("game_argument_invalid")?;
+    let operation = text(payload, "operationId")?;
+    // 预置构建已在 CAS（首启预置核验过）；preview 再次完整核验密封产物。
+    // preset_build_id 对缺失/停用预置返回 city_game_preset_not_found。
+    let preview_request = json!({"buildId":crate::preset_games::preset_build_id(home, game_id)?,
+        "targetCityId":city_id,"expectedCityRevision":revision,
+        "operationId":format!("{operation}-preview"),
+        "runAfterInstall":false,"replaceCurrentView":false,"allowOfficialStoryWrites":false});
+    let checked = preview(home, &preview_request)?;
+    if checked.get("canInstall").and_then(Value::as_bool) != Some(true) { return Ok(checked); }
+    commit(home, &json!({"previewId":checked["previewId"],"operationId":format!("{operation}-commit")}))
 }
 
 fn stop_installation_runs(tx: &Connection, installation_id: &str, now: u64) -> Result<(), &'static str> {
@@ -810,5 +853,110 @@ mod tests {
         assert_eq!(revision, 7);
         drop(db);
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// 把一条已安装预置行注入夹具（RUN-01b：钉住构建已在 CAS，模拟首启预置完成态）。
+    fn seed_preset(home: &Path, game_id: &str, build_id: &str, content_digest: &str) {
+        let db = database(home).unwrap();
+        crate::preset_games::migrate(&db).unwrap();
+        let now = now_ms();
+        db.execute("INSERT INTO city_preset_games(game_id,build_id,content_digest,pinned_ref,status,installed_at_ms,updated_at_ms)
+            VALUES (?1,?2,?3,'agent-city-games@test','installed',?4,?4)", params![game_id,build_id,content_digest,now]).unwrap();
+    }
+
+    /// T-P1：预置目录列出钉住构建与 manifest 展示字段；manifest 损坏降级为
+    /// 不可安装；跨城安装状态正确反映。
+    #[test]
+    fn player_catalog_lists_presets_with_install_state_and_degrades_on_corrupt_manifest() {
+        let home = std::env::temp_dir().join(format!("city-preset-catalog-{}", now_ms()));
+        let build_id = write_build(&home, "community.preset-test", "1.0.0");
+        let city = create_install_city(&home, "Preset City", "city-create");
+        let city_id = city["cityId"].as_str().unwrap().to_owned();
+        seed_preset(&home, "community.preset-test", &build_id, "sha256:digest");
+        let catalog = crate::preset_games::player_catalog(&home, &json!({})).unwrap();
+        let row = &catalog["presets"][0];
+        assert_eq!(row["gameId"], json!("community.preset-test"));
+        assert_eq!(row["displayName"], json!("Install Test"));
+        assert_eq!(row["buildId"], json!(build_id));
+        assert_eq!(row["installable"], true);
+        assert_eq!(row["reason"], Value::Null);
+        assert_eq!(row["permissions"], json!(["world.read", "roads.read"]));
+        assert_eq!(row["entries"][0]["id"], json!("main"));
+        assert_eq!(row["cities"], json!([]));
+        // 装进一座城后目录反映安装状态；cityId 过滤生效。
+        let installed = install(&home, &build_id, &city, "preset");
+        let catalog = crate::preset_games::player_catalog(&home, &json!({"cityId": city_id})).unwrap();
+        assert_eq!(catalog["presets"][0]["cities"][0]["installationId"], json!(installed["installationId"]));
+        assert_eq!(catalog["presets"][0]["cities"][0]["status"], json!("installed"));
+        // manifest 损坏：降级为不可安装 + 完整性原因，不抛错。
+        let manifest_path = home.join("code-games/builds").join(&build_id).join("manifest.json");
+        std::fs::write(&manifest_path, b"{ broken").unwrap();
+        let catalog = crate::preset_games::player_catalog(&home, &json!({})).unwrap();
+        assert_eq!(catalog["presets"][0]["installable"], false);
+        assert_eq!(catalog["presets"][0]["reason"], json!("game_package_integrity_failed"));
+        // 键集与 limit 守卫。
+        assert_eq!(crate::preset_games::player_catalog(&home, &json!({"limit": 51})).unwrap_err(), "game_argument_invalid");
+        assert_eq!(crate::preset_games::player_catalog(&home, &json!({"cityId": 7})).unwrap_err(), "game_argument_invalid");
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    /// T-P2 + T-P3：install_preset 成功链与全部失败路径。
+    #[test]
+    fn install_preset_runs_the_existing_pipeline_and_fails_closed() {
+        let home = std::env::temp_dir().join(format!("city-preset-install-{}", now_ms()));
+        let build_id = write_build(&home, "community.preset-install", "1.0.0");
+        let city = create_install_city(&home, "Preset Install City", "city-create");
+        let city_id = city["cityId"].as_str().unwrap().to_owned();
+        let revision = city["revision"].as_u64().unwrap();
+        seed_preset(&home, "community.preset-install", &build_id, "sha256:digest");
+        let request = |operation: &str| json!({"gameId":"community.preset-install","cityId":city_id,
+            "expectedCityRevision":revision,"operationId":operation});
+        // 未预置 gameId：fail-closed。
+        let missing = json!({"gameId":"community.none","cityId":city_id,"expectedCityRevision":revision,"operationId":"missing"});
+        assert_eq!(install_preset(&home, &missing).unwrap_err(), "city_game_preset_not_found");
+        // 成功链：安装行落库、返回形状、幂等回执。
+        let installed = install_preset(&home, &request("preset-op")).unwrap();
+        assert_eq!(installed["status"], json!("installed"));
+        assert_eq!(installed["gameId"], json!("community.preset-install"));
+        assert_eq!(installed["buildId"], json!(build_id));
+        assert_eq!(installed["cityRevision"], json!(revision));
+        let replay = install_preset(&home, &request("preset-op")).unwrap();
+        assert_eq!(replay, installed);
+        let db = database(&home).unwrap();
+        let count: u64 = db.query_row("SELECT COUNT(*) FROM city_game_installations WHERE city_id=?1", [&city_id], |row| row.get(0)).unwrap();
+        assert_eq!(count, 1);
+        // 已装同 gameId：既有 city_install_existing_game 原样返回（更新走 Studio）。
+        assert_eq!(install_preset(&home, &request("again-op")).unwrap_err(), "city_install_existing_game");
+        // 修订过期：既有冲突码。
+        let stale = json!({"gameId":"community.preset-install","cityId":city_id,
+            "expectedCityRevision":revision + 1,"operationId":"stale-op"});
+        assert_eq!(install_preset(&home, &stale).unwrap_err(), "city_install_revision_conflict");
+        // 能力缺失：返回 canInstall=false 的预览结果，不落安装行。
+        let home_b = std::env::temp_dir().join(format!("city-preset-incompat-{}", now_ms()));
+        let build_b = write_build(&home_b, "community.preset-incompat", "1.0.0");
+        let city_b = create_install_city(&home_b, "Preset Incompat City", "city-create");
+        seed_preset(&home_b, "community.preset-incompat", &build_b, "sha256:digest");
+        database(&home_b).unwrap().execute("DELETE FROM creator_city_layouts_v2 WHERE city_id=?1", [city_b["cityId"].as_str().unwrap()]).unwrap();
+        let blocked = install_preset(&home_b, &json!({"gameId":"community.preset-incompat",
+            "cityId":city_b["cityId"],"expectedCityRevision":city_b["revision"],"operationId":"blocked-op"})).unwrap();
+        assert_eq!(blocked["canInstall"], json!(false));
+        let count_b: u64 = database(&home_b).unwrap().query_row("SELECT COUNT(*) FROM city_game_installations", [], |row| row.get(0)).unwrap();
+        assert_eq!(count_b, 0);
+        std::fs::remove_dir_all(home).ok();
+        std::fs::remove_dir_all(home_b).ok();
+    }
+
+    /// T-P3b：城市列表玩家面——只读元数据、归档态、limit 守卫。
+    #[test]
+    fn player_city_list_reports_read_only_metadata() {
+        let home = std::env::temp_dir().join(format!("city-preset-cities-{}", now_ms()));
+        let city = create_install_city(&home, "Catalog City", "city-create");
+        let city_id = city["cityId"].as_str().unwrap().to_owned();
+        let listed = player_city_list(&home, &json!({})).unwrap();
+        assert_eq!(listed["cities"][0]["cityId"], json!(city_id));
+        assert_eq!(listed["cities"][0]["name"], json!("Catalog City"));
+        assert_eq!(listed["cities"][0]["archived"], json!(false));
+        assert_eq!(player_city_list(&home, &json!({"limit": 0})).unwrap_err(), "game_argument_invalid");
+        std::fs::remove_dir_all(home).ok();
     }
 }

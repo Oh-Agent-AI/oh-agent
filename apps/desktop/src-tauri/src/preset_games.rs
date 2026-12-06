@@ -13,7 +13,7 @@
 //! （§11 game_package_missing / builtin_games_config_invalid 语义，不回退任何内嵌
 //! 路径）。注册表缺失=无预置（首启记日志继续）；注册表损坏/与 bundle 不一致=
 //! fail-closed 拒装并在方法面/status 上报。本模块不实现游戏规则，也不进 authority DB。
-use rusqlite::OptionalExtension;
+use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use crate::creator_store::{database, now_ms};
@@ -299,6 +299,15 @@ fn preset_row(db: &rusqlite::Connection, game_id: &str) -> Result<Option<(String
         .optional().map_err(|_| "creator_store_unavailable")
 }
 
+/// 已安装预置的钉住构建 ID（玩家面安装编排使用；不可安装即找不到）。
+pub(crate) fn preset_build_id(home: &Path, game_id: &str) -> Result<String, &'static str> {
+    let db = database(home)?;
+    migrate(&db)?;
+    let (build_id, status) = preset_row(&db, game_id)?.ok_or("city_game_preset_not_found")?;
+    if status != "installed" { return Err("city_game_preset_not_found"); }
+    Ok(build_id)
+}
+
 fn user_installed(db: &rusqlite::Connection, game_id: &str) -> Result<bool, &'static str> {
     db.query_row("SELECT 1 FROM city_game_installations WHERE game_id=?1 LIMIT 1", [game_id], |_| Ok(()))
         .optional().map(|found| found.is_some()).map_err(|_| "creator_store_unavailable")
@@ -327,6 +336,75 @@ pub(crate) fn studio_builds(home: &Path) -> Result<Vec<Value>, &'static str> {
             "byteLength":build.record.get("byteLength").and_then(Value::as_u64),"createdAtMs":u64::try_from(installed_at).ok()}));
     }
     Ok(result)
+}
+
+/// 玩家面预置目录（RUN-01b SPEC §3.1）：`city_preset_games` 的已安装行 +
+/// 只读 manifest 展示字段 + 各城市安装状态。manifest 只解析不做摘要校验
+/// （权威校验在 install preview 的 sealed 核验），失败降级为不可安装原因，
+/// 绝不产生字节通道。
+pub(crate) fn player_catalog(home: &Path, payload: &Value) -> Result<Value, &'static str> {
+    let limit = payload.get("limit").and_then(Value::as_u64).unwrap_or(20);
+    if !(1..=50).contains(&limit) { return Err("game_argument_invalid"); }
+    // cityId 键存在就必须是合法字符串；非法类型不接受静默降级为“不过滤”。
+    let city = payload.get("cityId").and_then(Value::as_str);
+    if payload.get("cityId").is_some() && city.is_none_or(|value| !crate::city_runtime::valid_id(value)) {
+        return Err("game_argument_invalid");
+    }
+    let mut db = database(home)?;
+    migrate(&db)?;
+    let tx = db.transaction().map_err(|_| "creator_store_unavailable")?;
+    let mut statement = tx.prepare("SELECT game_id,build_id,content_digest,pinned_ref,status FROM city_preset_games
+        WHERE status='installed' ORDER BY installed_at_ms DESC,game_id LIMIT ?1")
+        .map_err(|_| "creator_store_unavailable")?;
+    let presets = statement.query_map(params![limit], |row| Ok((
+        row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?,
+        row.get::<_, String>(3)?, row.get::<_, String>(4)?)))
+        .map_err(|_| "creator_store_unavailable")?
+        .collect::<Result<Vec<_>, _>>().map_err(|_| "creator_store_unavailable")?;
+    drop(statement);
+    let mut rows = Vec::with_capacity(presets.len());
+    for (game_id, build_id, content_digest, pinned_ref, preset_status) in presets {
+        let (installable, reason, display, permissions, entries) =
+            preset_display(home, &game_id, &build_id);
+        let mut cities = Vec::new();
+        let mut city_statement = tx.prepare("SELECT installation_id,city_id,COALESCE(city_revision,0),status FROM city_game_installations
+            WHERE game_id=?1 AND (?2 IS NULL OR city_id=?2) ORDER BY updated_at_ms DESC,installation_id LIMIT 50")
+            .map_err(|_| "creator_store_unavailable")?;
+        let city_rows = city_statement.query_map(params![game_id, city], |row| Ok((
+            row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, u64>(2)?, row.get::<_, String>(3)?)))
+            .map_err(|_| "creator_store_unavailable")?
+            .collect::<Result<Vec<_>, _>>().map_err(|_| "creator_store_unavailable")?;
+        drop(city_statement);
+        for (installation_id, city_id, city_revision, status) in city_rows {
+            cities.push(json!({"installationId":installation_id,"cityId":city_id,
+                "installedCityRevision":city_revision,"status":status}));
+        }
+        rows.push(json!({"gameId":game_id,"displayName":display,"buildId":build_id,
+            "pinnedRef":pinned_ref,"contentDigest":content_digest,"presetStatus":preset_status,
+            "permissions":permissions,"entries":entries,"cities":cities,
+            "installable":installable,"reason":reason}));
+    }
+    Ok(json!({"presets":rows}))
+}
+
+/// 单个预置条目的展示与可安装性：manifest 只读解析；失败按完整性原因降级。
+fn preset_display(home: &Path, game_id: &str, build_id: &str) -> (bool, Option<&'static str>, String, Value, Value) {
+    let manifest = match crate::creator_code_game::read_build_manifest(home, build_id) {
+        Ok(manifest) => manifest,
+        Err(_) => return (false, Some("game_package_integrity_failed"), game_id.to_owned(), json!([]), json!([])),
+    };
+    if manifest.get("gameId").and_then(Value::as_str) != Some(game_id) {
+        return (false, Some("game_package_integrity_failed"), game_id.to_owned(), json!([]), json!([]));
+    }
+    let display = manifest.get("displayName").and_then(Value::as_str).filter(|name| !name.is_empty() && name.len() <= 96)
+        .unwrap_or(game_id).to_owned();
+    let permissions = manifest.get("permissions").cloned().unwrap_or_else(|| json!([]));
+    let entries = manifest.get("entries").and_then(Value::as_array)
+        .map(|list| json!(list.iter().filter_map(|entry| entry.get("id").and_then(Value::as_str)
+            .map(|id| json!({"id":id,"presentation":entry.get("presentation").cloned().unwrap_or(json!([]))})))
+            .collect::<Vec<_>>()))
+        .unwrap_or_else(|| json!([]));
+    (true, None, display, permissions, entries)
 }
 
 /// status：注册表可读时逐条投影 {presetStatus, casStatus, userInstalled}；注册表

@@ -2400,6 +2400,13 @@ pub fn dispatch_city_runtime(home: &Path, city_instance: &str, method: &str, pay
         "city.game.install.list" if exact_payload(payload, &[]) || exact_payload(payload, &["cityId"])
             || exact_payload(payload, &["limit"]) || exact_payload(payload, &["cityId", "limit"])
             => crate::city_game_install::player_list(home, payload),
+        "city.game.preset.list" if exact_payload(payload, &[]) || exact_payload(payload, &["cityId"])
+            || exact_payload(payload, &["limit"]) || exact_payload(payload, &["cityId", "limit"])
+            => crate::preset_games::player_catalog(home, payload),
+        "city.game.city.list" if exact_payload(payload, &[]) || exact_payload(payload, &["limit"])
+            => crate::city_game_install::player_city_list(home, payload),
+        "city.game.install.preset" if exact_payload(payload, &["gameId", "cityId", "expectedCityRevision", "operationId"])
+            => crate::city_game_install::install_preset(home, payload),
         "city.game.run.start" if exact_payload(payload, &["cityId", "gameId"])
             || exact_payload(payload, &["cityId", "gameId", "buildId"])
             || exact_payload(payload, &["cityId", "gameId", "storyRunId"])
