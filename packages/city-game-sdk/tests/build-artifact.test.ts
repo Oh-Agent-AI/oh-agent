@@ -23,7 +23,10 @@ const templateDir = path.join(repoRoot, "games", "hello-city");
 function fixture(t: { after(callback: () => void): void }): { workspace: string; outDir: string } {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "code-game-artifact-workspace-"));
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "code-game-artifact-builds-"));
-  fs.cpSync(templateDir, workspace, { recursive: true });
+  fs.cpSync(templateDir, workspace, {
+    recursive: true,
+    filter: (source) => !["dist", "node_modules"].includes(path.basename(source)),
+  });
   t.after(() => {
     fs.rmSync(workspace, { recursive: true, force: true });
     fs.rmSync(outDir, { recursive: true, force: true });
@@ -68,7 +71,7 @@ function expectIntegrity(error: unknown): boolean {
   return true;
 }
 
-test("managed Driving and Cinema templates build without workspace dependencies", async (t) => {
+test("managed templates resolve trusted vendor imports and normalize their source maps", async (t) => {
   for (const template of ["miami-driving", "miami-cinema"]) {
     const { workspace, outDir } = fixture(t);
     fs.cpSync(path.join(repoRoot, "games", template, "src"), path.join(workspace, "src"), { recursive: true });
@@ -76,15 +79,55 @@ test("managed Driving and Cinema templates build without workspace dependencies"
     assert.equal(fs.existsSync(path.join(workspace, "node_modules")), false);
     fs.rmSync(path.join(workspace, "package.json"));
     const sourceRevision = `workspace:gws-${"0".repeat(16)}:${"a".repeat(64)}`;
-    const result = await buildCodeGame({ workspaceDir: workspace, outDir, sourceRevision });
+    const options = { workspaceDir: workspace, outDir, sourceRevision };
+    const withoutVendor = await buildCodeGame(options);
+    assert.equal(withoutVendor.ok, false);
+    assert.ok(withoutVendor.diagnostics.some(diagnostic => diagnostic.message.includes("TS2307")));
+    // The City UI lockfile also supplies both shared source packages for this fixture.
+    const result = await buildCodeGame({ ...options, vendorRoot: path.join(repoRoot, "apps/agent-city/ui") });
     assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+    assert.equal(fs.existsSync(path.join(workspace, "node_modules")), false);
     if (!result.ok) continue;
     const artifact = loadCodeGameBuildById(outDir, result.buildId);
-    const sources: string[] = JSON.parse(Buffer.from(artifact.sourceMap).toString("utf8")).sources;
-    const requiredRoots = template === "miami-driving" ? ["camera-runtime/", "three/"] : ["miami-content/"];
-    for (const root of requiredRoots) assert.ok(sources.some((source) => source.startsWith(root)), root);
+    const map = JSON.parse(Buffer.from(artifact.sourceMap).toString("utf8")) as {
+      sources: string[];
+      sourcesContent?: string[];
+      mappings: string;
+    };
+    const { sources } = map;
+    assert.ok(sources.some((source) => source.startsWith("packages/")), "shared source package");
+    assert.ok(map.mappings.length > 0);
+    assert.ok(artifact.sourceMap.byteLength <= 2_000_000);
+    if (template === "miami-driving") {
+      assert.ok(sources.some((source) => source.startsWith("vendor/three/examples/jsm/")), "Three.js addon");
+      assert.equal(map.sourcesContent, undefined);
+    } else {
+      assert.equal(map.sourcesContent?.length, map.sources.length);
+    }
     assert.ok(sources.every(source => !source.includes("..") && !path.isAbsolute(source)));
   }
+});
+
+test("the managed sourcemap gate still rejects sources outside trusted roots", async (t) => {
+  const { workspace, outDir } = fixture(t);
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "code-game-untrusted-source-"));
+  t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  const untrusted = path.join(outside, "source.ts");
+  fs.writeFileSync(untrusted, 'export const outside = "outside";');
+  const entry = path.join(workspace, "src", "index.ts");
+  const relative = path.relative(path.dirname(entry), untrusted).split(path.sep).join("/");
+  fs.appendFileSync(entry, `\nexport { outside } from ${JSON.stringify(relative)};\n`);
+  const vendorRoot = path.join(repoRoot, "apps/agent-city/ui");
+  const result = await buildCodeGame({
+    workspaceDir: workspace,
+    outDir,
+    sourceRevision: `candidate:candidate-${"0".repeat(16)}:${"a".repeat(64)}`,
+    vendorRoot,
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.diagnostics[0].message, /trusted template dependencies/);
+  assert.deepEqual(fs.readdirSync(outDir), []);
+  assert.equal(fs.existsSync(path.join(workspace, "node_modules")), false);
 });
 
 test("a build seals deterministic artifacts and indexes the manifest display name", async (t) => {

@@ -41,44 +41,26 @@ const DEFAULT_SDK_ENTRY = path.join(packageRoot, "src", "api", "index.ts");
 const CITY_SDK_PACKAGE_NAME = "@oh-agent/city-sdk";
 const CITY_SDK_ROOT = path.resolve(packageRoot, "../agent-vitals-city-sdk");
 const SKIPPED_DIRECTORIES = new Set(["node_modules", "dist", ".git"]);
+// The desktop Host and preset packager refuse larger sourcemaps.
+const MAX_SOURCE_MAP_BYTES = 2_000_000;
 
-// The desktop builder copies these reviewed dependencies into its own
-// resources. A managed workspace never installs or executes dependency scripts.
-function managedTemplateDependencies() {
-  const root = path.resolve(packageRoot, "../..");
-  const packagedModules = path.join(root, "vendor", "node_modules");
-  const modules = fs.existsSync(packagedModules) ? packagedModules : path.join(root, "apps/agent-city/ui/node_modules");
-  const three = path.join(modules, "three");
-  const threeTypes = path.join(modules, "@types/three");
-  const camera = path.join(root, "packages/agent-vitals-camera-runtime");
-  const content = path.join(root, "packages/agent-vitals-miami-content");
-  const shared = {
-    "@agent-vitals/camera-runtime": path.join(camera, "src/VehicleChaseCamera.ts"),
-    "@agent-vitals/camera-runtime/clearance": path.join(camera, "src/cameraCollisionQuery.ts"),
-    "@agent-vitals/miami-content/cinema": path.join(content, "src/cinema.ts"),
-  };
-  const addon = "three/addons/utils/BufferGeometryUtils.js";
-  return {
-    bundle: { ...shared, three: path.join(three, "build/three.module.js"), [addon]: path.join(three, "examples/jsm/utils/BufferGeometryUtils.js") },
-    types: { ...shared, three: path.join(threeTypes, "index.d.ts"), [addon]: path.join(threeTypes, "examples/jsm/utils/BufferGeometryUtils.d.ts") },
-    sourceRoots: [
-      { path: camera, prefix: "camera-runtime" }, { path: content, prefix: "miami-content" }, { path: three, prefix: "three" },
-    ],
-  };
+// Packaged builders carry a small dependency set independent of template-local installs.
+function defaultVendorRoot(): string | undefined {
+  const root = path.resolve(packageRoot, "../../vendor");
+  return fs.existsSync(path.join(root, "node_modules")) ? root : undefined;
 }
 
-/**
- * Package subpaths resolve to source, mirroring the typecheck authority
- * (TS source, never a possibly stale dist). The package `exports` map is the
- * only registry of subpath names — dist file names drift from the key
- * ("./validate" ships validateEntry) — so every entry declares its own types
- * path and we derive `src/<name>.ts` from it. Entries whose source is missing
- * are skipped so the typechecker and bundler report the real gap instead of
- * the map inventing one. A bare package import maps to the root; esbuild
- * picks the longest matching alias key, so explicit subpath entries coexist
- * with the root entry.
- */
-function packageSourcePaths(packageDir: string, packageName: string, options?: { excludeRoot?: boolean }): Readonly<Record<string, string>> {
+// Local template dependencies can be file: links to repository source packages.
+function sourcePackageRoots() {
+  const directory = path.dirname(packageRoot);
+  return fs.readdirSync(directory, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && !entry.name.startsWith("."))
+    .map(entry => ({ path: path.join(directory, entry.name), prefix: `packages/${entry.name}` }))
+    .filter(root => Object.keys(packageSourcePaths(root.path, "source-package", { directOnly: true })).length > 0);
+}
+
+/** Resolve direct source exports and SDK type exports backed by source files. */
+function packageSourcePaths(packageDir: string, packageName: string, options?: { excludeRoot?: boolean; directOnly?: boolean }): Readonly<Record<string, string>> {
   const paths: Record<string, string> = {};
   let manifest: { exports?: Record<string, unknown> };
   try {
@@ -88,13 +70,13 @@ function packageSourcePaths(packageDir: string, packageName: string, options?: {
   }
   for (const [key, target] of Object.entries(manifest.exports ?? {})) {
     if (key === "." && options?.excludeRoot) continue;
-    if (typeof target !== "object" || target === null) continue;
-    const types = (target as { types?: unknown }).types;
-    if (typeof types !== "string") continue;
-    const match = /^\.\/dist\/types\/(.+)\.d\.ts$/.exec(types);
-    if (!match) continue;
-    const source = path.join(packageDir, "src", `${match[1]}.ts`);
-    if (!fs.existsSync(source)) continue;
+    const direct = typeof target === "string" && /^\.\/src\/.+\.ts$/.test(target) ? target : undefined;
+    const types = !options?.directOnly && target && typeof target === "object" ? (target as { types?: unknown }).types : undefined;
+    const match = typeof types === "string" ? /^\.\/dist\/types\/(.+)\.d\.ts$/.exec(types) : null;
+    const relative = direct ?? (match && `src/${match[1]}.ts`);
+    if (!relative) continue;
+    const source = path.resolve(packageDir, relative);
+    if (!isInside(packageDir, source) || !fs.existsSync(source) || !isInside(packageDir, fs.realpathSync(source))) continue;
     paths[key === "." ? packageName : `${packageName}${key.slice(1)}`] = source;
   }
   return paths;
@@ -119,6 +101,8 @@ export type CodeGameBuildOptions = Readonly<{
   sdkApiEntry?: string;
   /** External workspace revision, or a deterministic workspace content digest. */
   sourceRevision?: string;
+  /** Trusted template directory supplied by the build caller. */
+  vendorRoot?: string;
 }>;
 
 export type CodeGameBuildSuccess = Readonly<{
@@ -173,11 +157,11 @@ export async function buildCodeGame(options: CodeGameBuildOptions): Promise<Code
   }
 
   const sdkPaths = { ...gameSdkSourcePaths(), ...citySdkSourcePaths() };
-  const managed = /^(workspace|candidate):/.test(options.sourceRevision ?? "") ? managedTemplateDependencies() : undefined;
-  const typecheckDiagnostics = typecheckWorkspace(workspaceDir, options.sdkApiEntry ?? DEFAULT_SDK_ENTRY, { ...sdkPaths, ...managed?.types });
-  if (typecheckDiagnostics.length > 0) {
-    return { ok: false, buildId: null, diagnostics: typecheckDiagnostics };
-  }
+  const managed = /^(workspace|candidate):/.test(options.sourceRevision ?? "");
+  const vendorRoot = options.vendorRoot ?? (managed ? defaultVendorRoot() : undefined);
+  const vendorModules = vendorRoot && path.join(vendorRoot, "node_modules");
+  const workspaceModules = path.join(workspaceDir, "node_modules");
+  let linkedVendor = false;
 
   const sourceRevision = options.sourceRevision ?? `sha256:${digestWorkspace(workspaceDir, manifest.value)}`;
   const bundler = `esbuild@${esbuildVersion}`;
@@ -193,6 +177,19 @@ export async function buildCodeGame(options: CodeGameBuildOptions): Promise<Code
   const stagingBundle = path.join(stagingDir, "game.js");
 
   try {
+    if (vendorModules) {
+      try {
+        fs.symlinkSync(fs.realpathSync(vendorModules), workspaceModules, process.platform === "win32" ? "junction" : "dir");
+        linkedVendor = true;
+      } catch {
+        return failure("game_build_failed", "Trusted template dependencies could not be attached to the build workspace.");
+      }
+    }
+    const typecheckDiagnostics = typecheckWorkspace(workspaceDir, options.sdkApiEntry ?? DEFAULT_SDK_ENTRY, sdkPaths);
+    if (typecheckDiagnostics.length > 0) {
+      return { ok: false, buildId: null, diagnostics: typecheckDiagnostics };
+    }
+
     let output: Awaited<ReturnType<typeof build>>;
     try {
       output = await build({
@@ -206,7 +203,7 @@ export async function buildCodeGame(options: CodeGameBuildOptions): Promise<Code
         sourcemap: true,
         metafile: true,
         logLevel: "silent",
-        alias: { [SDK_NAME]: options.sdkApiEntry ?? DEFAULT_SDK_ENTRY, ...sdkPaths, ...managed?.bundle },
+        alias: { [SDK_NAME]: options.sdkApiEntry ?? DEFAULT_SDK_ENTRY, ...sdkPaths },
         define: { "process.env.NODE_ENV": '"production"' },
       });
     } catch (error) {
@@ -236,10 +233,17 @@ export async function buildCodeGame(options: CodeGameBuildOptions): Promise<Code
     const bundle = fs.readFileSync(stagingBundle);
     if (bundle.byteLength === 0) return failure("game_build_failed", "esbuild produced an empty bundle.");
     const sourceMapPath = path.join(stagingDir, "game.js.map");
-    const sourceMap = managed
-      ? normalizeWorkspaceSourceMap(sourceMapPath, workspaceDir, managed.sourceRoots)
+    const mappedSources = managed
+      ? normalizeWorkspaceSourceMap(sourceMapPath, workspaceDir, [
+          ...sourcePackageRoots(),
+          ...(vendorModules ? [{ path: vendorModules, prefix: "vendor" }] : []),
+        ])
       : fs.readFileSync(sourceMapPath);
-    if (!sourceMap) return failure("game_build_failed", "Build sources must come from the workspace or City SDK.");
+    if (!mappedSources) return failure("game_build_failed", "Build sources must come from the workspace, SDKs, or trusted template dependencies.");
+    const sourceMap = compactOversizedSourceMap(mappedSources);
+    if (sourceMap.byteLength > MAX_SOURCE_MAP_BYTES) {
+      return failure("game_build_failed", "The source map exceeds the 2 MB Host limit after removing embedded source text.");
+    }
     fs.writeFileSync(sourceMapPath, sourceMap);
     const buildRecord = createCodeGameBuildRecord({
       manifest: manifest.value,
@@ -286,7 +290,11 @@ export async function buildCodeGame(options: CodeGameBuildOptions): Promise<Code
       warnings: Object.freeze(warnings),
     };
   } finally {
-    fs.rmSync(stagingDir, { recursive: true, force: true });
+    try {
+      if (linkedVendor) fs.rmSync(workspaceModules, { force: true });
+    } finally {
+      fs.rmSync(stagingDir, { recursive: true, force: true });
+    }
   }
 }
 
@@ -342,6 +350,15 @@ function normalizeWorkspaceSourceMap(mapPath: string, workspaceDir: string, depe
     sources.push(`${root.prefix}/${path.relative(root.path, absolute).split(path.sep).join("/")}`);
   }
   return Buffer.from(JSON.stringify({ ...map, sources }));
+}
+
+function compactOversizedSourceMap(bytes: Buffer): Buffer {
+  if (bytes.byteLength <= MAX_SOURCE_MAP_BYTES) return bytes;
+  // The mapping indices reference `sources`, so keep the filenames and
+  // mappings intact and remove only the optional copies of the source text.
+  const map = JSON.parse(bytes.toString("utf8"));
+  delete map.sourcesContent;
+  return Buffer.from(JSON.stringify(map));
 }
 
 function typecheckWorkspace(
@@ -506,8 +523,12 @@ async function main(argv: readonly string[]): Promise<void> {
   const workspaceDir = args.get("workspace");
   const outDir = args.get("out");
   const dataHome = args.get("data-home") ?? process.env.AGENT_VITALS_HOME;
+  const vendorRoot = args.get("vendor-root");
   if (!workspaceDir || !outDir) {
-    throw new Error("Usage: buildGame.ts --workspace <game dir> --out <builds dir>");
+    throw new Error("Usage: buildGame.ts --workspace <game dir> --out <builds dir> [--vendor-root <trusted template dir>]");
+  }
+  if (vendorRoot !== undefined && !path.isAbsolute(vendorRoot)) {
+    throw new Error("--vendor-root must be an absolute path.");
   }
   const workspaceId = args.get("workspace-id");
   // PR09 候选隔离层：candidate 构建密封 `candidate:<candidateId>:<digest>`，
@@ -533,6 +554,7 @@ async function main(argv: readonly string[]): Promise<void> {
     outDir,
     ...(dataHome ? { dataHome } : {}),
     ...(sourceRevision !== undefined ? { sourceRevision } : {}),
+    ...(vendorRoot !== undefined ? { vendorRoot } : {}),
   });
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   if (!result.ok) process.exitCode = 1;

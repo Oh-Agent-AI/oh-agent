@@ -669,7 +669,11 @@ mod tests {
         let only_code = dispatch("creator_template_list", &json!({"runtime":"code"}), Path::new("/unused")).unwrap();
         let code_ids: Vec<&str> = only_code["data"]["templates"].as_array().unwrap().iter()
             .filter_map(|entry| entry["templateId"].as_str()).collect();
-        assert_eq!(code_ids, vec!["hello-city", "tower-defense"]);
+        // PR12 统一目录在 hello-city / tower-defense 之外并入四个 Miami 游戏模板
+        // （索引由 scripts/generate-creator-capabilities.mjs 生成并按 id 排序）。
+        assert_eq!(code_ids, vec![
+            "hello-city", "miami-cinema", "miami-driving", "miami-flight", "miami-mecha", "tower-defense",
+        ]);
         let only_declarative = dispatch("creator_template_list", &json!({"runtime":"declarative"}), Path::new("/unused")).unwrap();
         let declarative_ids: Vec<&str> = only_declarative["data"]["templates"].as_array().unwrap().iter()
             .filter_map(|entry| entry["templateId"].as_str()).collect();

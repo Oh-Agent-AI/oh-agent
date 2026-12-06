@@ -39,7 +39,7 @@
       "name": "Miami Cinema",
       "runtime": "code",
       "source": {
-        "digest": "sha256:ffee76df22b31cde3f07ec80966764c544da10c15dd19bed41e648d80dce4f6e",
+        "digest": "sha256:1e9d7f73e4b2f139692d1683aa0cfcd8a83ea4f4eb763c302585cec788b10769",
         "entry": "games/miami-cinema"
       },
       "tags": [
@@ -65,7 +65,7 @@
       "name": "Miami Driving",
       "runtime": "code",
       "source": {
-        "digest": "sha256:af6f95fce074df80c7bab8583446dc4d52c3620c62b64477810aff2ee7641dca",
+        "digest": "sha256:c022591d6bef71212d58341f46ba05d007ef0a331d877c7edefb2d2f6e3f95db",
         "entry": "games/miami-driving"
       },
       "tags": [
@@ -77,6 +77,7 @@
         "games/miami-driving/tests/gr04-equivalence.test.ts",
         "games/miami-driving/tests/miami-driving-manifest.test.ts",
         "games/miami-driving/tests/miami-driving-ports.test.ts",
+        "games/miami-driving/tests/preview-shell-host.test.ts",
         "games/miami-driving/tests/streetlights.test.ts"
       ],
       "version": "0.1.0"
@@ -93,7 +94,7 @@
       "name": "Miami Flight",
       "runtime": "code",
       "source": {
-        "digest": "sha256:1478a9ccd2a6bf12c6bbe844039c67b6d91023e50e09ccaa7051a63eb5060285",
+        "digest": "sha256:3ffdbaca8a65daac49e6ba70f494000fe46d10091b246549b8f73de9262cd54c",
         "entry": "games/miami-flight"
       },
       "tags": [
@@ -103,7 +104,8 @@
       "templateId": "miami-flight",
       "tests": [
         "games/miami-flight/tests/gr04-equivalence.test.ts",
-        "games/miami-flight/tests/miami-flight-manifest.test.ts"
+        "games/miami-flight/tests/miami-flight-manifest.test.ts",
+        "games/miami-flight/tests/preview-shell-host.test.ts"
       ],
       "version": "0.1.0"
     },
@@ -119,7 +121,7 @@
       "name": "Miami Mecha",
       "runtime": "code",
       "source": {
-        "digest": "sha256:b10065861123bd00857afdac403bb665751ea1a4edb81a6a368c57ef9ebc6480",
+        "digest": "sha256:6d2a6c5bd79c2219cf15ca10367151ed4d6067c7841287473c8dcd663e5ddd3f",
         "entry": "games/miami-mecha"
       },
       "tags": [
@@ -132,7 +134,8 @@
         "games/miami-mecha/tests/gr04-equivalence.test.ts",
         "games/miami-mecha/tests/miami-mecha-assets.test.ts",
         "games/miami-mecha/tests/miami-mecha-manifest.test.ts",
-        "games/miami-mecha/tests/miami-mecha-storage-port.test.ts"
+        "games/miami-mecha/tests/miami-mecha-storage-port.test.ts",
+        "games/miami-mecha/tests/preview-shell-host.test.ts"
       ],
       "version": "0.1.0"
     },

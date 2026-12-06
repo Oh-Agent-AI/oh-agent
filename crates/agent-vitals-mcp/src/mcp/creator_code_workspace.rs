@@ -630,6 +630,14 @@ fn build(args: &Value, data_home: &Path) -> Result<Value, ToolError> {
         "--data-home".to_string(),
         data_home.to_string_lossy().to_string(),
     ]);
+    // Resolve persisted template IDs against the same index used at creation.
+    if valid_template_id(&meta.template) && code_template_entry(&meta.template).is_some() {
+        let vendor_root = repo.join("games").join(&meta.template);
+        if vendor_root.join("node_modules").is_dir() {
+            runner_args.push("--vendor-root".to_string());
+            runner_args.push(vendor_root.to_string_lossy().to_string());
+        }
+    }
     let output = run_node(
         &repo,
         "packages/city-game-sdk/scripts/buildGame.ts",

@@ -5,6 +5,7 @@ import { CodeGameDialogue } from "../game/codeGameHost/CodeGameDialogue";
 import { useCodeGamePreview } from "../game/codeGameHost/useCodeGamePreview";
 import { CityViewport } from "../viewport/CityViewport";
 import { readCodePreviewBoot } from "./boot";
+import { createPreviewLaunchPoller } from "./previewLaunchPoller";
 import "./preview.css";
 
 type ViewportStatus = "loading" | "ready" | "failed";
@@ -22,28 +23,20 @@ export function PreviewApp() {
   useEffect(() => {
     if (!boot.ok) return;
     let active = true;
-    let busy = false;
-    let started = false;
-    const poll = async () => {
-      if (!active || busy) return;
-      busy = true;
-      try {
-        const accepted = await startNextPreview();
-        started ||= accepted;
-        if (active && accepted) setLaunchError(null);
-        if (active && !accepted && !started) {
-          setLaunchError((current) => current ?? "没有可启动的已排队 Code Game 构建，请从 Creator Studio 重新发起预览。");
-        }
-      } catch (error) {
+    const poller = createPreviewLaunchPoller({
+      startNextPreview,
+      onAccepted: () => { if (active) setLaunchError(null); },
+      onEmptyQueue: () => {
+        if (active) setLaunchError((current) => current ?? "没有可启动的已排队 Code Game 构建，请从 Creator Studio 重新发起预览。");
+      },
+      onError: (error) => {
         if (active) setLaunchError(error instanceof Error ? error.message : String(error));
-      } finally {
-        busy = false;
-      }
-    };
+      },
+    });
     const close = () => stop();
     window.addEventListener("pagehide", close);
-    void poll();
-    const timer = window.setInterval(() => void poll(), 1_000);
+    void poller.poll();
+    const timer = window.setInterval(() => void poller.poll(), 1_000);
     return () => {
       active = false;
       window.clearInterval(timer);

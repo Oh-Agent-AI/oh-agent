@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { validateCodeGameManifestV2 } from "@oh-agent/city-game-sdk/protocol";
-import type { GameContextV2 } from "@oh-agent/city-game-sdk";
+import { CodeGameHostV2, createSnapshotWorldAPIV2, type WorldSourceV1 } from "@oh-agent/city-game-sdk/host";
+import { createGameAccessV1, validateCodeGameManifestV2 } from "@oh-agent/city-game-sdk/protocol";
 import { MIAMI_CINEMA_CONTENT_V1 } from "../src/content.ts";
 import game from "../src/index.ts";
 
@@ -11,7 +11,8 @@ import game from "../src/index.ts";
 //   1) manifest V2 通过宿主同一校验器；
 //   2) content/cinema-content.json（清单形态）== src/content.ts（运行时权威）；
 //   3) canonical digest 钉死——内容任何一侧单独漂移都在这里失败；
-//   4) HUD 通道冒烟：setup 把内容发布到 ui.setHud 并以 content_preview_complete 收束。
+//   4) 真实 V2 Host 冒烟：HUD 发布在 setup、finish 在 onStart，运行以
+//      content_preview_complete 收束（HUD payload 形状由 2/3 的内容等价测试钉住）。
 const contentJsonUrl = new URL("../content/cinema-content.json", import.meta.url);
 
 /** 稳定键序的 canonical JSON（等价性 digest 的输入；两侧行为一致是前提）。 */
@@ -53,23 +54,50 @@ test("the packaged content keeps the migrated Miami cinema numbers", () => {
   assert.equal(MIAMI_CINEMA_CONTENT_V1.shortCut.maxSeconds, 52);
 });
 
-type SetupContext = Pick<GameContextV2, "ui"> & { finish: GameContextV2["finish"] };
+/** 与 city-game-sdk 无头夹具同形的最小世界源；避免给本包引入未声明的
+ * city-sdk 依赖。宿主侧仍走真实的 CodeGameHostV2 校验与生命周期。 */
+const worldSource: WorldSourceV1 = {
+  city: () => ({ cityId: "test-city", seed: 42, worldRevision: "world-1", layoutId: null }),
+  listRoutes: () => [],
+  getRoute: () => null,
+  sampleTerrain: () => ({ height: 0, normal: [0, 1, 0], walkable: true }),
+  listAnchors: () => [],
+  queryObjects: () => [],
+};
 
-test("setup publishes the content over the HUD channel and finishes cleanly", () => {
-  const hud: unknown[] = [];
-  const finished: Array<{ outcome: string; reason?: string }> = [];
-  const context = {
-    ui: { setHud: (snapshot: Readonly<Record<string, unknown>>) => hud.push(snapshot) },
-    finish: (outcome: "success" | "failure", reason?: string) => finished.push({ outcome, reason }),
-  } as unknown as SetupContext;
-  game.setup(context as never);
-  assert.equal(hud.length, 1);
-  assert.deepEqual(hud[0], {
+test("the run finishes cleanly on the real V2 host (finish lives in onStart)", async () => {
+  const manifest = JSON.parse(readFileSync(new URL("../game.manifest.json", import.meta.url), "utf8")) as unknown;
+  const parsed = validateCodeGameManifestV2(manifest);
+  assert.equal(parsed.ok, true, JSON.stringify(parsed.ok ? [] : parsed.diagnostics));
+  if (!parsed.ok) return;
+  const grant = {
+    installationId: "installation-shell",
+    runId: "run-shell",
+    grantedPermissions: [...parsed.value.permissions],
+    status: "active" as const,
+  };
+  const host = new CodeGameHostV2({
+    manifest: parsed.value,
+    world: createSnapshotWorldAPIV2(worldSource),
+    seed: 42,
+    runId: grant.runId,
+    access: createGameAccessV1(parsed.value, [...parsed.value.world.requiredCapabilities], grant),
+    grant,
+    cleanupTimeoutMs: 50,
+  });
+  await host.prepare(game);
+  assert.equal(host.status, "ready");
+  assert.equal(host.telemetry().counters.hudUpdates, 1);
+  assert.deepEqual(host.telemetry().hud, {
     game: "miami.cinema",
     contentId: "miami-cinema-content-v1",
     dayNightHours: { from: 15, to: 19.6 },
     cardRhythm: { titleAtSec: 0.6, titleUntilSec: 5.2, districtLeadSec: 2, districtTailSec: 2.2, finaleLeadSec: 5, finaleTailSec: 60, growthFraction: 0.7 },
     copy: MIAMI_CINEMA_CONTENT_V1.copy,
   });
-  assert.deepEqual(finished, [{ outcome: "success", reason: "content_preview_complete" }]);
+  await host.start();
+  assert.equal(host.status, "finished");
+  const telemetry = host.telemetry();
+  assert.equal(telemetry.outcome, "success");
+  assert.equal(telemetry.reason, "content_preview_complete");
 });

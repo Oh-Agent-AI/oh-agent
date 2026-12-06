@@ -16,11 +16,20 @@ try {
   const entries = index.templates.map(template => template.source?.entry).filter(Boolean);
   if (entries.length > 0) codeTemplateEntries = entries;
 } catch { /* 生成器尚未运行：回退 hello-city。 */ }
-for (const directory of ["packages/city-game-sdk", "packages/agent-vitals-city-sdk", "packages/agent-vitals-camera-runtime/src", "packages/agent-vitals-miami-content/src", ...codeTemplateEntries, "scripts/mecha-ts-register.mjs", "scripts/mecha-ts-hook.mjs"]) {
+for (const directory of ["packages/city-game-sdk", "packages/agent-vitals-city-sdk", ...codeTemplateEntries, "scripts/mecha-ts-register.mjs", "scripts/mecha-ts-hook.mjs"]) {
   const source = path.join(repo, directory);
   const destination = path.join(target, directory);
   fs.mkdirSync(path.dirname(destination), { recursive: true });
-  fs.cpSync(source, destination, { recursive: true, dereference: true });
+  const template = codeTemplateEntries.includes(directory);
+  fs.cpSync(source, destination, {
+    recursive: true,
+    dereference: true,
+    // The packaged runner uses its own vendor tree. Template-local npm links
+    // may point back to the checkout and must never travel in the desktop bundle.
+    ...(template ? {
+      filter: entry => !["node_modules", "dist"].includes(path.basename(entry)),
+    } : {}),
+  });
 }
 const linkedCitySdk = path.join(target, "packages/city-game-sdk/node_modules/@oh-agent/city-sdk");
 fs.rmSync(linkedCitySdk, { recursive: true, force: true });
@@ -32,6 +41,15 @@ for (const dependency of ["three", "@types/three"]) {
   const to = path.join(target, "vendor/node_modules", dependency);
   fs.mkdirSync(path.dirname(to), { recursive: true });
   fs.cpSync(from, to, { recursive: true, dereference: true });
+}
+
+for (const directory of ["agent-vitals-camera-runtime", "agent-vitals-miami-content"]) {
+  const source = path.join(repo, "packages", directory);
+  const { name } = JSON.parse(fs.readFileSync(path.join(source, "package.json"), "utf8"));
+  const destination = path.join(target, "vendor/node_modules", name);
+  fs.mkdirSync(destination, { recursive: true });
+  fs.copyFileSync(path.join(source, "package.json"), path.join(destination, "package.json"));
+  fs.cpSync(path.join(source, "src"), path.join(destination, "src"), { recursive: true });
 }
 
 console.log(`Code Game builder ready: ${target}`);

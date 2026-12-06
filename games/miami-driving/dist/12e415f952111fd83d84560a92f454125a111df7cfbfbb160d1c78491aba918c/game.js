@@ -32521,7 +32521,9 @@ function createCameraCollisionQuery(index, mountablePolicy = "disabled") {
 var index_default = defineGameV2({
   id: "miami.driving",
   setup(context) {
-    context.finish("success", "driving_preview_shell: driving kernel shipped; interactive shell is PR-08 wiring");
+    context.onStart(async () => {
+      context.finish("success", "driving_preview_shell: driving kernel shipped; interactive shell is PR-08 wiring");
+    });
   }
 });
 export {

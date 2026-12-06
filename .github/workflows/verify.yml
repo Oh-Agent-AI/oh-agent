@@ -437,6 +437,10 @@ jobs:
       - name: 类型检查
         working-directory: packages/city-game-sdk
         run: npm run typecheck
+      - name: 安装 Studio 构建夹具的模板依赖
+        run: |
+          npm ci --prefix apps/agent-city/ui
+          npm ci --prefix packages/agent-vitals-camera-runtime
       - name: 契约测试与构建
         working-directory: packages/city-game-sdk
         run: |
@@ -450,6 +454,8 @@ jobs:
         run: node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/code-game-session.test.ts
       - name: 实时 City layout → WorldSource
         run: node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/code-game-engine-world-source.test.ts
+      - name: Preview 启动轮询回归
+        run: node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/preview-launch-poller.test.ts
 
   creator_evals:
     name: Creator tool-face evals (E9 self-test)
