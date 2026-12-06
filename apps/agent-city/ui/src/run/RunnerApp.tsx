@@ -57,6 +57,8 @@ export function RunnerApp() {
       <p>本次运行已授权的权限</p>
       <ul>{run.granted.map((permission) => <li key={permission}><code>{permission}</code></li>)}</ul>
     </aside>
+    {run.hud && <aside className="city-run-hud" aria-label="游戏信息"><dl>{Object.entries(JSON.parse(run.hud) as Record<string, unknown>).map(([key, value]) =>
+      <div key={key}><dt>{key}</dt><dd>{typeof value === "string" ? value : JSON.stringify(value)}</dd></div>)}</dl></aside>}
     {run.phase !== "running" && <section className={`city-run-status is-${run.phase}`} role={alert ? "alert" : "status"} aria-live="polite">
       <strong>{PHASE_TITLE[run.phase]}</strong>
       {run.message && <p>{run.message}</p>}

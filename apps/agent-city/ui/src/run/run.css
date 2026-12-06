@@ -10,6 +10,11 @@
 .city-run-permissions p { margin: 0 0 6px; font-size: 11px; color: #8fa3c8; }
 .city-run-permissions ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
 .city-run-permissions code { font-size: 11px; color: #b8c8ea; }
+.city-run-hud { position: absolute; left: 16px; top: 80px; z-index: 5; max-width: min(360px, 45vw); max-height: 45vh; overflow: auto; border-radius: 12px; padding: 10px 14px; background: rgba(15, 26, 48, 0.85); }
+.city-run-hud dl { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
+.city-run-hud dl > div { display: flex; gap: 10px; justify-content: space-between; }
+.city-run-hud dt { color: #aabbd6; }
+.city-run-hud dd { margin: 0; white-space: pre-wrap; }
 .city-run-status { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 6; background: rgba(15, 26, 48, 0.92); border: 1px solid rgba(120, 150, 200, 0.3); border-radius: 14px; padding: 22px 30px; text-align: center; max-width: 420px; }
 .city-run-status.is-error, .city-run-status.is-revoked { border-color: rgba(255, 157, 157, 0.45); }
 .city-run-status strong { display: block; margin-bottom: 8px; font-size: 15px; }

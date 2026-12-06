@@ -16,6 +16,7 @@ import {
 } from "../game/codeGameHost/cityRuntimeCalls";
 import { startCodeGameRunV2 } from "../game/codeGameHost/codeGameRunV2";
 import { createRunStatusPoller } from "./runStatusPoller";
+import { createRunnerKeyboard } from "./runnerKeyboard";
 
 export type CodeGameRunPhase = "claiming" | "preparing" | "starting" | "running" | "finished" | "revoked" | "error";
 
@@ -37,6 +38,7 @@ export function useCodeGameRun(options: Readonly<{
   const [phase, setPhase] = useState<CodeGameRunPhase>("claiming");
   const [message, setMessage] = useState<string | null>(null);
   const [granted, setGranted] = useState<readonly string[]>([]);
+  const [hud, setHud] = useState<string | null>(null);
   const runRef = useRef<import("../game/codeGameHost/codeGameSessionV2").CodeGameRunV2<Object3D> | null>(null);
   const stoppedRef = useRef(false);
 
@@ -119,5 +121,44 @@ export function useCodeGameRun(options: Readonly<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return { phase, message, granted };
+  useEffect(() => {
+    if (phase !== "running" || !granted.includes("input.read")) return;
+    const keyboard = createRunnerKeyboard(actions => runRef.current?.setInput(actions));
+    const keydown = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (event.metaKey || event.ctrlKey || event.altKey || (target instanceof HTMLElement &&
+        (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(target.tagName)))) return;
+      if (keyboard.update(event.code, true)) event.preventDefault();
+    };
+    const keyup = (event: KeyboardEvent) => { keyboard.update(event.code, false); };
+    const clear = () => keyboard.clear();
+    const visibility = () => { if (document.visibilityState !== "visible") clear(); };
+    window.addEventListener("keydown", keydown);
+    window.addEventListener("keyup", keyup);
+    window.addEventListener("blur", clear);
+    document.addEventListener("visibilitychange", visibility);
+    document.addEventListener("focusin", clear);
+    return () => {
+      window.removeEventListener("keydown", keydown);
+      window.removeEventListener("keyup", keyup);
+      window.removeEventListener("blur", clear);
+      document.removeEventListener("visibilitychange", visibility);
+      document.removeEventListener("focusin", clear);
+      clear();
+    };
+  }, [phase, granted]);
+
+  useEffect(() => {
+    if (phase !== "running" || !granted.includes("ui.hud")) { setHud(null); return; }
+    const read = () => {
+      const value = runRef.current?.telemetry().hud;
+      const next = value ? JSON.stringify(value, null, 2) : null;
+      setHud(previous => previous === next ? previous : next);
+    };
+    read();
+    const timer = window.setInterval(read, 100);
+    return () => window.clearInterval(timer);
+  }, [phase, granted]);
+
+  return { phase, message, granted, hud };
 }
