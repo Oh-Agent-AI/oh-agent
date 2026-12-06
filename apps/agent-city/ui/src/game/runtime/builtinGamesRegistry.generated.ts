@@ -7,7 +7,7 @@ export const BUILTIN_GAME_REGISTRY_JSON = {
   "kind": "builtin-games-registry",
   "generatedBy": "scripts/build-builtin-games-registry.mjs",
   "digestFormat": "city-sdk canonical sha256 (packages/city-game-sdk/scripts/buildArtifact.ts: canonicalJson + sha256:<hex>)",
-  "registryDigest": "sha256:3ad870cbd2f9f8566a900781c1d13b7ec9cc8f9c6cf84dbffa78774eb7cf96fd",
+  "registryDigest": "sha256:4d2a23d0712d995a8f14c4a5fa60f8ef7907c5092c81ad7137431aee3b316892",
   "entries": [
     {
       "gameId": "community.hello-city",
@@ -278,7 +278,18 @@ export const BUILTIN_GAME_REGISTRY_JSON = {
       "displayName": "Miami Flight",
       "packageDir": "games/miami-flight",
       "manifest": {
-        "assets": [],
+        "assets": [
+          {
+            "id": "plane",
+            "path": "assets/plane.glb",
+            "type": "model/glb"
+          },
+          {
+            "id": "gate",
+            "path": "assets/ring.glb",
+            "type": "model/glb"
+          }
+        ],
         "citySdk": {
           "name": "@oh-agent/city-sdk",
           "schemaMajor": 2
@@ -291,17 +302,25 @@ export const BUILTIN_GAME_REGISTRY_JSON = {
             "presentation": [
               "exclusive"
             ]
+          },
+          {
+            "export": "flightRun",
+            "id": "flight-run",
+            "presentation": [
+              "exclusive"
+            ]
           }
         ],
         "entry": "src/index.ts",
         "gameId": "miami.flight",
         "kind": "code-game",
         "limits": {
-          "maxEntities": 1,
+          "maxEntities": 16,
           "maxProjectiles": 0
         },
         "permissions": [
           "world.read",
+          "entities.write.owned",
           "input.read",
           "ui.hud",
           "storage.game"
@@ -331,15 +350,18 @@ export const BUILTIN_GAME_REGISTRY_JSON = {
           ]
         }
       },
-      "buildId": "d3d093579313a064badbda445262359ffa9933967acccf3421c5ee9e840beb6d",
-      "bundlePath": "games/miami-flight/dist/d3d093579313a064badbda445262359ffa9933967acccf3421c5ee9e840beb6d/game.js",
-      "bundleDigest": "sha256:fa6f0febb72d8a3318f84e87d770fa2cfbe476c73f9833bf685f6530fc647474",
-      "sourceMapDigest": "sha256:e145aae18aae2d228e26565e46c14ba92125a66f210d12a73ff3fa68f4b05ea4",
-      "manifestDigest": "sha256:4d779b87688e014c1e3b871dd350137875622ce284d982cb0b71dc10e56b4e10",
-      "contentDigest": "sha256:ab7d546f62e0bd3ba0f7117b97959f6f2d7f0cdf8b93961242c8822db515150f",
-      "assetDigests": {},
-      "byteLength": 39714,
-      "sourceRevision": "sha256:8c0c0722c207c85b5df7708ba2766e594aff775e3fa2a9081306af20828fa12b",
+      "buildId": "70523ce5ad80200481bc25a52b1ae6765095732c4c6fa0248bdc1477e71b03a5",
+      "bundlePath": "games/miami-flight/dist/70523ce5ad80200481bc25a52b1ae6765095732c4c6fa0248bdc1477e71b03a5/game.js",
+      "bundleDigest": "sha256:e8fecd8206668212fcca52c35098095a69218a689498db2688ce1e7138385050",
+      "sourceMapDigest": "sha256:0bbf22c18ac467b2690a1ecbfb02cac870d53ccb56d1e3f67275348285f76638",
+      "manifestDigest": "sha256:afc722783e62b3dc2667369009e46ab9396f4d56de922717c63b08f6953c5ce5",
+      "contentDigest": "sha256:a665d0f0271917ec327cd0a66b332dc09e430ff694e8c0754d2865cf633a8c70",
+      "assetDigests": {
+        "assets/plane.glb": "sha256:fb4ea39210de850e3d0efe607a12363ffe5020ecffd507471a9a87965e5939ab",
+        "assets/ring.glb": "sha256:3f42ed49806acd27580b79206e02cbd304b431bed865f00cad80c941a313987e"
+      },
+      "byteLength": 47430,
+      "sourceRevision": "sha256:a15b942577debb62cea34e9f913c0e6a421ed0bfcb98bc6e0f426df2fd9c1e0f",
       "sdkVersion": "0.1.0",
       "toolchainVersion": "esbuild@0.25.12;typescript@7.0.2;target=es2022;format=esm;platform=browser",
       "sealed": true,

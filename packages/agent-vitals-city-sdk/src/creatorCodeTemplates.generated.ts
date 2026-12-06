@@ -110,7 +110,7 @@ export const CREATOR_CODE_TEMPLATES_V1: readonly CreatorCodeTemplateV1[] = [
       "physics"
     ],
     "source": {
-      "digest": "sha256:8855c010f4458f32e418ebc3b22191e28e52949634ce06d5e038f921bff407d4",
+      "digest": "sha256:b82cbc49c450c15280e1cb2f1885670fe92a0619a7a1d3cfaa4e30e0a942807f",
       "entry": "games/miami-flight"
     },
     "compatibility": {
@@ -120,6 +120,7 @@ export const CREATOR_CODE_TEMPLATES_V1: readonly CreatorCodeTemplateV1[] = [
     },
     "license": "MIT",
     "tests": [
+      "games/miami-flight/tests/flight-run.test.ts",
       "games/miami-flight/tests/gr04-equivalence.test.ts",
       "games/miami-flight/tests/miami-flight-manifest.test.ts",
       "games/miami-flight/tests/preview-shell-host.test.ts"

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 2,
+  "kind": "code-game-build",
+  "buildId": "70523ce5ad80200481bc25a52b1ae6765095732c4c6fa0248bdc1477e71b03a5",
+  "gameId": "miami.flight",
+  "gameVersion": "0.1.0",
+  "manifestSchemaVersion": 2,
+  "sdk": {
+    "name": "@oh-agent/city-game-sdk",
+    "apiMajor": 2
+  },
+  "entry": "src/index.ts",
+  "bundle": "game.js",
+  "byteLength": 47430,
+  "bundleDigest": "sha256:e8fecd8206668212fcca52c35098095a69218a689498db2688ce1e7138385050",
+  "sourceMapDigest": "sha256:0bbf22c18ac467b2690a1ecbfb02cac870d53ccb56d1e3f67275348285f76638",
+  "manifestDigest": "sha256:afc722783e62b3dc2667369009e46ab9396f4d56de922717c63b08f6953c5ce5",
+  "assetDigests": {
+    "assets/plane.glb": "sha256:fb4ea39210de850e3d0efe607a12363ffe5020ecffd507471a9a87965e5939ab",
+    "assets/ring.glb": "sha256:3f42ed49806acd27580b79206e02cbd304b431bed865f00cad80c941a313987e"
+  },
+  "contentDigest": "sha256:a665d0f0271917ec327cd0a66b332dc09e430ff694e8c0754d2865cf633a8c70",
+  "sourceRevision": "sha256:a15b942577debb62cea34e9f913c0e6a421ed0bfcb98bc6e0f426df2fd9c1e0f",
+  "sdkVersion": "0.1.0",
+  "toolchainVersion": "esbuild@0.25.12;typescript@7.0.2;target=es2022;format=esm;platform=browser",
+  "bundler": "esbuild@0.25.12"
+}
