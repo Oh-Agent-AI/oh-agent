@@ -56,9 +56,23 @@ export function validateRunBootPairing(boot: Readonly<{ runId: string; cityId: s
     && claim.contentDigest === run.contentDigest;
 }
 
+/**
+ * 从冻结 bundle 的模块命名空间里取 Host 绑定的入口导出（F20，RUN-01 Linux 真机
+ * 验收）。正式入口可以是具名导出（Flight 的 `flight-run` → `flightRun`）；只认
+ * claim 里的 `entryExport`，绝不回退到 default——回退会把 preview 壳冒充正式入口。
+ */
+export function resolveEntryExport(namespace: unknown, entryExport: string): unknown {
+  if (!namespace || typeof namespace !== "object") throw new Error("game_entry_invalid");
+  if (!/^(?:default|[A-Za-z_$][A-Za-z0-9_$]*)$/.test(entryExport)
+    || !Object.prototype.hasOwnProperty.call(namespace, entryExport)) throw new Error("game_entry_invalid");
+  const definition = (namespace as Record<string, unknown>)[entryExport];
+  if (definition === undefined || definition === null) throw new Error("game_entry_invalid");
+  return definition;
+}
+
 export function selectAuthorizedEntry(manifest: CodeGameManifestV2, run: CityGameRunClaimV1["run"]) {
   return manifest.entries.find((candidate) => candidate.id === run.entry
-    && candidate.export === run.entryExport && candidate.export === "default"
+    && candidate.export === run.entryExport
     && candidate.presentation.includes(run.presentation as "exclusive" | "overlay"));
 }
 
@@ -68,7 +82,7 @@ export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<Cod
     || input.cityRevision !== input.claim.run.cityRevision) throw new Error("game_run_authorization_required");
   const definition = defineGameV2(input.definition as Parameters<typeof defineGameV2>[0]);
   const entry = selectAuthorizedEntry(input.manifest, input.claim.run);
-  if (!entry) throw new Error("The Code Game does not expose a default export for its default presentation.");
+  if (!entry) throw new Error("game_entry_invalid");
   const view = input.engine.getCitySdkLayoutView();
   const layout = input.engine.currentLayout;
   if (!view || !layout) throw new Error("City layout is not ready.");
