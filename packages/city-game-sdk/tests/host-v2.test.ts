@@ -312,3 +312,32 @@ test("V2 dialogue is permission checked and pending opens are cancelled on stop"
   assert.equal(closes, 1);
   assert.equal(allowed.status, "cancelled");
 });
+
+test("V2 storage requires a live grant and rechecks it after asynchronous reads", async () => {
+  let calls = 0;
+  let completeRead!: (value: { value: unknown; revision: string }) => void;
+  const pending = new Promise<{ value: unknown; revision: string }>((resolve) => { completeRead = resolve; });
+  const storage = {
+    get: async <T>(_key: string) => { calls++; return await pending as { value: T | null; revision: string }; },
+    compareAndSet: async <T>(_input: { key: string; expectedRevision: string; value: T; operationId: string }) => { calls++; return { revision: "1" }; },
+    delete: async (_input: { key: string; expectedRevision: string; operationId: string }) => { calls++; },
+  };
+  const game = manifest(["world.read", "storage.game"]);
+  const permissions: ("world.read" | "storage.game")[] = ["world.read", "storage.game"];
+  const grant: HostGrantV1 = { installationId: "installation-v2", runId: "run-v2", grantedPermissions: permissions, status: "active" };
+  const runtime = new CodeGameHostV2({ manifest: game, world: createSnapshotWorldAPIV2(compileWorldFixtureV1()), seed: 42,
+    runId: "run-v2", access: createGameAccessV1(game, ["world.snapshot"], grant), grant, storage });
+  await runtime.prepare({ id: game.gameId, setup(ctx) {
+    ctx.onStart(async () => {
+      assert.equal((await ctx.storage!.compareAndSet({ key: "profile:v1", expectedRevision: "0", value: { score: 1 }, operationId: "op1" })).revision, "1");
+      await ctx.storage!.delete({ key: "profile:v1", expectedRevision: "1", operationId: "op2" });
+      const read = ctx.storage!.get("profile:v1");
+      permissions.splice(permissions.indexOf("storage.game"), 1);
+      completeRead({ value: { score: 1 }, revision: "1" });
+      await assert.rejects(read, /access denied/);
+      await assert.rejects(() => ctx.storage!.get("profile:v1"), /access denied/);
+    });
+  } });
+  await runtime.start();
+  assert.equal(calls, 3, "revoked request must not reach the storage adapter");
+});
