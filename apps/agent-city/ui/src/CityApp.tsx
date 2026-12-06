@@ -40,6 +40,7 @@ import { claimCreatorPlaytest, finishCreatorPlaytest, loadCreatorPublishedMiniGa
 import type { PendingCreatorPlaytestV1 } from "./game/activity/creatorPlaytestPending";
 import { loadWorldSceneModels } from "./game/activity/creatorSceneModels";
 import { CityStoryPanel } from "./game/story/CityStoryPanel";
+import { InstalledGamesShelf } from "./InstalledGamesShelf";
 import { resolveCityBoot } from "./game/activity/resolveCityBoot";
 import { WorldSceneCandidateLayer } from "./viewport/worldSceneCandidateLayer";
 import type { PlanPatchV1 } from "./engine/planPatch";
@@ -125,6 +126,7 @@ export function CityApp() {
 
 function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; onPlaytestFinished: () => void }) {
   const [storyPanelOpen, setStoryPanelOpen] = useState(false);
+  const [gamesOpen, setGamesOpen] = useState(false);
   const language = useCityLanguage();
   const [worldProfile, setWorldProfile] = useState<CityWorldProfileV1>(() => boot?.city.profile ?? readCityAppearancePreference());
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -1068,6 +1070,8 @@ function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; o
     { id: "car", commandId: "city.car", label: driving.active ? "退出驾驶" : "驾车", kind: "button" as const,
       enabled: driving.active || (sceneReady && !cinema && !game.active && !experience.busy && !experience.film && !planRepair.state.active) },
     { id: "mecha", commandId: "city.mecha", label: "机甲战棋", kind: "button" as const, enabled: mechaEntryEnabled },
+    // RUN-01.3 玩家入口：已安装游戏（启动走 Host 原生确认 + 隔离 Runner）。上限 11→12 见 plugins.json。
+    { id: "games", commandId: "city.games", label: "已安装游戏", kind: "button" as const, enabled: !gamesOpen && !game.active && !cinema },
   ].map((tool) => ({ ...tool, enabled: tool.enabled && !mechaOpen && (tool.id === "car" || !driving.active) && (!boot || (tool.id === "car" && driving.active)) })).map((tool: { id: string; label: string; options?: Array<{ value: string; label: string }> }) => ({ ...tool, placement: tool.id === "cinema" || tool.id === "game" || tool.id === "car" || tool.id === "mecha" || tool.id === "film" && experience.film ? "primary" : "overflow", label: cityText(tool.label, language), options: tool.options?.map((option) => ({ ...option, label: cityText(option.label, language) })) })) as Tool[];
   const execute = (commandId: string, value?: string) => {
     const engine = engineRef.current;
@@ -1104,6 +1108,7 @@ function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; o
         if (!mechaEntryEnabled && !mechaOpen) throw new Error("mecha_unavailable");
         if (mechaOpen) exitMecha(); else openMechaRef.current(null);
         break;
+      case "city.games": setGamesOpen(!gamesOpen); break;
       case "city.game":
         if (game.active) gameRef.current.exit(); else gameRef.current.enterPractice();
         break;
@@ -1118,7 +1123,7 @@ function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; o
   useEffect(() => connect((command) => executeRef.current(command.commandId, command.value)), []);
   // Publishing the first toolbar acknowledges the responsive plugin shell, not
   // scene completion. Planning runs on a local worker while scene tools stay disabled.
-  useEffect(() => { if (toolbarReady) publishToolbar(tools); }, [language, toolbarReady, windowDays, quality, labels, cinema, mechaOpen, roadAuditOpen, sceneReady, sceneUnavailable, game.active, driving.active, planRepair.state.active, experience.busy, experience.film?.frame, experience.film?.total, mechaEntryEnabled]);
+  useEffect(() => { if (toolbarReady) publishToolbar(tools); }, [language, toolbarReady, windowDays, quality, labels, cinema, mechaOpen, roadAuditOpen, sceneReady, sceneUnavailable, game.active, driving.active, planRepair.state.active, experience.busy, experience.film?.frame, experience.film?.total, mechaEntryEnabled, gamesOpen]);
   const sceneMessage = presentation.caption === "failure"
     ? citySceneFailureMessage(sceneFailure ?? { surface: "webgl", code: "webgl_context_unavailable", summarySafe: true })
     : presentation.caption === "data-unavailable" || presentation.caption === "empty-note" ? status : null;
@@ -1138,6 +1143,7 @@ function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; o
       {!boot && embedded() && !storyPanelOpen && !cinema && !game.active && !driving.active && !mechaOpen
         && <button type="button" className="city-story-entry" onClick={() => setStoryPanelOpen(true)}>Story 试玩</button>}
       {storyPanelOpen && <CityStoryPanel onClose={() => setStoryPanelOpen(false)} />}
+      {gamesOpen && <InstalledGamesShelf onClose={() => setGamesOpen(false)} />}
       {playtestError && <div role="alert" className="city-playtest-error">{playtestError}</div>}
       {codeGamePreview.state.error && <div role="alert" className="city-playtest-error">Code Game: {codeGamePreview.state.error}</div>}
       {finishRetry && <div role="alert" className="city-playtest-error">试玩结果未保存。 <button onClick={() => { void finishPlaytest(...finishRetry); }}>重试保存</button></div>}
