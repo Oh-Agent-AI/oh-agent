@@ -337,6 +337,8 @@ jobs:
       - name: 正式 Flight 运行入口
         working-directory: games/miami-flight
         run: npm test
+      - name: 正式启动入口选择
+        run: node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/code-run-preset-shelf.test.ts apps/agent-city/ui/tests/code-run-grant.test.ts
       - name: 术语与命名边界守卫
         working-directory: apps/desktop/ui-dev
         run: node ../../../scripts/verify-harness-terminology.mjs
