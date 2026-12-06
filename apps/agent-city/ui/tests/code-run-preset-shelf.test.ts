@@ -29,3 +29,14 @@ test("pickInstallTargets returns all unarchived cities for an uninstalled preset
   const targets = pickInstallTargets(row as never, CITIES() as never);
   assert.deepEqual(targets.map((city) => city.cityId), ["city:a", "city:c"]);
 });
+
+test("pickLaunchEntry prefers the formal run entry and never falls back to a preview shell", async () => {
+  const { pickLaunchEntry } = await import("../src/game/codeGameHost/launchBlockers");
+  assert.equal(pickLaunchEntry([
+    { id: "flight-preview", presentation: ["exclusive"] },
+    { id: "flight-run", presentation: ["exclusive"] },
+  ])?.id, "flight-run");
+  assert.equal(pickLaunchEntry([{ id: "flight-preview", presentation: ["exclusive"] }]), null);
+  assert.equal(pickLaunchEntry([{ id: "flight-preview", presentation: ["exclusive"] }, { id: "flight-run", presentation: ["overlay"] }]), null,
+    "only exclusive entries are launchable from the City shelf");
+});

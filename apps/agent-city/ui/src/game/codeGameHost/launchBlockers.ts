@@ -32,3 +32,12 @@ export function pickInstallTargets(row: CityGamePresetRowV1, cities: readonly Ci
   return cities.filter((city) => !city.archived)
     .sort((first, second) => Number(installedElsewhere.has(second.cityId)) - Number(installedElsewhere.has(first.cityId)));
 }
+
+export type LaunchEntryCandidateV1 = Readonly<{ id: string; presentation: readonly string[] }>;
+
+/** 正式启动必须选到非 preview 入口。preview 壳能通过安装（清单还带正式入口），
+ * 但它只立即收束、不是可玩闭环；悄悄回退到 preview 会把“启动了”冒充“玩到了”。
+ * 没有正式入口时返回 null，由调用方报 game_entry_preview_only。 */
+export function pickLaunchEntry<T extends LaunchEntryCandidateV1>(entries: readonly T[]): T | null {
+  return entries.find((entry) => entry.presentation.includes("exclusive") && !/(^|[-_.])preview$/i.test(entry.id)) ?? null;
+}

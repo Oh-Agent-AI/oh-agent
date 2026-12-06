@@ -10,7 +10,7 @@ import {
   listCityGameInstallations, listCityGamePresets, listCityGameCities, launchCityGameRun, installCityGamePreset,
   type CityGameInstallRowV1, type CityGamePresetRowV1, type CityGameCityRowV1,
 } from "./game/codeGameHost/cityRuntimeCalls";
-import { launchBlockerText, pickInstallTargets } from "./game/codeGameHost/launchBlockers";
+import { launchBlockerText, pickInstallTargets, pickLaunchEntry } from "./game/codeGameHost/launchBlockers";
 
 function errorText(raw: string): string {
   if (/^(city|game|preview)_[a-z_]+$/.test(raw)) {
@@ -47,7 +47,7 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void }>) {
 
   const launch = (row: CityGameInstallRowV1): void => {
     if (!row.launchable || busyId) return;
-    const entry = row.entries.find((candidate) => candidate.presentation.includes("exclusive"));
+    const entry = pickLaunchEntry(row.entries);
     if (!entry) { setError("game_entry_preview_only"); return; }
     setBusyId(row.installationId);
     setError(null);
