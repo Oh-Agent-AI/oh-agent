@@ -1,5 +1,13 @@
 {
   "schemaVersion": 1,
   "kind": "builtin-games",
-  "games": []
+  "games": [
+    {
+      "gameId": "miami.flight",
+      "pinnedRef": "miami.flight@0.1.0",
+      "buildId": "c4f692bd879bdaf61965edce5e0fdbad8a1aa16ab794d072123f6b03aa0b0483",
+      "contentDigest": "sha256:cd6ad39fa237bcc34f5fe7ea1c6dca7cdabedf14544ced37724e9ac82cb9866b",
+      "bundleDir": "games/miami.flight/c4f692bd879bdaf61965edce5e0fdbad8a1aa16ab794d072123f6b03aa0b0483"
+    }
+  ]
 }

@@ -1,4 +1,9 @@
 {
   "schemaVersion": 1,
-  "games": []
+  "games": [
+    {
+      "gameId": "miami.flight",
+      "buildId": "c4f692bd879bdaf61965edce5e0fdbad8a1aa16ab794d072123f6b03aa0b0483"
+    }
+  ]
 }
