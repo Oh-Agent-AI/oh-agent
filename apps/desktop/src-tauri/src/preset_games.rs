@@ -493,8 +493,6 @@ mod tests {
 
         let activated = prepared.activate("city-instance", now).unwrap();
         std::fs::write(cas_build_dir(&fixture.home, &build_id).join("game.js"), b"tampered-again").unwrap();
-        assert_eq!(activated.sealed().bundle.as_slice(), b"export default {};");
-        assert_eq!(activated.sealed().content_digest, content_digest);
         let run = activated.run();
         assert_eq!(competing.activate("city-instance", now).unwrap_err(), "game_activity_busy");
         assert_eq!(run_count(), 1);
@@ -503,6 +501,13 @@ mod tests {
         assert_eq!(run["gameId"], "preset.city");
         assert_eq!(run["contentDigest"], content_digest);
         let run_id = run["runId"].as_str().unwrap();
+        let original = activated.read_chunk("city-instance", run_id, "game.js", 0, now).unwrap();
+        assert_eq!(original, json!({"contentBase64":"ZXhwb3J0IGRlZmF1bHQge307","byteLength":18,"nextOffset":18,"complete":true}));
+        assert_eq!(activated.read_chunk("other-instance", run_id, "game.js", 0, now).unwrap_err(), "game_run_mismatch");
+        assert_eq!(activated.read_chunk("city-instance", "another-run", "game.js", 0, now).unwrap_err(), "game_run_mismatch");
+        assert_eq!(activated.read_chunk("city-instance", run_id, "../game.js", 0, now).unwrap_err(), "game_asset_invalid");
+        assert_eq!(activated.read_chunk("city-instance", run_id, "game.js", u64::MAX, now).unwrap_err(), "game_argument_invalid");
+        assert_eq!(activated.read_chunk("city-instance", run_id, "game.js", 0, now + crate::city_runtime::RUN_TTL_MS).unwrap_err(), "game_run_cancelled");
         let stored_id: String = db.query_row("SELECT installation_id FROM city_game_runs WHERE run_id=?1", [run_id], |row| row.get(0)).unwrap();
         assert_eq!(stored_id, installation_id);
         let identity = crate::city_runtime::active_installed_run(&db, "city-instance", run_id, now).unwrap();
@@ -523,6 +528,7 @@ mod tests {
         let scope = json!({"runId":run_id});
         assert_eq!(crate::city_runtime::read_run(&fixture.home, "other-instance", &scope).unwrap_err(), "game_run_not_found");
         assert_eq!(crate::city_runtime::read_run(&fixture.home, "city-instance", &scope).unwrap()["status"], "stopped");
+        assert_eq!(activated.read_chunk("city-instance", run_id, "game.js", 0, now).unwrap_err(), "game_run_cancelled");
         let slot: Option<String> = db.query_row("SELECT active_slot FROM city_game_runs WHERE run_id=?1", [run_id], |row| row.get(0)).unwrap();
         assert_eq!(slot, None);
         db.execute("UPDATE creator_cities SET revision=?2,document_json=json_set(document_json,'$.revision',?2) WHERE city_id=?1",

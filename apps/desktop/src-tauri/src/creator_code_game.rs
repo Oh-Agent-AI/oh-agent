@@ -474,11 +474,16 @@ fn next_preview_result(home: &Path, city_instance: &str) -> Result<Value, String
 pub(crate) fn read_preview(city_instance: &str, payload: &Value) -> Result<Value, &'static str> {
     let snapshot_id = payload.get("snapshotId").and_then(Value::as_str).ok_or("game_argument_invalid")?;
     let path = payload.get("path").and_then(Value::as_str).ok_or("game_argument_invalid")?;
-    let offset = payload.get("offset").and_then(Value::as_u64).ok_or("game_argument_invalid")? as usize;
+    let offset = payload.get("offset").and_then(Value::as_u64).ok_or("game_argument_invalid")?;
     let snapshots = preview_snapshots().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let snapshot = snapshots.get(snapshot_id).filter(|snapshot| snapshot.instance == city_instance).ok_or("content_snapshot_expired")?;
-    let bytes = if path == "game.js" { &snapshot.bundle }
-        else { path.strip_prefix("asset:").and_then(|id| snapshot.assets.iter().find(|(asset, _)| asset == id).map(|(_, bytes)| bytes)).ok_or("game_asset_invalid")? };
+    read_snapshot_chunk(&snapshot.bundle, &snapshot.assets, path, offset)
+}
+
+pub(crate) fn read_snapshot_chunk(bundle: &[u8], assets: &[(String, Vec<u8>)], path: &str, offset: u64) -> Result<Value, &'static str> {
+    let bytes = if path == "game.js" { bundle }
+        else { path.strip_prefix("asset:").and_then(|id| assets.iter().find(|(asset, _)| asset == id).map(|(_, bytes)| bytes.as_slice())).ok_or("game_asset_invalid")? };
+    let offset = usize::try_from(offset).map_err(|_| "game_argument_invalid")?;
     if offset > bytes.len() { return Err("game_argument_invalid"); }
     let end = offset.saturating_add(512 * 1024).min(bytes.len());
     Ok(json!({"contentBase64":BASE64.encode(&bytes[offset..end]),"byteLength":bytes.len(),"nextOffset":end,"complete":end == bytes.len()}))

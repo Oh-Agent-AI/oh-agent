@@ -268,7 +268,30 @@ impl std::fmt::Debug for ActivatedInstalledRun {
 
 impl ActivatedInstalledRun {
     pub(crate) fn run(&self) -> &Value { &self.run }
-    pub(crate) fn sealed(&self) -> &crate::creator_code_game::SealedBuild { &self.sealed }
+
+    /// Internal reader for the Host that owns this handle. The caller must
+    /// authenticate the isolated runner before handing it any returned bytes.
+    pub(crate) fn read_chunk(&self, city_instance: &str, run_id: &str, path: &str, offset: u64, now: u64) -> Result<Value, &'static str> {
+        if self.city_instance != city_instance || self.run["runId"].as_str() != Some(run_id) {
+            return Err("game_run_mismatch");
+        }
+        if self.closed { return Err("game_run_cancelled"); }
+        let mut db = database(&self.home)?;
+        let tx = db.transaction().map_err(|_| "creator_store_unavailable")?;
+        let identity = active_installed_run(&tx, city_instance, run_id, now)?;
+        if self.run["installationId"].as_str() != Some(identity.installation_id.as_str())
+            || self.run["cityId"].as_str() != Some(identity.city_id.as_str())
+            || self.run["cityRevision"].as_u64() != Some(identity.city_revision)
+            || self.run["gameId"].as_str() != Some(identity.game_id.as_str())
+            || self.run["buildId"].as_str() != Some(identity.build_id.as_str())
+            || self.run["playerScope"]["playerId"].as_str() != Some(identity.player_id.as_str()) {
+            return Err("game_run_mismatch");
+        }
+        let chunk = crate::creator_code_game::read_snapshot_chunk(&self.sealed.bundle, &self.sealed.assets, path, offset)?;
+        tx.commit().map_err(|_| "creator_store_unavailable")?;
+        Ok(chunk)
+    }
+
     /// Explicit stop reports durable errors and may be retried.
     pub(crate) fn stop(&mut self) -> Result<Value, &'static str> {
         let run_id = self.run["runId"].as_str().ok_or("game_run_mismatch")?;
@@ -297,6 +320,7 @@ impl PreparedInstalledRun {
         let binding = self.binding;
         let request = json!({"cityId":binding.city_id,"gameId":binding.game_id,"buildId":binding.build_id});
         let mut run = start_scoped_run_at(&self.home, city_instance, &request, now, None, Some((&binding, &self.sealed.manifest)))?;
+        run["cityRevision"] = json!(binding.city_revision);
         run["contentDigest"] = json!(self.sealed.content_digest);
         Ok(ActivatedInstalledRun { run, sealed: self.sealed, home: self.home, city_instance: self.city_instance, closed: false })
     }
