@@ -169,6 +169,9 @@ mod tests {
                 | "\"echo\""
                 | "\"sh\""
                 | "\"definitely-not-a-real-binary-xyz\""
+                // game_storage 的跨进程 CAS 测试自 spawn 测试二进制自身
+                // （current_exe），不是捆绑的 agent-vitals CLI。
+                | "&binary"
         )
     }
 
