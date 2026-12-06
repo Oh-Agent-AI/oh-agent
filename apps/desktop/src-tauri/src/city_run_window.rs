@@ -25,7 +25,13 @@ const RUN_CLAIM_TIMEOUT_MS: u64 = 60_000;
 /// RUN-01 Runner 实际提供的权限（SPEC v1.1 P1-5）：正式启动前拒绝声明之外的
 /// 权限，绝不请用户批准一个没有实现的能力。storage.game、story、音频等由后续
 /// 任务接线后在此扩充。
-const SUPPORTED_RUN_PERMISSIONS: [&str; 4] = ["world.read", "roads.read", "input.read", "ui.hud"];
+///
+/// `entities.write.owned`（F13）：Runner 页面经 `startCodeGameRunV2` →
+/// `CodeGameHostV2` 提供 entities 端口——只操作本次 Run 自己 spawn 的实体
+///（EntityStoreV1，受 manifest `limits.maxEntities` 约束，dispose 时全部销毁），
+/// 渲染进 Runner 自己的场景，不写 City 数据、不落盘。确认框逐条说明该范围。
+/// `storage.game` 仍未接线（Runner 不注入 storage 端口），继续显式拒绝。
+const SUPPORTED_RUN_PERMISSIONS: [&str; 5] = ["world.read", "roads.read", "input.read", "ui.hud", "entities.write.owned"];
 
 /// Host 侧正式 Run 的状态：激活后的 Run 句柄（持有冻结字节与一次性 grant）
 /// 加上进行中的启动守卫。条目离开注册表即 stop（Drop 释放 Run 行与活动槽）。
@@ -816,6 +822,10 @@ mod tests {
     #[test]
     fn unsupported_run_permissions_are_rejected_before_confirmation() {
         assert!(unsupported_run_permissions(&json!({"permissions":["world.read","roads.read","input.read","ui.hud"]})).is_empty());
+        // F13：Flight 的正式入口只需 owned 实体写权限，Runner 已提供；storage.game 仍拒。
+        assert!(unsupported_run_permissions(&json!({"permissions":["world.read","entities.write.owned","input.read","ui.hud"]})).is_empty());
+        assert_eq!(unsupported_run_permissions(&json!({"permissions":["world.read","entities.write.owned","storage.game"]})),
+            vec!["storage.game".to_owned()]);
         assert_eq!(unsupported_run_permissions(&json!({"permissions":["world.read","storage.game"]})), vec!["storage.game".to_owned()]);
         assert_eq!(unsupported_run_permissions(&json!({"permissions":["world.read","story.write","audio.play.assets"]})),
             vec!["story.write".to_owned(), "audio.play.assets".to_owned()]);

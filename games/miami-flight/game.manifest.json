@@ -35,8 +35,7 @@
     "world.read",
     "entities.write.owned",
     "input.read",
-    "ui.hud",
-    "storage.game"
+    "ui.hud"
   ],
   "entries": [
     {
