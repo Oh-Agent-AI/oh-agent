@@ -333,7 +333,7 @@ jobs:
         working-directory: apps/agent-city/ui
         run: node --experimental-transform-types --import ../../../scripts/mecha-ts-register.mjs --test tests/code-game-three-render.test.ts
       - name: 正式游戏键盘输入
-        run: node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/runner-keyboard.test.ts apps/agent-city/ui/tests/runner-host-input.test.ts
+        run: node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/runner-keyboard.test.ts apps/agent-city/ui/tests/runner-host-input.test.ts apps/agent-city/ui/tests/keyboard-input.test.ts
       - name: 术语与命名边界守卫
         working-directory: apps/desktop/ui-dev
         run: node ../../../scripts/verify-harness-terminology.mjs
