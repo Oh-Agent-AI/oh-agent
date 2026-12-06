@@ -508,6 +508,23 @@ mod tests {
     }
 
     #[test]
+    fn free_run_starts_only_accept_build_ids_that_seal_to_a_real_build() {
+        let home = std::env::temp_dir().join(format!("city-install-freerun-{}", now_ms()));
+        let build_id = write_build(&home, "community.freerun-test", "1.0.0");
+        let run = crate::creator_projects::dispatch_city_runtime(&home, "city-instance", "city.game.run.start",
+            &json!({"cityId":"city-freerun","gameId":"community.freerun-test","buildId":build_id})).unwrap();
+        let stored: String = database(&home).unwrap().query_row("SELECT build_id FROM city_game_runs WHERE run_id=?1",
+            [run["runId"].as_str().unwrap()], |row| row.get(0)).unwrap();
+        assert_eq!(stored, build_id);
+        let forged = format!("{:064}", 0xf);
+        assert_eq!(crate::creator_projects::dispatch_city_runtime(&home, "city-instance", "city.game.run.start",
+            &json!({"cityId":"city-freerun","gameId":"community.freerun-test","buildId":forged})).unwrap_err(), "game_package_integrity_failed");
+        assert_eq!(crate::creator_projects::dispatch_city_runtime(&home, "city-instance", "city.game.run.start",
+            &json!({"cityId":"city-freerun","gameId":"community.freerun-test","buildId":"not-a-build"})).unwrap_err(), "game_argument_invalid");
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    #[test]
     fn receipt_failure_rolls_back_installation_and_preview_status() {
         let home = std::env::temp_dir().join(format!("city-install-rollback-{}", now_ms()));
         let build_id = write_build(&home, "community.install-test", "1.0.0");

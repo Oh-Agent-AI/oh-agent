@@ -296,6 +296,15 @@ fn start_scoped_run_at(home: &Path, city_instance: &str, payload: &Value, now: u
     let game_id = required(payload, "gameId")?;
     let build_id = payload.get("buildId").and_then(Value::as_str).filter(|value| valid_id(value));
     if payload.get("buildId").is_some_and(|value| value.as_str().is_none_or(|id| !valid_id(id))) { return Err("game_argument_invalid"); }
+    // 自由入口声明的构建身份必须能闭合到封存产物：Run 记录不得携带伪造的
+    // build_id。安装绑定路径在 prepare 阶段已核验同一构建，这里跳过。
+    if installed.is_none() {
+        if let Some(build) = &build_id {
+            crate::creator_code_game::load_sealed_build(home, build).map_err(|error| {
+                if error == "game_argument_invalid" { "game_argument_invalid" } else { "game_package_integrity_failed" }
+            })?;
+        }
+    }
     let story_run_id = payload.get("storyRunId").map(|_| required(payload, "storyRunId")).transpose()?;
     let mut db = database(home)?;
     migrate(&db)?;
