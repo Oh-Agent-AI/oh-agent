@@ -1,5 +1,21 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+
+// F15（RUN-01 Linux 真机验收）：打包会把*当前*运行本脚本的 Node 复制成
+// code-game/bin/node，而 creator_code_build / 预览 runner 固定以
+// `--experimental-transform-types` 启动它（creator_code_workspace.rs run_node）。
+// Node 20 不认这个 flag（22.7+ 才有），装好的 App 里 Studio 构建会直接失败。
+// 在复制前用同一 flag 探测，打包机 Node 不满足就让打包失败，而不是发出一个
+// 构建不了游戏的安装包。
+export function assertTransformTypesSupported(nodePath = process.execPath) {
+  const probe = spawnSync(nodePath, ["--experimental-transform-types", "-e", "0"], { encoding: "utf8" });
+  if (probe.status !== 0) {
+    throw new Error(`Code Game builder needs Node >= 22.7 (--experimental-transform-types); ${nodePath} is ${process.version}. `
+      + "Build the desktop bundle with Node 22.");
+  }
+}
+assertTransformTypesSupported();
 
 const repo = path.resolve(import.meta.dirname, "..");
 const target = path.join(repo, "apps/desktop/src-tauri/code-game");

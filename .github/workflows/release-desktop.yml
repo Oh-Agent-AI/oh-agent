@@ -75,10 +75,12 @@ jobs:
       - name: 检查官方目录与兼容镜像
         run: python3 scripts/verify_catalog.py
 
-      - name: Set up Node 20 for React shadow bundle
+      # Node 22：同一个 Node 会被 prepare-code-game-builder.mjs 打进 App 作为 Code
+      # Game 构建器，运行时需要 --experimental-transform-types（F15）。
+      - name: Set up Node 22 for React shadow bundle and the bundled Code Game builder
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: |
             apps/desktop/ui-dev/package-lock.json
