@@ -15,11 +15,12 @@ installCanvasShim();
 globalThis.window ??= globalThis;
 globalThis.devicePixelRatio ??= 1;
 
-const { buildCityModel, layoutCity, CityParts, MIAMI_COASTAL, replayStartMs } = await loadCity({
+const { buildCityModel, layoutCity, CityParts, MIAMI_COASTAL, replayStartMs, CITY_PARKED_VEHICLES } = await loadCity({
   "cityModel.ts": ["buildCityModel"],
   "engine/cityLayout.ts": ["layoutCity"],
   "engine/cityParts.ts": ["CityParts"],
   "engine/citySeaside.ts": ["MIAMI_COASTAL"],
+  "game/runtime/cityEngineInjection.ts": ["CITY_PARKED_VEHICLES"],
   "replayRange.ts": ["replayStartMs"],
 });
 
@@ -45,7 +46,7 @@ assert.equal(start, earliest, "replay starts at the first session building's own
 
 const model = buildCityModel({ rows, findings: [], windowStartMs: start, windowEndMs: GENERATED_AT, windowLabel: "30d", totalSessions: rows.length, truncated: false, generatedAt: GENERATED_AT });
 const layout = layoutCity(model, null, undefined, MIAMI_COASTAL);
-const parts = new CityParts(model, layout, null);
+const parts = new CityParts(model, layout, null, undefined, CITY_PARKED_VEHICLES);
 const shown = () => parts.runtimes.filter((runtime) => runtime.display > 0.05).length;
 
 // 实时：全部楼已建成。

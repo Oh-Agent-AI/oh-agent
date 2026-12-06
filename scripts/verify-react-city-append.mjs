@@ -12,11 +12,12 @@ installCanvasShim();
 globalThis.window ??= globalThis;
 globalThis.devicePixelRatio ??= 1;
 
-const { buildCityModel, layoutCity, CityParts, occupantsCanAppend, MIAMI_COASTAL } = await loadCity({
+const { buildCityModel, layoutCity, CityParts, occupantsCanAppend, MIAMI_COASTAL, CITY_PARKED_VEHICLES } = await loadCity({
   "cityModel.ts": ["buildCityModel"],
   "engine/cityLayout.ts": ["layoutCity"],
   "engine/cityParts.ts": ["CityParts", "occupantsCanAppend"],
   "engine/citySeaside.ts": ["MIAMI_COASTAL"],
+  "game/runtime/cityEngineInjection.ts": ["CITY_PARKED_VEHICLES"],
 });
 
 const SEED = 1927;
@@ -48,7 +49,7 @@ function pageCity(planned, pageSize) {
   let layout = layoutCity(first, null, SEED, MIAMI_COASTAL);
   const layoutMs = performance.now() - tLayout0;
   const tMount = performance.now();
-  const parts = new CityParts(first, layout, null);
+  const parts = new CityParts(first, layout, null, undefined, CITY_PARKED_VEHICLES);
   parts.snapToTargets();
   const mountMs = performance.now() - tMount;
   const firstIds = first.buildings.filter((building) => layout.districts.some((district) => district.slots.has(building.id))).map((building) => building.id);
@@ -105,7 +106,7 @@ function pageCity(planned, pageSize) {
   CityParts.resetMountCounters();
   const first = modelFor(40, 40);
   let layout = layoutCity(first, null, SEED, MIAMI_COASTAL);
-  const parts = new CityParts(first, layout, null);
+  const parts = new CityParts(first, layout, null, undefined, CITY_PARKED_VEHICLES);
   const before = parts.occupancySnapshot();
   const next = modelFor(80, 80);
   const nextLayout = layoutCity(next, layout, SEED, MIAMI_COASTAL);
@@ -125,7 +126,7 @@ const paging = pageCity(4000, 500);
 const remountModel = modelFor(1000, 4000);
 const remountLayout = layoutCity(remountModel, paging.layout, SEED, MIAMI_COASTAL);
 const tRemount = performance.now();
-const remounted = new CityParts(remountModel, remountLayout, paging.parts.displaySnapshot());
+const remounted = new CityParts(remountModel, remountLayout, paging.parts.displaySnapshot(), undefined, CITY_PARKED_VEHICLES);
 remounted.snapToTargets();
 const remountMs = performance.now() - tRemount;
 assert.equal(CityParts.constructCount, 2, "revision/remount path still constructs a new CityParts");
