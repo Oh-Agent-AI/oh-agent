@@ -13,6 +13,10 @@
  * 否则塌缩到内容高度：2026-12-03 导航守卫实测 1440×900 下只读预览视口仅 43px 高，
  * 操作条与头部按钮重叠、「导出城市源码」被遮挡不可点。 */
 .workspace-preview-canvas .viewport { height: 100%; }
+/* 同一包装层的宽度：canvas 是 flex 行容器，包装 div 只有 height:100% 时会收缩到内容固有
+ * 宽度（工具条那排按钮的宽度）。2026-12-06 真机截图里 3D 画面只占预览栏左半边、右侧留白，
+ * 就是上面那次只补了高度没补宽度。直接子项统一撑满，不依赖具体包了几层。 */
+.workspace-preview-canvas > * { flex: 1 1 0; min-width: 0; }
 .workspace-preview-dock { border-top: 1px solid #d6e4dc; }
 .workspace-preview-dock button { color: #254c40; background: #fff; border-color: #c7dad0; font-size: 12px; padding: 6px 10px; }
 .workspace-preview-dock button[aria-expanded="true"] { color: #fff; background: #17483b; border-color: #17483b; }
