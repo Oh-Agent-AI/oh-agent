@@ -5,14 +5,18 @@ import { fileURLToPath } from "node:url";
 
 const packageRoot = fileURLToPath(new URL("../", import.meta.url));
 
-test("manifest V2: flight package declares the code-game contract without payload assets", () => {
+test("manifest V2: flight package declares both the preview shell and the formal run entry", () => {
   const manifest = JSON.parse(fs.readFileSync(`${packageRoot}game.manifest.json`, "utf8"));
   assert.equal(manifest.schemaVersion, 2);
   assert.equal(manifest.gameId, "miami.flight");
   assert.equal(manifest.entry, "src/index.ts");
-  assert.deepEqual(manifest.assets, [], "the rules kernel is pure code; GLB/preview assets follow the PR-08 pipeline");
+  // The formal entry owns two placeholder prefabs; the preview shell still ships as `default`.
+  assert.deepEqual(manifest.assets.map((asset: { id: string }) => asset.id).sort(), ["gate", "plane"]);
+  assert.ok(manifest.entries.some((entry: { id: string; export: string }) => entry.id === "flight-preview"));
+  assert.ok(manifest.entries.some((entry: { id: string; export: string }) => entry.id === "flight-run" && entry.export === "flightRun"));
+  assert.ok(manifest.permissions.includes("entities.write.owned"), "the run spawns its plane and gates as owned entities");
   assert.ok(manifest.permissions.includes("storage.game"), "profile persistence goes through the storage.game permission");
-  assert.equal(manifest.limits.maxEntities, 1);
+  assert.equal(manifest.limits.maxEntities, 16);
 });
 
 test("profile port: parse is fail-closed and merge prefers the better record", async () => {

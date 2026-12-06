@@ -7,6 +7,8 @@ export * from "./FlightSimulation";
 export * from "./FlightCollision";
 export * from "./RaceCourse";
 export * from "./RaceMission";
+export { flightRun, flightInputFrom } from "./run";
+export * from "./trial";
 
 // ── Sealed build 预览入口（manifest entries "flight-preview"）────────────────
 // 飞行会话 UI 相机壳与宿主活动入口按 PR-08 接线（README 剩余接线项）。这里只
