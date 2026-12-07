@@ -1014,4 +1014,21 @@ mod tests {
         let linux = policy.split("#[cfg(not(target_os = \"linux\"))]").next().unwrap();
         assert!(linux.contains(".data_directory(dir).incognito(false)"));
     }
+
+    /// PR #71 review：entities.write.owned 只活在 Runner 页面的 TS host 里
+    ///（packages/city-game-sdk/tests/host-v2-owned-entities.test.ts 钉住范围），
+    /// Runner 窗口到 Rust 的唯一通道是本模块命令面，这里钉住它没有任何 City
+    /// 写方法：方法名单恰好是只读字节/状态/时钟加停止自己的 Run。
+    #[test]
+    fn runner_method_surface_has_no_city_write() {
+        let source = include_str!("city_run_window.rs");
+        let body = source.split("fn run_plugin_request(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        let arms: Vec<&str> = body.lines().filter_map(|line| line.trim().strip_prefix('"'))
+            .filter_map(|rest| rest.split_once("\" =>").map(|(name, _)| name)).collect();
+        assert_eq!(arms, ["city.game.run.bytes", "city.game.run.read", "city.game.run.stop", "city.time.read"]);
+        assert!(command_allowed("city-run-game-run-x", "city_game_run_request"));
+        for command in ["plugin_request", "plugin_message", "creator_city_save", "city_plan_apply", "data_query"] {
+            assert!(!command_allowed("city-run-game-run-x", command), "{command}");
+        }
+    }
 }
