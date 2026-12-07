@@ -33,6 +33,7 @@ mod city_scheduler;
 mod city_game_install;
 mod preset_games;
 mod code_preview_window;
+mod isolated_webview_store;
 mod city_run_window;
 mod run_confirm_dialog;
 // 宿主侧规则复算器（City SDK V3 S-6b / V3-16）：镜像 city-sdk runtime.ts 子集，

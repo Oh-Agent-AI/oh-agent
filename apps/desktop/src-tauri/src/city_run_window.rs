@@ -12,11 +12,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, Webview, WebviewWindow};
+use crate::isolated_webview_store::{try_lock_exclusive, FileLockError, WindowStore};
 
 const RUNNER_WINDOW_PREFIX: &str = "city-run-";
-/// Linux Runner WebView 的按 Run 存储根目录名（数据根下，见 apply_runner_webview_storage）。
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-const RUNNER_WEBVIEW_DIR: &str = "runner-webview";
+/// Runner 的按 Run WebView 存储（F19；目录/锁/清扫逻辑与 Preview 共用，见
+/// `isolated_webview_store`）。Linux 根目录：`<home>/state/creator/code-games/runner-webview`。
+static RUNNER_STORE: WindowStore = WindowStore::new("runner-webview", "city_run", "run_request_invalid", "run_window_unavailable");
 /// 握手超时（SPEC v1.1 P0-2）：窗口创建后必须在此期限内 claim，否则视为未成功
 /// 启动的残留，由 Host 清扫释放条目并关闭窗口，而不是占住运行槽 30 分钟。
 const RUN_CLAIM_TIMEOUT_MS: u64 = 60_000;
@@ -50,27 +51,6 @@ struct CityRunEntry {
 /// 同名；只有持有排他文件锁的进程才被允许回收“孤儿”，未持有的进程一律拒绝
 /// 启动。持锁句柄存活整个进程生命周期，进程退出即释放。
 static RUN_HOST_LOCK: Mutex<Option<(PathBuf, std::fs::File)>> = Mutex::new(None);
-
-/// 非阻塞排他文件锁的结果（F21：跨平台，替代 Unix 专属的 rustix flock）。
-#[derive(Debug, PartialEq, Eq)]
-enum FileLockError { Busy, Unavailable }
-
-/// 打开（必要时创建）锁文件并非阻塞取排他锁。用 std `File::try_lock`
-///（Rust 1.89 稳定）：Unix 上是 flock，Windows 上是 LockFileEx——两端都是
-/// 按句柄判定的强制互斥，Windows 不会被跳过。同进程内第二个句柄同样拿不到锁，
-/// 测试据此模拟并发进程。
-fn try_lock_exclusive(path: &Path) -> Result<std::fs::File, FileLockError> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true).write(true).create(true).truncate(false);
-    #[cfg(unix)]
-    { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
-    let file = options.open(path).map_err(|_| FileLockError::Unavailable)?;
-    match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(std::fs::TryLockError::WouldBlock) => Err(FileLockError::Busy),
-        Err(std::fs::TryLockError::Error(_)) => Err(FileLockError::Unavailable),
-    }
-}
 
 /// 该数据目录的宿主所有权：已持有（同路径）直接成功；未持有则非阻塞尝试，
 /// 被其他进程占用返回 `game_run_host_busy`。
@@ -358,111 +338,21 @@ fn bound_city_id(registry: &CityRunRegistry, run_id: &str) -> Result<String, &'s
 pub(crate) fn close_for_window(app: &AppHandle, window_label: &str) {
     let Some(run_id) = window_label.strip_prefix(RUNNER_WINDOW_PREFIX) else { return };
     app.state::<CityRunRegistry>().release(run_id);
-    #[cfg(target_os = "linux")]
-    {
-        let held = RUNNER_WEBVIEW_LOCKS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(run_id);
-        // WebKit 进程可能还在收尾；删不掉的残留由下一次 open 的清扫兜底。
-        if let Some((root, lock)) = held { release_runner_webview_dir(&root, run_id, lock); }
-    }
-    let _ = app;
+    // Linux：删除本 Run 的 WebView 目录与锁（WebKit 收尾删不掉的残留由下一次 open 的清扫兜底）。
+    RUNNER_STORE.release(run_id);
 }
 
-/// 本进程持有的 Runner WebView 目录锁（runId → (root, 锁句柄)）。窗口销毁时
-/// 释放；进程崩溃时由 OS 释放，下一次 open 的清扫才可能删除该目录。
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-static RUNNER_WEBVIEW_LOCKS: Mutex<BTreeMap<String, (PathBuf, std::fs::File)>> = Mutex::new(BTreeMap::new());
-
-/// Runner WebView 存储的平台差异（F19，RUN-01 Linux 真机验收）。
+/// Runner WebView 存储的平台差异（F19，RUN-01 Linux 真机验收；F28 把同一套逻辑抽成共享的
+/// `isolated_webview_store::WindowStore`，Preview 窗口同样使用）。
 ///
-/// Linux WebKitGTK：`.incognito(true)` 让 wry 丢弃共享 WebContext 另建临时
-/// 上下文，tauri-runtime-wry 随之跳过 custom protocol 注册，`tauri://localhost/
-/// …/run.html` 没有处理器，WebKit 显示 "The URL can't be shown"（与
-/// `plugin_host::apply_plugin_webview_platform` 修过的是同一个坑）。这里给
-/// **每个 Run** 一个独立的 data directory 并关闭 incognito：协议得以注册，
-/// 存储仍按 Run 隔离——不与工作台、插件或其他 Run 共用 OS 用户级存储（F1）。
-///
-/// 隔离范围（PR #71 review）：根目录在**有效数据根**（AGENT_VITALS_HOME /
-/// `overview::data_home()`）之下，而不是 OS 用户级 app cache，不同 HOME 的
-/// 进程永远看不到彼此的目录；同一根下每个 Run 目录还有一把排他锁
-///（`<runId>.lock`），清扫只删能拿到锁的目录，存活 Runner 的数据绝不会被删。
-/// macOS / Windows 没有这个跳过，保持非持久存储。
+/// Linux WebKitGTK：`.incognito(true)` 会让 `tauri://` 自定义协议不注册，run.html 显示
+/// "The URL can't be shown"。这里给每个 Run 一个独立 data directory 并关闭 incognito：
+/// 存储仍按 Run 隔离，根目录在有效数据根（AGENT_VITALS_HOME）之下，清扫只删能拿到
+/// `<runId>.lock` 的目录。macOS / Windows 保持非持久存储。
 fn apply_runner_webview_storage<'a>(app: &AppHandle, run_id: &str,
     builder: tauri::WebviewWindowBuilder<'a, tauri::Wry, AppHandle>) -> Result<tauri::WebviewWindowBuilder<'a, tauri::Wry, AppHandle>, &'static str> {
-    #[cfg(target_os = "linux")]
-    {
-        let _ = app;
-        let root = runner_webview_root(&crate::overview::data_home());
-        purge_stale_runner_webview_dirs(&root, run_id);
-        let (dir, lock) = claim_runner_webview_dir(&root, run_id).inspect_err(|error| {
-            agent_vitals_runtime::logging::log_warn("city_run", &format!("runner webview data dir: {error}"));
-        })?;
-        RUNNER_WEBVIEW_LOCKS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(run_id.to_owned(), (root, lock));
-        Ok(builder.data_directory(dir).incognito(false))
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = (app, run_id);
-        Ok(builder.incognito(true))
-    }
-}
-
-/// 按数据根划分的 Runner WebView 存储根：`<home>/state/creator/code-games/runner-webview`。
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn runner_webview_root(home: &Path) -> PathBuf {
-    home.join("state/creator/code-games").join(RUNNER_WEBVIEW_DIR)
-}
-
-/// Runner WebView 存储目录：`<root>/<runId>`。runId 只接受
-/// `[A-Za-z0-9_-]`（1..=128），拒绝任何路径成分，目录永远落在 root 之下。
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn runner_webview_data_dir(root: &Path, run_id: &str) -> Option<PathBuf> {
-    let valid = !run_id.is_empty() && run_id.len() <= 128
-        && run_id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
-    valid.then(|| root.join(run_id))
-}
-
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn runner_webview_lock_path(root: &Path, run_id: &str) -> Option<PathBuf> {
-    runner_webview_data_dir(root, run_id).map(|_| root.join(format!("{run_id}.lock")))
-}
-
-/// 为即将打开的 Run 取得目录：先拿 `<runId>.lock` 排他锁（被占用即拒绝，绝不
-/// 抢别人的目录），再清空同名残留并新建，保证每次 Run 从空存储开始。
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn claim_runner_webview_dir(root: &Path, run_id: &str) -> Result<(PathBuf, std::fs::File), &'static str> {
-    let dir = runner_webview_data_dir(root, run_id).ok_or("run_request_invalid")?;
-    let lock_path = runner_webview_lock_path(root, run_id).ok_or("run_request_invalid")?;
-    std::fs::create_dir_all(root).map_err(|_| "run_window_unavailable")?;
-    let lock = try_lock_exclusive(&lock_path).map_err(|_| "run_window_unavailable")?;
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).map_err(|_| "run_window_unavailable")?;
-    Ok((dir, lock))
-}
-
-/// 窗口销毁：删除目录与锁文件，再放锁。
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn release_runner_webview_dir(root: &Path, run_id: &str, lock: std::fs::File) {
-    if let Some(dir) = runner_webview_data_dir(root, run_id) { let _ = std::fs::remove_dir_all(dir); }
-    if let Some(path) = runner_webview_lock_path(root, run_id) { let _ = std::fs::remove_file(path); }
-    drop(lock);
-}
-
-/// 清扫残留（崩溃或删除失败留下的）：只动 root 下名字合法的子目录，`keep`
-/// 是即将打开的 Run；只有能拿到 `<runId>.lock` 排他锁的目录才删——锁被任何
-/// 进程（含本进程的其他句柄）持有即视为存活 Runner，原样保留。
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn purge_stale_runner_webview_dirs(root: &Path, keep: &str) {
-    let Ok(entries) = std::fs::read_dir(root) else { return };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else { continue };
-        if name == keep || runner_webview_data_dir(root, name).is_none() { continue; }
-        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) { continue; }
-        let Some(lock_path) = runner_webview_lock_path(root, name) else { continue };
-        let Ok(lock) = try_lock_exclusive(&lock_path) else { continue };
-        release_runner_webview_dir(root, name, lock);
-    }
+    let _ = app;
+    RUNNER_STORE.apply(&crate::overview::data_home(), run_id, builder)
 }
 
 /// City 实例被移除（既有 finalize_retired_city_runs 的补充步骤）：释放该实例的
@@ -924,84 +814,6 @@ mod tests {
         std::fs::remove_dir_all(home).ok();
     }
 
-    /// F19：Runner WebView 存储目录按 Run 隔离，且 runId 不能逃出 root。
-    #[test]
-    fn runner_webview_dirs_are_per_run_and_confined() {
-        let root = std::path::Path::new("/cache/city-run-webview");
-        assert_eq!(runner_webview_data_dir(root, "game-run85ba2a41").unwrap(), root.join("game-run85ba2a41"));
-        assert_ne!(runner_webview_data_dir(root, "game-run-a"), runner_webview_data_dir(root, "game-run-b"));
-        for bad in ["", "..", "../x", "a/b", "a b", ".hidden", &"x".repeat(129)] {
-            assert!(runner_webview_data_dir(root, bad).is_none(), "{bad:?} must be rejected");
-        }
-    }
-
-    /// F19：只清扫残留——即将打开的 Run 与持锁（存活）的 Run 保留，非法名不动。
-    #[test]
-    fn stale_runner_webview_dirs_are_purged() {
-        let home = temp_home("city-run-webview-purge");
-        let root = runner_webview_root(&home);
-        let (live_dir, live_lock) = claim_runner_webview_dir(&root, "game-run-live").unwrap();
-        std::fs::create_dir_all(live_dir.join("WebKit")).unwrap();
-        for name in ["game-run-next", "game-run-stale"] { std::fs::create_dir_all(root.join(name).join("WebKit")).unwrap(); }
-        std::fs::create_dir_all(root.join("not valid")).unwrap();
-        purge_stale_runner_webview_dirs(&root, "game-run-next");
-        assert!(root.join("game-run-live/WebKit").is_dir(), "a locked (live) Runner dir is never purged");
-        assert!(root.join("game-run-next").is_dir());
-        assert!(!root.join("game-run-stale").exists());
-        assert!(!root.join("game-run-stale.lock").exists());
-        assert!(root.join("not valid").is_dir(), "names outside the runId alphabet are never touched");
-        // 第二次 claim 同一个存活 Run：锁被占用即拒绝，不清空别人的目录。
-        assert_eq!(claim_runner_webview_dir(&root, "game-run-live").unwrap_err(), "run_window_unavailable");
-        assert!(root.join("game-run-live/WebKit").is_dir());
-        release_runner_webview_dir(&root, "game-run-live", live_lock);
-        assert!(!root.join("game-run-live").exists());
-        std::fs::remove_dir_all(home).ok();
-    }
-
-    /// F19 隔离（PR #71 review）：两个数据根互不可见；一个 HOME 的清扫绝不删除
-    /// 另一个 HOME 存活 Runner 的 WebView 数据，且锁释放后才可被回收。
-    #[test]
-    fn runner_webview_roots_are_scoped_per_data_home() {
-        let home_a = temp_home("city-run-webview-home-a");
-        let home_b = temp_home("city-run-webview-home-b");
-        let (root_a, root_b) = (runner_webview_root(&home_a), runner_webview_root(&home_b));
-        assert!(root_a.starts_with(&home_a) && root_b.starts_with(&home_b));
-        assert_ne!(root_a, root_b);
-        let (dir_a, lock_a) = claim_runner_webview_dir(&root_a, "game-run-shared").unwrap();
-        std::fs::write(dir_a.join("marker"), b"a").unwrap();
-        // HOME B 的同名 Run 拿自己的目录与锁，清扫只在自己的根里进行。
-        let (dir_b, lock_b) = claim_runner_webview_dir(&root_b, "game-run-shared").unwrap();
-        assert_ne!(dir_a, dir_b);
-        purge_stale_runner_webview_dirs(&root_b, "game-run-other");
-        assert!(dir_a.join("marker").is_file(), "home B never touches home A");
-        // 即使在 A 的根里清扫（模拟同根的另一个进程），存活锁也保住 A 的目录。
-        purge_stale_runner_webview_dirs(&root_a, "game-run-other");
-        assert!(dir_a.join("marker").is_file(), "a live lock protects the Runner's data");
-        // 锁释放（进程退出）后才成为可回收残留。
-        drop(lock_a);
-        purge_stale_runner_webview_dirs(&root_a, "game-run-other");
-        assert!(!dir_a.exists());
-        release_runner_webview_dir(&root_b, "game-run-shared", lock_b);
-        std::fs::remove_dir_all(home_a).ok();
-        std::fs::remove_dir_all(home_b).ok();
-    }
-
-    /// F21：跨平台排他锁——同一时刻只有一个句柄持有；持有者释放（进程退出）后
-    /// 可以重新获取；锁文件不存在时创建。
-    #[test]
-    fn exclusive_file_lock_is_mutual_and_released_on_drop() {
-        let home = temp_home("city-run-file-lock");
-        std::fs::create_dir_all(&home).unwrap();
-        let path = home.join("probe.lock");
-        let first = try_lock_exclusive(&path).unwrap();
-        assert_eq!(try_lock_exclusive(&path).unwrap_err(), FileLockError::Busy);
-        drop(first);
-        let again = try_lock_exclusive(&path).unwrap();
-        drop(again);
-        assert_eq!(try_lock_exclusive(&home.join("missing-dir/probe.lock")).unwrap_err(), FileLockError::Unavailable);
-        std::fs::remove_dir_all(home).ok();
-    }
-
     /// F19 回归：Runner 窗口不再无条件 `.incognito(true)`——Linux WebKitGTK 上那会
     /// 跳过 custom protocol 注册，run.html 显示 "The URL can't be shown"。
     #[test]
@@ -1011,8 +823,10 @@ mod tests {
         assert!(open.contains("apply_runner_webview_storage(app, run_id, builder)"));
         assert!(!open.contains(".incognito("), "open() must delegate storage policy to apply_runner_webview_storage");
         let policy = source.split("fn apply_runner_webview_storage").nth(1).unwrap().split("\n}\n").next().unwrap();
-        let linux = policy.split("#[cfg(not(target_os = \"linux\"))]").next().unwrap();
-        assert!(linux.contains(".data_directory(dir).incognito(false)"));
+        assert!(policy.contains("RUNNER_STORE.apply("), "storage policy lives in the shared WindowStore");
+        assert!(source.contains("WindowStore::new(\"runner-webview\""));
+        let shared = include_str!("isolated_webview_store.rs");
+        assert!(shared.contains(".data_directory(dir).incognito(false)"));
     }
 
     /// PR #71 review：entities.write.owned 只活在 Runner 页面的 TS host 里

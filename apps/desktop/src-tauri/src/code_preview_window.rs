@@ -1,6 +1,13 @@
 use serde_json::{json, Value};
 use std::path::Path;
 use tauri::{AppHandle, Manager, WebviewWindow};
+use crate::isolated_webview_store::WindowStore;
+
+/// Code Game Preview 的按 Preview WebView 存储（F28）。Linux WebKitGTK 上无条件
+/// `.incognito(true)` 会跳过 `tauri://` 自定义协议注册，preview.html 显示 "The URL can't be
+/// shown"；与 Runner（F19）同一套逻辑：`<home>/state/creator/code-games/preview-webview/<previewId>`
+/// 独立 data directory + `<previewId>.lock`，打开时清扫残留，关窗删除。macOS / Windows 仍是 incognito。
+static PREVIEW_STORE: WindowStore = WindowStore::new("preview-webview", "code_preview", "preview_request_invalid", "preview_window_unavailable");
 
 fn label(preview_id: &str) -> String { format!("code-preview-{preview_id}") }
 
@@ -42,14 +49,18 @@ fn open(app: &AppHandle, home: &Path, request: &Value) -> Result<(), &'static st
     let script = format!("window.__AV_CODE_PREVIEW_ID__={};window.__AV_PLUGIN_INSTANCE__={};window.__AV_CODE_PREVIEW_BOOT__={};",
         serde_json::to_string(preview_id).map_err(|_| "preview_request_invalid")?,
         serde_json::to_string(&window_label).map_err(|_| "preview_request_invalid")?, bootstrap);
-    tauri::WebviewWindowBuilder::new(app, &window_label,
+    let builder = tauri::WebviewWindowBuilder::new(app, &window_label,
         tauri::WebviewUrl::App("plugins/AgentCity.plugin/ui/preview.html".into()))
         .title("Code Game Preview")
-        .inner_size(1100.0, 760.0)
-        .incognito(true)
+        .inner_size(1100.0, 760.0);
+    PREVIEW_STORE.apply(home, preview_id, builder)?
         .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
         .initialization_script(&script)
-        .build().map_err(|_| "preview_window_unavailable")?;
+        .build().map_err(|_| {
+            // 窗口没建成就没有 destroyed 事件：这里释放刚占用的目录与锁。
+            PREVIEW_STORE.release(preview_id);
+            "preview_window_unavailable"
+        })?;
     Ok(())
 }
 
@@ -155,6 +166,8 @@ fn close(home: &Path, preview_id: &str) {
 pub(crate) fn close_for_window(window_label: &str) {
     let Some(preview_id) = window_label.strip_prefix("code-preview-") else { return; };
     close(&crate::overview::data_home(), preview_id);
+    // Linux：删除本 Preview 的 WebView 目录与锁（WebKit 收尾删不掉的残留由下一次 open 的清扫兜底）。
+    PREVIEW_STORE.release(preview_id);
 }
 
 #[cfg(test)]
@@ -163,6 +176,34 @@ mod tests {
 
     fn home(name: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!("code-preview-close-{name}-{}-{}", crate::creator_store::now_ms(), std::process::id()))
+    }
+
+    /// F28 回归：Preview 窗口不再无条件 `.incognito(true)`——Linux WebKitGTK 上那会跳过
+    /// custom protocol 注册，preview.html 显示 "The URL can't be shown"。存储策略必须走共享
+    /// 的 `WindowStore`（Linux：独立 data directory + incognito(false)；其余平台 incognito），
+    /// 且根目录是数据根下的 `preview-webview`，不是共享的 plugin-webview。
+    #[test]
+    fn preview_window_uses_the_per_preview_platform_storage_policy() {
+        let source = include_str!("code_preview_window.rs");
+        let open = source.split("\nfn open(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(open.contains("PREVIEW_STORE.apply(home, preview_id, builder)"));
+        assert!(!open.contains(".incognito("), "open() must delegate storage policy to PREVIEW_STORE");
+        assert!(!open.contains("plugin-webview") && !open.contains("app_cache_dir"), "Preview must not reuse the shared plugin store");
+        assert!(open.contains("PREVIEW_STORE.release(preview_id)"), "a failed build must release the claimed dir and lock");
+        let close = source.split("pub(crate) fn close_for_window").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(close.contains("PREVIEW_STORE.release(preview_id)"));
+        assert!(source.contains("WindowStore::new(\"preview-webview\""));
+        let shared = include_str!("isolated_webview_store.rs");
+        assert!(shared.contains(".data_directory(dir).incognito(false)") && shared.contains(".incognito(true)"));
+    }
+
+    /// Preview 与 Runner 各有自己的根目录，互不清扫。
+    #[test]
+    fn preview_and_runner_webview_roots_are_separate_under_the_data_home() {
+        let home = std::path::Path::new("/data-home");
+        let preview = PREVIEW_STORE.root(home);
+        assert_eq!(preview, home.join("state/creator/code-games/preview-webview"));
+        assert_ne!(preview, home.join("state/creator/code-games/runner-webview"));
     }
 
     #[test]
