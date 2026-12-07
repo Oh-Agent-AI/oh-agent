@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { parseCodeBuilds, type CodeBuildRowV1 } from "../../codeGamePreview";
 import { buildInstallCommitRequest, buildInstallRequest, canCommitInstall, installedGamesForCity, isInstallPreviewAllowed, LIBRARY_RESOURCE_KINDS, parseCityListPage, parseInstallations, parseInstallPreview, parseStoryProjects, type InstallPreview, type InstallRequest, type InstallationRow, type LibraryCityRow, type LibraryKind, type StoryProjectRow } from "./cityGameLibraryModel";
 import { loadStudioValueAtStartup } from "../../startupLoad";
+import { CITY_ONBOARDING_COPY } from "../city/cityOnboardingModel";
 
 type Request = <T>(method: string, payload: Record<string, unknown>) => Promise<T>;
 
@@ -27,8 +28,11 @@ export function CityGameLibraryPanel(props: Readonly<{
   onMessage: (message: string) => void;
   onOpenPreview: (buildId: string, source?: Readonly<{ cityId: string; cityRevision: number }>) => void;
   view?: "explore" | "releases";
+  /** City 列表在面板之外变化（如 Onboarding 注册了 City）时递增，触发重新读取。 */
+  citiesVersion?: number;
+  onRequestCityOnboarding?: () => void;
 }>) {
-  const { request, browserPreview, message, onMessage, onOpenPreview, view = "explore" } = props;
+  const { request, browserPreview, message, onMessage, onOpenPreview, view = "explore", citiesVersion = 0, onRequestCityOnboarding } = props;
   const [kind, setKind] = useState<LibraryKind>(view === "releases" ? "game" : "city");
   const [cities, setCities] = useState<readonly LibraryCityRow[]>([]);
   const [citiesCursor, setCitiesCursor] = useState<string | null>(null);
@@ -135,6 +139,13 @@ export function CityGameLibraryPanel(props: Readonly<{
     void loadStories();
     return () => { cityRequest.current += 1; buildRequest.current += 1; installationRequest.current += 1; storyRequest.current += 1; };
   }, [loadBuilds, loadCities, loadInstallations, loadStories]);
+
+  const seenCitiesVersion = useRef(citiesVersion);
+  useEffect(() => {
+    if (seenCitiesVersion.current === citiesVersion) return;
+    seenCitiesVersion.current = citiesVersion;
+    void loadCities();
+  }, [citiesVersion, loadCities]);
 
   const selectedBuild = builds.find(build => build.buildId === selectedBuildId) ?? null;
   const [installBuild, setInstallBuild] = useState<CodeBuildRowV1 | null>(null);
@@ -333,7 +344,7 @@ export function CityGameLibraryPanel(props: Readonly<{
       <fieldset className="install-targets" disabled={installBusy !== null}><legend>1. 选择真实 City 实例并预检</legend>
         {citiesLoading && cities.length === 0 && <p className="muted">正在读取 City 实例…</p>}
         {citiesError && <p className="library-error" role="alert">无法取得可信 City 列表（{citiesError}）。</p>}
-        {!citiesLoading && !citiesError && cities.length === 0 && <p className="muted">没有可选择的已保存 City 实例。取消后请先在项目面板创建 City。</p>}
+        {!citiesLoading && !citiesError && cities.length === 0 && <><p className="muted">没有可选择的已保存 City 实例。游戏要安装到 City 里；请先创建并注册你的 City。</p>{onRequestCityOnboarding && !browserPreview && <button type="button" onClick={() => { closeInstall(); onRequestCityOnboarding(); }}>{CITY_ONBOARDING_COPY.installCta}</button>}</>}
         {cities.map(city => <label className={`install-target ${installRequest?.targetCityId === city.cityId ? "selected" : ""}`} key={city.cityId}>
           <input type="radio" name="install-target-city" checked={installRequest?.targetCityId === city.cityId && installRequest.expectedCityRevision === city.revision} onChange={() => void previewTarget(installBuild, city)} />
           <span><strong>{city.name}</strong><code>{shortId(city.cityId)} · 版本 {city.revision}</code><small>{city.capabilities === null ? "能力信息不可用" : city.capabilities.length ? city.capabilities.join(" · ") : "未声明能力"} · {compatibilityLabel(city)}</small></span>

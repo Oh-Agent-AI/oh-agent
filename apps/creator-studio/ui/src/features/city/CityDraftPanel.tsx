@@ -5,12 +5,13 @@ export function CityDraftPanel(props: Readonly<{
   draft: CityDraft | null;
   busy: boolean;
   browserPreview: boolean;
+  defaultName?: string;
   onCreate: (name: string, seed: number) => void;
   onCommit: () => void;
   onCancel: () => void;
 }>) {
-  const { draft, busy, browserPreview, onCreate, onCommit, onCancel } = props;
-  const [name, setName] = useState("新建 City");
+  const { draft, busy, browserPreview, defaultName = "新建 City", onCreate, onCommit, onCancel } = props;
+  const [name, setName] = useState(defaultName);
   const [seed, setSeed] = useState("20261117");
   const pending = draft?.status === "pending";
   return <section className="city-draft-panel" aria-label="新建 City 草稿">
