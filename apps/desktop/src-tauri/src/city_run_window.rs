@@ -7,10 +7,8 @@
 //! tauri 命令入口只做窗口接线。信封自报的 runId 只用于与窗口 label 配对，绝不
 //! 作为身份采信：字节与状态查询的 runId 一律由配对结果注入。Runner 自停是正常
 //! 路径；Host 的周期清扫（sweep）负责握手超时、撤销兜底与强制关窗。
-use rustix::fs::{flock, open as rustix_open, FlockOperation, Mode, OFlags};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, Webview, WebviewWindow};
@@ -49,21 +47,42 @@ struct CityRunEntry {
 
 /// 进程级 Run 宿主所有权（SPEC v1.1 P0-1）：同一数据目录只允许一个进程持有
 /// 宿主身份。实例 label 每次启动都从 `plugin-city-1` 重来，两个并发进程会互相
-/// 同名；只有持有 flock 的进程才被允许回收“孤儿”，未持有的进程一律拒绝启动。
-/// 持锁 fd 存活整个进程生命周期，进程退出即释放。
-static RUN_HOST_LOCK: Mutex<Option<(PathBuf, OwnedFd)>> = Mutex::new(None);
+/// 同名；只有持有排他文件锁的进程才被允许回收“孤儿”，未持有的进程一律拒绝
+/// 启动。持锁句柄存活整个进程生命周期，进程退出即释放。
+static RUN_HOST_LOCK: Mutex<Option<(PathBuf, std::fs::File)>> = Mutex::new(None);
+
+/// 非阻塞排他文件锁的结果（F21：跨平台，替代 Unix 专属的 rustix flock）。
+#[derive(Debug, PartialEq, Eq)]
+enum FileLockError { Busy, Unavailable }
+
+/// 打开（必要时创建）锁文件并非阻塞取排他锁。用 std `File::try_lock`
+///（Rust 1.89 稳定）：Unix 上是 flock，Windows 上是 LockFileEx——两端都是
+/// 按句柄判定的强制互斥，Windows 不会被跳过。同进程内第二个句柄同样拿不到锁，
+/// 测试据此模拟并发进程。
+fn try_lock_exclusive(path: &Path) -> Result<std::fs::File, FileLockError> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
+    let file = options.open(path).map_err(|_| FileLockError::Unavailable)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(FileLockError::Busy),
+        Err(std::fs::TryLockError::Error(_)) => Err(FileLockError::Unavailable),
+    }
+}
 
 /// 该数据目录的宿主所有权：已持有（同路径）直接成功；未持有则非阻塞尝试，
-/// 被其他进程占用返回 `game_run_host_busy`。同进程内 flock 按 fd 判定，测试里
-/// 可以用第二个 fd 模拟并发进程。
+/// 被其他进程占用返回 `game_run_host_busy`。
 fn acquire_run_host_lock(home: &Path) -> Result<(), &'static str> {
     let path = home.join("state/creator/code-games/run-host.lock");
     if let Some(parent) = path.parent() { std::fs::create_dir_all(parent).map_err(|_| "storage_unavailable")?; }
     let mut guard = RUN_HOST_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if guard.as_ref().is_some_and(|(locked, _)| *locked == path) { return Ok(()); }
-    let file = rustix_open(&path, OFlags::RDWR | OFlags::CREATE | OFlags::CLOEXEC, Mode::RUSR | Mode::WUSR)
-        .map_err(|_| "storage_unavailable")?;
-    flock(&file, FlockOperation::NonBlockingLockExclusive).map_err(|_| "game_run_host_busy")?;
+    let file = try_lock_exclusive(&path).map_err(|error| match error {
+        FileLockError::Busy => "game_run_host_busy",
+        FileLockError::Unavailable => "storage_unavailable",
+    })?;
     *guard = Some((path, file));
     Ok(())
 }
@@ -806,10 +825,10 @@ mod tests {
         // 同路径重复获取：幂等成功。
         assert_eq!(acquire_run_host_lock(&home), Ok(()));
         // 第二个 fd（模拟并发进程）：非阻塞加锁失败。
-        let second = rustix::fs::open(home.join("state/creator/code-games/run-host.lock"),
-            rustix::fs::OFlags::RDWR | rustix::fs::OFlags::CLOEXEC,
-            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR).unwrap();
-        assert!(rustix::fs::flock(&second, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_err());
+        let lock_path = home.join("state/creator/code-games/run-host.lock");
+        assert_eq!(try_lock_exclusive(&lock_path).unwrap_err(), FileLockError::Busy);
+        let second = std::fs::File::open(&lock_path).unwrap();
+        assert!(matches!(second.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
         // 不同数据目录：可以各自持有（多 Home 测试场景；生产单 Home）。
         let other_home = temp_home("city-run-lock-b");
         assert_eq!(acquire_run_host_lock(&other_home), Ok(()));
@@ -903,5 +922,21 @@ mod tests {
         let policy = source.split("fn apply_runner_webview_storage").nth(1).unwrap().split("\n}\n").next().unwrap();
         let linux = policy.split("#[cfg(not(target_os = \"linux\"))]").next().unwrap();
         assert!(linux.contains(".data_directory(dir).incognito(false)"));
+    }
+
+    /// F21：跨平台排他锁——同一时刻只有一个句柄持有；持有者释放（进程退出）后
+    /// 可以重新获取；锁文件不存在时创建。
+    #[test]
+    fn exclusive_file_lock_is_mutual_and_released_on_drop() {
+        let home = temp_home("city-run-file-lock");
+        std::fs::create_dir_all(&home).unwrap();
+        let path = home.join("probe.lock");
+        let first = try_lock_exclusive(&path).unwrap();
+        assert_eq!(try_lock_exclusive(&path).unwrap_err(), FileLockError::Busy);
+        drop(first);
+        let again = try_lock_exclusive(&path).unwrap();
+        drop(again);
+        assert_eq!(try_lock_exclusive(&home.join("missing-dir/probe.lock")).unwrap_err(), FileLockError::Unavailable);
+        std::fs::remove_dir_all(home).ok();
     }
 }
