@@ -1,5 +1,5 @@
 import { validateCityInstance } from "@oh-agent/city-sdk";
-import { assertCityPlanPlayable } from "../cityPlanPreflight";
+import { preflightCityPlanPlayable } from "../cityPlanPreflight";
 import { digest } from "../adapters/creatorHostUtils";
 
 export const DRAFT_CITY_PROFILE = Object.freeze({ schemaVersion: 1, id: "arid-dunes", version: 1, biome: "arid",
@@ -39,7 +39,7 @@ const objectList = (value: unknown): readonly ArchiveDependency[] => Array.isArr
 
 export async function cityDraftValidation(name: string, seed: number, operationId: string): Promise<Record<string, unknown>> {
   const checked = validateCityInstance({ schemaVersion: 1, cityId: "city-validation", revision: 0, name, seed, profile: DRAFT_CITY_PROFILE });
-  if (checked.ok) assertCityPlanPlayable(seed, DRAFT_CITY_PROFILE);
+  if (checked.ok) await preflightCityPlanPlayable(seed, DRAFT_CITY_PROFILE);
   const request = { name, seed, profile: DRAFT_CITY_PROFILE, operationId };
   return { schemaVersion: 1, requestDigest: await digest(request), ok: checked.ok };
 }
