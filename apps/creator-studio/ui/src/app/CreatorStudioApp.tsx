@@ -43,6 +43,8 @@ import { CityArchivePanel } from "../features/city/CityArchivePanel";
 import { canCommitArchive, cityDraftValidation, DRAFT_CITY_PROFILE, parseArchivePreview, parseArchivedCities, parseCityDraft, type ArchivedCity, type CityArchivePreview, type CityDraft } from "../contracts/cityLifecycle";
 import { GameEditorPanel, type EditorFocusTarget } from "../features/project/GameEditorPanel";
 import { ProjectPanel } from "../features/project/ProjectPanel";
+import { CityOnboardingDialog } from "../features/city/CityOnboardingDialog";
+import { cityOnboardingVisible } from "../features/city/cityOnboardingModel";
 import { CatalogStart, type CatalogStartMode } from "../features/project/CatalogStart";
 import { GameStartForm } from "../features/project/GameStartForm";
 import { ProjectsPage } from "../features/project/ProjectsPage";
@@ -248,6 +250,11 @@ export function CreatorStudioApp() {
   const [archivedCities, setArchivedCities] = useState<readonly ArchivedCity[]>([]);
   const [archivesLoading, setArchivesLoading] = useState(true);
   const [archivesError, setArchivesError] = useState("");
+  // City Onboarding（F16）：只是既有 draft → commit 生命周期的入口；状态仅在内存，不落盘。
+  const [citiesLoaded, setCitiesLoaded] = useState(false);
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false);
+  const [onboardingRequested, setOnboardingRequested] = useState(false);
+  const [citiesVersion, setCitiesVersion] = useState(0);
   const cityListRequest = useRef(0);
   const archiveListRequest = useRef(0);
   const loadCities = async (cursor?: string) => {
@@ -258,9 +265,14 @@ export function CreatorStudioApp() {
       if (request !== cityListRequest.current) return;
       setCities(previous => cursor ? [...previous, ...result.cities.filter(city => !previous.some(item => item.cityId === city.cityId))] : result.cities);
       setCitiesCursor(result.nextCursor);
+      setCitiesLoaded(true);
     } catch { if (request === cityListRequest.current) setCitiesError(true); }
     finally { if (request === cityListRequest.current) setCitiesLoading(false); }
   };
+  const showCityOnboarding = cityOnboardingVisible({
+    browserPreview, citiesLoaded, citiesLoading, citiesError, cityCount: cities.length,
+    archivedCount: archivesError ? 0 : archivedCities.length, archivesLoading, dismissed: onboardingDismissed, requested: onboardingRequested,
+  });
   const loadArchivedCities = async () => {
     const request = ++archiveListRequest.current;
     setArchivesLoading(true); setArchivesError("");
@@ -626,6 +638,7 @@ export function CreatorStudioApp() {
       const validation = await cityDraftValidation(cityDraft.name, cityDraft.seed, cityDraftOperationId);
       const registered = await creatorRequest<{ cityId: string; revision: number }>("creator.city.draft.commit", { draftId: cityDraft.draftId, operationId: cityDraftOperationId, validation });
       setCityDraft(null); setCityDraftOperationId(null);
+      setOnboardingRequested(false); setCitiesVersion(version => version + 1);
       await Promise.all([loadCities(), loadArchivedCities()]);
       await openCityView(registered.cityId, registered.revision);
     } catch (error) { setMessage(error instanceof Error ? error.message : "creator_city_draft_commit_failed"); }
@@ -1655,6 +1668,9 @@ export function CreatorStudioApp() {
         } }}
         onOpenAgent={() => openWorkspacePanel("agent")} onRefreshProjects={refreshProjectCatalog} />
     </div>}
+    {showCityOnboarding && <CityOnboardingDialog draft={cityDraft} busy={busy} browserPreview={browserPreview} message={message}
+      onCreate={(name, seed) => void createCityDraft(name, seed)} onCommit={() => void commitCityDraft()} onCancel={() => void cancelCityDraft()}
+      onLater={() => { setOnboardingDismissed(true); setOnboardingRequested(false); }} />}
     {route.section === "projects" && <div className="studio-route-content">
       {message && <p className="status status-banner" role="status">{message}</p>}
       <ProjectsPage request={creatorRequest} projects={projects} projectsLoading={projectsLoading} projectsError={projectsError} cities={cities} layouts={layouts} citiesLoading={citiesLoading} citiesError={citiesError} busy={busy} browserPreview={browserPreview}
@@ -1681,6 +1697,7 @@ export function CreatorStudioApp() {
     {(route.section === "explore" || route.section === "releases") && <div className={route.section === "releases" ? "studio-route-resource release-management" : "studio-route-resource"}>
       {route.section === "releases" && <div className="release-candidate">{candidatePanel}<ExperienceDistributionPanel request={creatorRequest} browserPreview={browserPreview} publishedReleaseId={publishedReleaseId} onMessage={setMessage} /></div>}
       <CityGameLibraryPanel key={route.section} view={route.section} request={creatorRequest} browserPreview={browserPreview} message={message} onMessage={setMessage}
+        citiesVersion={citiesVersion} onRequestCityOnboarding={() => setOnboardingRequested(true)}
         onOpenPreview={(buildId, source) => openCodeGamePreview(buildId, source?.cityId)} />
     </div>}
     {(route.section === "workspace" || route.section === "evidence") && <div ref={workspaceRef} style={route.section === "workspace" ? workspaceLayout.style : undefined}
@@ -1722,6 +1739,7 @@ export function CreatorStudioApp() {
           onValidateInstalledPackage={item => void validateInstalledPackage(item)} onPreviewInstalledPackage={item => void previewInstalledPackage(item)}
           onCreateCityFromInstalledWorld={item => void createCityFromInstalledWorld(item)} onUninstallInstalledPackage={item => void uninstallInstalledPackage(item)}
           cityDraft={cityDraft} onCreateCityDraft={(name, seed) => void createCityDraft(name, seed)} onCommitCityDraft={() => void commitCityDraft()} onCancelCityDraft={() => void cancelCityDraft()}
+          onRequestCityOnboarding={() => setOnboardingRequested(true)}
         />}
         {activePanel === "play" && <>
           {!editingGame && <div className="workspace-game-picker">

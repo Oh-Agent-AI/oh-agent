@@ -5,6 +5,7 @@ import { formatInstalledPackage, type InstalledContentPackage } from "../../inst
 import type { CityRow } from "../../contracts/creatorStudio";
 import type { CityDraft } from "../../contracts/cityLifecycle";
 import { CityDraftPanel } from "../city/CityDraftPanel";
+import { CITY_ONBOARDING_COPY } from "../city/cityOnboardingModel";
 
 export function ProjectPanel(props: Readonly<{
   cities: readonly CityRow[];
@@ -32,20 +33,21 @@ export function ProjectPanel(props: Readonly<{
   onCreateCityDraft: (name: string, seed: number) => void;
   onCommitCityDraft: () => void;
   onCancelCityDraft: () => void;
+  onRequestCityOnboarding?: () => void;
 }>) {
   const {
     cities, draftCityView, citiesLoading, citiesError, citiesCursor, busy, browserPreview, packageInspection, installedPackages,
     confirmUninstall, setConfirmUninstall,
     onOpenCity, onLoadCities, onExportSource, onExportExperience, onInspectWorldPackage, onInstallInspectedPackage,
     onValidateInstalledPackage, onPreviewInstalledPackage, onCreateCityFromInstalledWorld, onUninstallInstalledPackage,
-    cityDraft, onCreateCityDraft, onCommitCityDraft, onCancelCityDraft,
+    cityDraft, onCreateCityDraft, onCommitCityDraft, onCancelCityDraft, onRequestCityOnboarding,
   } = props;
   return <section className="new-project">
     <div><div className="section-title">独立城市</div><p className="muted">打开已保存的城市进行只读预览，或导出城市源码；不会切换玩家的当前 City。</p>
       <div className="project-list">{cities.map(city => <button key={city.cityId} className={`project-row ${draftCityView?.cityId === city.cityId ? "selected" : ""}`} disabled={busy || citiesLoading} onClick={() => onOpenCity(city.cityId, city.revision)}><strong>{city.name}</strong><span>版本 {city.revision}{draftCityView?.cityId === city.cityId ? " · 预览中" : ""}</span></button>)}</div>
       {citiesLoading && <p className="muted">正在读取城市…</p>}
       {citiesError && <p className="muted">城市列表读取失败，请重试。</p>}
-      {!citiesLoading && !citiesError && cities.length === 0 && <p className="muted">还没有独立城市。</p>}
+      {!citiesLoading && !citiesError && cities.length === 0 && <><p className="muted">还没有独立城市。</p>{onRequestCityOnboarding && !browserPreview && <div className="actions"><button disabled={busy} onClick={onRequestCityOnboarding}>{CITY_ONBOARDING_COPY.projectCta}</button></div>}</>}
       <div className="actions"><button className="secondary" disabled={citiesLoading || busy} onClick={() => onLoadCities()}>刷新城市列表</button>{citiesCursor && <button className="secondary" disabled={citiesLoading || busy} onClick={() => onLoadCities(citiesCursor)}>加载更多</button>}</div>
     </div>
     <details className="advanced-editor"><summary>新建城市</summary>
