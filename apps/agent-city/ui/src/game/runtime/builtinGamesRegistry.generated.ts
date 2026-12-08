@@ -7,7 +7,7 @@ export const BUILTIN_GAME_REGISTRY_JSON = {
   "kind": "builtin-games-registry",
   "generatedBy": "scripts/build-builtin-games-registry.mjs",
   "digestFormat": "city-sdk canonical sha256 (packages/city-game-sdk/scripts/buildArtifact.ts: canonicalJson + sha256:<hex>)",
-  "registryDigest": "sha256:bee9f86e98a58490f4e138ad0e54ef1fbd1caa81c63bf1c0d1eb430ff80c5e44",
+  "registryDigest": "sha256:d9cddd6e01c828e7113e79c7ae3231978306226b9d4355b2b967080d25816dcb",
   "entries": [
     {
       "gameId": "community.hello-city",
@@ -349,18 +349,18 @@ export const BUILTIN_GAME_REGISTRY_JSON = {
           ]
         }
       },
-      "buildId": "608e824cade6eac27f75449c78a9a0d5c1fe9c9c73d98ca9d5147953613f2318",
-      "bundlePath": "games/miami-flight/dist/608e824cade6eac27f75449c78a9a0d5c1fe9c9c73d98ca9d5147953613f2318/game.js",
-      "bundleDigest": "sha256:61dbac28d7bb40988e7d10db7596e0efbda8b39faa7c5a4b134cc4779e8d41c9",
-      "sourceMapDigest": "sha256:310cadcca0c94ca72347d430db858f149610388a14e8644520a4f1107cb91225",
+      "buildId": "710fd1890999a8534727370be0edd3be3a66b062fc4be357dbdd9853b9550b6a",
+      "bundlePath": "games/miami-flight/dist/710fd1890999a8534727370be0edd3be3a66b062fc4be357dbdd9853b9550b6a/game.js",
+      "bundleDigest": "sha256:922041f10f3840b022e03dbe824e7e4de45eadd9f53f9a774dd116439556a37f",
+      "sourceMapDigest": "sha256:86f4d40248246c429c4dbf092c7f2d2b4f3ee7159f05052eec501342550e5829",
       "manifestDigest": "sha256:6d93e02603247bd97bf063e7711c10eda70abcd563995e9148abdca69ac9f601",
-      "contentDigest": "sha256:295d7997a84255f11401aafe758c2716d4a52fab7e65e684c81d43d51c5dd417",
+      "contentDigest": "sha256:228676c600d82f4099e19c68161030180272bb041d50f3683862b0d79455fcc6",
       "assetDigests": {
         "assets/plane.glb": "sha256:fb4ea39210de850e3d0efe607a12363ffe5020ecffd507471a9a87965e5939ab",
         "assets/ring.glb": "sha256:3f42ed49806acd27580b79206e02cbd304b431bed865f00cad80c941a313987e"
       },
-      "byteLength": 48818,
-      "sourceRevision": "sha256:08cef67baa0dea34eee6e138701b0e08a6f40281c329881b69d610d7f11ed73b",
+      "byteLength": 48819,
+      "sourceRevision": "sha256:71c112e9632205cf1b59f73afa3153052c5d5c6305ed6a042cf7e2b669409693",
       "sdkVersion": "0.1.0",
       "toolchainVersion": "esbuild@0.25.12;typescript@7.0.2;target=es2022;format=esm;platform=browser",
       "sealed": true,

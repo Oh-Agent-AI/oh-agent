@@ -1049,7 +1049,7 @@ function createFlightTrial(options) {
   const step = (input, dtSeconds, wallDtSeconds) => {
     if (settled) return { outcome, reason, events: [] };
     const dt = Number.isFinite(dtSeconds) && dtSeconds > 0 ? dtSeconds : 1 / 60;
-    const wallDt = wallDtSeconds === void 0 ? dt : Number.isFinite(wallDtSeconds) && wallDtSeconds > 0 ? wallDtSeconds : dt;
+    const wallDt = wallDtSeconds === void 0 ? dt : Number.isFinite(wallDtSeconds) && wallDtSeconds >= 0 ? wallDtSeconds : dt;
     const missionState = mission.snapshot();
     if (missionState.status === "countdown") {
       const events2 = mission.tickCountdown(wallDt * 1e3);
