@@ -750,6 +750,14 @@ mod retained_city_tests {
         std::fs::remove_dir_all(home).ok();
     }
 
+    #[test]
+    fn suspended_plugin_mismatch_is_not_logged() {
+        assert!(!should_log_plugin_mismatch("suspended"));
+        assert!(should_log_plugin_mismatch("webview"));
+        assert!(should_log_plugin_mismatch("instance"));
+        assert!(should_log_plugin_mismatch("failed"));
+    }
+
     /// 只有健康、已 suspend 的 City 被保留；未 suspend / 故障 / 非 City / 新开 City 都照旧拆。
     #[test]
     fn only_a_healthy_suspended_city_is_parked() {
@@ -2010,7 +2018,14 @@ fn log_plugin_performance(plugin_id: &str, fields: &str) {
 /// Record a rejected plugin request without its payload. The 2026-11-20 Linux
 /// acceptance showed `plugin_instance_mismatch` in the Studio UI and nothing
 /// in app.log: the host returned the code and did not name the instance.
+/// F33：保留/挂起的 City 被 Studio 探测（如 city.code.preview.next）打到时，
+/// reason=suspended 是预期流量，不再刷 INFO。其它 mismatch 仍记日志。
+fn should_log_plugin_mismatch(reason: &str) -> bool {
+    reason != "suspended"
+}
+
 fn log_plugin_request_rejected(plugin_id: &str, instance_id: &str, method: &str, request_id: &str, reason: &str) {
+    if !should_log_plugin_mismatch(reason) { return; }
     #[cfg(not(test))]
     {
         let safe = |value: &str| !value.is_empty() && value.len() <= 80
