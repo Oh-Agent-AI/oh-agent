@@ -5,9 +5,9 @@
     {
       "gameId": "miami.flight",
       "pinnedRef": "miami.flight@0.1.0",
-      "buildId": "c4f692bd879bdaf61965edce5e0fdbad8a1aa16ab794d072123f6b03aa0b0483",
-      "contentDigest": "sha256:cd6ad39fa237bcc34f5fe7ea1c6dca7cdabedf14544ced37724e9ac82cb9866b",
-      "bundleDir": "games/miami.flight/c4f692bd879bdaf61965edce5e0fdbad8a1aa16ab794d072123f6b03aa0b0483"
+      "buildId": "e0743982b39e1944ff0ab280a67095c80e353cf6902e388a456c4d5db6fceabc",
+      "contentDigest": "sha256:e0fb9b8cd9724b5522480ebf73fe9a1b0c14a663e6fae76ddcf55545003e04c8",
+      "bundleDir": "games/miami.flight/e0743982b39e1944ff0ab280a67095c80e353cf6902e388a456c4d5db6fceabc"
     }
   ]
 }
