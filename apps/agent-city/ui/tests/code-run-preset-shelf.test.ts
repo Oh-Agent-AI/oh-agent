@@ -58,3 +58,72 @@ test("installed games shelf never blocks the City page with a native modal", asy
   assert.doesNotMatch(code, /window\.(confirm|alert|prompt)\s*\(/);
   assert.match(code, /role="alertdialog"/, "deactivate keeps an in-page confirmation step");
 });
+
+/** P0（#73 审查）：货架轮询异步乱序——晚到的旧响应不得覆盖最新运行状态。 */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((ok, fail) => { resolve = ok; reject = fail; });
+  return { promise, resolve, reject };
+}
+
+test("latest-only loader drops a stale poll that resolves after a newer forced refresh", async () => {
+  const { createLatestOnlyLoader } = await import("../src/game/codeGameHost/latestOnly");
+  const calls: ReturnType<typeof deferred<string>>[] = [];
+  const applied: string[] = [];
+  const loader = createLatestOnlyLoader(() => { const call = deferred<string>(); calls.push(call); return call.promise; },
+    (value) => applied.push(value), () => applied.push("error"));
+  // 1) 轮询发出（Host 当时仍在运行）。
+  const poll = loader.refresh();
+  // 2) 用户点停止：作废在飞轮询；停止完成后强制刷新。
+  loader.invalidate();
+  const forced = loader.refresh({ force: true });
+  // 3) 强制刷新先回来（已停止），旧轮询后回来（仍显示运行中）。
+  calls[1].resolve("stopped");
+  await forced;
+  calls[0].resolve("running");
+  await poll;
+  assert.deepEqual(applied, ["stopped"], "the late 'running' response must be discarded");
+});
+
+test("latest-only loader never overlaps timer polls and ignores errors from stale requests", async () => {
+  const { createLatestOnlyLoader } = await import("../src/game/codeGameHost/latestOnly");
+  const calls: ReturnType<typeof deferred<number>>[] = [];
+  const applied: number[] = [];
+  const errors: unknown[] = [];
+  const loader = createLatestOnlyLoader(() => { const call = deferred<number>(); calls.push(call); return call.promise; },
+    (value) => applied.push(value), (reason) => errors.push(reason));
+  const first = loader.refresh();
+  void loader.refresh();
+  void loader.refresh();
+  assert.equal(calls.length, 1, "timer ticks while a poll is in flight are skipped");
+  assert.equal(loader.inFlight, true);
+  calls[0].resolve(1);
+  await first;
+  assert.equal(loader.inFlight, false);
+  // 乱序：A 发出，强制 B 发出；A 先失败、B 后成功——A 的错误不显示。
+  const a = loader.refresh();
+  const b = loader.refresh({ force: true });
+  calls[1].reject(new Error("stale failure"));
+  await a;
+  calls[2].resolve(3);
+  await b;
+  assert.deepEqual(applied, [1, 3]);
+  assert.deepEqual(errors, []);
+  // 卸载后任何响应都不再应用。
+  const late = loader.refresh();
+  loader.dispose();
+  calls[3].resolve(4);
+  await late;
+  assert.deepEqual(applied, [1, 3]);
+});
+
+test("installed games shelf routes polling and actions through the latest-only loader", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("../src/InstalledGamesShelf.tsx", import.meta.url), "utf8");
+  assert.match(source, /createLatestOnlyLoader\(listCityGameInstallations/);
+  assert.match(source, /if \(mutating\.current === 0\) refresh\(\)/, "timer polls pause during a user action");
+  for (const call of ["launchCityGameRun", "stopCityGameRun", "deactivateCityGameInstall", "installCityGamePreset"]) {
+    assert.match(source, new RegExp(`mutate\\(\\(\\) => ${call}\\(`), `${call} invalidates in-flight polls`);
+  }
+});

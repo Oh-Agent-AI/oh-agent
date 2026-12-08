@@ -8,13 +8,14 @@
  * F26/F32/F27：运行中显示停止；货架轮询刷新以免 Studio 停用后残留启动按钮；
  * 提供玩家面停用/卸载（同一 deactivate API）。
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   listCityGameInstallations, listCityGamePresets, listCityGameCities, launchCityGameRun, installCityGamePreset,
   stopCityGameRun, deactivateCityGameInstall,
   type CityGameInstallRowV1, type CityGamePresetRowV1, type CityGameCityRowV1,
 } from "./game/codeGameHost/cityRuntimeCalls";
 import { launchBlockerText, pickInstallTargets, pickLaunchEntry } from "./game/codeGameHost/launchBlockers";
+import { createLatestOnlyLoader, type LatestOnlyLoader } from "./game/codeGameHost/latestOnly";
 
 const SHELF_REFRESH_MS = 2500;
 
@@ -38,39 +39,68 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
   // Host 判 plugin_unresponsive）。改为卡片内二次确认。
   const [confirming, setConfirming] = useState<Readonly<{ installationId: string; action: "disable" | "uninstall" }> | null>(null);
 
-  const refresh = useCallback(() => {
-    void listCityGameInstallations().then((installations) => {
-      setRows(installations);
-      // Host activeRunId 为准；本地 launch 刚返回、列表尚未跟上时保留 localRuns。
-      setLocalRuns((current) => {
-        const next: Record<string, string> = { ...current };
-        for (const row of installations) {
-          if (row.activeRunId) next[row.installationId] = row.activeRunId;
-          else delete next[row.installationId];
-        }
-        for (const installationId of Object.keys(next)) {
-          if (!installations.some((row) => row.installationId === installationId)) delete next[installationId];
-        }
-        return next;
-      });
-    }).catch((reason) => setError(reason instanceof Error ? reason.message : String(reason)));
-    void listCityGamePresets().then((presetRows) => {
-      setPresets(presetRows);
-      void listCityGameCities().then((cityRows) => {
+  const reportError = (reason: unknown): void => setError(reason instanceof Error ? reason.message : String(reason));
+  // P0：轮询只认最新响应、不重叠；用户操作期间暂停轮询并作废在飞请求。
+  const loaders = useRef<{ installs: LatestOnlyLoader; catalog: LatestOnlyLoader } | null>(null);
+  const mutating = useRef(0);
+  if (!loaders.current) {
+    loaders.current = {
+      installs: createLatestOnlyLoader(listCityGameInstallations, (installations) => {
+        setRows(installations);
+        // Host activeRunId 为准；本地 launch 刚返回、列表尚未跟上时保留 localRuns。
+        setLocalRuns((current) => {
+          const next: Record<string, string> = { ...current };
+          for (const row of installations) {
+            if (row.activeRunId) next[row.installationId] = row.activeRunId;
+            else delete next[row.installationId];
+          }
+          for (const installationId of Object.keys(next)) {
+            if (!installations.some((row) => row.installationId === installationId)) delete next[installationId];
+          }
+          return next;
+        });
+      }, reportError),
+      catalog: createLatestOnlyLoader(async () => {
+        const presetRows = await listCityGamePresets();
+        const cityRows = await listCityGameCities().catch(() => null);
+        return { presetRows, cityRows };
+      }, ({ presetRows, cityRows }) => {
+        setPresets(presetRows);
+        if (!cityRows) return;
         const candidates = cityRows.filter((city) => !city.archived);
         setCities(candidates);
         if (candidates.length > 0) {
           setTarget((current) => (current && candidates.some((city) => city.cityId === current) ? current : candidates[0].cityId));
         }
-      }).catch(() => {});
-    }).catch((reason) => setError(reason instanceof Error ? reason.message : String(reason)));
+      }, reportError),
+    };
+  }
+
+  const refresh = useCallback((force = false) => {
+    const current = loaders.current!;
+    void current.installs.refresh({ force });
+    void current.catalog.refresh({ force });
   }, []);
 
-  useEffect(() => { refresh(); }, [refresh]);
+  /** 用户操作包装：开始时作废在飞轮询并暂停定时轮询，结束后强制刷新一次。 */
+  const mutate = useCallback(<T,>(work: () => Promise<T>): Promise<T> => {
+    mutating.current += 1;
+    loaders.current!.installs.invalidate();
+    loaders.current!.catalog.invalidate();
+    return work().finally(() => {
+      mutating.current -= 1;
+      refresh(true);
+    });
+  }, [refresh]);
+
+  useEffect(() => {
+    refresh(true);
+    return () => { loaders.current?.installs.dispose(); loaders.current?.catalog.dispose(); };
+  }, [refresh]);
 
   // F32：货架打开期间轮询，Studio 停用后卡会消失，不再残留「启动」。
   useEffect(() => {
-    const timer = window.setInterval(() => { refresh(); }, SHELF_REFRESH_MS);
+    const timer = window.setInterval(() => { if (mutating.current === 0) refresh(); }, SHELF_REFRESH_MS);
     return () => window.clearInterval(timer);
   }, [refresh]);
 
@@ -83,21 +113,19 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
     if (!entry) { setError("game_entry_preview_only"); return; }
     setBusyId(row.installationId);
     setError(null);
-    void launchCityGameRun({
+    void mutate(() => launchCityGameRun({
       installationId: row.installationId,
       cityId: row.cityId,
       expectedCityRevision: row.installedCityRevision,
       entry: entry.id,
       presentation: "exclusive",
-    }).then((summary) => {
+    })).then((summary) => {
       setLocalRuns((current) => ({ ...current, [row.installationId]: summary.runId }));
       props.onFormalRunner?.(summary.runId);
-      refresh();
     })
       .catch((reason) => {
         const message = reason instanceof Error ? reason.message : String(reason);
         setError(errorText(message));
-        if (message.includes("city_game_installation_not_found")) refresh();
       })
       .finally(() => setBusyId(null));
   };
@@ -107,14 +135,13 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
     if (!runId || busyId) return;
     setBusyId(row.installationId);
     setError(null);
-    void stopCityGameRun(runId)
+    void mutate(() => stopCityGameRun(runId))
       .then(() => {
         setLocalRuns((current) => {
           const next = { ...current };
           delete next[row.installationId];
           return next;
         });
-        refresh();
       })
       .catch((reason) => setError(errorText(reason instanceof Error ? reason.message : String(reason))))
       .finally(() => setBusyId(null));
@@ -125,23 +152,21 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
     setConfirming(null);
     setBusyId(row.installationId);
     setError(null);
-    void deactivateCityGameInstall({
+    void mutate(() => deactivateCityGameInstall({
       installationId: row.installationId,
       cityId: row.cityId,
       buildId: row.buildId,
       expectedUpdatedAtMs: row.updatedAtMs,
       action,
       operationId: `city-shelf-${action}-${crypto.randomUUID()}`,
-    }).then(() => {
+    })).then(() => {
       setLocalRuns((current) => {
         const next = { ...current };
         delete next[row.installationId];
         return next;
       });
-      refresh();
     }).catch((reason) => {
       setError(errorText(reason instanceof Error ? reason.message : String(reason)));
-      refresh();
     }).finally(() => setBusyId(null));
   };
 
@@ -151,18 +176,16 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
     if (!city) { setError("city_not_selected"); return; }
     setBusyId(row.gameId);
     setError(null);
-    void installCityGamePreset({
+    void mutate(() => installCityGamePreset({
       gameId: row.gameId,
       cityId: city.cityId,
       expectedCityRevision: city.revision,
       operationId: `city-preset-${crypto.randomUUID()}`,
-    }).then((result) => {
-      if (result.kind === "installed") { refresh(); return; }
+    })).then((result) => {
+      if (result.kind === "installed") return;
       setError(errorText(result.diagnostics[0]?.code ?? "city_game_incompatible"));
-      refresh();
     }).catch((reason) => {
       setError(errorText(reason instanceof Error ? reason.message : String(reason)));
-      refresh();
     }).finally(() => setBusyId(null));
   };
 
