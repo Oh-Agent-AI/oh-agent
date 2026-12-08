@@ -96,6 +96,12 @@ export async function readCityGameRunStatus(): Promise<CityGameRunStatusV1 | nul
   return hostCall<CityGameRunStatusV1>("city.game.run.read", {});
 }
 
+/** City-side status peek for a known formal run (payload must include runId). */
+export async function readCityGameRunById(runId: string): Promise<CityGameRunStatusV1 | null> {
+  if (!desktopAvailable() || !runId) return null;
+  return hostCall<CityGameRunStatusV1>("city.game.run.read", { runId });
+}
+
 /** Runner 主动停止：幂等（Host 对已停 Run 是 no-op），失败不阻断自停流程。 */
 export async function stopRunnerRun(): Promise<void> {
   if (desktopAvailable()) await hostCall("city.game.run.stop", {}).catch(() => undefined);

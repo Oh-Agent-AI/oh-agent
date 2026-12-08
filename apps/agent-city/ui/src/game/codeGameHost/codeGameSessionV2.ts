@@ -95,6 +95,9 @@ export class CodeGameRunV2<Visual> {
     }
   }
 
+  private lastTimingLogAt = 0;
+  private lastFrameWallAt = 0;
+
   private onFrame(frameSeconds: number): void {
     if (this.disposed) return;
     if (!this.lease.isCurrent()) {
@@ -106,7 +109,23 @@ export class CodeGameRunV2<Visual> {
       return;
     }
     try {
+      const wallNow = performance.now();
+      const wallGapMs = this.lastFrameWallAt > 0 ? wallNow - this.lastFrameWallAt : frameSeconds * 1000;
+      this.lastFrameWallAt = wallNow;
       const frame = this.clock.advance(frameSeconds, false, () => this.host.step());
+      const gameMs = frame.steps * this.clock.dt * 1000;
+      if (wallNow - this.lastTimingLogAt >= 2000) {
+        this.lastTimingLogAt = wallNow;
+        // Bounded diagnosis for F23 (wall vs game clock). Appears in WebKit/app logs.
+        console.info(JSON.stringify({
+          metric: "runner_timing",
+          wall_frame_ms: Math.round(wallGapMs),
+          game_dt_ms: Math.round(gameMs),
+          steps: frame.steps,
+          ratio: wallGapMs > 0 ? Math.round((gameMs / wallGapMs) * 1000) / 1000 : 0,
+          pause: frame.pauseRequired ? frame.cause : null,
+        }));
+      }
       if (frame.pauseRequired) {
         if (frame.cause === "catch-up-budget") return;
         void this.stop("frame_gap");

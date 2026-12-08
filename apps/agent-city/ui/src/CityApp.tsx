@@ -41,6 +41,7 @@ import type { PendingCreatorPlaytestV1 } from "./game/activity/creatorPlaytestPe
 import { loadWorldSceneModels } from "./game/activity/creatorSceneModels";
 import { CityStoryPanel } from "./game/story/CityStoryPanel";
 import { InstalledGamesShelf } from "./InstalledGamesShelf";
+import { readCityGameRunById } from "./game/codeGameHost/cityRuntimeCalls";
 import { resolveCityBoot } from "./game/activity/resolveCityBoot";
 import { WorldSceneCandidateLayer } from "./viewport/worldSceneCandidateLayer";
 import type { PlanPatchV1 } from "./engine/planPatch";
@@ -127,10 +128,29 @@ export function CityApp() {
 function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; onPlaytestFinished: () => void }) {
   const [storyPanelOpen, setStoryPanelOpen] = useState(false);
   const [gamesOpen, setGamesOpen] = useState(false);
+  const [formalRunnerRunId, setFormalRunnerRunId] = useState<string | null>(null);
   const language = useCityLanguage();
   const [worldProfile, setWorldProfile] = useState<CityWorldProfileV1>(() => boot?.city.profile ?? readCityAppearancePreference());
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<CityEngine | null>(null);
+  const onFormalRunner = useCallback((runId: string) => {
+    setFormalRunnerRunId(runId);
+    // ~1 fps background City while Runner needs CPU (F23).
+    engineRef.current?.setExternalRenderIntervalMs(1000);
+  }, []);
+  useEffect(() => {
+    if (!formalRunnerRunId) return;
+    const timer = window.setInterval(() => {
+      void readCityGameRunById(formalRunnerRunId).then((status) => {
+        if (!status || status.status === "active") return;
+        setFormalRunnerRunId(null);
+        engineRef.current?.setExternalRenderIntervalMs(0);
+      }).catch(() => {
+        // Transient host errors: keep throttling until a definitive non-active read.
+      });
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [formalRunnerRunId]);
   const [projection, setProjection] = useState<CityProjectionV1 | null>(null);
   const [loadErrorCode, setLoadErrorCode] = useState<string | null>(null);
   const projectionRef = useRef(projection);
@@ -1143,7 +1163,7 @@ function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; o
       {!boot && embedded() && !storyPanelOpen && !cinema && !game.active && !driving.active && !mechaOpen
         && <button type="button" className="city-story-entry" onClick={() => setStoryPanelOpen(true)}>Story 试玩</button>}
       {storyPanelOpen && <CityStoryPanel onClose={() => setStoryPanelOpen(false)} />}
-      {gamesOpen && <InstalledGamesShelf onClose={() => setGamesOpen(false)} />}
+      {gamesOpen && <InstalledGamesShelf onClose={() => setGamesOpen(false)} onFormalRunner={onFormalRunner} />}
       {playtestError && <div role="alert" className="city-playtest-error">{playtestError}</div>}
       {codeGamePreview.state.error && <div role="alert" className="city-playtest-error">Code Game: {codeGamePreview.state.error}</div>}
       {finishRetry && <div role="alert" className="city-playtest-error">试玩结果未保存。 <button onClick={() => { void finishPlaytest(...finishRetry); }}>重试保存</button></div>}

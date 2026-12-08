@@ -242,6 +242,8 @@ export class CityEngine {
   private lastTime = 0;
   private elapsed = 0;
   private lastRenderAt = 0;
+  /** Host City render budget while a formal Runner is open (0 = unrestricted). */
+  private externalMinFrameIntervalMs = 0;
   private disposed = false;
   private hostEpoch = 0;
   private gameSceneToken: symbol | null = null;
@@ -2372,6 +2374,8 @@ export class CityEngine {
     if (this.documentHidden) return;
     // CPU WebGL must leave time for iframe commands and the export worker.
     if (this.softwareRenderer && !this.surfaceDirty && !this.qualityDirty && now - this.lastRenderAt < 1000 / 15) return;
+    if (this.externalMinFrameIntervalMs > 0 && !this.surfaceDirty && !this.qualityDirty
+      && now - this.lastRenderAt < this.externalMinFrameIntervalMs) return;
     const dt = Math.min(0.1, Math.max(0.001, (now - this.lastTime) / 1000));
     this.lastTime = now;
     this.elapsed += dt;
@@ -2395,6 +2399,11 @@ export class CityEngine {
       this.options.onFirstFrame?.();
     }
   };
+
+  /** Sparse-render the main City while a formal Runner needs the CPU (F23). */
+  setExternalRenderIntervalMs(ms: number): void {
+    this.externalMinFrameIntervalMs = Number.isFinite(ms) && ms > 0 ? ms : 0;
+  }
 
   private noteActivityIfNeeded(): void {
     // 相机在动（阻尼/自动环绕）也算活动：环境帧率只在真正静止时启用。
