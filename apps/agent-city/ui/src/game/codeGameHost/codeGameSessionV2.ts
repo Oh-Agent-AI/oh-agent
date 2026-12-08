@@ -28,6 +28,18 @@ export type CodeGameRunOptionsV2<Visual> = Readonly<{
   preparationTimeoutMs?: number;
   nowMs?: () => number;
   onStop?: (event: Readonly<{ reason: string; telemetry: CodeGameTelemetryV2 }>) => void;
+  /** F23 诊断：每 ~2 s 一份墙钟 vs 游戏时钟汇总。 */
+  onTiming?: (sample: CodeGameTimingSampleV2) => void;
+}>;
+
+export type CodeGameTimingSampleV2 = Readonly<{
+  frames: number;
+  wallMs: number;
+  gameMs: number;
+  fps: number;
+  ratio: number;
+  maxFrameMs: number;
+  pauses: number;
 }>;
 
 function launchFingerprint<Visual>(options: CodeGameRunOptionsV2<Visual>): string {
@@ -53,6 +65,8 @@ export class CodeGameRunV2<Visual> {
     private readonly clock: FixedStepClock,
     private readonly authorizationValid: () => boolean,
     private readonly onStop: CodeGameRunOptionsV2<Visual>["onStop"],
+    private readonly onTiming: CodeGameRunOptionsV2<Visual>["onTiming"] = undefined,
+    private readonly wallNowMs: () => number = () => performance.now(),
   ) {}
 
   get isDisposed(): boolean { return this.disposed; }
@@ -95,8 +109,32 @@ export class CodeGameRunV2<Visual> {
     }
   }
 
-  private lastTimingLogAt = 0;
   private lastFrameWallAt = 0;
+  private timingWindow = { startedAt: 0, frames: 0, wallMs: 0, gameMs: 0, maxFrameMs: 0, pauses: 0 };
+
+  /** F23：每 2 s 汇总一次墙钟 vs 游戏时钟（帧数、墙钟、游戏推进、最大帧间隔），
+   * 经 onTiming 交给宿主写日志；只含有界数字，不含游戏内容。 */
+  private recordTiming(wallNow: number, wallGapMs: number, gameMs: number, pause: string | null): void {
+    const acc = this.timingWindow;
+    if (acc.startedAt === 0) acc.startedAt = wallNow;
+    acc.frames += 1;
+    acc.wallMs += wallGapMs;
+    acc.gameMs += gameMs;
+    acc.maxFrameMs = Math.max(acc.maxFrameMs, wallGapMs);
+    if (pause) acc.pauses += 1;
+    if (wallNow - acc.startedAt < 2000) return;
+    const sample: CodeGameTimingSampleV2 = {
+      frames: acc.frames,
+      wallMs: Math.round(acc.wallMs),
+      gameMs: Math.round(acc.gameMs),
+      fps: acc.wallMs > 0 ? Math.round((acc.frames * 10_000) / acc.wallMs) / 10 : 0,
+      ratio: acc.wallMs > 0 ? Math.round((acc.gameMs / acc.wallMs) * 1000) / 1000 : 0,
+      maxFrameMs: Math.round(acc.maxFrameMs),
+      pauses: acc.pauses,
+    };
+    this.timingWindow = { startedAt: wallNow, frames: 0, wallMs: 0, gameMs: 0, maxFrameMs: 0, pauses: 0 };
+    try { this.onTiming?.(sample); } catch { /* diagnosis must never affect the run */ }
+  }
 
   private onFrame(frameSeconds: number): void {
     if (this.disposed) return;
@@ -109,23 +147,11 @@ export class CodeGameRunV2<Visual> {
       return;
     }
     try {
-      const wallNow = performance.now();
+      const wallNow = this.wallNowMs();
       const wallGapMs = this.lastFrameWallAt > 0 ? wallNow - this.lastFrameWallAt : frameSeconds * 1000;
       this.lastFrameWallAt = wallNow;
       const frame = this.clock.advance(frameSeconds, false, () => this.host.step());
-      const gameMs = frame.steps * this.clock.dt * 1000;
-      if (wallNow - this.lastTimingLogAt >= 2000) {
-        this.lastTimingLogAt = wallNow;
-        // Bounded diagnosis for F23 (wall vs game clock). Appears in WebKit/app logs.
-        console.info(JSON.stringify({
-          metric: "runner_timing",
-          wall_frame_ms: Math.round(wallGapMs),
-          game_dt_ms: Math.round(gameMs),
-          steps: frame.steps,
-          ratio: wallGapMs > 0 ? Math.round((gameMs / wallGapMs) * 1000) / 1000 : 0,
-          pause: frame.pauseRequired ? frame.cause : null,
-        }));
-      }
+      this.recordTiming(wallNow, wallGapMs, frame.steps * this.clock.dt * 1000, frame.pauseRequired ? frame.cause : null);
       if (frame.pauseRequired) {
         if (frame.cause === "catch-up-budget") return;
         void this.stop("frame_gap");
@@ -247,6 +273,8 @@ export class CodeGameRunV2<Visual> {
         } catch { return false; }
       },
       options.onStop,
+      options.onTiming,
+      options.nowMs ?? (() => performance.now()),
     );
     try {
       lease.setFrameHook((frameSeconds) => run.onFrame(frameSeconds));

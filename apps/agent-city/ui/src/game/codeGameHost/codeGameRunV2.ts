@@ -17,6 +17,7 @@ import { createCitySnapshotV4 } from "./citySnapshot";
 import { createThreeCodeGameRender } from "./threeRenderPort";
 import type { CityEngine } from "../../engine/CityEngine";
 import type { CityActivityCoordinator } from "../activity/CityActivityCoordinator";
+import { publish } from "../../host";
 import { stopRunnerRun, type CityGameRunClaimV1 } from "./cityRuntimeCalls";
 
 export type CodeGameRunStartV2 = Readonly<{
@@ -161,6 +162,8 @@ export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<Cod
           assetBytes: input.assetBytes,
         }),
         nowMs: () => performance.now(),
+        // F23：Runner 帧率/时钟比经窄面 plugin_message 进宿主 app.log（city_run timing）。
+        onTiming: (sample) => { void publish("code-game.timing", { timing: sample }).catch(() => undefined); },
         onStop: (event) => {
           void stopRunnerRun();
           input.onStop(event);

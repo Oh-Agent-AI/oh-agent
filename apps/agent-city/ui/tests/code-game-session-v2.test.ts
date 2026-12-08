@@ -334,3 +334,29 @@ test("V2 session passes an injected storage port only through the permission gat
   await assert.rejects(read, /cancelled/);
   assert.equal(calls, 1);
 });
+
+test("V2 session reports bounded wall-vs-game timing samples (F23)", async () => {
+  const sceneFake = scene();
+  const activity = coordinator();
+  const render = renderer();
+  let now = 1_000;
+  const samples: Array<Record<string, number>> = [];
+  const run = await CodeGameRunV2.start({
+    ...options(),
+    definition: defineGameV2({ id: "test.session-v2", setup: (ctx) => { ctx.onFixedUpdate(() => undefined); } }),
+    scenePort: sceneFake.port,
+    coordinator: activity.coordinator,
+    createRender: render.factory,
+    nowMs: () => now,
+    onTiming: (sample) => { samples.push({ ...sample }); },
+  });
+  // 软件渲染：墙钟 200 ms/帧，但引擎 dt 被钳到 0.1 s → 游戏时钟约 0.5×。
+  for (let index = 0; index < 12; index += 1) { now += 200; sceneFake.frame(0.1); }
+  assert.equal(samples.length, 1);
+  const [sample] = samples;
+  assert.equal(sample.frames, 11);
+  assert.equal(sample.wallMs, 2_000 + 100);
+  assert.ok(sample.ratio > 0.4 && sample.ratio < 0.6, JSON.stringify(sample));
+  assert.equal(sample.maxFrameMs, 200);
+  await run.stop("test_done");
+});

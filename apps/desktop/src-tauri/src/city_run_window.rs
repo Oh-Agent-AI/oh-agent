@@ -278,6 +278,17 @@ pub(crate) fn handle_run_request(registry: &CityRunRegistry, home: &Path, window
                     if matches!(status, "finished" | "error") { registry.release(&run_id); }
                     Ok(json!({"ok":true}))
                 }
+                // F23：Runner 帧率 / 墙钟-游戏时钟比，只取有界数字进宿主日志，不落库。
+                Some("code-game.timing") => {
+                    let timing = message.get("timing").cloned().unwrap_or_else(|| json!({}));
+                    let num = |key: &str| timing.get(key).and_then(Value::as_f64).filter(|value| value.is_finite())
+                        .map(|value| value.clamp(-1.0e9, 1.0e9)).unwrap_or(0.0);
+                    agent_vitals_runtime::logging::log_info("city_run", &format!(
+                        "timing run={run_id} frames={} wall_ms={} game_ms={} fps={:.1} ratio={:.3} max_frame_ms={} pauses={}",
+                        num("frames") as i64, num("wallMs") as i64, num("gameMs") as i64, num("fps"), num("ratio"),
+                        num("maxFrameMs") as i64, num("pauses") as i64));
+                    Ok(json!({"ok":true}))
+                }
                 Some("plugin.performance") => Ok(json!({"ok":true})),
                 _ => Err("run_message_unavailable"),
             }
@@ -585,6 +596,11 @@ mod tests {
         let message = handle_run_request(&registry, &home, &label, &run_request(&run_id, "plugin_message",
             json!({"message":{"type":"city.snapshot.export"}}))).unwrap_err();
         assert_eq!(message, "run_message_unavailable");
+        // F23：timing 只写有界日志，不释放 Run，也不接受非数字字段造成异常。
+        let timing = handle_run_request(&registry, &home, &label, &run_request(&run_id, "plugin_message",
+            json!({"message":{"type":"code-game.timing","timing":{"frames":12,"wallMs":2004,"gameMs":416,"fps":6.0,"ratio":0.208,"maxFrameMs":"x"}}}))).unwrap();
+        assert_eq!(timing["ok"], true);
+        assert!(registry.runs.lock().unwrap().contains_key(&run_id));
         // time.read 带别的 cityId → mismatch；本 cityId → 正常信封。
         let wrong_city = handle_run_request(&registry, &home, &label, &run_request(&run_id, "plugin_request",
             json!({"request":{"requestId":"t1","method":"city.time.read","payload":{"cityId":"city:other"}}}))).unwrap();
