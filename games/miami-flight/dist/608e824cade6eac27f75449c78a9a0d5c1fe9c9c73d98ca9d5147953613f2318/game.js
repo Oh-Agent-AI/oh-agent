@@ -1109,6 +1109,26 @@ function flightHud(trial) {
   };
 }
 
+// src/missionClock.ts
+function createMissionClock(nowMs) {
+  let startMs = null;
+  let gameSeconds = 0;
+  let creditedSeconds = 0;
+  return {
+    advance(dtSeconds) {
+      const step = Number.isFinite(dtSeconds) && dtSeconds > 0 ? dtSeconds : 0;
+      const now = nowMs();
+      if (startMs === null) startMs = now - step * 1e3;
+      gameSeconds += step;
+      const wallSeconds = Number.isFinite(now) ? Math.max(0, (now - startMs) / 1e3) : 0;
+      const target = Math.max(gameSeconds, wallSeconds);
+      const delta = Math.max(0, target - creditedSeconds);
+      creditedSeconds = Math.max(creditedSeconds, target);
+      return delta;
+    }
+  };
+}
+
 // src/run.ts
 var down = (actions, key) => actions[key] === true;
 function flightInputFrom(actions) {
@@ -1146,13 +1166,10 @@ var flightRun = defineGameV2({
     }
     context.ui.setHud(flightHud(trial));
     let finished = false;
-    let lastWallMs = 0;
+    const missionClock = createMissionClock(() => performance.now());
     context.onFixedUpdate((dtSeconds) => {
       if (finished) return;
-      const wallNow = performance.now();
-      const wallGap = lastWallMs > 0 ? Math.max(0, (wallNow - lastWallMs) / 1e3) : dtSeconds;
-      lastWallMs = wallNow;
-      const wallDt = Math.max(dtSeconds, wallGap);
+      const wallDt = missionClock.advance(dtSeconds);
       const result = trial.step(flightInputFrom(context.input.actions()), dtSeconds, wallDt);
       const state = trial.state;
       context.entities.update(plane, {

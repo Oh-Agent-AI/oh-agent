@@ -3,7 +3,7 @@
   "kind": "builtin-games-registry",
   "generatedBy": "scripts/build-builtin-games-registry.mjs",
   "digestFormat": "city-sdk canonical sha256 (packages/city-game-sdk/scripts/buildArtifact.ts: canonicalJson + sha256:<hex>)",
-  "registryDigest": "sha256:70c768d7322d0b8c2dd4d4de6373dae5752882fcaccee1a342d752452e96fe97",
+  "registryDigest": "sha256:bee9f86e98a58490f4e138ad0e54ef1fbd1caa81c63bf1c0d1eb430ff80c5e44",
   "entries": [
     {
       "gameId": "community.hello-city",
@@ -345,18 +345,18 @@
           ]
         }
       },
-      "buildId": "e0743982b39e1944ff0ab280a67095c80e353cf6902e388a456c4d5db6fceabc",
-      "bundlePath": "games/miami-flight/dist/e0743982b39e1944ff0ab280a67095c80e353cf6902e388a456c4d5db6fceabc/game.js",
-      "bundleDigest": "sha256:afdd4b2d054b3c37e21eb3c69c90e7e3786b9338ea3ae211d9cfc08ffa06530c",
-      "sourceMapDigest": "sha256:a5274ae3ae426d298bfb1dd3c99d6c39eb0e13513f7c9aba05f87e71b84306e1",
+      "buildId": "608e824cade6eac27f75449c78a9a0d5c1fe9c9c73d98ca9d5147953613f2318",
+      "bundlePath": "games/miami-flight/dist/608e824cade6eac27f75449c78a9a0d5c1fe9c9c73d98ca9d5147953613f2318/game.js",
+      "bundleDigest": "sha256:61dbac28d7bb40988e7d10db7596e0efbda8b39faa7c5a4b134cc4779e8d41c9",
+      "sourceMapDigest": "sha256:310cadcca0c94ca72347d430db858f149610388a14e8644520a4f1107cb91225",
       "manifestDigest": "sha256:6d93e02603247bd97bf063e7711c10eda70abcd563995e9148abdca69ac9f601",
-      "contentDigest": "sha256:e0fb9b8cd9724b5522480ebf73fe9a1b0c14a663e6fae76ddcf55545003e04c8",
+      "contentDigest": "sha256:295d7997a84255f11401aafe758c2716d4a52fab7e65e684c81d43d51c5dd417",
       "assetDigests": {
         "assets/plane.glb": "sha256:fb4ea39210de850e3d0efe607a12363ffe5020ecffd507471a9a87965e5939ab",
         "assets/ring.glb": "sha256:3f42ed49806acd27580b79206e02cbd304b431bed865f00cad80c941a313987e"
       },
-      "byteLength": 48276,
-      "sourceRevision": "sha256:e03868df4c166a1acab3c5db01293ac0100beca1ad7911bee28215008bc6d5a2",
+      "byteLength": 48818,
+      "sourceRevision": "sha256:08cef67baa0dea34eee6e138701b0e08a6f40281c329881b69d610d7f11ed73b",
       "sdkVersion": "0.1.0",
       "toolchainVersion": "esbuild@0.25.12;typescript@7.0.2;target=es2022;format=esm;platform=browser",
       "sealed": true,
