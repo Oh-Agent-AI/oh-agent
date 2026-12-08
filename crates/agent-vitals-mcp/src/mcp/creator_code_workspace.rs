@@ -1528,12 +1528,35 @@ fn rewrite_manifest(directory: &Path, game_id: &str, title: &str, template_game_
     // The bundle's defineGame() id must equal the manifest gameId; the host
     // rejects a mismatch (game_entry_invalid). The literal to replace is the
     // template's own gameId (PR12: per-template, no longer a hardcoded
-    // hello-city string); rewriting it here is P0-appropriate.
-    let entry = directory.join("src").join("index.ts");
-    if let Ok(source) = std::fs::read_to_string(&entry) {
+    // hello-city string). Every source file is rewritten, not only
+    // src/index.ts: an entry export defined in another module (miami-flight's
+    // `flightRun` in src/run.ts) otherwise keeps the template id and the
+    // formal Runner refuses it (F35, "The launch identity or grant is invalid.").
+    let mut visited = 0usize;
+    rewrite_source_ids(&directory.join("src"), template_game_id, game_id, &mut visited)
+}
+
+fn rewrite_source_ids(dir: &Path, template_game_id: &str, game_id: &str, visited: &mut usize) -> Result<(), ToolError> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Ok(()) };
+    for entry in entries.flatten() {
+        if *visited >= MAX_FILES {
+            return Err(ToolError::new("data_unavailable", "The template exceeds the bounded file count."));
+        }
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_dir() {
+            rewrite_source_ids(&path, template_game_id, game_id, visited)?;
+            continue;
+        }
+        if !kind.is_file() { continue; }
+        *visited += 1;
+        let is_source = path.extension().and_then(|ext| ext.to_str())
+            .is_some_and(|ext| matches!(ext, "ts" | "tsx" | "mts" | "js" | "mjs"));
+        if !is_source { continue; }
+        let Ok(source) = std::fs::read_to_string(&path) else { continue };
         let rewritten = source.replace(template_game_id, game_id);
         if rewritten != source {
-            std::fs::write(&entry, rewritten)
+            std::fs::write(&path, rewritten)
                 .map_err(|_| ToolError::new("storage_unavailable", "Cannot write the workspace entry."))?;
         }
     }
@@ -2076,6 +2099,22 @@ mod tests {
             let template_game_id = read_template_game_id(&dev_repo_root().join("games").join(template)).unwrap();
             assert!(!source.contains(&format!("\"{template_game_id}\"")), "template gameId literal must be rewritten");
             assert!(source.contains(&format!("\"{new_game_id}\"")), "entry source must carry the new gameId");
+            // F35：任何源文件（不止 index.ts）都不得残留模板 gameId 字面量，
+            // 否则另一模块里的入口导出（miami-flight 的 flightRun）会被 Runner 拒绝。
+            let mut stack = vec![directory.join("src")];
+            while let Some(dir) = stack.pop() {
+                for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+                    let path = entry.path();
+                    if path.is_dir() { stack.push(path); continue; }
+                    let text = std::fs::read_to_string(&path).unwrap_or_default();
+                    assert!(!text.contains(&format!("\"{template_game_id}\"")),
+                        "{template}: {} still carries the template gameId", path.display());
+                }
+            }
+            if template == "miami-flight" {
+                let run = std::fs::read_to_string(directory.join("src/run.ts")).unwrap();
+                assert!(run.contains(&format!("id: \"{new_game_id}\"")), "flightRun must carry the new gameId");
+            }
             assert!(!directory.join("template.json").exists(), "the catalog fragment is metadata, not workspace content");
             let receipt: Value = serde_json::from_slice(&std::fs::read(home.join("state/creator/code-games/operations").join(format!("{operation_id}.json"))).unwrap()).unwrap();
             assert_eq!(receipt["template"], template);
