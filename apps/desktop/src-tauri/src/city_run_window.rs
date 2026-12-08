@@ -268,13 +268,22 @@ pub(crate) fn handle_run_request(registry: &CityRunRegistry, home: &Path, window
         "plugin_message" => {
             let message = request.get("args").and_then(|args| args.get("message")).cloned().ok_or("run_request_invalid")?;
             match message.get("type").and_then(Value::as_str) {
-                // 有界技术状态只进宿主日志，不新增持久化状态（RUN-01 SPEC §5.3）。
+                // 有界技术状态只进宿主日志（RUN-01 SPEC §5.3）；F37 起唯一的持久化是
+                // 胜负结局（city_game_run_outcomes，首个判定为准）。
                 Some("code-game.state") => {
                     let state = message.get("state").cloned().unwrap_or_else(|| json!({}));
                     let status = state.get("status").and_then(Value::as_str).unwrap_or_default();
                     let reason: String = state.get("reason").and_then(Value::as_str).unwrap_or_default()
                         .chars().take(120).collect();
                     agent_vitals_runtime::logging::log_info("city_run", &format!("state run={run_id} status={status} reason={reason}"));
+                    // F37：游戏交出的胜负 → app.log 判定行 + city_game_run_outcomes。
+                    let outcome = state.get("outcome").and_then(Value::as_str).unwrap_or_default();
+                    if let Some(result) = crate::city_runtime::classify_run_result(outcome, &reason) {
+                        let recorded = crate::city_runtime::record_run_outcome(home, &run_id, outcome, &reason);
+                        agent_vitals_runtime::logging::log_info("city_run", &format!(
+                            "decision run={run_id} result={result} outcome={outcome} reason={reason} recorded={}",
+                            match recorded { Ok(true) => "yes", Ok(false) => "duplicate", Err(code) => code }));
+                    }
                     if matches!(status, "finished" | "error") { registry.release(&run_id); }
                     Ok(json!({"ok":true}))
                 }
@@ -613,6 +622,50 @@ mod tests {
         let malformed = handle_run_request(&registry, &home, &label, &run_request(&run_id, "plugin_request",
             json!({"request":{"requestId":"b","method":"city.game.run.bytes","payload":{"path":"game.js"}}}))).unwrap();
         assert_eq!(malformed["error"]["code"], "game_argument_invalid");
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    /// F37：Runner 交出的胜负 → city_game_run_outcomes（首个判定为准，幂等）；
+    /// 无胜负的停止不落库；判定规则区分 win / loss / timeout。
+    #[test]
+    fn runner_outcome_is_classified_recorded_once_and_released() {
+        let home = temp_home("city-run-outcome");
+        let build_id = write_build(&home, "community.runner-outcome", "1.0.0");
+        let city = create_install_city(&home, "Runner Outcome", "city-create");
+        let installation = install(&home, &build_id, &city, "outcome");
+        let now = now_ms();
+        let activated = activate_run(&home, &city, &installation, "city-instance", now);
+        let run_id = activated.run()["runId"].as_str().unwrap().to_owned();
+        let registry = CityRunRegistry::default();
+        registry.insert(run_id.clone(), activated, now);
+        let label = format!("city-run-{run_id}");
+        let state = |state: Value| run_request(&run_id, "plugin_message", json!({"message":{"type":"code-game.state","state":state}}));
+        let read = || {
+            let db = crate::creator_store::database(&home).unwrap();
+            rusqlite::OptionalExtension::optional(db.query_row("SELECT outcome,result,reason FROM city_game_run_outcomes WHERE run_id=?1", [&run_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)))).unwrap()
+        };
+        // 无胜负的停止：只写 state 日志，不落库、不释放。
+        handle_run_request(&registry, &home, &label, &state(json!({"status":"stopped","outcome":null,"reason":"page_hidden"}))).unwrap();
+        assert_eq!(read(), None);
+        assert!(registry.runs.lock().unwrap().contains_key(&run_id));
+        // 撞地坠毁 = loss；落库后释放 Run。
+        handle_run_request(&registry, &home, &label, &state(json!({"status":"finished","outcome":"failure","reason":"flight_trial_ground_crash"}))).unwrap();
+        assert_eq!(read(), Some(("failure".into(), "loss".into(), "flight_trial_ground_crash".into())));
+        assert!(!registry.runs.lock().unwrap().contains_key(&run_id));
+        // 重复判定不覆盖首个结局。
+        assert_eq!(crate::city_runtime::record_run_outcome(&home, &run_id, "success", "flight_trial_complete"), Ok(false));
+        assert_eq!(read().unwrap().1, "loss");
+        // 不存在的 Run / 非法 outcome 不落库。
+        assert_eq!(crate::city_runtime::record_run_outcome(&home, "game-run-none", "success", "x"), Ok(false));
+        assert_eq!(crate::city_runtime::record_run_outcome(&home, &run_id, "draw", "x"), Err("game_argument_invalid"));
+        use crate::city_runtime::classify_run_result as classify;
+        assert_eq!(classify("success", "flight_trial_complete"), Some("win"));
+        assert_eq!(classify("failure", "flight_trial_timeout"), Some("timeout"));
+        assert_eq!(classify("failure", "race.time-up"), Some("timeout"));
+        assert_eq!(classify("failure", "flight_trial_failed"), Some("loss"));
+        assert_eq!(classify("failure", "timeoutish"), Some("loss"));
+        assert_eq!(classify("", "flight_trial_timeout"), None);
         std::fs::remove_dir_all(home).ok();
     }
 

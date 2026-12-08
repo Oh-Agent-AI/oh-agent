@@ -20,6 +20,11 @@
 .city-run-status strong { display: block; margin-bottom: 8px; font-size: 15px; }
 .city-run-status p { margin: 0 0 8px; font-size: 13px; color: #b8c8ea; word-break: break-all; }
 .city-run-status code { font-size: 11px; color: #8fa3c8; }
+.city-run-status.is-outcome-win { border-color: rgba(120, 220, 160, 0.55); }
+.city-run-status.is-outcome-win strong { color: #8ff0b4; font-size: 20px; }
+.city-run-status.is-outcome-loss, .city-run-status.is-outcome-timeout { border-color: rgba(255, 157, 157, 0.55); }
+.city-run-status.is-outcome-loss strong, .city-run-status.is-outcome-timeout strong { color: #ffb0a0; font-size: 20px; }
+.city-run-status p.city-run-reason { font-size: 11px; color: #8fa3c8; }
 .city-run-footer { position: absolute; left: 16px; right: 16px; bottom: 14px; display: flex; align-items: center; justify-content: space-between; z-index: 5; font-size: 12px; color: #8fa3c8; }
 .city-run-footer button { padding: 6px 16px; border-radius: 999px; border: 1px solid rgba(120, 150, 200, 0.4); background: rgba(15, 26, 48, 0.85); color: #e8eefc; cursor: pointer; }
 .city-run-footer button:hover { border-color: rgba(160, 190, 240, 0.7); }

@@ -36,6 +36,10 @@ export function RunnerApp() {
   }
   const source = boot.value.source;
   const alert = run.phase === "error" || run.phase === "revoked";
+  // F37：结束面板按判定显示 挑战成功 / 坠毁 · 挑战失败 / 时间到 · 挑战失败。
+  const finishedOutcome = run.phase === "finished" ? run.outcome : null;
+  const finishedTitle = finishedOutcome?.title ?? null;
+  const outcomeClass = finishedOutcome ? ` is-outcome-${finishedOutcome.kind}` : "";
   return <main className="city-run">
     <CityViewport
       seed={source.seed}
@@ -51,7 +55,7 @@ export function RunnerApp() {
         <p>CITY GAME · OFFICIAL RUN</p>
         <h1>{boot.value.gameId}</h1>
       </div>
-      <span className={`city-run-badge is-${run.phase}`}>{PHASE_TITLE[run.phase]}</span>
+      <span className={`city-run-badge is-${run.phase}`}>{finishedTitle ?? PHASE_TITLE[run.phase]}</span>
     </header>
     <aside className="city-run-permissions">
       <p>本次运行已授权的权限</p>
@@ -59,9 +63,10 @@ export function RunnerApp() {
     </aside>
     {run.hud && <aside className="city-run-hud" aria-label="游戏信息"><dl>{Object.entries(JSON.parse(run.hud) as Record<string, unknown>).map(([key, value]) =>
       <div key={key}><dt>{key}</dt><dd>{typeof value === "string" ? value : JSON.stringify(value)}</dd></div>)}</dl></aside>}
-    {run.phase !== "running" && <section className={`city-run-status is-${run.phase}`} role={alert ? "alert" : "status"} aria-live="polite">
-      <strong>{PHASE_TITLE[run.phase]}</strong>
+    {run.phase !== "running" && <section className={`city-run-status is-${run.phase}${outcomeClass}`} role={alert ? "alert" : "status"} aria-live="polite">
+      <strong>{finishedTitle ?? PHASE_TITLE[run.phase]}</strong>
       {run.message && <p>{run.message}</p>}
+      {finishedOutcome?.reason && <p className="city-run-reason">结束原因代码 <code>{finishedOutcome.reason}</code></p>}
       <code>Run {boot.value.runId}</code>
     </section>}
     <footer className="city-run-footer">

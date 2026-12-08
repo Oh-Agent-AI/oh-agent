@@ -18,6 +18,7 @@ import { resolveEntryExport, startCodeGameRunV2, validateRunBootPairing } from "
 import type { CodeRunBoot } from "./boot";
 import { createRunStatusPoller } from "./runStatusPoller";
 import { createRunnerKeyboard } from "./runnerKeyboard";
+import { describeRunOutcome, type RunOutcomeView } from "./runOutcome";
 
 export type CodeGameRunPhase = "claiming" | "preparing" | "starting" | "running" | "finished" | "revoked" | "error";
 
@@ -42,6 +43,7 @@ export function useCodeGameRun(options: Readonly<{
   const [message, setMessage] = useState<string | null>(null);
   const [granted, setGranted] = useState<readonly string[]>([]);
   const [hud, setHud] = useState<string | null>(null);
+  const [outcome, setOutcome] = useState<RunOutcomeView | null>(null);
   const runRef = useRef<import("../game/codeGameHost/codeGameSessionV2").CodeGameRunV2<Object3D> | null>(null);
   const stoppedRef = useRef(false);
 
@@ -93,9 +95,12 @@ export function useCodeGameRun(options: Readonly<{
         const run = await startCodeGameRunV2({
           definition, manifest, claim, engine: engineRef.current!, coordinator,
           seed: options.seed, cityId: claim.run.cityId, cityRevision: claim.run.cityRevision, assetBytes,
-          onStop: ({ reason }) => {
+          onStop: ({ reason, telemetry }) => {
             if (!active) return;
-            finish("finished", reason === "game_finished" ? null : reason);
+            // F37：区分胜利 / 失败（坠毁）/ 超时；原始 reason 只作次要细节。
+            const view = describeRunOutcome({ outcome: telemetry.outcome ?? null, reason });
+            setOutcome(view);
+            finish("finished", view.detail);
           },
         });
         if (!active || stoppedRef.current) { void run.stop("superseded"); return; }
@@ -165,5 +170,5 @@ export function useCodeGameRun(options: Readonly<{
     return () => window.clearInterval(timer);
   }, [phase, granted]);
 
-  return { phase, message, granted, hud };
+  return { phase, message, granted, hud, outcome };
 }

@@ -165,7 +165,14 @@ export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<Cod
         // F23：Runner 帧率/时钟比经窄面 plugin_message 进宿主 app.log（city_run timing）。
         onTiming: (sample) => { void publish("code-game.timing", { timing: sample }).catch(() => undefined); },
         onStop: (event) => {
-          void stopRunnerRun();
+          // F37：先停 Host Run，再经窄面 code-game.state 交出胜负判定（Host 写
+          // app.log 判定行并落库 city_game_run_outcomes）。
+          const outcome = event.telemetry.outcome ?? null;
+          void stopRunnerRun().finally(() => {
+            void publish("code-game.state", {
+              state: { status: outcome ? "finished" : "stopped", outcome, reason: event.reason.slice(0, 120) },
+            }).catch(() => undefined);
+          });
           input.onStop(event);
         },
       });
