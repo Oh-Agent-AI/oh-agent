@@ -365,6 +365,21 @@ impl Drop for ActivatedInstalledRun {
     }
 }
 
+fn log_launch_decision(binding: &InstalledRunBinding, outcome: &str, reason: &str) {
+    #[cfg(not(test))]
+    {
+        agent_vitals_runtime::logging::log_info(
+            "city_run",
+            &format!(
+                "decision launch installation={} game={} city={} outcome={} reason={}",
+                binding.installation_id, binding.game_id, binding.city_id, outcome, reason
+            ),
+        );
+    }
+    #[cfg(test)]
+    let _ = (binding, outcome, reason);
+}
+
 impl PreparedInstalledRun {
     fn requested_permissions(&self) -> Result<Vec<String>, &'static str> {
         crate::city_game_install::requested_permissions(&self.sealed.manifest)
@@ -378,7 +393,10 @@ impl PreparedInstalledRun {
     pub(crate) async fn confirm_in_city(self, webview: &tauri::Webview) -> Result<ApprovedInstalledRun, &'static str> {
         use tauri::Manager;
         if webview.label() != self.city_instance { return Err("game_run_mismatch"); }
-        if now_ms() >= self.deadline_ms { return Err("game_launch_expired"); }
+        if now_ms() >= self.deadline_ms {
+            log_launch_decision(&self.binding, "expired", "game_launch_expired");
+            return Err("game_launch_expired");
+        }
         let permissions = self.requested_permissions()?;
         let permission_text = if permissions.is_empty() { "No game permissions requested.".to_owned() }
             else { permissions.iter().map(|permission| crate::run_confirm_dialog::permission_line(permission)).collect::<Vec<_>>().join("\n") };
@@ -386,10 +404,21 @@ impl PreparedInstalledRun {
         let description = format!("Game: {}\nEntry: {} ({})\nCity: {}\nCity revision: {}\nBuild: {}\n\nAllow these permissions for this launch?\n{}",
             binding.game_id, binding.entry.id, binding.entry.presentation, binding.city_id, binding.city_revision, binding.build_id, permission_text);
         let remaining_ms = self.deadline_ms.saturating_sub(now_ms());
-        crate::run_confirm_dialog::confirm(&webview.window(), "Run installed City game", &description, remaining_ms)
-            .await.into_result()?;
-        if webview.app_handle().get_webview(&self.city_instance).is_none() { return Err("game_run_mismatch"); }
-        if now_ms() >= self.deadline_ms { return Err("game_launch_expired"); }
+        let outcome = crate::run_confirm_dialog::confirm(&webview.window(), "Run installed City game", &description, remaining_ms).await;
+        // F25：每轮启动确认只记一条 INFO，便于 A2 用日志证明 Yes/No/过期/关闭。
+        if let Err(code) = outcome.into_result() {
+            log_launch_decision(binding, outcome.decision_label(), code);
+            return Err(code);
+        }
+        log_launch_decision(binding, outcome.decision_label(), "ok");
+        if webview.app_handle().get_webview(&self.city_instance).is_none() {
+            log_launch_decision(binding, "closed", "game_run_mismatch");
+            return Err("game_run_mismatch");
+        }
+        if now_ms() >= self.deadline_ms {
+            log_launch_decision(binding, "expired", "game_launch_expired");
+            return Err("game_launch_expired");
+        }
         Ok(ApprovedInstalledRun { prepared: self, permissions })
     }
 

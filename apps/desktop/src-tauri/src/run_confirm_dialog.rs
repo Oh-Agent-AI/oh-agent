@@ -21,14 +21,27 @@ pub(crate) enum RunConfirmOutcome {
     TimedOut,
     /// 无法显示确认框（后端缺失或窗口不可用）——不是用户拒绝。
     Unavailable,
+    /// 父窗口销毁或通道断开，用户未作答（关掉了 City）。
+    Closed,
 }
 
 impl RunConfirmOutcome {
+    /// F25：写入 app.log 的决策标签（authorized/declined/expired/unavailable/closed）。
+    pub(crate) fn decision_label(self) -> &'static str {
+        match self {
+            Self::Yes => "authorized",
+            Self::No => "declined",
+            Self::TimedOut => "expired",
+            Self::Unavailable => "unavailable",
+            Self::Closed => "closed",
+        }
+    }
+
     /// 映射到 launch 的原因码；Yes 返回 Ok。
     pub(crate) fn into_result(self) -> Result<(), &'static str> {
         match self {
             Self::Yes => Ok(()),
-            Self::No => Err("game_run_authorization_required"),
+            Self::No | Self::Closed => Err("game_run_authorization_required"),
             Self::TimedOut => Err("game_launch_expired"),
             Self::Unavailable => Err("game_confirm_unavailable"),
         }
@@ -79,7 +92,7 @@ pub(crate) async fn confirm(window: &tauri::Window, title: &str, description: &s
     });
     if scheduled.is_err() { return RunConfirmOutcome::Unavailable; }
     // 对话框随父窗口销毁而未作答：按 No 处理（用户关掉了 City）。
-    receiver.await.unwrap_or(RunConfirmOutcome::No)
+    receiver.await.unwrap_or(RunConfirmOutcome::Closed)
 }
 
 /// 非 Linux：rfd 原生消息框（set_parent 生效）。行为保持 1122e4ba 以来的
@@ -116,8 +129,18 @@ mod tests {
     fn only_yes_launches_and_a_missing_dialog_is_not_a_refusal() {
         assert_eq!(RunConfirmOutcome::Yes.into_result(), Ok(()));
         assert_eq!(RunConfirmOutcome::No.into_result(), Err("game_run_authorization_required"));
+        assert_eq!(RunConfirmOutcome::Closed.into_result(), Err("game_run_authorization_required"));
         assert_eq!(RunConfirmOutcome::TimedOut.into_result(), Err("game_launch_expired"));
         assert_eq!(RunConfirmOutcome::Unavailable.into_result(), Err("game_confirm_unavailable"));
+    }
+
+    #[test]
+    fn decision_labels_cover_every_confirm_outcome() {
+        assert_eq!(RunConfirmOutcome::Yes.decision_label(), "authorized");
+        assert_eq!(RunConfirmOutcome::No.decision_label(), "declined");
+        assert_eq!(RunConfirmOutcome::TimedOut.decision_label(), "expired");
+        assert_eq!(RunConfirmOutcome::Unavailable.decision_label(), "unavailable");
+        assert_eq!(RunConfirmOutcome::Closed.decision_label(), "closed");
     }
 
     #[test]
