@@ -20,3 +20,31 @@ export function assertCityPlanPlayable(seed: unknown, profile: unknown): void {
     throw new Error("planning_outcome_failed");
   }
 }
+
+/** Host busy budget for the synchronous tier-1 plan. plugin_host holds the 5s pulse for
+ * `busyMs` (capped at 15s on both sides); the pulse check itself is unchanged. */
+export const CITY_PLAN_PRECHECK_BUSY_MS = 15_000;
+
+export type CityPlanPreflightHooks = Readonly<{
+  noteBusy?: (budgetMs: number) => Promise<void>;
+  yieldTick?: () => Promise<void>;
+  assertPlayable?: (seed: unknown, profile: unknown) => void;
+}>;
+
+const hostNoteBusy = async (budgetMs: number) => {
+  const host = await import("@agent-vitals/app-sdk/ui-host");
+  await host.noteBusy(budgetMs);
+};
+const nextMacrotask = () => new Promise<void>(resolve => { setTimeout(resolve, 0); });
+
+/** F22: `assertCityPlanPlayable` blocks the WebView main thread for seconds (cold ~5-6s), longer
+ * than plugin_host's 5s heartbeat window, so the host failed the Studio instance with
+ * `plugin_unresponsive` before `draft.create` was even sent. Declare the busy stretch first, await
+ * the host's acknowledgement, then yield one macrotask so nothing else is mid-flight, and only then
+ * block. Every caller must use this, never `assertCityPlanPlayable` directly. Telling the host is
+ * best-effort: a failure there must not change the preflight verdict. */
+export async function preflightCityPlanPlayable(seed: unknown, profile: unknown, hooks: CityPlanPreflightHooks = {}): Promise<void> {
+  try { await (hooks.noteBusy ?? hostNoteBusy)(CITY_PLAN_PRECHECK_BUSY_MS); } catch { /* host pulse is best-effort */ }
+  await (hooks.yieldTick ?? nextMacrotask)();
+  (hooks.assertPlayable ?? assertCityPlanPlayable)(seed, profile);
+}

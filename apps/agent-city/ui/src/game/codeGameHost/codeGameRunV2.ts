@@ -17,6 +17,7 @@ import { createCitySnapshotV4 } from "./citySnapshot";
 import { createThreeCodeGameRender } from "./threeRenderPort";
 import type { CityEngine } from "../../engine/CityEngine";
 import type { CityActivityCoordinator } from "../activity/CityActivityCoordinator";
+import { publish } from "../../host";
 import { stopRunnerRun, type CityGameRunClaimV1 } from "./cityRuntimeCalls";
 
 export type CodeGameRunStartV2 = Readonly<{
@@ -56,9 +57,23 @@ export function validateRunBootPairing(boot: Readonly<{ runId: string; cityId: s
     && claim.contentDigest === run.contentDigest;
 }
 
+/**
+ * 从冻结 bundle 的模块命名空间里取 Host 绑定的入口导出（F20，RUN-01 Linux 真机
+ * 验收）。正式入口可以是具名导出（Flight 的 `flight-run` → `flightRun`）；只认
+ * claim 里的 `entryExport`，绝不回退到 default——回退会把 preview 壳冒充正式入口。
+ */
+export function resolveEntryExport(namespace: unknown, entryExport: string): unknown {
+  if (!namespace || typeof namespace !== "object") throw new Error("game_entry_invalid");
+  if (!/^(?:default|[A-Za-z_$][A-Za-z0-9_$]*)$/.test(entryExport)
+    || !Object.prototype.hasOwnProperty.call(namespace, entryExport)) throw new Error("game_entry_invalid");
+  const definition = (namespace as Record<string, unknown>)[entryExport];
+  if (definition === undefined || definition === null) throw new Error("game_entry_invalid");
+  return definition;
+}
+
 export function selectAuthorizedEntry(manifest: CodeGameManifestV2, run: CityGameRunClaimV1["run"]) {
   return manifest.entries.find((candidate) => candidate.id === run.entry
-    && candidate.export === run.entryExport && candidate.export === "default"
+    && candidate.export === run.entryExport
     && candidate.presentation.includes(run.presentation as "exclusive" | "overlay"));
 }
 
@@ -68,7 +83,7 @@ export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<Cod
     || input.cityRevision !== input.claim.run.cityRevision) throw new Error("game_run_authorization_required");
   const definition = defineGameV2(input.definition as Parameters<typeof defineGameV2>[0]);
   const entry = selectAuthorizedEntry(input.manifest, input.claim.run);
-  if (!entry) throw new Error("The Code Game does not expose a default export for its default presentation.");
+  if (!entry) throw new Error("game_entry_invalid");
   const view = input.engine.getCitySdkLayoutView();
   const layout = input.engine.currentLayout;
   if (!view || !layout) throw new Error("City layout is not ready.");
@@ -147,8 +162,17 @@ export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<Cod
           assetBytes: input.assetBytes,
         }),
         nowMs: () => performance.now(),
+        // F23：Runner 帧率/时钟比经窄面 plugin_message 进宿主 app.log（city_run timing）。
+        onTiming: (sample) => { void publish("code-game.timing", { timing: sample }).catch(() => undefined); },
         onStop: (event) => {
-          void stopRunnerRun();
+          // F37：先停 Host Run，再经窄面 code-game.state 交出胜负判定（Host 写
+          // app.log 判定行并落库 city_game_run_outcomes）。
+          const outcome = event.telemetry.outcome ?? null;
+          void stopRunnerRun().finally(() => {
+            void publish("code-game.state", {
+              state: { status: outcome ? "finished" : "stopped", outcome, reason: event.reason.slice(0, 120) },
+            }).catch(() => undefined);
+          });
           input.onStop(event);
         },
       });

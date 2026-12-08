@@ -926,6 +926,12 @@ var RaceMission = class {
     }
     return events;
   }
+  /** 坠地/撞地失败：与超时同一结算路径，只结算一次。 */
+  failCrash() {
+    if (this.status !== "racing") return [];
+    this.settle(false, this.elapsedMs);
+    return [{ type: "failed", result: this.result }];
+  }
   /** 提前放弃（退出/错误面板）：不结算成功成绩。 */
   abort() {
     if (this.status === "countdown" || this.status === "racing") this.status = "failed";
@@ -1039,12 +1045,14 @@ function createFlightTrial(options) {
     outcome = nextOutcome;
     reason = nextReason;
   };
-  const step = (input, dtSeconds) => {
+  const groundHitY = params.planeRadius * 0.5;
+  const step = (input, dtSeconds, wallDtSeconds) => {
     if (settled) return { outcome, reason, events: [] };
     const dt = Number.isFinite(dtSeconds) && dtSeconds > 0 ? dtSeconds : 1 / 60;
+    const wallDt = wallDtSeconds === void 0 ? dt : Number.isFinite(wallDtSeconds) && wallDtSeconds >= 0 ? wallDtSeconds : dt;
     const missionState = mission.snapshot();
     if (missionState.status === "countdown") {
-      const events2 = mission.tickCountdown(dt * 1e3);
+      const events2 = mission.tickCountdown(wallDt * 1e3);
       if (events2.some((event) => event.type === "countdown-done")) {
       }
       return { outcome: null, reason: "", events: events2 };
@@ -1056,10 +1064,15 @@ function createFlightTrial(options) {
     }
     const previous = state;
     state = stepFlight(state, input, dt, params);
+    if (state.y <= groundHitY) {
+      const events2 = mission.failCrash();
+      settle("failure", "flight_trial_ground_crash");
+      return { outcome, reason, events: events2 };
+    }
     const events = mission.step(
       { x: previous.x, y: previous.y, z: previous.z },
       { x: state.x, y: state.y, z: state.z },
-      dt * 1e3
+      wallDt * 1e3
     );
     if (events.some((event) => event.type === "finished")) settle("success", "flight_trial_complete");
     else if (events.some((event) => event.type === "failed")) {
@@ -1093,6 +1106,26 @@ function flightHud(trial) {
     remainingSeconds: Math.ceil(snapshot.remainingMs / 1e3),
     countdownSeconds: Math.ceil(snapshot.countdownMs / 1e3),
     hint: snapshot.status === "countdown" ? "countdown" : snapshot.status === "finished" ? "flight complete" : snapshot.status === "failed" ? "flight failed" : "W/S throttle, A/D turn, Up/Down climb"
+  };
+}
+
+// src/missionClock.ts
+function createMissionClock(nowMs) {
+  let startMs = null;
+  let gameSeconds = 0;
+  let creditedSeconds = 0;
+  return {
+    advance(dtSeconds) {
+      const step = Number.isFinite(dtSeconds) && dtSeconds > 0 ? dtSeconds : 0;
+      const now = nowMs();
+      if (startMs === null) startMs = now - step * 1e3;
+      gameSeconds += step;
+      const wallSeconds = Number.isFinite(now) ? Math.max(0, (now - startMs) / 1e3) : 0;
+      const target = Math.max(gameSeconds, wallSeconds);
+      const delta = Math.max(0, target - creditedSeconds);
+      creditedSeconds = Math.max(creditedSeconds, target);
+      return delta;
+    }
   };
 }
 
@@ -1133,9 +1166,11 @@ var flightRun = defineGameV2({
     }
     context.ui.setHud(flightHud(trial));
     let finished = false;
+    const missionClock = createMissionClock(() => performance.now());
     context.onFixedUpdate((dtSeconds) => {
       if (finished) return;
-      const result = trial.step(flightInputFrom(context.input.actions()), dtSeconds);
+      const wallDt = missionClock.advance(dtSeconds);
+      const result = trial.step(flightInputFrom(context.input.actions()), dtSeconds, wallDt);
       const state = trial.state;
       context.entities.update(plane, {
         position: [state.x, state.y, state.z],

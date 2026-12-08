@@ -20,7 +20,7 @@ function errorText(raw: string): string {
   return raw;
 }
 
-export function InstalledGamesShelf(props: Readonly<{ onClose: () => void }>) {
+export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFormalRunner?: (runId: string) => void }>) {
   const [rows, setRows] = useState<readonly CityGameInstallRowV1[] | null>(null);
   const [presets, setPresets] = useState<readonly CityGamePresetRowV1[] | null>(null);
   const [cities, setCities] = useState<readonly CityGameCityRowV1[]>([]);
@@ -57,7 +57,8 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void }>) {
       expectedCityRevision: row.installedCityRevision,
       entry: entry.id,
       presentation: "exclusive",
-    }).catch((reason) => setError(errorText(reason instanceof Error ? reason.message : String(reason))))
+    }).then((summary) => { props.onFormalRunner?.(summary.runId); })
+      .catch((reason) => setError(errorText(reason instanceof Error ? reason.message : String(reason))))
       .finally(() => setBusyId(null));
   };
 

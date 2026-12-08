@@ -7,14 +7,16 @@
  * every fixed tick. The host's render port follows the first spawned entity,
  * so the plane is what the player sees; gates are plain `model/glb` entities.
  *
- * The slice is honest about its limits: there is no obstacle collision or
- * cinematic camera yet, and the gate art is a placeholder torus. A later slice
- * can swap `buildTrialCourse` for the obstacle-aware course generator without
- * changing this entry's lifecycle contract.
+ * The slice is honest about its limits: there is no building-obstacle collision or
+ * cinematic camera yet, and the gate art is a placeholder torus. Ground hits fail
+ * the run; mission countdown/timeout advance on wall clock. A later slice can swap
+ * `buildTrialCourse` for the obstacle-aware course generator without changing this
+ * entry's lifecycle contract.
  */
 import { defineGameV2 } from "@oh-agent/city-game-sdk";
 import type { FlightInputState } from "./types";
 import { createFlightTrial, flightHud } from "./trial";
+import { createMissionClock } from "./missionClock";
 
 const down = (actions: Readonly<Record<string, number | boolean>>, key: string): boolean => actions[key] === true;
 
@@ -63,9 +65,13 @@ export const flightRun = defineGameV2({
 
     context.ui.setHud(flightHud(trial));
     let finished = false;
+    const missionClock = createMissionClock(() => performance.now());
     context.onFixedUpdate((dtSeconds) => {
       if (finished) return;
-      const result = trial.step(flightInputFrom(context.input.actions()), dtSeconds);
+      // Slow frames run several fixed steps back-to-back; the mission clock
+      // credits each frame's wall gap once (F23) and never lags the fixed step.
+      const wallDt = missionClock.advance(dtSeconds);
+      const result = trial.step(flightInputFrom(context.input.actions()), dtSeconds, wallDt);
       const state = trial.state;
       context.entities.update(plane, {
         position: [state.x, state.y, state.z],

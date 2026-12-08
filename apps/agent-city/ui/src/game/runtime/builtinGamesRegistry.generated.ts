@@ -7,7 +7,7 @@ export const BUILTIN_GAME_REGISTRY_JSON = {
   "kind": "builtin-games-registry",
   "generatedBy": "scripts/build-builtin-games-registry.mjs",
   "digestFormat": "city-sdk canonical sha256 (packages/city-game-sdk/scripts/buildArtifact.ts: canonicalJson + sha256:<hex>)",
-  "registryDigest": "sha256:a62f089d4825ff89c6a41af80b512ee856038083f9a1e60431f394b341728e85",
+  "registryDigest": "sha256:d9cddd6e01c828e7113e79c7ae3231978306226b9d4355b2b967080d25816dcb",
   "entries": [
     {
       "gameId": "community.hello-city",
@@ -322,8 +322,7 @@ export const BUILTIN_GAME_REGISTRY_JSON = {
           "world.read",
           "entities.write.owned",
           "input.read",
-          "ui.hud",
-          "storage.game"
+          "ui.hud"
         ],
         "presentation": {
           "default": "exclusive",
@@ -350,18 +349,18 @@ export const BUILTIN_GAME_REGISTRY_JSON = {
           ]
         }
       },
-      "buildId": "59498598d914ec1c53fae7b626df106ce21450cdbaad0a948570eb701625c673",
-      "bundlePath": "games/miami-flight/dist/59498598d914ec1c53fae7b626df106ce21450cdbaad0a948570eb701625c673/game.js",
-      "bundleDigest": "sha256:667bb8dd11ed9d789c7857d4d3da7cf3cf1bbaf3911f0e94edf4cc65057999f1",
-      "sourceMapDigest": "sha256:9fa01ca48b8d80e1a95e4f30b6f5a95c460660a5ce4312ad9ca64d83b29ec1ef",
-      "manifestDigest": "sha256:afc722783e62b3dc2667369009e46ab9396f4d56de922717c63b08f6953c5ce5",
-      "contentDigest": "sha256:cbaaa5e48d445f049e6af5ea1c76665819dcc4d5028c05212ecf3e405a553bc3",
+      "buildId": "710fd1890999a8534727370be0edd3be3a66b062fc4be357dbdd9853b9550b6a",
+      "bundlePath": "games/miami-flight/dist/710fd1890999a8534727370be0edd3be3a66b062fc4be357dbdd9853b9550b6a/game.js",
+      "bundleDigest": "sha256:922041f10f3840b022e03dbe824e7e4de45eadd9f53f9a774dd116439556a37f",
+      "sourceMapDigest": "sha256:86f4d40248246c429c4dbf092c7f2d2b4f3ee7159f05052eec501342550e5829",
+      "manifestDigest": "sha256:6d93e02603247bd97bf063e7711c10eda70abcd563995e9148abdca69ac9f601",
+      "contentDigest": "sha256:228676c600d82f4099e19c68161030180272bb041d50f3683862b0d79455fcc6",
       "assetDigests": {
         "assets/plane.glb": "sha256:fb4ea39210de850e3d0efe607a12363ffe5020ecffd507471a9a87965e5939ab",
         "assets/ring.glb": "sha256:3f42ed49806acd27580b79206e02cbd304b431bed865f00cad80c941a313987e"
       },
-      "byteLength": 47409,
-      "sourceRevision": "sha256:f26d03b246105a5ddf7c03c747cd10897a3c809e9bab1208fff2b8f15d21b351",
+      "byteLength": 48819,
+      "sourceRevision": "sha256:71c112e9632205cf1b59f73afa3153052c5d5c6305ed6a042cf7e2b669409693",
       "sdkVersion": "0.1.0",
       "toolchainVersion": "esbuild@0.25.12;typescript@7.0.2;target=es2022;format=esm;platform=browser",
       "sealed": true,

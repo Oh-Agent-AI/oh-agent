@@ -69,6 +69,29 @@ test("only the claimed entry and presentation can be selected", async () => {
   assert.equal(selectAuthorizedEntry(manifest.value, { ...run, entryExport: "other" }), undefined);
 });
 
+test("F20: a formal named-export entry is selected and resolved without falling back to default", async () => {
+  const { selectAuthorizedEntry, resolveEntryExport } = await import("../src/game/codeGameHost/codeGameRunV2");
+  const { validateCodeGameManifestV2 } = await import("@oh-agent/city-game-sdk/protocol");
+  const manifest = validateCodeGameManifestV2({ schemaVersion: 2, kind: "code-game", gameId: "game.test", displayName: "Test", version: "1.0.0", entry: "src/index.ts",
+    sdk: { name: "@oh-agent/city-game-sdk", apiMajor: 2 }, citySdk: { name: "@oh-agent/city-sdk", schemaMajor: 2 },
+    world: { requiredCapabilities: [], binding: "capability-based" }, render: { compatibleProfiles: [] },
+    presentation: { supported: ["exclusive"], default: "exclusive" }, permissions: ["ui.hud"],
+    entries: [{ id: "flight-preview", export: "default", presentation: ["exclusive"] }, { id: "flight-run", export: "flightRun", presentation: ["exclusive"] }],
+    limits: { maxEntities: 1, maxProjectiles: 0 }, assets: [] });
+  assert.ok(manifest.ok, manifest.ok ? "" : JSON.stringify(manifest.diagnostics));
+  const run = { ...VALID_CLAIM().run, entry: "flight-run", entryExport: "flightRun" };
+  assert.equal(selectAuthorizedEntry(manifest.value, run)?.id, "flight-run");
+  assert.equal(selectAuthorizedEntry(manifest.value, { ...run, entryExport: "default" }), undefined);
+  const formal = { id: "formal" };
+  const preview = { id: "preview" };
+  assert.equal(resolveEntryExport({ default: preview, flightRun: formal }, "flightRun"), formal);
+  assert.equal(resolveEntryExport({ default: preview, flightRun: formal }, "default"), preview);
+  assert.throws(() => resolveEntryExport({ default: preview }, "flightRun"), /game_entry_invalid/, "never falls back to default");
+  assert.throws(() => resolveEntryExport({ default: preview }, "__proto__"), /game_entry_invalid/);
+  assert.throws(() => resolveEntryExport({ default: preview }, "toString"), /game_entry_invalid/);
+  assert.throws(() => resolveEntryExport(null, "default"), /game_entry_invalid/);
+});
+
 test("readChunkedBase64 joins ordered chunks and rejects malformed payloads", async () => {
   const { readChunkedBase64 } = await import("../src/game/codeGameHost/cityRuntimeCalls");
   const joined = await readChunkedBase64(async (path, offset) => {

@@ -110,6 +110,11 @@ fn ensure_native_attachment(_: &tauri::AppHandle, _: &Webview) -> Result<(), Str
 struct HostState {
     generation: u64,
     current: Option<Instance>,
+    /// F30：tab-suspend 之后被别的插件（如 Studio）顶替的 City 实例。保持隐藏，身份、
+    /// 正式 Runner 与 run 都不动；回到 City 时复用。只有用户关闭、故障离开、新建 City
+    /// 或应用退出才拆掉它（RUN-01 SPEC §8.2）。看门狗只查 current，请求面按 id 对
+    /// 不上 current 一律 mismatch——与它在 current 里被 suspend 时相同。
+    retained: Option<Instance>,
     watchdog_started: bool,
 }
 
@@ -682,6 +687,176 @@ mod close_instance_tests {
     }
 }
 
+/// F30 回归：City → Studio 不再拆 City 实例与它的正式 Runner；回到 City 复用同一实例。
+#[cfg(test)]
+mod retained_city_tests {
+    use super::*;
+
+    fn instance(id: &str, plugin_id: &str, suspended: bool) -> Instance {
+        Instance { id: id.into(), plugin_id: plugin_id.into(), command_namespace: plugin_id.into(), max_toolbar_items: 10,
+            performance_metrics: Vec::new(), started: Instant::now(), pulse: Instant::now(), ready: true, suspended,
+            page_hidden: false, hidden_since: None, failed: None, revision: 0, items: Vec::new(), sequence: 0, pending: None,
+            in_flight: 0, busy_until: None, events: Vec::new() }
+    }
+
+    fn ids(instances: &[Instance]) -> Vec<&str> { instances.iter().map(|i| i.id.as_str()).collect() }
+
+    fn temp_home(tag: &str) -> std::path::PathBuf {
+        let home = std::env::temp_dir().join(format!("plugin-host-f30-{tag}-{}-{}", crate::creator_store::now_ms(), std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        home
+    }
+
+    fn run_status(home: &std::path::Path, city: &str, run: &Value) -> String {
+        crate::city_runtime::read_run(home, city, &json!({"runId": run["runId"]})).unwrap()["status"].as_str().unwrap().to_owned()
+    }
+
+    fn insert_playtest(home: &std::path::Path, run_id: &str, city: Option<&str>, status: &str) {
+        let db = crate::creator_store::database(home).unwrap();
+        db.execute("INSERT INTO creator_playtest_runs(run_id,release_id,project_id,revision,studio_instance_id,city_instance_id,status,active_slot,created_at_ms,expires_at_ms)
+            VALUES(?1,'release-f30','project-f30',1,'plugin-creator-studio-2',?2,?3,1,1,?4)",
+            rusqlite::params![run_id, city, status, crate::creator_store::now_ms() + 600_000]).unwrap();
+    }
+
+    fn playtest_status(home: &std::path::Path, run_id: &str) -> String {
+        crate::creator_store::database(home).unwrap().query_row("SELECT status FROM creator_playtest_runs WHERE run_id=?1", [run_id], |row| row.get(0)).unwrap()
+    }
+
+    /// 1. tab-suspend 之后打开 Studio：City 进 retained，不在拆除清单里（Runner 只会
+    ///    经 settle_destroyed_city_instance 被 retire），run 仍 active；隐藏的 City
+    ///    即使 pulse 早已过期也不会被判故障。
+    #[test]
+    fn suspend_then_open_studio_keeps_the_city_and_its_runner() {
+        let mut host = HostState { current: Some(instance("plugin-city-1", "city", true)), ..HostState::default() };
+        let (destroyed, parked) = take_for_replace(&mut host, "creator-studio");
+        assert!(destroyed.is_empty(), "the suspended City is not destroyed");
+        assert_eq!(parked.as_deref(), Some("plugin-city-1"));
+        assert!(host.current.is_none());
+        assert_eq!(host.retained.as_ref().map(|i| i.id.as_str()), Some("plugin-city-1"));
+        host.current = Some(instance("plugin-creator-studio-2", "creator-studio", false));
+        let retained = host.retained.as_mut().unwrap();
+        retained.pulse = Instant::now() - Duration::from_secs(60);
+        assert!(!refresh_fault(retained), "a hidden retained City never trips the 5s pulse");
+        assert!(retained.failed.is_none());
+        // 请求面：保留的 City 不是 current，按 id 一律 mismatch（与被 suspend 时相同）。
+        assert!(!plugin_response_owner_active(&host, "plugin-city-1", "city"));
+
+        let home = temp_home("park");
+        let run = crate::city_runtime::start_run(&home, "plugin-city-1", &json!({"cityId":"city:one","gameId":"game.test"})).unwrap();
+        insert_playtest(&home, "playtest-f30-claimed", Some("plugin-city-1"), "claimed");
+        settle_parked_city_records(&home, "plugin-city-1");
+        assert_eq!(run_status(&home, "plugin-city-1", &run), "active", "the formal run survives the switch to Studio");
+        assert_eq!(playtest_status(&home, "playtest-f30-claimed"), "failed", "a claimed playtest still settles as before F30");
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    /// 只有健康、已 suspend 的 City 被保留；未 suspend / 故障 / 非 City / 新开 City 都照旧拆。
+    #[test]
+    fn only_a_healthy_suspended_city_is_parked() {
+        assert!(parks_on_replace(&instance("plugin-city-1", "city", true), "creator-studio"));
+        assert!(!parks_on_replace(&instance("plugin-city-1", "city", false), "creator-studio"));
+        assert!(!parks_on_replace(&instance("plugin-city-1", "city", true), "city"), "City restart/Retry is a fresh instance");
+        assert!(!parks_on_replace(&instance("plugin-creator-studio-1", "creator-studio", true), "city"));
+        let mut failed = instance("plugin-city-1", "city", true);
+        failed.failed = Some("plugin_unresponsive");
+        assert!(!parks_on_replace(&failed, "creator-studio"), "a faulted City cannot stay retained");
+        let mut host = HostState { current: Some(failed), ..HostState::default() };
+        let (destroyed, parked) = take_for_replace(&mut host, "creator-studio");
+        assert_eq!(ids(&destroyed), ["plugin-city-1"]);
+        assert!(parked.is_none() && host.retained.is_none());
+    }
+
+    /// 5. 回到 City：复用同一实例 id，被顶替的 Studio 交给调用方拆；有待认领的试玩
+    ///    或保留的 City 已故障时不复用，随后的新建路径把保留的 City 一并拆掉。
+    #[test]
+    fn switching_back_reuses_the_retained_instance() {
+        let mut host = HostState { current: Some(instance("plugin-creator-studio-2", "creator-studio", true)),
+            retained: Some(instance("plugin-city-1", "city", true)), ..HostState::default() };
+        assert!(revive_retained(&mut host, "creator-studio", true).is_none());
+        assert!(revive_retained(&mut host, "city", false).is_none(), "a waiting playtest needs a freshly booted City");
+        let (id, replaced) = revive_retained(&mut host, "city", true).unwrap();
+        assert_eq!(id, "plugin-city-1");
+        assert_eq!(replaced.map(|i| i.id), Some("plugin-creator-studio-2".to_owned()));
+        assert_eq!(host.current.as_ref().map(|i| i.id.as_str()), Some("plugin-city-1"));
+        assert!(host.retained.is_none());
+
+        let mut faulted = HostState { retained: Some(instance("plugin-city-1", "city", true)), ..HostState::default() };
+        faulted.retained.as_mut().unwrap().failed = Some("plugin_unresponsive");
+        assert!(revive_retained(&mut faulted, "city", true).is_none());
+        let mut blocked = HostState { current: Some(instance("plugin-creator-studio-2", "creator-studio", true)),
+            retained: Some(instance("plugin-city-1", "city", true)), ..HostState::default() };
+        let (destroyed, parked) = take_for_replace(&mut blocked, "city");
+        assert_eq!(ids(&destroyed), ["plugin-city-1", "plugin-creator-studio-2"], "a fresh City retires the retained one");
+        assert!(parked.is_none() && blocked.retained.is_none());
+
+        let home = temp_home("waiting");
+        assert_eq!(crate::creator_playtest::unclaimed_playtest_waiting(&home), Ok(false));
+        insert_playtest(&home, "playtest-f30-pending", None, "pending");
+        assert_eq!(crate::creator_playtest::unclaimed_playtest_waiting(&home), Ok(true));
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    /// 2. 用户关闭（含故障离开）仍然拆：current 与保留的 City 都能按 id 取出并落停 run。
+    #[test]
+    fn user_close_still_retires_current_or_retained_city() {
+        let mut host = HostState { current: Some(instance("plugin-creator-studio-2", "creator-studio", false)),
+            retained: Some(instance("plugin-city-1", "city", true)), ..HostState::default() };
+        assert!(take_for_close(&mut host, "plugin-city-9").is_none());
+        assert_eq!(take_for_close(&mut host, "plugin-city-1").map(|i| i.id).as_deref(), Some("plugin-city-1"));
+        assert!(host.retained.is_none() && host.current.is_some());
+        let mut city = HostState { current: Some(instance("plugin-city-3", "city", false)), ..HostState::default() };
+        assert_eq!(take_for_close(&mut city, "plugin-city-3").map(|i| i.id).as_deref(), Some("plugin-city-3"));
+        assert!(!close_keeps_instance(None, false), "user-close never keeps the instance");
+        assert!(!close_keeps_instance(Some(true), true), "a faulted user-leave never keeps the instance");
+
+        let home = temp_home("close");
+        let run = crate::city_runtime::start_run(&home, "plugin-city-1", &json!({"cityId":"city:one","gameId":"game.test"})).unwrap();
+        settle_destroyed_city_records(&home, "plugin-city-1");
+        assert_ne!(run_status(&home, "plugin-city-1", &run), "active", "a destroyed City's run is finalized");
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    /// 3. 应用退出：current 与保留的 City 都被拆；lib.rs 在 RunEvent::Exit 上调用。
+    #[test]
+    fn app_exit_still_retires_every_instance() {
+        let mut host = HostState { current: Some(instance("plugin-creator-studio-2", "creator-studio", false)),
+            retained: Some(instance("plugin-city-1", "city", true)), ..HostState::default() };
+        assert_eq!(ids(&take_all_instances(&mut host)), ["plugin-creator-studio-2", "plugin-city-1"]);
+        assert!(host.current.is_none() && host.retained.is_none());
+        let lib = include_str!("lib.rs");
+        assert!(lib.contains("if let tauri::RunEvent::Exit = event { plugin_host::retire_instances_on_exit(app); }"));
+        // 源码切片取最后一次出现：本测试模块在定义之前，字面量会先匹配到这里。
+        let source = include_str!("plugin_host.rs");
+        let exit = source.split("pub(crate) fn retire_instances_on_exit").last().unwrap().split("\n}\n").next().unwrap();
+        assert!(exit.contains("take_all_instances(") && exit.contains("settle_destroyed_city_instance("));
+        let park = source.split("fn settle_parked_city(").last().unwrap().split("\n}\n").next().unwrap();
+        assert!(!park.contains("retire_city_instance") && !park.contains("finalize_retired_city_runs"), "parking never retires the Runner");
+    }
+
+    /// 4. 新实例仍然收养试玩：新 City 收掉别的 City 留下的 claimed，pending 不动；
+    ///    新 Studio 成为继任者。复用保留的 City 不分配新 id，也就不重复收养。
+    #[test]
+    fn adopt_opened_playtest_still_works() {
+        let home = temp_home("adopt");
+        insert_playtest(&home, "playtest-f30-other", Some("plugin-city-1"), "claimed");
+        adopt_opened_playtest_at(&home, "city", "plugin-city-5");
+        assert_eq!(playtest_status(&home, "playtest-f30-other"), "failed");
+        insert_playtest(&home, "playtest-f30-next", None, "pending");
+        adopt_opened_playtest_at(&home, "city", "plugin-city-6");
+        assert_eq!(playtest_status(&home, "playtest-f30-next"), "pending", "a pending playtest stays claimable");
+        adopt_opened_playtest_at(&home, "creator-studio", "plugin-creator-studio-7");
+        let successor: Option<String> = crate::creator_store::database(&home).unwrap().query_row(
+            "SELECT studio_successor_id FROM creator_playtest_runs WHERE run_id='playtest-f30-next'", [], |row| row.get(0)).unwrap();
+        assert_eq!(successor.as_deref(), Some("plugin-creator-studio-7"));
+        let source = include_str!("plugin_host.rs");
+        let open = source.split("pub async fn plugin_open(").last().unwrap().split("\n}\n").next().unwrap();
+        let revive = open.find("revive_retained(").unwrap();
+        let adopt = open.find("adopt_opened_playtest(").unwrap();
+        assert!(revive < open.find("take_for_replace(").unwrap() && revive < adopt, "revive returns before a new id is adopted");
+        std::fs::remove_dir_all(home).ok();
+    }
+}
+
 fn begin_activity(host: &PluginHost, id: &str) {
     let mut guard = host.0.lock().unwrap();
     if let Some(i) = guard.current.as_mut().filter(|i| i.id == id) {
@@ -695,7 +870,9 @@ impl Drop for ActivityGuard {
     fn drop(&mut self) {
         let host = self.app.state::<PluginHost>();
         let mut guard = host.0.lock().unwrap();
-        if let Some(i) = guard.current.as_mut().filter(|i| i.id == self.id) {
+        // 请求跨过 suspend→保留（F30）时也要配平 in_flight，否则复用后看门狗被永久压住。
+        let guard = &mut *guard;
+        if let Some(i) = guard.current.as_mut().filter(|i| i.id == self.id).or(guard.retained.as_mut().filter(|i| i.id == self.id)) {
             i.in_flight = i.in_flight.saturating_sub(1);
             i.pulse = Instant::now();
         }
@@ -1238,6 +1415,25 @@ pub async fn plugin_open(app: tauri::AppHandle, webview: Webview, state: tauri::
             host.current.as_ref().map(|i| i.id.clone())
         } else { None }
     };
+    // F30：回到 City 时复用保留的隐藏实例（身份与正式 Runner 不变），被它顶替的
+    // current（Studio 等）照旧拆掉。有待认领的试玩时不复用：试玩只在 City 开机时认领，
+    // 需要新实例（F30 之前的行为）；下面的新建路径会把保留的 City 一并拆掉。
+    let mut revived_city = false;
+    let current_id = if current_id.is_none() && restart && plugin_id == "city"
+        && state.0.lock().unwrap().retained.is_some() {
+        let allowed = crate::creator_playtest::unclaimed_playtest_waiting(&crate::overview::data_home()) == Ok(false);
+        let revived = {
+            let mut host = state.0.lock().unwrap();
+            let generation = host.generation;
+            revive_retained(&mut host, &plugin_id, allowed).map(|(id, replaced)| (id, replaced, generation))
+        };
+        revived.map(|(id, replaced, generation)| {
+            if let Some(old) = replaced { destroy_replaced(&app, old, generation); }
+            agent_vitals_runtime::logging::log_info("plugin_host", &format!("retained city revived id={id}"));
+            revived_city = true;
+            id
+        })
+    } else { current_id };
     // Never hold the state lock while scheduling native main-thread operations.
     if let Some(id) = current_id {
         if let Some(view) = app.get_webview(&id) {
@@ -1264,6 +1460,9 @@ pub async fn plugin_open(app: tauri::AppHandle, webview: Webview, state: tauri::
             ensure_native_attachment(&app, &view)?;
             let _ = view.eval(format!("window.__AV_PLUGIN_LOCALE__ = '{}'; window.dispatchEvent(new Event('__AV_PLUGIN_LOCALE_CHANGED__'));", locale));
             let _ = view.eval("window.dispatchEvent(new Event('__AV_PLUGIN_RESUMED__'))");
+            // 复用的 City 被藏起期间收不到权威失效通知；前端按 restart 打开不会补
+            // plugin_invalidate，这里代发一次（F30）。
+            if revived_city { let _ = view.eval("window.dispatchEvent(new Event('__AV_PLUGIN_INVALIDATED__'));"); }
             let resumed = {
                 let mut host = state.0.lock().unwrap();
                 let generation = host.generation;
@@ -1277,22 +1476,14 @@ pub async fn plugin_open(app: tauri::AppHandle, webview: Webview, state: tauri::
         }
     }
     if bounds_only { return Err("plugin_instance_unavailable".into()); }
-    let (old, old_generation) = {
+    let (destroyed, parked, old_generation) = {
         let mut host = state.0.lock().unwrap();
         let generation = host.generation;
-        (host.current.take(), generation)
+        let (destroyed, parked) = take_for_replace(&mut host, &definition.id);
+        (destroyed, parked, generation)
     };
-    if let Some(old) = old {
-        publish_presence(&presence_closed(&old, old_generation));
-        crate::remote_gateway::close_sessions_for_instance(&app, &old.id);
-        if let Some(view) = app.get_webview(&old.id) {
-            agent_vitals_runtime::logging::log_warn("plugin_host", &format!("view.close() [replace] id={}", old.id));
-            let _ = view.close();
-        }
-        // suspend 只是藏起 webview，实例 id 还在，试玩认领继续有效。真正拆掉
-        // 之后 City 不会再 finish，claimed 槽位必须在这里收成可恢复的终态。
-        settle_destroyed_city_instance(&app, &old.plugin_id, &old.id);
-    }
+    if let Some(id) = parked { settle_parked_city(&app, &id); }
+    for old in destroyed { destroy_replaced(&app, old, old_generation); }
     let id = {
         let mut host = state.0.lock().unwrap();
         host.generation += 1;
@@ -1447,7 +1638,8 @@ pub async fn plugin_close(app: tauri::AppHandle, webview: Webview, state: tauri:
     let entry = {
         let host = state.0.lock().unwrap();
         let generation = host.generation;
-        host.current.as_ref().filter(|i| i.id == instance_id).map(|i| presence_of(i, generation))
+        host.current.as_ref().filter(|i| i.id == instance_id)
+            .or(host.retained.as_ref().filter(|i| i.id == instance_id)).map(|i| presence_of(i, generation))
     };
     agent_vitals_runtime::logging::log_info("plugin_host", &format!(
         "plugin_close entry id={instance_id} suspend={suspend:?} reason={reason} failed={} pulseAgeMs={} hidden={} generation={} ready={} inFlight={}",
@@ -1471,6 +1663,11 @@ pub async fn plugin_close(app: tauri::AppHandle, webview: Webview, state: tauri:
                 Some(presence_of(i, generation))
             } else { None }
         };
+        // F30：保留中的 City 已经藏起且 suspended；再次 suspend 是空操作。
+        if suspended.is_none() && state.0.lock().unwrap().retained.as_ref()
+            .is_some_and(|i| i.id == instance_id && close_keeps_instance(Some(true), i.failed.is_some())) {
+            return Ok(());
+        }
         if let Some(presence) = suspended {
             publish_presence(&presence);
             if let Some(view) = app.get_webview(&instance_id) {
@@ -1483,7 +1680,7 @@ pub async fn plugin_close(app: tauri::AppHandle, webview: Webview, state: tauri:
     let old = {
         let mut host = state.0.lock().unwrap();
         let generation = host.generation;
-        if host.current.as_ref().is_some_and(|i| i.id == instance_id) { Some((host.current.take(), generation)) } else { None }
+        take_for_close(&mut host, &instance_id).map(|old| (Some(old), generation))
     };
     if let Some((Some(old), generation)) = old {
         {
@@ -1506,22 +1703,110 @@ fn settle_destroyed_city_instance(app: &tauri::AppHandle, plugin_id: &str, insta
     // 正式 Runner 窗口随发起它的 City 实例一起释放（RUN-01 SPEC §8.2）；DB 侧
     // 的 run 落停由 finalize_retired_city_runs 完成。
     crate::city_run_window::retire_city_instance(app, instance_id);
-    let home = crate::overview::data_home();
-    if let Err(code) = crate::city_runtime::finalize_retired_city_runs(&home, instance_id) {
+    settle_destroyed_city_records(&crate::overview::data_home(), instance_id);
+}
+
+/// 真正拆掉的 City：run 落停、claimed 试玩收成可恢复终态（之后 City 不会再 finish）。
+fn settle_destroyed_city_records(home: &std::path::Path, instance_id: &str) {
+    if let Err(code) = crate::city_runtime::finalize_retired_city_runs(home, instance_id) {
         agent_vitals_runtime::logging::log_warn("city_runtime", &format!("run retire city={instance_id} failed={code}"));
     }
-    if let Err(code) = crate::creator_playtest::finalize_retired_city_claim(&home, instance_id) {
+    if let Err(code) = crate::creator_playtest::finalize_retired_city_claim(home, instance_id) {
         agent_vitals_runtime::logging::log_warn("plugin_host", &format!("playtest retire city={instance_id} failed={code}"));
+    }
+}
+
+/// 被顶替后拆掉一个实例（换插件、新建 City、复用 City 时顶掉的 Studio）。
+fn destroy_replaced(app: &tauri::AppHandle, old: Instance, generation: u64) {
+    publish_presence(&presence_closed(&old, generation));
+    crate::remote_gateway::close_sessions_for_instance(app, &old.id);
+    if let Some(view) = app.get_webview(&old.id) {
+        agent_vitals_runtime::logging::log_warn("plugin_host", &format!("view.close() [replace] id={}", old.id));
+        let _ = view.close();
+    }
+    // suspend 只是藏起 webview，实例 id 还在，试玩认领继续有效。真正拆掉
+    // 之后 City 不会再 finish，claimed 槽位必须在这里收成可恢复的终态。
+    settle_destroyed_city_instance(app, &old.plugin_id, &old.id);
+}
+
+/// F30：City 被保留（隐藏）而不是拆掉。正式 Runner 与 run 都不动（RUN-01 SPEC
+/// §8.2/A3/A5）；远程会话与 claimed 试玩仍按 F30 之前「换插件即收尾」处理，
+/// 让 Studio 照常开新试玩。
+fn settle_parked_city(app: &tauri::AppHandle, instance_id: &str) {
+    crate::remote_gateway::close_sessions_for_instance(app, instance_id);
+    settle_parked_city_records(&crate::overview::data_home(), instance_id);
+    agent_vitals_runtime::logging::log_info("plugin_host", &format!("city retained hidden id={instance_id}"));
+}
+
+fn settle_parked_city_records(home: &std::path::Path, instance_id: &str) {
+    if let Err(code) = crate::creator_playtest::finalize_retired_city_claim(home, instance_id) {
+        agent_vitals_runtime::logging::log_warn("plugin_host", &format!("playtest park city={instance_id} failed={code}"));
+    }
+}
+
+/// 被顶替的实例是否只藏起来保留（F30）：健康、已 tab-suspend 的 City，且下一个
+/// 打开的不是 City（City 自己的 restart/Retry 仍是全新实例）。
+fn parks_on_replace(old: &Instance, next_plugin: &str) -> bool {
+    old.plugin_id == "city" && next_plugin != "city" && old.suspended && old.failed.is_none()
+}
+
+/// 新建实例前取出要拆的实例：可保留的 City 进 retained（返回其 id）；新建 City
+/// 时保留的旧 City 也要拆（同一时刻只有一个 City 实例）。
+fn take_for_replace(host: &mut HostState, next_plugin: &str) -> (Vec<Instance>, Option<String>) {
+    let mut destroyed = Vec::new();
+    if next_plugin == "city" { destroyed.extend(host.retained.take()); }
+    let Some(old) = host.current.take() else { return (destroyed, None) };
+    if !parks_on_replace(&old, next_plugin) { destroyed.push(old); return (destroyed, None); }
+    let id = old.id.clone();
+    destroyed.extend(host.retained.replace(old));
+    (destroyed, Some(id))
+}
+
+/// 回到 City：保留的实例重新成为 current，返回其 id 与被它顶替、需要拆掉的实例。
+/// `allowed=false`（有待认领的试玩）或保留的 City 已故障时不复用。
+fn revive_retained(host: &mut HostState, plugin_id: &str, allowed: bool) -> Option<(String, Option<Instance>)> {
+    if !allowed || !host.retained.as_ref().is_some_and(|i| i.plugin_id == plugin_id && i.failed.is_none()) { return None; }
+    let revived = host.retained.take()?;
+    let id = revived.id.clone();
+    Some((id, host.current.replace(revived)))
+}
+
+/// 按 id 关闭：current 或保留的 City（用户关闭/故障离开都会走到这里）。
+fn take_for_close(host: &mut HostState, instance_id: &str) -> Option<Instance> {
+    if host.current.as_ref().is_some_and(|i| i.id == instance_id) { return host.current.take(); }
+    if host.retained.as_ref().is_some_and(|i| i.id == instance_id) { return host.retained.take(); }
+    None
+}
+
+/// 应用退出：current 与保留的 City 都要拆。
+fn take_all_instances(host: &mut HostState) -> Vec<Instance> {
+    host.current.take().into_iter().chain(host.retained.take()).collect()
+}
+
+/// 应用退出（RunEvent::Exit）：拆掉所有插件实例，City 的正式 Run 随之落停、Runner 释放。
+pub(crate) fn retire_instances_on_exit(app: &tauri::AppHandle) {
+    let host = app.state::<PluginHost>();
+    let (instances, generation) = {
+        let mut guard = host.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let generation = guard.generation;
+        (take_all_instances(&mut guard), generation)
+    };
+    for old in instances {
+        publish_presence(&presence_closed(&old, generation));
+        settle_destroyed_city_instance(app, &old.plugin_id, &old.id);
     }
 }
 
 /// 新实例 id 分配之后：Studio 成为既有试玩的继任取消者；City 收掉上一进程留下的认领。
 fn adopt_opened_playtest(plugin_id: &str, instance_id: &str) {
-    let home = crate::overview::data_home();
+    adopt_opened_playtest_at(&crate::overview::data_home(), plugin_id, instance_id);
+}
+
+fn adopt_opened_playtest_at(home: &std::path::Path, plugin_id: &str, instance_id: &str) {
     let result = if plugin_id == "creator-studio" {
-        crate::creator_playtest::note_current_studio_instance(&home, instance_id).map(|_| ())
+        crate::creator_playtest::note_current_studio_instance(home, instance_id).map(|_| ())
     } else if plugin_id == "city" {
-        crate::creator_playtest::finalize_playtests_claimed_by_other_cities(&home, instance_id).map(|_| ())
+        crate::creator_playtest::finalize_playtests_claimed_by_other_cities(home, instance_id).map(|_| ())
     } else {
         return;
     };

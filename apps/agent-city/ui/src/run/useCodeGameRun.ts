@@ -14,17 +14,19 @@ import type { CityActivityCoordinator } from "../game/activity/CityActivityCoord
 import {
   claimCityGameRun, readCityGameRunBytes, readCityGameRunStatus, stopRunnerRun, type CityGameRunClaimV1,
 } from "../game/codeGameHost/cityRuntimeCalls";
-import { startCodeGameRunV2, validateRunBootPairing } from "../game/codeGameHost/codeGameRunV2";
+import { resolveEntryExport, startCodeGameRunV2, validateRunBootPairing } from "../game/codeGameHost/codeGameRunV2";
 import type { CodeRunBoot } from "./boot";
 import { createRunStatusPoller } from "./runStatusPoller";
 import { createRunnerKeyboard } from "./runnerKeyboard";
+import { describeRunOutcome, type RunOutcomeView } from "./runOutcome";
 
 export type CodeGameRunPhase = "claiming" | "preparing" | "starting" | "running" | "finished" | "revoked" | "error";
 
+/** 冻结 bundle 的模块命名空间；入口导出由 Host 绑定的 entryExport 选择（F20）。 */
 async function importGameModule(bundleText: string): Promise<unknown> {
   const blobUrl = URL.createObjectURL(new Blob([bundleText], { type: "text/javascript" }));
   try {
-    return ((await import(/* @vite-ignore */ blobUrl)) as { default?: unknown }).default;
+    return await import(/* @vite-ignore */ blobUrl);
   } finally {
     URL.revokeObjectURL(blobUrl);
   }
@@ -41,6 +43,7 @@ export function useCodeGameRun(options: Readonly<{
   const [message, setMessage] = useState<string | null>(null);
   const [granted, setGranted] = useState<readonly string[]>([]);
   const [hud, setHud] = useState<string | null>(null);
+  const [outcome, setOutcome] = useState<RunOutcomeView | null>(null);
   const runRef = useRef<import("../game/codeGameHost/codeGameSessionV2").CodeGameRunV2<Object3D> | null>(null);
   const stoppedRef = useRef(false);
 
@@ -87,13 +90,17 @@ export function useCodeGameRun(options: Readonly<{
         const bundleBytes = await readCityGameRunBytes("game.js");
         const assetBytes: Record<string, Uint8Array> = {};
         for (const asset of manifest.assets) assetBytes[asset.id] = await readCityGameRunBytes(`asset:${asset.id}`);
-        const definition = await importGameModule(new TextDecoder("utf-8", { fatal: true }).decode(bundleBytes));
+        const namespace = await importGameModule(new TextDecoder("utf-8", { fatal: true }).decode(bundleBytes));
+        const definition = resolveEntryExport(namespace, claim.run.entryExport);
         const run = await startCodeGameRunV2({
           definition, manifest, claim, engine: engineRef.current!, coordinator,
           seed: options.seed, cityId: claim.run.cityId, cityRevision: claim.run.cityRevision, assetBytes,
-          onStop: ({ reason }) => {
+          onStop: ({ reason, telemetry }) => {
             if (!active) return;
-            finish("finished", reason === "game_finished" ? null : reason);
+            // F37：区分胜利 / 失败（坠毁）/ 超时；原始 reason 只作次要细节。
+            const view = describeRunOutcome({ outcome: telemetry.outcome ?? null, reason });
+            setOutcome(view);
+            finish("finished", view.detail);
           },
         });
         if (!active || stoppedRef.current) { void run.stop("superseded"); return; }
@@ -163,5 +170,5 @@ export function useCodeGameRun(options: Readonly<{
     return () => window.clearInterval(timer);
   }, [phase, granted]);
 
-  return { phase, message, granted, hud };
+  return { phase, message, granted, hud, outcome };
 }

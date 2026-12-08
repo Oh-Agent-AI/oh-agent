@@ -63,7 +63,7 @@ const checks = [
   ["beta tags publish as prereleases", 'if [[ "$version" == *-* ]]; then\n            gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" --generate-notes --prerelease'],
   ["stable tags stay releases", 'gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" --generate-notes\n          fi'],
   ["publish ref matches tag", "ref: ${{ inputs.release_tag || github.ref }}"],
-  ["pinned Node runtime", "node-version: 20"],
+  ["pinned Node runtime (bundled Code Game builder needs --experimental-transform-types)", "node-version: 22"],
 ];
 
 function occurrences(needle) {

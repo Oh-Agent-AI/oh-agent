@@ -7,22 +7,30 @@
 //! tauri 命令入口只做窗口接线。信封自报的 runId 只用于与窗口 label 配对，绝不
 //! 作为身份采信：字节与状态查询的 runId 一律由配对结果注入。Runner 自停是正常
 //! 路径；Host 的周期清扫（sweep）负责握手超时、撤销兜底与强制关窗。
-use rustix::fs::{flock, open as rustix_open, FlockOperation, Mode, OFlags};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, Webview, WebviewWindow};
+use crate::isolated_webview_store::{try_lock_exclusive, FileLockError, WindowStore};
 
 const RUNNER_WINDOW_PREFIX: &str = "city-run-";
+/// Runner 的按 Run WebView 存储（F19；目录/锁/清扫逻辑与 Preview 共用，见
+/// `isolated_webview_store`）。Linux 根目录：`<home>/state/creator/code-games/runner-webview`。
+static RUNNER_STORE: WindowStore = WindowStore::new("runner-webview", "city_run", "run_request_invalid", "run_window_unavailable");
 /// 握手超时（SPEC v1.1 P0-2）：窗口创建后必须在此期限内 claim，否则视为未成功
 /// 启动的残留，由 Host 清扫释放条目并关闭窗口，而不是占住运行槽 30 分钟。
 const RUN_CLAIM_TIMEOUT_MS: u64 = 60_000;
 /// RUN-01 Runner 实际提供的权限（SPEC v1.1 P1-5）：正式启动前拒绝声明之外的
 /// 权限，绝不请用户批准一个没有实现的能力。storage.game、story、音频等由后续
 /// 任务接线后在此扩充。
-const SUPPORTED_RUN_PERMISSIONS: [&str; 4] = ["world.read", "roads.read", "input.read", "ui.hud"];
+///
+/// `entities.write.owned`（F13）：Runner 页面经 `startCodeGameRunV2` →
+/// `CodeGameHostV2` 提供 entities 端口——只操作本次 Run 自己 spawn 的实体
+///（EntityStoreV1，受 manifest `limits.maxEntities` 约束，dispose 时全部销毁），
+/// 渲染进 Runner 自己的场景，不写 City 数据、不落盘。确认框逐条说明该范围。
+/// `storage.game` 仍未接线（Runner 不注入 storage 端口），继续显式拒绝。
+const SUPPORTED_RUN_PERMISSIONS: [&str; 5] = ["world.read", "roads.read", "input.read", "ui.hud", "entities.write.owned"];
 
 /// Host 侧正式 Run 的状态：激活后的 Run 句柄（持有冻结字节与一次性 grant）
 /// 加上进行中的启动守卫。条目离开注册表即 stop（Drop 释放 Run 行与活动槽）。
@@ -40,21 +48,21 @@ struct CityRunEntry {
 
 /// 进程级 Run 宿主所有权（SPEC v1.1 P0-1）：同一数据目录只允许一个进程持有
 /// 宿主身份。实例 label 每次启动都从 `plugin-city-1` 重来，两个并发进程会互相
-/// 同名；只有持有 flock 的进程才被允许回收“孤儿”，未持有的进程一律拒绝启动。
-/// 持锁 fd 存活整个进程生命周期，进程退出即释放。
-static RUN_HOST_LOCK: Mutex<Option<(PathBuf, OwnedFd)>> = Mutex::new(None);
+/// 同名；只有持有排他文件锁的进程才被允许回收“孤儿”，未持有的进程一律拒绝
+/// 启动。持锁句柄存活整个进程生命周期，进程退出即释放。
+static RUN_HOST_LOCK: Mutex<Option<(PathBuf, std::fs::File)>> = Mutex::new(None);
 
 /// 该数据目录的宿主所有权：已持有（同路径）直接成功；未持有则非阻塞尝试，
-/// 被其他进程占用返回 `game_run_host_busy`。同进程内 flock 按 fd 判定，测试里
-/// 可以用第二个 fd 模拟并发进程。
+/// 被其他进程占用返回 `game_run_host_busy`。
 fn acquire_run_host_lock(home: &Path) -> Result<(), &'static str> {
     let path = home.join("state/creator/code-games/run-host.lock");
     if let Some(parent) = path.parent() { std::fs::create_dir_all(parent).map_err(|_| "storage_unavailable")?; }
     let mut guard = RUN_HOST_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if guard.as_ref().is_some_and(|(locked, _)| *locked == path) { return Ok(()); }
-    let file = rustix_open(&path, OFlags::RDWR | OFlags::CREATE | OFlags::CLOEXEC, Mode::RUSR | Mode::WUSR)
-        .map_err(|_| "storage_unavailable")?;
-    flock(&file, FlockOperation::NonBlockingLockExclusive).map_err(|_| "game_run_host_busy")?;
+    let file = try_lock_exclusive(&path).map_err(|error| match error {
+        FileLockError::Busy => "game_run_host_busy",
+        FileLockError::Unavailable => "storage_unavailable",
+    })?;
     *guard = Some((path, file));
     Ok(())
 }
@@ -193,11 +201,11 @@ fn open(app: &AppHandle, run_id: &str, bootstrap: &Value) -> Result<(), &'static
     let script = format!("window.__AV_RUN_ID__={};window.__AV_PLUGIN_INSTANCE__={};window.__AV_RUN_BOOT__={};",
         serde_json::to_string(run_id).map_err(|_| "run_request_invalid")?,
         serde_json::to_string(&window_label).map_err(|_| "run_request_invalid")?, bootstrap);
-    tauri::WebviewWindowBuilder::new(app, &window_label,
+    let builder = tauri::WebviewWindowBuilder::new(app, &window_label,
         tauri::WebviewUrl::App("plugins/AgentCity.plugin/ui/run.html".into()))
         .title("City Game")
-        .inner_size(1100.0, 760.0)
-        .incognito(true)
+        .inner_size(1100.0, 760.0);
+    apply_runner_webview_storage(app, run_id, builder)?
         .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
         // 导航边界（SPEC v1.1 P0-3 的一部分）：Runner 窗口只允许应用自身页面
         // 与空页；第三方游戏代码把页面导航到任意 URL 的尝试一律拒绝。IPC/文件/
@@ -260,14 +268,34 @@ pub(crate) fn handle_run_request(registry: &CityRunRegistry, home: &Path, window
         "plugin_message" => {
             let message = request.get("args").and_then(|args| args.get("message")).cloned().ok_or("run_request_invalid")?;
             match message.get("type").and_then(Value::as_str) {
-                // 有界技术状态只进宿主日志，不新增持久化状态（RUN-01 SPEC §5.3）。
+                // 有界技术状态只进宿主日志（RUN-01 SPEC §5.3）；F37 起唯一的持久化是
+                // 胜负结局（city_game_run_outcomes，首个判定为准）。
                 Some("code-game.state") => {
                     let state = message.get("state").cloned().unwrap_or_else(|| json!({}));
                     let status = state.get("status").and_then(Value::as_str).unwrap_or_default();
                     let reason: String = state.get("reason").and_then(Value::as_str).unwrap_or_default()
                         .chars().take(120).collect();
                     agent_vitals_runtime::logging::log_info("city_run", &format!("state run={run_id} status={status} reason={reason}"));
+                    // F37：游戏交出的胜负 → app.log 判定行 + city_game_run_outcomes。
+                    let outcome = state.get("outcome").and_then(Value::as_str).unwrap_or_default();
+                    if let Some(result) = crate::city_runtime::classify_run_result(outcome, &reason) {
+                        let recorded = crate::city_runtime::record_run_outcome(home, &run_id, outcome, &reason);
+                        agent_vitals_runtime::logging::log_info("city_run", &format!(
+                            "decision run={run_id} result={result} outcome={outcome} reason={reason} recorded={}",
+                            match recorded { Ok(true) => "yes", Ok(false) => "duplicate", Err(code) => code }));
+                    }
                     if matches!(status, "finished" | "error") { registry.release(&run_id); }
+                    Ok(json!({"ok":true}))
+                }
+                // F23：Runner 帧率 / 墙钟-游戏时钟比，只取有界数字进宿主日志，不落库。
+                Some("code-game.timing") => {
+                    let timing = message.get("timing").cloned().unwrap_or_else(|| json!({}));
+                    let num = |key: &str| timing.get(key).and_then(Value::as_f64).filter(|value| value.is_finite())
+                        .map(|value| value.clamp(-1.0e9, 1.0e9)).unwrap_or(0.0);
+                    agent_vitals_runtime::logging::log_info("city_run", &format!(
+                        "timing run={run_id} frames={} wall_ms={} game_ms={} fps={:.1} ratio={:.3} max_frame_ms={} pauses={}",
+                        num("frames") as i64, num("wallMs") as i64, num("gameMs") as i64, num("fps"), num("ratio"),
+                        num("maxFrameMs") as i64, num("pauses") as i64));
                     Ok(json!({"ok":true}))
                 }
                 Some("plugin.performance") => Ok(json!({"ok":true})),
@@ -330,6 +358,21 @@ fn bound_city_id(registry: &CityRunRegistry, run_id: &str) -> Result<String, &'s
 pub(crate) fn close_for_window(app: &AppHandle, window_label: &str) {
     let Some(run_id) = window_label.strip_prefix(RUNNER_WINDOW_PREFIX) else { return };
     app.state::<CityRunRegistry>().release(run_id);
+    // Linux：删除本 Run 的 WebView 目录与锁（WebKit 收尾删不掉的残留由下一次 open 的清扫兜底）。
+    RUNNER_STORE.release(run_id);
+}
+
+/// Runner WebView 存储的平台差异（F19，RUN-01 Linux 真机验收；F28 把同一套逻辑抽成共享的
+/// `isolated_webview_store::WindowStore`，Preview 窗口同样使用）。
+///
+/// Linux WebKitGTK：`.incognito(true)` 会让 `tauri://` 自定义协议不注册，run.html 显示
+/// "The URL can't be shown"。这里给每个 Run 一个独立 data directory 并关闭 incognito：
+/// 存储仍按 Run 隔离，根目录在有效数据根（AGENT_VITALS_HOME）之下，清扫只删能拿到
+/// `<runId>.lock` 的目录。macOS / Windows 保持非持久存储。
+fn apply_runner_webview_storage<'a>(app: &AppHandle, run_id: &str,
+    builder: tauri::WebviewWindowBuilder<'a, tauri::Wry, AppHandle>) -> Result<tauri::WebviewWindowBuilder<'a, tauri::Wry, AppHandle>, &'static str> {
+    let _ = app;
+    RUNNER_STORE.apply(&crate::overview::data_home(), run_id, builder)
 }
 
 /// City 实例被移除（既有 finalize_retired_city_runs 的补充步骤）：释放该实例的
@@ -562,6 +605,11 @@ mod tests {
         let message = handle_run_request(&registry, &home, &label, &run_request(&run_id, "plugin_message",
             json!({"message":{"type":"city.snapshot.export"}}))).unwrap_err();
         assert_eq!(message, "run_message_unavailable");
+        // F23：timing 只写有界日志，不释放 Run，也不接受非数字字段造成异常。
+        let timing = handle_run_request(&registry, &home, &label, &run_request(&run_id, "plugin_message",
+            json!({"message":{"type":"code-game.timing","timing":{"frames":12,"wallMs":2004,"gameMs":416,"fps":6.0,"ratio":0.208,"maxFrameMs":"x"}}}))).unwrap();
+        assert_eq!(timing["ok"], true);
+        assert!(registry.runs.lock().unwrap().contains_key(&run_id));
         // time.read 带别的 cityId → mismatch；本 cityId → 正常信封。
         let wrong_city = handle_run_request(&registry, &home, &label, &run_request(&run_id, "plugin_request",
             json!({"request":{"requestId":"t1","method":"city.time.read","payload":{"cityId":"city:other"}}}))).unwrap();
@@ -574,6 +622,50 @@ mod tests {
         let malformed = handle_run_request(&registry, &home, &label, &run_request(&run_id, "plugin_request",
             json!({"request":{"requestId":"b","method":"city.game.run.bytes","payload":{"path":"game.js"}}}))).unwrap();
         assert_eq!(malformed["error"]["code"], "game_argument_invalid");
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    /// F37：Runner 交出的胜负 → city_game_run_outcomes（首个判定为准，幂等）；
+    /// 无胜负的停止不落库；判定规则区分 win / loss / timeout。
+    #[test]
+    fn runner_outcome_is_classified_recorded_once_and_released() {
+        let home = temp_home("city-run-outcome");
+        let build_id = write_build(&home, "community.runner-outcome", "1.0.0");
+        let city = create_install_city(&home, "Runner Outcome", "city-create");
+        let installation = install(&home, &build_id, &city, "outcome");
+        let now = now_ms();
+        let activated = activate_run(&home, &city, &installation, "city-instance", now);
+        let run_id = activated.run()["runId"].as_str().unwrap().to_owned();
+        let registry = CityRunRegistry::default();
+        registry.insert(run_id.clone(), activated, now);
+        let label = format!("city-run-{run_id}");
+        let state = |state: Value| run_request(&run_id, "plugin_message", json!({"message":{"type":"code-game.state","state":state}}));
+        let read = || {
+            let db = crate::creator_store::database(&home).unwrap();
+            rusqlite::OptionalExtension::optional(db.query_row("SELECT outcome,result,reason FROM city_game_run_outcomes WHERE run_id=?1", [&run_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)))).unwrap()
+        };
+        // 无胜负的停止：只写 state 日志，不落库、不释放。
+        handle_run_request(&registry, &home, &label, &state(json!({"status":"stopped","outcome":null,"reason":"page_hidden"}))).unwrap();
+        assert_eq!(read(), None);
+        assert!(registry.runs.lock().unwrap().contains_key(&run_id));
+        // 撞地坠毁 = loss；落库后释放 Run。
+        handle_run_request(&registry, &home, &label, &state(json!({"status":"finished","outcome":"failure","reason":"flight_trial_ground_crash"}))).unwrap();
+        assert_eq!(read(), Some(("failure".into(), "loss".into(), "flight_trial_ground_crash".into())));
+        assert!(!registry.runs.lock().unwrap().contains_key(&run_id));
+        // 重复判定不覆盖首个结局。
+        assert_eq!(crate::city_runtime::record_run_outcome(&home, &run_id, "success", "flight_trial_complete"), Ok(false));
+        assert_eq!(read().unwrap().1, "loss");
+        // 不存在的 Run / 非法 outcome 不落库。
+        assert_eq!(crate::city_runtime::record_run_outcome(&home, "game-run-none", "success", "x"), Ok(false));
+        assert_eq!(crate::city_runtime::record_run_outcome(&home, &run_id, "draw", "x"), Err("game_argument_invalid"));
+        use crate::city_runtime::classify_run_result as classify;
+        assert_eq!(classify("success", "flight_trial_complete"), Some("win"));
+        assert_eq!(classify("failure", "flight_trial_timeout"), Some("timeout"));
+        assert_eq!(classify("failure", "race.time-up"), Some("timeout"));
+        assert_eq!(classify("failure", "flight_trial_failed"), Some("loss"));
+        assert_eq!(classify("failure", "timeoutish"), Some("loss"));
+        assert_eq!(classify("", "flight_trial_timeout"), None);
         std::fs::remove_dir_all(home).ok();
     }
 
@@ -731,10 +823,10 @@ mod tests {
         // 同路径重复获取：幂等成功。
         assert_eq!(acquire_run_host_lock(&home), Ok(()));
         // 第二个 fd（模拟并发进程）：非阻塞加锁失败。
-        let second = rustix::fs::open(home.join("state/creator/code-games/run-host.lock"),
-            rustix::fs::OFlags::RDWR | rustix::fs::OFlags::CLOEXEC,
-            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR).unwrap();
-        assert!(rustix::fs::flock(&second, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_err());
+        let lock_path = home.join("state/creator/code-games/run-host.lock");
+        assert_eq!(try_lock_exclusive(&lock_path).unwrap_err(), FileLockError::Busy);
+        let second = std::fs::File::open(&lock_path).unwrap();
+        assert!(matches!(second.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
         // 不同数据目录：可以各自持有（多 Home 测试场景；生产单 Home）。
         let other_home = temp_home("city-run-lock-b");
         assert_eq!(acquire_run_host_lock(&other_home), Ok(()));
@@ -747,6 +839,10 @@ mod tests {
     #[test]
     fn unsupported_run_permissions_are_rejected_before_confirmation() {
         assert!(unsupported_run_permissions(&json!({"permissions":["world.read","roads.read","input.read","ui.hud"]})).is_empty());
+        // F13：Flight 的正式入口只需 owned 实体写权限，Runner 已提供；storage.game 仍拒。
+        assert!(unsupported_run_permissions(&json!({"permissions":["world.read","entities.write.owned","input.read","ui.hud"]})).is_empty());
+        assert_eq!(unsupported_run_permissions(&json!({"permissions":["world.read","entities.write.owned","storage.game"]})),
+            vec!["storage.game".to_owned()]);
         assert_eq!(unsupported_run_permissions(&json!({"permissions":["world.read","storage.game"]})), vec!["storage.game".to_owned()]);
         assert_eq!(unsupported_run_permissions(&json!({"permissions":["world.read","story.write","audio.play.assets"]})),
             vec!["story.write".to_owned(), "audio.play.assets".to_owned()]);
@@ -785,5 +881,37 @@ mod tests {
         let cut = handle_run_request(&registry, &home, &label, &bytes_request(&active_id)).unwrap();
         assert_eq!(cut["error"]["code"], "game_run_authorization_required");
         std::fs::remove_dir_all(home).ok();
+    }
+
+    /// F19 回归：Runner 窗口不再无条件 `.incognito(true)`——Linux WebKitGTK 上那会
+    /// 跳过 custom protocol 注册，run.html 显示 "The URL can't be shown"。
+    #[test]
+    fn runner_window_uses_platform_storage_policy() {
+        let source = include_str!("city_run_window.rs");
+        let open = source.split("fn open(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(open.contains("apply_runner_webview_storage(app, run_id, builder)"));
+        assert!(!open.contains(".incognito("), "open() must delegate storage policy to apply_runner_webview_storage");
+        let policy = source.split("fn apply_runner_webview_storage").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(policy.contains("RUNNER_STORE.apply("), "storage policy lives in the shared WindowStore");
+        assert!(source.contains("WindowStore::new(\"runner-webview\""));
+        let shared = include_str!("isolated_webview_store.rs");
+        assert!(shared.contains(".data_directory(dir).incognito(false)"));
+    }
+
+    /// PR #71 review：entities.write.owned 只活在 Runner 页面的 TS host 里
+    ///（packages/city-game-sdk/tests/host-v2-owned-entities.test.ts 钉住范围），
+    /// Runner 窗口到 Rust 的唯一通道是本模块命令面，这里钉住它没有任何 City
+    /// 写方法：方法名单恰好是只读字节/状态/时钟加停止自己的 Run。
+    #[test]
+    fn runner_method_surface_has_no_city_write() {
+        let source = include_str!("city_run_window.rs");
+        let body = source.split("fn run_plugin_request(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        let arms: Vec<&str> = body.lines().filter_map(|line| line.trim().strip_prefix('"'))
+            .filter_map(|rest| rest.split_once("\" =>").map(|(name, _)| name)).collect();
+        assert_eq!(arms, ["city.game.run.bytes", "city.game.run.read", "city.game.run.stop", "city.time.read"]);
+        assert!(command_allowed("city-run-game-run-x", "city_game_run_request"));
+        for command in ["plugin_request", "plugin_message", "creator_city_save", "city_plan_apply", "data_query"] {
+            assert!(!command_allowed("city-run-game-run-x", command), "{command}");
+        }
     }
 }

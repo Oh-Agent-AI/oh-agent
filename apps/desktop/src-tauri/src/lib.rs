@@ -33,7 +33,9 @@ mod city_scheduler;
 mod city_game_install;
 mod preset_games;
 mod code_preview_window;
+mod isolated_webview_store;
 mod city_run_window;
+mod run_confirm_dialog;
 // 宿主侧规则复算器（City SDK V3 S-6b / V3-16）：镜像 city-sdk runtime.ts 子集，
 // 供 creator_playtest 的 finish 路径把结算证据升级为 host-verified。
 mod rule_replay;
@@ -6099,7 +6101,8 @@ pub fn run() {
                 agent_vitals_runtime::logging::log_warn("creator_store", &format!("startup health: {creator_health}"));
             }
             // 首启预置安装（迁移 SPEC §8.2）：builtin-games.json 与 pinned sealed bundle
-            // 随打包资源分发；幂等（已预置/用户已装即跳过），digest 或注册表不一致
+            // 随打包资源分发；幂等（已预置同 build/用户已装即跳过；打包构建变了则升级
+            // 内置预置安装，F34），digest 或注册表不一致
             // fail-closed 只拒装上报。缺失/损坏只记日志不阻断启动（§11：预置缺席不影
             // 响其余功能）。真机桌面启动链的贯通验证待真机。
             match crate::preset_games::install_all(&overview::data_home(),
@@ -6187,6 +6190,8 @@ pub fn run() {
         .build(context)
         .expect("error while building agent-vitals menubar")
         .run(|app, event| {
+            // F30：应用退出时拆掉所有插件实例（含隐藏保留的 City），其正式 Run 落停、Runner 释放。
+            if let tauri::RunEvent::Exit = event { plugin_host::retire_instances_on_exit(app); }
             // 点 Dock 图标重开工作台（应用常驻 Dock 后，这是与菜单栏入口并列的唤起路径）。
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {

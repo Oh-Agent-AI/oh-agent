@@ -7,6 +7,7 @@ import { createGameAccessV1, validateCodeGameManifestV2 } from "@oh-agent/city-g
 import { flightInputFrom, flightRun } from "../src/index.ts";
 import { createFlightTrial } from "../src/trial.ts";
 import type { FlightInputState } from "../src/types.ts";
+import { createMissionClock } from "../src/missionClock.ts";
 
 const DT = 1 / 60;
 
@@ -118,4 +119,81 @@ test("input mapping keeps ArrowUp as pitch and only lets the thrust alias fall b
   assert.equal(flightInputFrom({ thrust: true }).throttleUp, true);
   assert.equal(flightInputFrom({ KeyA: true, ArrowDown: true }).turnLeft, true);
   assert.equal(flightInputFrom({ KeyA: true, ArrowDown: true }).pitchDown, true);
+});
+
+test("mission remaining advances on wall dt even when physics dt is tiny (F23)", () => {
+  const trial = createFlightTrial({
+    cityId: "city-fixture", seed: 7, anchors: [{ position: [0, 40, 0] as const }],
+    gateCount: 4, radius: 40, timeLimitMs: 10_000,
+  });
+  const idle = { throttleUp: false, throttleDown: false, turnLeft: false, turnRight: false, pitchUp: false, pitchDown: false };
+  // Drain the 3s countdown with wall time.
+  let guard = 0;
+  while (trial.snapshot().status === "countdown" && guard < 20) {
+    trial.step(idle, 1 / 60, 0.5);
+    guard += 1;
+  }
+  assert.equal(trial.snapshot().status, "racing", JSON.stringify(trial.snapshot()));
+  const before = trial.snapshot().remainingMs;
+  // One wall second with a tiny physics step must cut remaining by ~1000ms.
+  trial.step(idle, 1 / 600, 1);
+  const after = trial.snapshot().remainingMs;
+  assert.ok(before - after >= 900 && before - after <= 1100, `before=${before} after=${after}`);
+});
+
+test("pitching into the ground fails the formal trial (F24)", () => {
+  const trial = createFlightTrial({
+    cityId: "city-fixture", seed: 9, anchors: [{ position: [0, 5, 0] as const }],
+    gateCount: 4, radius: 30, timeLimitMs: 120_000,
+  });
+  const idle = { throttleUp: false, throttleDown: false, turnLeft: false, turnRight: false, pitchUp: false, pitchDown: false };
+  const dive = { ...idle, pitchDown: true, throttleDown: true };
+  let guard = 0;
+  while (trial.snapshot().status === "countdown" && guard < 200) {
+    trial.step(idle, 1 / 60);
+    guard += 1;
+  }
+  assert.equal(trial.snapshot().status, "racing");
+  let result = trial.step(dive, 1 / 60);
+  guard = 0;
+  while (trial.snapshot().outcome === null && guard < 20_000) {
+    result = trial.step(dive, 1 / 60);
+    guard += 1;
+  }
+  assert.equal(trial.snapshot().outcome, "failure", JSON.stringify(trial.snapshot()));
+  assert.equal(result.reason, "flight_trial_ground_crash");
+  assert.ok(trial.state.y <= trial.params.planeRadius * 0.5 + 1e-6, `y=${trial.state.y}`);
+});
+
+test("mission clock credits a slow frame's wall gap once, not once per fixed step (F23)", () => {
+  let now = 10_000;
+  const clock = createMissionClock(() => now);
+  let credited = 0;
+  // 10 slow frames: 200 ms wall each, engine dt clamped to 0.1 s → 6 fixed steps per frame.
+  for (let frame = 0; frame < 10; frame += 1) {
+    now += 200;
+    for (let step = 0; step < 6; step += 1) credited += clock.advance(1 / 60);
+  }
+  // Clock starts at the first frame: 9 × 200 ms wall gaps + the first step's seed.
+  // Per-step crediting (the db2c8fb4 bug) would give ~2.8 s here.
+  assert.ok(Math.abs(credited - (1.8 + 1 / 60)) < 1e-6, String(credited));
+  // A fast/simulated host (no wall progress) still advances by the fixed step.
+  const frozen = createMissionClock(() => 0);
+  let total = 0;
+  for (let step = 0; step < 60; step += 1) total += frozen.advance(1 / 60);
+  assert.ok(Math.abs(total - 1) < 1e-9, String(total));
+});
+
+test("trial.step treats wallDt=0 as zero mission time, not as the fixed step (F36)", () => {
+  const trial = createFlightTrial({ cityId: "city-wall0", seed: 7, anchors: [], timeLimitMs: 120_000 } as never);
+  const input: FlightInputState = { throttleUp: false, throttleDown: false, turnLeft: false, turnRight: false, pitchUp: false, pitchDown: false } as never;
+  // Finish the countdown on wall time.
+  for (let i = 0; i < 40 && trial.snapshot().status === "countdown"; i += 1) trial.step(input, DT, 0.25);
+  assert.equal(trial.snapshot().status, "racing");
+  const before = trial.snapshot().remainingMs;
+  // One slow frame: 6 fixed steps, wall credited once (0.28 s) then 5 × 0.
+  trial.step(input, DT, 0.28);
+  for (let i = 0; i < 5; i += 1) trial.step(input, DT, 0);
+  const spent = before - trial.snapshot().remainingMs;
+  assert.ok(Math.abs(spent - 280) <= 2, `spent ${spent} ms, expected ~280`);
 });

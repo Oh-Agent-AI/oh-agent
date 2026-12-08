@@ -1,7 +1,7 @@
 import { useEffect, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { connectHostCalls, observeHealth } from "@agent-vitals/app-sdk/ui-host";
 import { applyCityWorldOperations } from "@oh-agent/city-sdk/gate";
-import { assertCityPlanPlayable } from "../cityPlanPreflight";
+import { preflightCityPlanPlayable } from "../cityPlanPreflight";
 import { inspectInstalledWorld, supportsInstalledWorldGenerator } from "../contentSnapshot";
 import { parseInstalledPackages } from "../installedContent";
 import { resolveSceneCaptureRevision } from "../publicationSync";
@@ -132,7 +132,7 @@ export function useCreatorHostBridge(options: CreatorHostBridgeOptions) {
         const request = { name: payload.name, seed: payload.seed, profile: payload.profile, operationId: payload.operationId };
         const checked = validateCityInstance({ schemaVersion: 1, cityId: "city-validation", revision: 0,
           name: request.name, seed: request.seed, profile: request.profile });
-        if (checked.ok) assertCityPlanPlayable(request.seed, request.profile);
+        if (checked.ok) await preflightCityPlanPlayable(request.seed, request.profile);
         return { ...request, validation: { schemaVersion: 1, requestDigest: await digest(request), ok: checked.ok } };
       }
       if (method === "creator.city.create_from_world") {

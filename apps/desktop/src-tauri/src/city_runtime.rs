@@ -31,6 +31,10 @@ pub(crate) fn migrate(db: &Connection) -> Result<(), &'static str> {
     );
     CREATE TABLE IF NOT EXISTS city_story_playtest_completions (
         run_id TEXT PRIMARY KEY, action TEXT NOT NULL, result_json TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS city_game_run_outcomes (
+        run_id TEXT PRIMARY KEY, outcome TEXT NOT NULL, result TEXT NOT NULL,
+        reason TEXT NOT NULL, recorded_at_ms INTEGER NOT NULL
     );").map_err(|_| "creator_store_unavailable")?;
     if !has_run_column(db, "installation_id")? || !has_run_column(db, "city_revision")? {
         let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
@@ -377,17 +381,13 @@ impl PreparedInstalledRun {
         if now_ms() >= self.deadline_ms { return Err("game_launch_expired"); }
         let permissions = self.requested_permissions()?;
         let permission_text = if permissions.is_empty() { "No game permissions requested.".to_owned() }
-            else { permissions.join("\n") };
+            else { permissions.iter().map(|permission| crate::run_confirm_dialog::permission_line(permission)).collect::<Vec<_>>().join("\n") };
         let binding = &self.binding;
         let description = format!("Game: {}\nEntry: {} ({})\nCity: {}\nCity revision: {}\nBuild: {}\n\nAllow these permissions for this launch?\n{}",
             binding.game_id, binding.entry.id, binding.entry.presentation, binding.city_id, binding.city_revision, binding.build_id, permission_text);
-        let decision = rfd::AsyncMessageDialog::new()
-            .set_parent(&webview.window())
-            .set_title("Run installed City game")
-            .set_description(description)
-            .set_buttons(rfd::MessageButtons::YesNo)
-            .show().await;
-        if decision != rfd::MessageDialogResult::Yes { return Err("game_run_authorization_required"); }
+        let remaining_ms = self.deadline_ms.saturating_sub(now_ms());
+        crate::run_confirm_dialog::confirm(&webview.window(), "Run installed City game", &description, remaining_ms)
+            .await.into_result()?;
         if webview.app_handle().get_webview(&self.city_instance).is_none() { return Err("game_run_mismatch"); }
         if now_ms() >= self.deadline_ms { return Err("game_launch_expired"); }
         Ok(ApprovedInstalledRun { prepared: self, permissions })
@@ -595,6 +595,35 @@ pub(crate) fn stop_run(home: &Path, city_instance: &str, payload: &Value) -> Res
     db.execute("UPDATE city_game_runs SET status='stopped',active_slot=NULL,finished_at_ms=?2 WHERE run_id=?1 AND status='active'",
         params![run_id,now]).map_err(|_| "creator_store_unavailable")?;
     Ok(json!({"runId":run_id,"status":"stopped"}))
+}
+
+/// F37：正式 Run 的胜负判定（win / loss / timeout）。与 Runner 结束面板
+/// （run/runOutcome.ts）同一规则：success → win；failure 且 reason 带 timeout
+/// 词元 → timeout；其余 failure → loss。
+pub(crate) fn classify_run_result(outcome: &str, reason: &str) -> Option<&'static str> {
+    let normalized = format!("_{}_", reason.to_ascii_lowercase().replace(['.', '-'], "_"));
+    let timeout = ["_timeout_", "_timed_out_", "_time_up_", "_out_of_time_"].iter().any(|token| normalized.contains(token));
+    match outcome {
+        "success" => Some("win"),
+        "failure" if timeout => Some("timeout"),
+        "failure" => Some("loss"),
+        _ => None,
+    }
+}
+
+/// F37：记录一条正式 Run 的结局（首个判定为准，幂等）。只接受已存在的 Run 与
+/// success / failure；reason 归一为有界 id 字符。返回是否新写入。
+pub(crate) fn record_run_outcome(home: &Path, run_id: &str, outcome: &str, reason: &str) -> Result<bool, &'static str> {
+    if !valid_id(run_id) { return Err("game_argument_invalid"); }
+    let reason: String = reason.chars().take(120)
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, ':' | '.' | '_' | '-') { c } else { '_' }).collect();
+    let result = classify_run_result(outcome, &reason).ok_or("game_argument_invalid")?;
+    let db = database(home)?;
+    migrate(&db)?;
+    let written = db.execute("INSERT OR IGNORE INTO city_game_run_outcomes (run_id,outcome,result,reason,recorded_at_ms)
+        SELECT ?1,?2,?3,?4,?5 WHERE EXISTS (SELECT 1 FROM city_game_runs WHERE run_id=?1)",
+        params![run_id,outcome,result,reason,now_ms()]).map_err(|_| "creator_store_unavailable")?;
+    Ok(written > 0)
 }
 
 pub(crate) fn stop_preview_runs(home: &Path, preview_id: &str) -> Result<u64, &'static str> {

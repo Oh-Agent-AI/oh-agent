@@ -15,7 +15,10 @@ test("manifest V2: flight package declares both the preview shell and the formal
   assert.ok(manifest.entries.some((entry: { id: string; export: string }) => entry.id === "flight-preview"));
   assert.ok(manifest.entries.some((entry: { id: string; export: string }) => entry.id === "flight-run" && entry.export === "flightRun"));
   assert.ok(manifest.permissions.includes("entities.write.owned"), "the run spawns its plane and gates as owned entities");
-  assert.ok(manifest.permissions.includes("storage.game"), "profile persistence goes through the storage.game permission");
+  // F13（RUN-01 Linux 真机验收）：正式 Runner 尚未注入 storage 端口，两个入口都不
+  // 读写档案；声明一个宿主不提供的权限只会让正式启动在确认框前被拒。档案持久化
+  // 接线（README 剩余接线项 1）落地时再随实际调用一起加回。
+  assert.ok(!manifest.permissions.includes("storage.game"), "do not request storage.game until the host wires it");
   assert.equal(manifest.limits.maxEntities, 16);
 });
 
