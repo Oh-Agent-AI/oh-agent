@@ -764,6 +764,7 @@ mod retained_city_tests {
     #[test]
     fn suspended_plugin_mismatch_is_not_logged() {
         assert!(!should_log_plugin_mismatch("suspended"));
+        assert!(!should_log_plugin_mismatch("retained"), "F39: a parked City's own poll is expected traffic");
         assert!(should_log_plugin_mismatch("webview"));
         assert!(should_log_plugin_mismatch("instance"));
         assert!(should_log_plugin_mismatch("failed"));
@@ -2063,8 +2064,11 @@ fn log_plugin_performance(plugin_id: &str, fields: &str) {
 /// in app.log: the host returned the code and did not name the instance.
 /// F33：保留/挂起的 City 被 Studio 探测（如 city.code.preview.next）打到时，
 /// reason=suspended 是预期流量，不再刷 INFO。其它 mismatch 仍记日志。
+/// F39：Studio 打开时被保留（retained）的 City 页面仍在跑自己的
+/// city.code.preview.next 拉取循环；它不是 current，按设计一律拒绝，但这是
+/// 合法挂起状态的预期流量（切回 City 时同一实例立即复用），不刷 INFO。
 fn should_log_plugin_mismatch(reason: &str) -> bool {
-    reason != "suspended"
+    reason != "suspended" && reason != "retained"
 }
 
 fn log_plugin_request_rejected(plugin_id: &str, instance_id: &str, method: &str, request_id: &str, reason: &str) {
@@ -2102,7 +2106,8 @@ pub async fn plugin_request(app: tauri::AppHandle, webview: Webview, state: taur
         let host = state.0.lock().unwrap();
         let i = host.current.as_ref().ok_or("plugin_instance_unavailable")?;
         if i.id != webview.label() || i.failed.is_some() || i.suspended || request.instance_id != i.id {
-            let reason = if i.id != webview.label() { "webview" }
+            let reason = if i.id != webview.label() && host.retained.as_ref().is_some_and(|r| r.id == webview.label()) { "retained" }
+                else if i.id != webview.label() { "webview" }
                 else if i.failed.is_some() { "failed" }
                 else if i.suspended { "suspended" }
                 else { "instance" };
