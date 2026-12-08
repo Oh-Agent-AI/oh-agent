@@ -48,3 +48,13 @@ test("launchBlockerText maps shelf stop and deactivate failures to Chinese", asy
   assert.equal(launchBlockerText("game_run_authorization_required"), "未授权启动");
   assert.equal(launchBlockerText("game_launch_expired"), "启动确认已过期");
 });
+
+/** F38 回归：货架不得用原生阻塞对话框（window.confirm/alert/prompt）。WebKit 模态框会
+ * 冻结 City 页面 JS ≥5s，Host 心跳看门狗随即判 plugin_unresponsive。 */
+test("installed games shelf never blocks the City page with a native modal", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("../src/InstalledGamesShelf.tsx", import.meta.url), "utf8");
+  const code = source.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "");
+  assert.doesNotMatch(code, /window\.(confirm|alert|prompt)\s*\(/);
+  assert.match(code, /role="alertdialog"/, "deactivate keeps an in-page confirmation step");
+});

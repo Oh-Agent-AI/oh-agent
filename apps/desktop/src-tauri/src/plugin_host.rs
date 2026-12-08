@@ -605,6 +605,17 @@ fn refresh_fault(i: &mut Instance) -> bool {
     false
 }
 
+/// F38：`plugin_unresponsive` 只是心跳超时（页面 JS 被阻塞 ≥5s，如原生模态
+/// 对话框或软渲染长帧）。页面恢复发心跳即说明实例仍活着：清除该故障，否则
+/// 实例永久 failed，之后每个请求都以 reason=failed 拒绝，只能重启进程。
+/// 其它故障（运行时错误、命令超时/拒绝、重载）仍然是粘滞的。
+fn recover_from_stall(i: &mut Instance) -> bool {
+    if i.failed != Some("plugin_unresponsive") { return false; }
+    i.failed = None;
+    note(i, "plugin_recovered");
+    true
+}
+
 fn presence_of(i: &Instance, generation: u64) -> agent_vitals_runtime::query::plugin_calls::ConsumerPresence {
     let hidden_for = i.hidden_since.map(|since| since.elapsed().as_millis() as u64).unwrap_or(0);
     let acceptance = if i.failed.is_some() { "failed" } else if i.suspended { "suspended" } else if i.ready { "ready" } else { "loading" };
@@ -756,6 +767,31 @@ mod retained_city_tests {
         assert!(should_log_plugin_mismatch("webview"));
         assert!(should_log_plugin_mismatch("instance"));
         assert!(should_log_plugin_mismatch("failed"));
+    }
+
+    /// F38 回归：心跳超时（JS 被模态框/长帧阻塞 ≥5s）后页面恢复心跳，实例回到健康；
+    /// 之前 plugin_unresponsive 粘滞，之后所有请求 reason=failed，只能重启进程。
+    #[test]
+    fn a_stalled_city_recovers_on_the_next_heartbeat() {
+        let mut city = instance("plugin-city-1", "city", false);
+        city.pulse = Instant::now() - Duration::from_secs(6);
+        assert!(refresh_fault(&mut city), "a 6s stall trips the watchdog");
+        assert_eq!(city.failed, Some("plugin_unresponsive"));
+        apply_message(&mut city, "plugin-city-1", json!({"type":"heartbeat","instanceId":"plugin-city-1","version":1})).unwrap();
+        assert!(city.failed.is_none(), "a live heartbeat clears the stall fault");
+        assert!(city.events.iter().any(|e| e["code"] == "plugin_recovered"));
+        let host = HostState { current: Some(city), ..HostState::default() };
+        assert!(plugin_response_owner_active(&host, "plugin-city-1", "city"), "requests from the recovered City are accepted again");
+    }
+
+    #[test]
+    fn non_stall_faults_stay_sticky() {
+        for code in ["plugin_runtime_error", "plugin_command_timeout", "plugin_command_rejected", "plugin_reloaded"] {
+            let mut city = instance("plugin-city-1", "city", false);
+            city.failed = Some(code);
+            apply_message(&mut city, "plugin-city-1", json!({"type":"heartbeat","instanceId":"plugin-city-1","version":1})).unwrap();
+            assert_eq!(city.failed, Some(code), "{code} is not cleared by a heartbeat");
+        }
     }
 
     /// 只有健康、已 suspend 的 City 被保留；未 suspend / 故障 / 非 City / 新开 City 都照旧拆。
@@ -1845,21 +1881,26 @@ pub fn plugin_message(app: tauri::AppHandle, webview: Webview, state: tauri::Sta
     let kind = message["type"].as_str().unwrap_or("").to_string();
     let hidden_declared = message.get("diagnostic").and_then(|diagnostic| diagnostic.get("hidden")).and_then(Value::as_bool).is_some();
     let changed = kind != "heartbeat" && kind != "plugin.performance";
-    let (result, presence, faulted) = {
+    let (result, presence, faulted, recovered) = {
         let mut host = state.0.lock().unwrap();
         let generation = host.generation;
         let i = host.current.as_mut().ok_or("plugin_instance_unavailable")?;
         let failed_before = i.failed;
         let result = apply_message(i, webview.label(), message);
         let faulted = result.is_ok() && i.failed.is_some() && failed_before.is_none();
-        let publish = result.is_ok() && (faulted || kind == "toolbar.update" || (kind == "heartbeat" && hidden_declared));
+        let recovered = result.is_ok() && failed_before.is_some() && i.failed.is_none();
+        if recovered {
+            agent_vitals_runtime::logging::log_info("plugin_host", &format!("recovered plugin={} instance={} from={}", i.plugin_id, i.id, failed_before.unwrap_or("")));
+        }
+        let publish = result.is_ok() && (faulted || recovered || kind == "toolbar.update" || (kind == "heartbeat" && hidden_declared));
         let presence = if publish { Some(presence_of(i, generation)) } else { None };
-        (result, presence, faulted)
+        (result, presence, faulted, recovered)
     };
     if let Some(presence) = presence {
         if faulted { report_new_fault(&presence); } else { publish_presence(&presence); }
     }
-    if result.is_ok() && changed { notify_host(&app); }
+    // 恢复后让 host UI 立刻重新拉 snapshot（心跳本身不触发 notify）。
+    if result.is_ok() && (changed || recovered) { notify_host(&app); }
     result
 }
 
@@ -1868,6 +1909,7 @@ fn apply_message(i: &mut Instance, sender: &str, message: Value) -> Result<(), S
     match message["type"].as_str() {
         Some("heartbeat") => {
             i.pulse = Instant::now();
+            recover_from_stall(i);
             if let Some(source) = message["diagnostic"].as_object() {
                     if let Some(hidden) = source.get("hidden").and_then(Value::as_bool) {
                         i.page_hidden = hidden;
@@ -1908,6 +1950,7 @@ fn apply_message(i: &mut Instance, sender: &str, message: Value) -> Result<(), S
         Some("plugin.performance") => {
             let fields = performance_fields(&i.performance_metrics, &message)?;
             i.pulse = Instant::now();
+            recover_from_stall(i);
             log_plugin_performance(&i.plugin_id, &fields);
         }
         Some("code-game.state") => {

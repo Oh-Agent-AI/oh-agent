@@ -34,6 +34,9 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [localRuns, setLocalRuns] = useState<Readonly<Record<string, string>>>({});
+  // F38：不用 window.confirm —— 原生模态框会阻塞 City 页面的 JS（心跳停 ≥5s →
+  // Host 判 plugin_unresponsive）。改为卡片内二次确认。
+  const [confirming, setConfirming] = useState<Readonly<{ installationId: string; action: "disable" | "uninstall" }> | null>(null);
 
   const refresh = useCallback(() => {
     void listCityGameInstallations().then((installations) => {
@@ -119,12 +122,7 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
 
   const deactivate = (row: CityGameInstallRowV1, action: "disable" | "uninstall"): void => {
     if (busyId) return;
-    const confirmText = action === "disable"
-      ? `停用「${row.displayName}」？停用后可在官方游戏里重新启用。`
-      : `卸载「${row.displayName}」？卸载后可重新安装。`;
-    if (!window.confirm(confirmText)) {
-      return;
-    }
+    setConfirming(null);
     setBusyId(row.installationId);
     setError(null);
     void deactivateCityGameInstall({
@@ -192,9 +190,16 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
                 ? <button type="button" disabled={busyId !== null} onClick={() => launch(row)}>
                   {busyId === row.installationId ? "正在启动…" : "启动"}</button>
                 : <span className="city-games-blocked">{launchBlockerText(row.reason)}</span>}
-            <button type="button" className="secondary" disabled={busyId !== null} onClick={() => deactivate(row, "disable")}>停用</button>
-            <button type="button" className="secondary" disabled={busyId !== null} onClick={() => deactivate(row, "uninstall")}>卸载</button>
+            <button type="button" className="secondary" disabled={busyId !== null} onClick={() => setConfirming({ installationId: row.installationId, action: "disable" })}>停用</button>
+            <button type="button" className="secondary" disabled={busyId !== null} onClick={() => setConfirming({ installationId: row.installationId, action: "uninstall" })}>卸载</button>
           </span>
+          {confirming?.installationId === row.installationId && <div className="city-games-confirm" role="alertdialog" aria-label={confirming.action === "disable" ? "确认停用" : "确认卸载"}>
+            <span>{confirming.action === "disable"
+              ? `停用「${row.displayName}」？停用后可在官方游戏里重新启用。`
+              : `卸载「${row.displayName}」？卸载后可重新安装。`}</span>
+            <button type="button" disabled={busyId !== null} onClick={() => deactivate(row, confirming.action)}>{confirming.action === "disable" ? "确认停用" : "确认卸载"}</button>
+            <button type="button" className="secondary" disabled={busyId !== null} onClick={() => setConfirming(null)}>取消</button>
+          </div>}
         </li>;
       })}
     </ul>}

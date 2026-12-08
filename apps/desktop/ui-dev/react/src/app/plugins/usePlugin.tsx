@@ -138,6 +138,8 @@ export function usePlugin(active: boolean, { id: pluginId, name }: PluginPresent
         const next = await invoke<Snapshot | null>("plugin_snapshot");
         if (cancelled || next?.instanceId !== id) return;
         setSnapshot(next);
+        // F38：心跳超时是可恢复的；Host 清掉故障后撤下错误面板。
+        if (next.status !== "failed" && healthFault.current) { healthFault.current = false; setError(null); }
         if (next.status === "failed") {
           const code = next.error ?? "plugin_failed";
           setError(code);
