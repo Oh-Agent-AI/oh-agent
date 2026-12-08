@@ -7,6 +7,7 @@ import { createGameAccessV1, validateCodeGameManifestV2 } from "@oh-agent/city-g
 import { flightInputFrom, flightRun } from "../src/index.ts";
 import { createFlightTrial } from "../src/trial.ts";
 import type { FlightInputState } from "../src/types.ts";
+import { createMissionClock } from "../src/missionClock.ts";
 
 const DT = 1 / 60;
 
@@ -162,4 +163,23 @@ test("pitching into the ground fails the formal trial (F24)", () => {
   assert.equal(trial.snapshot().outcome, "failure", JSON.stringify(trial.snapshot()));
   assert.equal(result.reason, "flight_trial_ground_crash");
   assert.ok(trial.state.y <= trial.params.planeRadius * 0.5 + 1e-6, `y=${trial.state.y}`);
+});
+
+test("mission clock credits a slow frame's wall gap once, not once per fixed step (F23)", () => {
+  let now = 10_000;
+  const clock = createMissionClock(() => now);
+  let credited = 0;
+  // 10 slow frames: 200 ms wall each, engine dt clamped to 0.1 s → 6 fixed steps per frame.
+  for (let frame = 0; frame < 10; frame += 1) {
+    now += 200;
+    for (let step = 0; step < 6; step += 1) credited += clock.advance(1 / 60);
+  }
+  // Clock starts at the first frame: 9 × 200 ms wall gaps + the first step's seed.
+  // Per-step crediting (the db2c8fb4 bug) would give ~2.8 s here.
+  assert.ok(Math.abs(credited - (1.8 + 1 / 60)) < 1e-6, String(credited));
+  // A fast/simulated host (no wall progress) still advances by the fixed step.
+  const frozen = createMissionClock(() => 0);
+  let total = 0;
+  for (let step = 0; step < 60; step += 1) total += frozen.advance(1 / 60);
+  assert.ok(Math.abs(total - 1) < 1e-9, String(total));
 });
