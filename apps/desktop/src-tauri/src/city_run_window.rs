@@ -362,6 +362,18 @@ pub(crate) fn close_for_window(app: &AppHandle, window_label: &str) {
     RUNNER_STORE.release(run_id);
 }
 
+/// F26：City 货架「停止」——先落停 DB，再关 Runner 窗口（与用户点窗口关闭同路径）。
+pub(crate) fn stop_and_close(app: &AppHandle, city_instance: &str, run_id: &str) -> Result<Value, &'static str> {
+    let home = crate::overview::data_home();
+    let result = crate::city_runtime::stop_run(&home, city_instance, &json!({"runId": run_id}))?;
+    let label = format!("{RUNNER_WINDOW_PREFIX}{run_id}");
+    app.state::<CityRunRegistry>().release(run_id);
+    RUNNER_STORE.release(run_id);
+    if let Some(window) = app.get_webview_window(&label) { let _ = window.close(); }
+    agent_vitals_runtime::logging::log_info("city_run", &format!("decision stop run={run_id} outcome=stopped reason=city_shelf"));
+    Ok(result)
+}
+
 /// Runner WebView 存储的平台差异（F19，RUN-01 Linux 真机验收；F28 把同一套逻辑抽成共享的
 /// `isolated_webview_store::WindowStore`，Preview 窗口同样使用）。
 ///

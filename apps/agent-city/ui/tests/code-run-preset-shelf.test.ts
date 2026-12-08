@@ -40,3 +40,11 @@ test("pickLaunchEntry prefers the formal run entry and never falls back to a pre
   assert.equal(pickLaunchEntry([{ id: "flight-preview", presentation: ["exclusive"] }, { id: "flight-run", presentation: ["overlay"] }]), null,
     "only exclusive entries are launchable from the City shelf");
 });
+
+test("launchBlockerText maps shelf stop and deactivate failures to Chinese", async () => {
+  const { launchBlockerText } = await import("../src/game/codeGameHost/launchBlockers");
+  assert.equal(launchBlockerText("city_game_installation_not_found"), "安装不存在或已停用");
+  assert.equal(launchBlockerText("city_game_installation_changed"), "安装已变更，请刷新后重试");
+  assert.equal(launchBlockerText("game_run_authorization_required"), "未授权启动");
+  assert.equal(launchBlockerText("game_launch_expired"), "启动确认已过期");
+});

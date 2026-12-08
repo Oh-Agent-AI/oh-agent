@@ -4,13 +4,19 @@
  * 安装目标经 city.game.city.list 选择）。组件只做展示与转发：安装走
  * city.game.install.preset（Host 复用既有 preview→commit 管线），启动走
  * city.game.run.launch → Host 原生确认 → 隔离 Runner。不做任何授权判定。
+ *
+ * F26/F32/F27：运行中显示停止；货架轮询刷新以免 Studio 停用后残留启动按钮；
+ * 提供玩家面停用/卸载（同一 deactivate API）。
  */
 import { useCallback, useEffect, useState } from "react";
 import {
   listCityGameInstallations, listCityGamePresets, listCityGameCities, launchCityGameRun, installCityGamePreset,
+  stopCityGameRun, deactivateCityGameInstall,
   type CityGameInstallRowV1, type CityGamePresetRowV1, type CityGameCityRowV1,
 } from "./game/codeGameHost/cityRuntimeCalls";
 import { launchBlockerText, pickInstallTargets, pickLaunchEntry } from "./game/codeGameHost/launchBlockers";
+
+const SHELF_REFRESH_MS = 2500;
 
 function errorText(raw: string): string {
   if (/^(city|game|preview)_[a-z_]+$/.test(raw)) {
@@ -27,10 +33,24 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
   const [target, setTarget] = useState<string>("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [localRuns, setLocalRuns] = useState<Readonly<Record<string, string>>>({});
 
   const refresh = useCallback(() => {
-    void listCityGameInstallations().then(setRows)
-      .catch((reason) => setError(reason instanceof Error ? reason.message : String(reason)));
+    void listCityGameInstallations().then((installations) => {
+      setRows(installations);
+      // Host activeRunId 为准；本地 launch 刚返回、列表尚未跟上时保留 localRuns。
+      setLocalRuns((current) => {
+        const next: Record<string, string> = { ...current };
+        for (const row of installations) {
+          if (row.activeRunId) next[row.installationId] = row.activeRunId;
+          else delete next[row.installationId];
+        }
+        for (const installationId of Object.keys(next)) {
+          if (!installations.some((row) => row.installationId === installationId)) delete next[installationId];
+        }
+        return next;
+      });
+    }).catch((reason) => setError(reason instanceof Error ? reason.message : String(reason)));
     void listCityGamePresets().then((presetRows) => {
       setPresets(presetRows);
       void listCityGameCities().then((cityRows) => {
@@ -45,8 +65,17 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
 
   useEffect(() => { refresh(); }, [refresh]);
 
+  // F32：货架打开期间轮询，Studio 停用后卡会消失，不再残留「启动」。
+  useEffect(() => {
+    const timer = window.setInterval(() => { refresh(); }, SHELF_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [refresh]);
+
+  const activeRunIdFor = (row: CityGameInstallRowV1): string | null =>
+    row.activeRunId ?? localRuns[row.installationId] ?? null;
+
   const launch = (row: CityGameInstallRowV1): void => {
-    if (!row.launchable || busyId) return;
+    if (!row.launchable || busyId || activeRunIdFor(row)) return;
     const entry = pickLaunchEntry(row.entries);
     if (!entry) { setError("game_entry_preview_only"); return; }
     setBusyId(row.installationId);
@@ -57,9 +86,63 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
       expectedCityRevision: row.installedCityRevision,
       entry: entry.id,
       presentation: "exclusive",
-    }).then((summary) => { props.onFormalRunner?.(summary.runId); })
+    }).then((summary) => {
+      setLocalRuns((current) => ({ ...current, [row.installationId]: summary.runId }));
+      props.onFormalRunner?.(summary.runId);
+      refresh();
+    })
+      .catch((reason) => {
+        const message = reason instanceof Error ? reason.message : String(reason);
+        setError(errorText(message));
+        if (message.includes("city_game_installation_not_found")) refresh();
+      })
+      .finally(() => setBusyId(null));
+  };
+
+  const stop = (row: CityGameInstallRowV1): void => {
+    const runId = activeRunIdFor(row);
+    if (!runId || busyId) return;
+    setBusyId(row.installationId);
+    setError(null);
+    void stopCityGameRun(runId)
+      .then(() => {
+        setLocalRuns((current) => {
+          const next = { ...current };
+          delete next[row.installationId];
+          return next;
+        });
+        refresh();
+      })
       .catch((reason) => setError(errorText(reason instanceof Error ? reason.message : String(reason))))
       .finally(() => setBusyId(null));
+  };
+
+  const deactivate = (row: CityGameInstallRowV1, action: "disable" | "uninstall"): void => {
+    if (busyId) return;
+    const label = action === "disable" ? "停用" : "卸载";
+    if (!window.confirm(`确认${label}「${row.displayName}」？${action === "uninstall" ? "卸载后可重新安装。" : "停用后可在官方游戏里重新启用。"}`)) {
+      return;
+    }
+    setBusyId(row.installationId);
+    setError(null);
+    void deactivateCityGameInstall({
+      installationId: row.installationId,
+      cityId: row.cityId,
+      buildId: row.buildId,
+      expectedUpdatedAtMs: row.updatedAtMs,
+      action,
+      operationId: `city-shelf-${action}-${crypto.randomUUID()}`,
+    }).then(() => {
+      setLocalRuns((current) => {
+        const next = { ...current };
+        delete next[row.installationId];
+        return next;
+      });
+      refresh();
+    }).catch((reason) => {
+      setError(errorText(reason instanceof Error ? reason.message : String(reason)));
+      refresh();
+    }).finally(() => setBusyId(null));
   };
 
   const install = (row: CityGamePresetRowV1): void => {
@@ -76,8 +159,11 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
     }).then((result) => {
       if (result.kind === "installed") { refresh(); return; }
       setError(errorText(result.diagnostics[0]?.code ?? "city_game_incompatible"));
-    }).catch((reason) => setError(errorText(reason instanceof Error ? reason.message : String(reason))))
-      .finally(() => setBusyId(null));
+      refresh();
+    }).catch((reason) => {
+      setError(errorText(reason instanceof Error ? reason.message : String(reason)));
+      refresh();
+    }).finally(() => setBusyId(null));
   };
 
   return <section className="city-games-shelf" role="dialog" aria-label="已安装游戏">
@@ -89,16 +175,26 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
     {!rows && !error && <p className="city-games-note" role="status">正在读取安装列表…</p>}
     {rows?.length === 0 && <p className="city-games-note">这座城市还没有安装任何游戏。</p>}
     {rows && rows.length > 0 && <ul>
-      {rows.map((row) => <li key={row.installationId}>
-        <div>
-          <strong>{row.displayName}</strong>
-          <span>{row.cityName || row.cityId} · rev {row.installedCityRevision}</span>
-        </div>
-        {row.launchable
-          ? <button type="button" disabled={busyId !== null} onClick={() => launch(row)}>
-            {busyId === row.installationId ? "正在启动…" : "启动"}</button>
-          : <span className="city-games-blocked">{launchBlockerText(row.reason)}</span>}
-      </li>)}
+      {rows.map((row) => {
+        const activeRunId = activeRunIdFor(row);
+        return <li key={row.installationId}>
+          <div>
+            <strong>{row.displayName}</strong>
+            <span>{row.cityName || row.cityId} · rev {row.installedCityRevision}{activeRunId ? " · 运行中" : ""}</span>
+          </div>
+          <span className="city-games-install">
+            {activeRunId
+              ? <button type="button" disabled={busyId !== null} onClick={() => stop(row)}>
+                {busyId === row.installationId ? "正在停止…" : "停止"}</button>
+              : row.launchable
+                ? <button type="button" disabled={busyId !== null} onClick={() => launch(row)}>
+                  {busyId === row.installationId ? "正在启动…" : "启动"}</button>
+                : <span className="city-games-blocked">{launchBlockerText(row.reason)}</span>}
+            <button type="button" className="secondary" disabled={busyId !== null} onClick={() => deactivate(row, "disable")}>停用</button>
+            <button type="button" className="secondary" disabled={busyId !== null} onClick={() => deactivate(row, "uninstall")}>卸载</button>
+          </span>
+        </li>;
+      })}
     </ul>}
     {presets && presets.length > 0 && <div className="city-games-presets">
       <p className="city-games-note">可安装的官方游戏</p>

@@ -2103,6 +2103,20 @@ pub async fn plugin_request(app: tauri::AppHandle, webview: Webview, state: taur
             Err(code) => plugin_request_error(request.request_id, code, matches!(code, "creator_store_unavailable")),
         });
     }
+    // F26：City 货架停止正式 Run，关窗与 DB 落停同路径。
+    if method == "city.game.run.stop" {
+        {
+            let host = state.0.lock().unwrap();
+            if !city_creator_runtime_authorized(&host, &plugin_id, &request.instance_id, &local_calls, &method) {
+                return Err("plugin_instance_mismatch".into());
+            }
+        }
+        let run_id = payload.get("runId").and_then(Value::as_str).unwrap_or("").to_owned();
+        return Ok(match crate::city_run_window::stop_and_close(&app, &request.instance_id, &run_id) {
+            Ok(value) => PluginResponseV1 { version: 1, request_id: request.request_id, ok: true, result: Some(value), error: None },
+            Err(code) => plugin_request_error(request.request_id, code, matches!(code, "creator_store_unavailable")),
+        });
+    }
     if crate::creator_city_host::classify_local_call(&method) == Some(crate::creator_city_host::LocalCall::LayoutPublish) {
         let _operation = state.1.lock().unwrap();
         {
