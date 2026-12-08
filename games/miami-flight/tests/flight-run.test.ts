@@ -183,3 +183,17 @@ test("mission clock credits a slow frame's wall gap once, not once per fixed ste
   for (let step = 0; step < 60; step += 1) total += frozen.advance(1 / 60);
   assert.ok(Math.abs(total - 1) < 1e-9, String(total));
 });
+
+test("trial.step treats wallDt=0 as zero mission time, not as the fixed step (F36)", () => {
+  const trial = createFlightTrial({ cityId: "city-wall0", seed: 7, anchors: [], timeLimitMs: 120_000 } as never);
+  const input: FlightInputState = { throttleUp: false, throttleDown: false, turnLeft: false, turnRight: false, pitchUp: false, pitchDown: false } as never;
+  // Finish the countdown on wall time.
+  for (let i = 0; i < 40 && trial.snapshot().status === "countdown"; i += 1) trial.step(input, DT, 0.25);
+  assert.equal(trial.snapshot().status, "racing");
+  const before = trial.snapshot().remainingMs;
+  // One slow frame: 6 fixed steps, wall credited once (0.28 s) then 5 × 0.
+  trial.step(input, DT, 0.28);
+  for (let i = 0; i < 5; i += 1) trial.step(input, DT, 0);
+  const spent = before - trial.snapshot().remainingMs;
+  assert.ok(Math.abs(spent - 280) <= 2, `spent ${spent} ms, expected ~280`);
+});

@@ -170,9 +170,11 @@ export function createFlightTrial(options: FlightTrialOptions): FlightTrial {
     if (settled) return { outcome, reason, events: [] };
     const dt = Number.isFinite(dtSeconds) && dtSeconds > 0 ? dtSeconds : 1 / 60;
     // Mission countdown/timeout advance on wall time; physics stays on frame dt.
+    // wallDt may be 0 (a later fixed step of a slow frame whose wall gap was already
+    // credited by the mission clock); only a missing/invalid value falls back to dt.
     const wallDt = wallDtSeconds === undefined
       ? dt
-      : (Number.isFinite(wallDtSeconds) && wallDtSeconds > 0 ? wallDtSeconds : dt);
+      : (Number.isFinite(wallDtSeconds) && wallDtSeconds >= 0 ? wallDtSeconds : dt);
     const missionState = mission.snapshot();
     if (missionState.status === "countdown") {
       const events = mission.tickCountdown(wallDt * 1000);
