@@ -143,18 +143,22 @@ pub(crate) fn preview(home: &Path, payload: &Value) -> Result<Value, &'static st
     let requested_permissions = requested_permissions(&manifest)?;
     if current_city_revision(&tx, city_id)? != revision { return Err("city_install_revision_conflict"); }
     let (can_install, diagnostics) = compatibility(&tx, &manifest, city_id, revision)?;
-    let existing = tx.query_row("SELECT installation_id,build_id,updated_at_ms FROM city_game_installations WHERE city_id=?1 AND game_id=?2", [city_id,game_id],
-        |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,u64>(2)?))).optional().map_err(|_| "creator_store_unavailable")?;
-    let current_build = existing.as_ref().map(|(_, build, _)| build.as_str());
+    let existing = tx.query_row("SELECT installation_id,build_id,updated_at_ms,status FROM city_game_installations WHERE city_id=?1 AND game_id=?2", [city_id,game_id],
+        |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,u64>(2)?,row.get::<_,String>(3)?))).optional().map_err(|_| "creator_store_unavailable")?;
+    let current_build = existing.as_ref().map(|(_, build, _, _)| build.as_str());
+    let existing_status = existing.as_ref().map(|(_, _, _, status)| status.as_str());
+    // F29：disabled/uninstalled 行仍占 UNIQUE(city_id,game_id)，但不算“已装冲突”；
+    // 只有 status=installed 才要求 Studio updateConfirmation。
+    let requires_update = existing_status == Some("installed");
     let mut request = payload.clone();
-    if let Some((id, _, updated_at)) = &existing {
-        request["installationAtPreview"] = json!({"id":id,"updatedAtMs":updated_at});
+    if let Some((id, _, updated_at, status)) = &existing {
+        request["installationAtPreview"] = json!({"id":id,"updatedAtMs":updated_at,"status":status});
     }
     let preview_id = new_id("install-preview-")?;
     let diagnostic_rows: Vec<Value> = diagnostics.iter().map(|code| json!({"code":code,"severity":"error","message":code,"path":"world.requiredCapabilities"})).collect();
     let result = json!({"previewId":preview_id,"buildId":build_id,"targetCityId":city_id,"expectedCityRevision":revision,
-        "gameId":game_id,"canInstall":can_install,"diagnostics":diagnostic_rows,"requiresUpdateConfirmation":existing.is_some(),
-        "currentBuildId":current_build,"requestedPermissions":requested_permissions,"expiresAtMs":now + PREVIEW_TTL_MS});
+        "gameId":game_id,"canInstall":can_install,"diagnostics":diagnostic_rows,"requiresUpdateConfirmation":requires_update,
+        "currentBuildId":current_build,"existingStatus":existing_status,"requestedPermissions":requested_permissions,"expiresAtMs":now + PREVIEW_TTL_MS});
     tx.execute("INSERT INTO city_game_install_previews(preview_id,build_id,target_city_id,expected_city_revision,request_json,can_install,diagnostics_json,status,current_build_id,created_at_ms,expires_at_ms)
         VALUES (?1,?2,?3,?4,?5,?6,?7,'pending',?8,?9,?10)", params![preview_id,build_id,city_id,revision,canonical_json(&request).map_err(|_| "game_argument_invalid")?,
         can_install,canonical_json(&json!(diagnostics)).map_err(|_| "game_argument_invalid")?,current_build,now,now + PREVIEW_TTL_MS])
@@ -198,17 +202,28 @@ pub(crate) fn commit(home: &Path, payload: &Value) -> Result<Value, &'static str
     if current_city_revision(&tx, &city_id)? != expected_revision { return Err("city_install_revision_conflict"); }
     let (compatible, _) = compatibility(&tx, &manifest, &city_id, expected_revision)?;
     if !compatible { return Err("city_game_incompatible"); }
-    let existing = tx.query_row("SELECT installation_id,build_id,updated_at_ms FROM city_game_installations WHERE city_id=?1 AND game_id=?2", [&city_id, game_id],
-        |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,u64>(2)?))).optional().map_err(|_| "creator_store_unavailable")?;
-    if existing.as_ref().map(|(_, current, _)| current.as_str()) != preview_current_build.as_deref() {
+    let existing = tx.query_row("SELECT installation_id,build_id,updated_at_ms,status FROM city_game_installations WHERE city_id=?1 AND game_id=?2", [&city_id, game_id],
+        |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,u64>(2)?,row.get::<_,String>(3)?))).optional().map_err(|_| "creator_store_unavailable")?;
+    if existing.as_ref().map(|(_, current, _, _)| current.as_str()) != preview_current_build.as_deref() {
         return Err(if existing.is_some() { "city_install_existing_game" } else { "city_game_installation_not_found" });
     }
     let installation_id = match existing {
-        Some((installation_id, current_build_id, updated_at)) => {
-            if request["installationAtPreview"] != json!({"id":installation_id,"updatedAtMs":updated_at}) {
-                return Err("city_install_existing_game");
+        Some((installation_id, current_build_id, updated_at, status)) => {
+            let preview_marker = request.get("installationAtPreview").cloned().unwrap_or(Value::Null);
+            let marker_ok = preview_marker == json!({"id":installation_id,"updatedAtMs":updated_at,"status":status})
+                // 兼容旧 preview 回执（无 status 字段）。
+                || preview_marker == json!({"id":installation_id,"updatedAtMs":updated_at});
+            if !marker_ok { return Err("city_install_existing_game"); }
+            // F29：disabled/uninstalled → 重新启用，不要求 updateConfirmation；
+            // installed → 仍走 Studio 确认更新。
+            if status == "installed" {
+                require_update_confirmation(payload, &current_build_id, &build_id)?;
+            } else if !matches!(status.as_str(), "disabled" | "uninstalled") {
+                return Err("city_game_installation_not_found");
+            } else if payload.get("updateConfirmation").is_some() {
+                // 允许带确认的重启用（Studio 路径），也允许不带（玩家 preset）。
+                require_update_confirmation(payload, &current_build_id, &build_id)?;
             }
-            require_update_confirmation(payload, &current_build_id, &build_id)?;
             let changed = tx.execute("UPDATE city_game_installations SET build_id=?2,city_revision=?3,status='installed',updated_at_ms=MAX(updated_at_ms+1,?4)
                 WHERE installation_id=?1 AND city_id=?5 AND game_id=?6 AND build_id=?7",
                 params![installation_id,build_id,expected_revision,now,city_id,game_id,current_build_id]).map_err(|_| "creator_store_unavailable")?;
@@ -260,9 +275,10 @@ pub(crate) fn player_city_list(home: &Path, payload: &Value) -> Result<Value, &'
 
 /// 玩家面预置安装（RUN-01b SPEC §3.2）：把 `city_preset_games` 的钉住构建经
 /// 既有 preview→commit 管线装进指定城市。安装落库、幂等回执、兼容性与修订
-/// 校验全部复用既有语义，本函数只做预置解析与编排；替换/更新不在此路径
-/// （既有 `city_install_existing_game` 原样返回，更新走 Studio）。权限的批准
-/// 门仍是启动时的原生确认（RUN-01）。
+/// 校验全部复用既有语义，本函数只做预置解析与编排。status=installed 的同
+/// game 冲突仍返回 `city_install_existing_game`（更新走 Studio）；F29：若只是
+/// disabled/uninstalled 行，commit 会重新启用并保留 installation_id。权限的
+/// 批准门仍是启动时的原生确认（RUN-01）。
 pub(crate) fn install_preset(home: &Path, payload: &Value) -> Result<Value, &'static str> {
     let game_id = text(payload, "gameId")?;
     let city_id = text(payload, "cityId")?;
@@ -276,6 +292,9 @@ pub(crate) fn install_preset(home: &Path, payload: &Value) -> Result<Value, &'st
         "runAfterInstall":false,"replaceCurrentView":false,"allowOfficialStoryWrites":false});
     let checked = preview(home, &preview_request)?;
     if checked.get("canInstall").and_then(Value::as_bool) != Some(true) { return Ok(checked); }
+    if checked.get("requiresUpdateConfirmation").and_then(Value::as_bool) == Some(true) {
+        return Err("city_install_existing_game");
+    }
     commit(home, &json!({"previewId":checked["previewId"],"operationId":format!("{operation}-commit")}))
 }
 
@@ -376,11 +395,16 @@ pub(crate) fn player_list(home: &Path, payload: &Value) -> Result<Value, &'stati
     for (installation_id, city_id, game_id, build_id, installed_revision, installed_at, updated_at, city_name) in raw {
         let (launchable, reason, current_revision, display, entries) =
             launch_readiness(&tx, home, &city_id, installed_revision, &game_id, &build_id);
+        // F26：货架据此显示「停止」；无 active run 时为 null。
+        let active_run_id: Option<String> = tx.query_row(
+            "SELECT run_id FROM city_game_runs WHERE installation_id=?1 AND status='active' ORDER BY created_at_ms DESC, run_id LIMIT 1",
+            [&installation_id], |row| row.get(0),
+        ).optional().map_err(|_| "creator_store_unavailable")?;
         rows.push(json!({"installationId":installation_id,"cityId":city_id,"cityName":city_name,
             "gameId":game_id,"displayName":display,"buildId":build_id,
             "installedCityRevision":installed_revision,"currentCityRevision":current_revision,
             "status":"installed","installedAtMs":installed_at,"updatedAtMs":updated_at,
-            "entries":entries,"launchable":launchable,"reason":reason}));
+            "activeRunId":active_run_id,"entries":entries,"launchable":launchable,"reason":reason}));
     }
     Ok(json!({"installations":rows}))
 }
@@ -944,6 +968,42 @@ mod tests {
         assert_eq!(count_b, 0);
         std::fs::remove_dir_all(home).ok();
         std::fs::remove_dir_all(home_b).ok();
+    }
+
+    /// F29：停用后再走玩家面 install.preset，应重新启用同一 installationId。
+    #[test]
+    fn install_preset_re_enables_a_disabled_installation() {
+        let home = std::env::temp_dir().join(format!("city-preset-reenable-{}", now_ms()));
+        let build_id = write_build(&home, "community.preset-reenable", "1.0.0");
+        let city = create_install_city(&home, "Reenable City", "city-create");
+        let city_id = city["cityId"].as_str().unwrap().to_owned();
+        let revision = city["revision"].as_u64().unwrap();
+        seed_preset(&home, "community.preset-reenable", &build_id, "sha256:digest");
+        let installed = install_preset(&home, &json!({"gameId":"community.preset-reenable","cityId":city_id,
+            "expectedCityRevision":revision,"operationId":"first-install"})).unwrap();
+        let installation_id = installed["installationId"].as_str().unwrap().to_owned();
+        let listed = list(&home, &json!({"cityId":city_id})).unwrap();
+        deactivate(&home, &json!({"installationId":installation_id,"cityId":city_id,"buildId":build_id,
+            "action":"disable","expectedUpdatedAtMs":listed["installations"][0]["updatedAtMs"],
+            "operationId":"disable-for-reenable"})).unwrap();
+        let status: String = database(&home).unwrap().query_row(
+            "SELECT status FROM city_game_installations WHERE installation_id=?1", [&installation_id], |row| row.get(0)).unwrap();
+        assert_eq!(status, "disabled");
+        assert!(player_list(&home, &json!({"cityId":city_id})).unwrap()["installations"].as_array().unwrap().is_empty());
+        let previewed = preview(&home, &install_request(&build_id, &city, "reenable-preview")).unwrap();
+        assert_eq!(previewed["requiresUpdateConfirmation"], false);
+        assert_eq!(previewed["existingStatus"], "disabled");
+        let reenabled = install_preset(&home, &json!({"gameId":"community.preset-reenable","cityId":city_id,
+            "expectedCityRevision":revision,"operationId":"reenable-install"})).unwrap();
+        assert_eq!(reenabled["status"], "installed");
+        assert_eq!(reenabled["installationId"], installation_id);
+        let player = player_list(&home, &json!({"cityId":city_id})).unwrap();
+        assert_eq!(player["installations"].as_array().unwrap().len(), 1);
+        assert_eq!(player["installations"][0]["installationId"], installation_id);
+        // 已重新启用后再次安装仍冲突。
+        assert_eq!(install_preset(&home, &json!({"gameId":"community.preset-reenable","cityId":city_id,
+            "expectedCityRevision":revision,"operationId":"again"})).unwrap_err(), "city_install_existing_game");
+        std::fs::remove_dir_all(home).ok();
     }
 
     /// T-P3b：城市列表玩家面——只读元数据、归档态、limit 守卫。
