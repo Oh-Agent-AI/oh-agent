@@ -172,27 +172,36 @@ pub async fn launch(app: AppHandle, webview: Webview, city_instance: String, pay
         }).await.map_err(|_| "creator_store_unavailable")?
     }?;
     // 原生 rfd 确认（期间不持有任何宿主锁）。
+    let (installation, game, city) = prepared.log_ids();
     let approved = prepared.confirm_in_city(&webview).await?;
-    let activated = {
-        let city_instance = city_instance.clone();
-        tauri::async_runtime::spawn_blocking(move || approved.activate(&city_instance, crate::creator_store::now_ms()))
-            .await.map_err(|_| "creator_store_unavailable")?
-    }?;
-    let run_id = activated.run()["runId"].as_str().ok_or("game_run_mismatch")?.to_owned();
-    let summary = activated.run().clone();
-    let bootstrap = {
-        let city_id = activated.run()["cityId"].as_str().ok_or("game_run_mismatch")?;
-        let revision = activated.run()["cityRevision"].as_u64().ok_or("game_run_mismatch")?;
-        let city = crate::creator_cities::read_city_revision(&home, city_id, revision)
-            .map_err(|_| "run_city_source_unavailable")?;
-        runner_bootstrap(activated.run(), &city)
-    };
-    registry.insert(run_id.clone(), activated, now);
-    if let Err(error) = open(&app, &run_id, &bootstrap) {
-        registry.release(&run_id);
-        return Err(error);
-    }
-    Ok(summary)
+    // P1-a：用户已授权，之后的激活/开窗结果单独记一条 result 行。
+    let launched: Result<Value, &'static str> = async {
+        let activated = {
+            let city_instance = city_instance.clone();
+            tauri::async_runtime::spawn_blocking(move || approved.activate(&city_instance, crate::creator_store::now_ms()))
+                .await.map_err(|_| "creator_store_unavailable")?
+        }?;
+        let run_id = activated.run()["runId"].as_str().ok_or("game_run_mismatch")?.to_owned();
+        let summary = activated.run().clone();
+        let bootstrap = {
+            let city_id = activated.run()["cityId"].as_str().ok_or("game_run_mismatch")?;
+            let revision = activated.run()["cityRevision"].as_u64().ok_or("game_run_mismatch")?;
+            let city = crate::creator_cities::read_city_revision(&home, city_id, revision)
+                .map_err(|_| "run_city_source_unavailable")?;
+            runner_bootstrap(activated.run(), &city)
+        };
+        registry.insert(run_id.clone(), activated, now);
+        if let Err(error) = open(&app, &run_id, &bootstrap) {
+            registry.release(&run_id);
+            return Err(error);
+        }
+        Ok(summary)
+    }.await;
+    crate::city_runtime::log_city_run(match &launched {
+        Ok(summary) => crate::city_runtime::launch_result_line(&installation, &game, &city, "started", "ok", summary["runId"].as_str()),
+        Err(code) => crate::city_runtime::launch_result_line(&installation, &game, &city, "rejected", code, None),
+    });
+    launched
 }
 
 fn open(app: &AppHandle, run_id: &str, bootstrap: &Value) -> Result<(), &'static str> {
@@ -369,9 +378,62 @@ pub(crate) fn stop_and_close(app: &AppHandle, city_instance: &str, run_id: &str)
     let label = format!("{RUNNER_WINDOW_PREFIX}{run_id}");
     app.state::<CityRunRegistry>().release(run_id);
     RUNNER_STORE.release(run_id);
-    if let Some(window) = app.get_webview_window(&label) { let _ = window.close(); }
-    agent_vitals_runtime::logging::log_info("city_run", &format!("decision stop run={run_id} outcome=stopped reason=city_shelf"));
+    let window = match app.get_webview_window(&label) {
+        Some(window) => close_runner_window(&window, run_id),
+        None => RunnerWindowClose::AlreadyGone,
+    };
+    agent_vitals_runtime::logging::log_info("city_run", &format!("decision stop run={run_id} outcome=stopped reason=city_shelf window={}", window.label()));
+    let mut result = result;
+    if let Some(object) = result.as_object_mut() { object.insert("runnerWindow".into(), json!(window.label())); }
     Ok(result)
+}
+
+/// P1-b：关闭 Runner 窗口的结果。DB 已先落停、注册表条目已释放（grant 失效、
+/// 字节通道关闭），所以即使窗口关不掉，游戏也拿不到任何新的 Host 能力；
+/// 这里再保证窗口本身不残留：close 失败 → destroy（不走 close-requested，
+/// 直接销毁 webview）；destroy 也失败才记 ERROR 为 orphan。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RunnerWindowClose { Closed, Destroyed, Orphaned, AlreadyGone }
+
+impl RunnerWindowClose {
+    pub(crate) fn label(self) -> &'static str {
+        match self { Self::Closed => "closed", Self::Destroyed => "destroyed", Self::Orphaned => "orphaned", Self::AlreadyGone => "already_gone" }
+    }
+}
+
+pub(crate) trait RunnerWindowHandle {
+    fn close_window(&self) -> Result<(), String>;
+    fn destroy_window(&self) -> Result<(), String>;
+}
+
+impl RunnerWindowHandle for WebviewWindow {
+    fn close_window(&self) -> Result<(), String> { self.close().map_err(|error| error.to_string()) }
+    fn destroy_window(&self) -> Result<(), String> { self.destroy().map_err(|error| error.to_string()) }
+}
+
+pub(crate) fn close_runner_window(window: &impl RunnerWindowHandle, run_id: &str) -> RunnerWindowClose {
+    let close_error = match window.close_window() {
+        Ok(()) => return RunnerWindowClose::Closed,
+        Err(error) => error,
+    };
+    log_runner_close("warn", &format!("runner window close failed run={run_id} error={close_error}; destroying"));
+    match window.destroy_window() {
+        Ok(()) => RunnerWindowClose::Destroyed,
+        Err(error) => {
+            log_runner_close("error", &format!("runner window orphaned run={run_id} close_error={close_error} destroy_error={error}"));
+            RunnerWindowClose::Orphaned
+        }
+    }
+}
+
+fn log_runner_close(level: &str, line: &str) {
+    #[cfg(not(test))]
+    {
+        if level == "error" { agent_vitals_runtime::logging::log_error("city_run", line); }
+        else { agent_vitals_runtime::logging::log_warn("city_run", line); }
+    }
+    #[cfg(test)]
+    let _ = (level, line);
 }
 
 /// Runner WebView 存储的平台差异（F19，RUN-01 Linux 真机验收；F28 把同一套逻辑抽成共享的
@@ -393,7 +455,7 @@ fn apply_runner_webview_storage<'a>(app: &AppHandle, run_id: &str,
 pub(crate) fn retire_city_instance(app: &AppHandle, city_instance: &str) {
     let labels = app.state::<CityRunRegistry>().retire_labels(city_instance);
     for label in labels {
-        if let Some(window) = app.get_webview_window(&label) { let _ = window.close(); }
+        if let Some(window) = app.get_webview_window(&label) { close_runner_window(&window, label.strip_prefix(RUNNER_WINDOW_PREFIX).unwrap_or(&label)); }
     }
 }
 
@@ -429,7 +491,7 @@ pub(crate) fn sweep_pending(app: &AppHandle, now: u64) {
     };
     for run_id in expired {
         let label = format!("{RUNNER_WINDOW_PREFIX}{run_id}");
-        if let Some(window) = app.get_webview_window(&label) { let _ = window.close(); }
+        if let Some(window) = app.get_webview_window(&label) { close_runner_window(&window, label.strip_prefix(RUNNER_WINDOW_PREFIX).unwrap_or(&label)); }
         agent_vitals_runtime::logging::log_info("city_run", &format!("sweep released run={run_id}"));
     }
 }
@@ -925,5 +987,76 @@ mod tests {
         for command in ["plugin_request", "plugin_message", "creator_city_save", "city_plan_apply", "data_query"] {
             assert!(!command_allowed("city-run-game-run-x", command), "{command}");
         }
+    }
+
+    /// P1-b：stop_and_close 的 DB/注册表半——先落停、再释放条目，然后才关窗。
+    /// 即便关窗失败（窗口残留），该 Run 已 stopped，claim / bytes 一律拒绝，游戏
+    /// 拿不到任何新的 Host 能力；relaunch 也不会被旧条目卡住。
+    #[test]
+    fn stop_then_release_revokes_the_runner_even_if_its_window_survives() {
+        let home = temp_home("city-run-stop-orphan");
+        let build_id = write_build(&home, "community.stop-orphan", "1.0.0");
+        let city = create_install_city(&home, "Stop Orphan", "city-create");
+        let installation = install(&home, &build_id, &city, "stop-orphan");
+        let now = now_ms();
+        let activated = activate_run(&home, &city, &installation, "city-instance", now);
+        let run_id = activated.run()["runId"].as_str().unwrap().to_owned();
+        let registry = CityRunRegistry::default();
+        registry.insert(run_id.clone(), activated, now);
+        let label = format!("{RUNNER_WINDOW_PREFIX}{run_id}");
+        crate::city_runtime::stop_run(&home, "city-instance", &json!({"runId": run_id})).unwrap();
+        registry.release(&run_id);
+        // 窗口假设没关掉：它继续发请求。
+        assert_eq!(handle_run_request(&registry, &home, &label, &run_request(&run_id, "claim", json!({}))).unwrap_err(), "game_run_authorization_required");
+        let bytes = handle_run_request(&registry, &home, &label, &bytes_request(&run_id)).unwrap();
+        assert_eq!(bytes["ok"], json!(false));
+        assert_eq!(bytes["error"]["code"], json!("game_run_authorization_required"));
+        let status = crate::creator_projects::dispatch_city_runtime(&home, "city-instance", "city.game.run.read", &json!({"runId":run_id})).unwrap();
+        assert_eq!(status["status"], "stopped");
+        assert!(registry.live_run_ids("city-instance").is_empty(), "no live entry keeps the slot");
+        std::fs::remove_dir_all(home).ok();
+    }
+}
+
+#[cfg(test)]
+mod runner_close_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    struct FakeWindow { close_ok: bool, destroy_ok: bool, closes: Cell<u32>, destroys: Cell<u32> }
+    impl FakeWindow {
+        fn new(close_ok: bool, destroy_ok: bool) -> Self { Self { close_ok, destroy_ok, closes: Cell::new(0), destroys: Cell::new(0) } }
+    }
+    impl RunnerWindowHandle for FakeWindow {
+        fn close_window(&self) -> Result<(), String> {
+            self.closes.set(self.closes.get() + 1);
+            if self.close_ok { Ok(()) } else { Err("close refused".into()) }
+        }
+        fn destroy_window(&self) -> Result<(), String> {
+            self.destroys.set(self.destroys.get() + 1);
+            if self.destroy_ok { Ok(()) } else { Err("destroy refused".into()) }
+        }
+    }
+
+    #[test]
+    fn a_normal_close_does_not_destroy() {
+        let window = FakeWindow::new(true, true);
+        assert_eq!(close_runner_window(&window, "run-1"), RunnerWindowClose::Closed);
+        assert_eq!((window.closes.get(), window.destroys.get()), (1, 0));
+    }
+
+    #[test]
+    fn a_failed_close_falls_back_to_destroy_so_no_window_is_left() {
+        let window = FakeWindow::new(false, true);
+        assert_eq!(close_runner_window(&window, "run-2"), RunnerWindowClose::Destroyed);
+        assert_eq!((window.closes.get(), window.destroys.get()), (1, 1));
+    }
+
+    #[test]
+    fn a_window_that_cannot_be_destroyed_is_reported_as_orphaned() {
+        let window = FakeWindow::new(false, false);
+        let outcome = close_runner_window(&window, "run-3");
+        assert_eq!(outcome, RunnerWindowClose::Orphaned);
+        assert_eq!(outcome.label(), "orphaned");
     }
 }

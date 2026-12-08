@@ -365,24 +365,44 @@ impl Drop for ActivatedInstalledRun {
     }
 }
 
-fn log_launch_decision(binding: &InstalledRunBinding, outcome: &str, reason: &str) {
+/// P1-a：两类日志分开。`decision launch` 只记用户在原生确认框里的选择
+/// （authorized / declined / expired / closed / unavailable，每次弹框恰好一条）；
+/// `result launch` 记这次启动的最终结果（started / rejected + 原因码）。所以
+/// 「用户点了 Yes、但窗口已关或已过期」表现为 decision=authorized +
+/// result=rejected reason=...，不会再出现同一授权既 authorized 又 expired 的
+/// 两条 decision。
+pub(crate) fn launch_decision_line(installation: &str, game: &str, city: &str, decision: &str) -> String {
+    format!("decision launch installation={installation} game={game} city={city} decision={decision}")
+}
+
+pub(crate) fn launch_result_line(installation: &str, game: &str, city: &str, result: &str, reason: &str, run: Option<&str>) -> String {
+    let run = run.map(|run| format!(" run={run}")).unwrap_or_default();
+    format!("result launch installation={installation} game={game} city={city} result={result} reason={reason}{run}")
+}
+
+fn log_launch_decision(binding: &InstalledRunBinding, decision: &str) {
+    log_city_run(launch_decision_line(&binding.installation_id, &binding.game_id, &binding.city_id, decision));
+}
+
+fn log_launch_rejected(binding: &InstalledRunBinding, reason: &str) {
+    log_city_run(launch_result_line(&binding.installation_id, &binding.game_id, &binding.city_id, "rejected", reason, None));
+}
+
+pub(crate) fn log_city_run(line: String) {
     #[cfg(not(test))]
-    {
-        agent_vitals_runtime::logging::log_info(
-            "city_run",
-            &format!(
-                "decision launch installation={} game={} city={} outcome={} reason={}",
-                binding.installation_id, binding.game_id, binding.city_id, outcome, reason
-            ),
-        );
-    }
+    agent_vitals_runtime::logging::log_info("city_run", &line);
     #[cfg(test)]
-    let _ = (binding, outcome, reason);
+    let _ = line;
 }
 
 impl PreparedInstalledRun {
     fn requested_permissions(&self) -> Result<Vec<String>, &'static str> {
         crate::city_game_install::requested_permissions(&self.sealed.manifest)
+    }
+
+    /// (installation, game, city)：日志用，确认框之后的启动结果行需要。
+    pub(crate) fn log_ids(&self) -> (String, String, String) {
+        (self.binding.installation_id.clone(), self.binding.game_id.clone(), self.binding.city_id.clone())
     }
 
     /// 校验过的 manifest（launch 的权限支持检查在确认框之前读取）。
@@ -394,7 +414,7 @@ impl PreparedInstalledRun {
         use tauri::Manager;
         if webview.label() != self.city_instance { return Err("game_run_mismatch"); }
         if now_ms() >= self.deadline_ms {
-            log_launch_decision(&self.binding, "expired", "game_launch_expired");
+            log_launch_rejected(&self.binding, "game_launch_expired");
             return Err("game_launch_expired");
         }
         let permissions = self.requested_permissions()?;
@@ -406,17 +426,17 @@ impl PreparedInstalledRun {
         let remaining_ms = self.deadline_ms.saturating_sub(now_ms());
         let outcome = crate::run_confirm_dialog::confirm(&webview.window(), "Run installed City game", &description, remaining_ms).await;
         // F25：每轮启动确认只记一条 INFO，便于 A2 用日志证明 Yes/No/过期/关闭。
+        log_launch_decision(binding, outcome.decision_label());
         if let Err(code) = outcome.into_result() {
-            log_launch_decision(binding, outcome.decision_label(), code);
+            log_launch_rejected(binding, code);
             return Err(code);
         }
-        log_launch_decision(binding, outcome.decision_label(), "ok");
         if webview.app_handle().get_webview(&self.city_instance).is_none() {
-            log_launch_decision(binding, "closed", "game_run_mismatch");
+            log_launch_rejected(binding, "game_run_mismatch");
             return Err("game_run_mismatch");
         }
         if now_ms() >= self.deadline_ms {
-            log_launch_decision(binding, "expired", "game_launch_expired");
+            log_launch_rejected(binding, "game_launch_expired");
             return Err("game_launch_expired");
         }
         Ok(ApprovedInstalledRun { prepared: self, permissions })
@@ -1306,5 +1326,26 @@ mod tests {
         assert_eq!(read_preview_story(&home, "preview-fork-a", &json!({"runId":formal_run["runId"]})).unwrap_err(), "game_run_mismatch");
         assert!(story_fork_row(&home, "preview-fork-a").is_none());
         std::fs::remove_dir_all(home).ok();
+    }
+}
+
+#[cfg(test)]
+mod launch_log_tests {
+    use super::*;
+
+    /// P1-a：用户决定与启动结果是两类行；Yes 之后过期 = decision=authorized + result=rejected。
+    #[test]
+    fn decision_and_result_are_separate_log_kinds() {
+        let decision = launch_decision_line("inst", "game", "city", "authorized");
+        let rejected = launch_result_line("inst", "game", "city", "rejected", "game_launch_expired", None);
+        let started = launch_result_line("inst", "game", "city", "started", "ok", Some("run-1"));
+        assert_eq!(decision, "decision launch installation=inst game=game city=city decision=authorized");
+        assert!(!decision.contains("expired") && !decision.contains("result="));
+        assert_eq!(rejected, "result launch installation=inst game=game city=city result=rejected reason=game_launch_expired");
+        assert!(rejected.starts_with("result launch") && !rejected.contains("decision="));
+        assert!(started.ends_with("result=started reason=ok run=run-1"));
+        for label in ["authorized", "declined", "expired", "closed", "unavailable"] {
+            assert!(launch_decision_line("i", "g", "c", label).starts_with("decision launch "));
+        }
     }
 }
