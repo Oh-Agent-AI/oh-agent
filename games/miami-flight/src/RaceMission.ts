@@ -159,6 +159,13 @@ export class RaceMission {
     return events;
   }
 
+  /** 坠地/撞地失败：与超时同一结算路径，只结算一次。 */
+  failCrash(): RaceStepEvent[] {
+    if (this.status !== "racing") return [];
+    this.settle(false, this.elapsedMs);
+    return [{ type: "failed", result: this.result! }];
+  }
+
   /** 提前放弃（退出/错误面板）：不结算成功成绩。 */
   abort(): void {
     if (this.status === "countdown" || this.status === "racing") this.status = "failed";

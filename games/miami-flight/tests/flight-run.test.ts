@@ -119,3 +119,47 @@ test("input mapping keeps ArrowUp as pitch and only lets the thrust alias fall b
   assert.equal(flightInputFrom({ KeyA: true, ArrowDown: true }).turnLeft, true);
   assert.equal(flightInputFrom({ KeyA: true, ArrowDown: true }).pitchDown, true);
 });
+
+test("mission remaining advances on wall dt even when physics dt is tiny (F23)", () => {
+  const trial = createFlightTrial({
+    cityId: "city-fixture", seed: 7, anchors: [{ position: [0, 40, 0] as const }],
+    gateCount: 4, radius: 40, timeLimitMs: 10_000,
+  });
+  const idle = { throttleUp: false, throttleDown: false, turnLeft: false, turnRight: false, pitchUp: false, pitchDown: false };
+  // Drain the 3s countdown with wall time.
+  let guard = 0;
+  while (trial.snapshot().status === "countdown" && guard < 20) {
+    trial.step(idle, 1 / 60, 0.5);
+    guard += 1;
+  }
+  assert.equal(trial.snapshot().status, "racing", JSON.stringify(trial.snapshot()));
+  const before = trial.snapshot().remainingMs;
+  // One wall second with a tiny physics step must cut remaining by ~1000ms.
+  trial.step(idle, 1 / 600, 1);
+  const after = trial.snapshot().remainingMs;
+  assert.ok(before - after >= 900 && before - after <= 1100, `before=${before} after=${after}`);
+});
+
+test("pitching into the ground fails the formal trial (F24)", () => {
+  const trial = createFlightTrial({
+    cityId: "city-fixture", seed: 9, anchors: [{ position: [0, 5, 0] as const }],
+    gateCount: 4, radius: 30, timeLimitMs: 120_000,
+  });
+  const idle = { throttleUp: false, throttleDown: false, turnLeft: false, turnRight: false, pitchUp: false, pitchDown: false };
+  const dive = { ...idle, pitchDown: true, throttleDown: true };
+  let guard = 0;
+  while (trial.snapshot().status === "countdown" && guard < 200) {
+    trial.step(idle, 1 / 60);
+    guard += 1;
+  }
+  assert.equal(trial.snapshot().status, "racing");
+  let result = trial.step(dive, 1 / 60);
+  guard = 0;
+  while (trial.snapshot().outcome === null && guard < 20_000) {
+    result = trial.step(dive, 1 / 60);
+    guard += 1;
+  }
+  assert.equal(trial.snapshot().outcome, "failure", JSON.stringify(trial.snapshot()));
+  assert.equal(result.reason, "flight_trial_ground_crash");
+  assert.ok(trial.state.y <= trial.params.planeRadius * 0.5 + 1e-6, `y=${trial.state.y}`);
+});

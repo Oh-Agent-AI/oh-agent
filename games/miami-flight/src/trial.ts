@@ -5,10 +5,11 @@
  * snapshot looks like.
  *
  * The course is a ring loop around the City's anchor centroid. It deliberately
- * does not read obstacles: the V2 world exposes objects/volumes, but the first
+ * does not read building obstacles: the V2 world exposes objects/volumes, but the first
  * formal-entry slice needs a course that is guaranteed to exist and is cheap to
  * reproduce in tests. A later slice can replace `buildTrialCourse` with the
  * obstacle-aware `generateRaceCourse` without touching the step/HUD contract.
+ * Ground hits (y ≤ planeRadius·0.5) fail the run; countdown/timeout use wall time.
  */
 import type { FlightParams, FlightSimState } from "./FlightSimulation";
 import { flightParamsFor, initialSimState, stepFlight } from "./FlightSimulation";
@@ -61,7 +62,7 @@ export type FlightTrial = Readonly<{
   state: FlightSimState;
   snapshot(): FlightTrialSnapshot;
   target(): CourseRing | null;
-  step(input: FlightInputState, dtSeconds: number): FlightTrialStep;
+  step(input: FlightInputState, dtSeconds: number, wallDtSeconds?: number): FlightTrialStep;
 }>;
 
 const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
@@ -161,12 +162,20 @@ export function createFlightTrial(options: FlightTrialOptions): FlightTrial {
     reason = nextReason;
   };
 
-  const step = (input: FlightInputState, dtSeconds: number): FlightTrialStep => {
+  // Ground floor for the formal trial slice (no full terrain world). Matches
+  // FlightCollision's water/terrain floor of max(0, terrain) plus planeRadius*0.5.
+  const groundHitY = params.planeRadius * 0.5;
+
+  const step = (input: FlightInputState, dtSeconds: number, wallDtSeconds?: number): FlightTrialStep => {
     if (settled) return { outcome, reason, events: [] };
     const dt = Number.isFinite(dtSeconds) && dtSeconds > 0 ? dtSeconds : 1 / 60;
+    // Mission countdown/timeout advance on wall time; physics stays on frame dt.
+    const wallDt = wallDtSeconds === undefined
+      ? dt
+      : (Number.isFinite(wallDtSeconds) && wallDtSeconds > 0 ? wallDtSeconds : dt);
     const missionState = mission.snapshot();
     if (missionState.status === "countdown") {
-      const events = mission.tickCountdown(dt * 1000);
+      const events = mission.tickCountdown(wallDt * 1000);
       if (events.some(event => event.type === "countdown-done")) {
         // Freeze the aircraft through the countdown; the first physics step starts now.
       }
@@ -179,10 +188,15 @@ export function createFlightTrial(options: FlightTrialOptions): FlightTrial {
     }
     const previous = state;
     state = stepFlight(state, input, dt, params);
+    if (state.y <= groundHitY) {
+      const events = mission.failCrash();
+      settle("failure", "flight_trial_ground_crash");
+      return { outcome, reason, events };
+    }
     const events = mission.step(
       { x: previous.x, y: previous.y, z: previous.z },
       { x: state.x, y: state.y, z: state.z },
-      dt * 1000,
+      wallDt * 1000,
     );
     if (events.some(event => event.type === "finished")) settle("success", "flight_trial_complete");
     else if (events.some(event => event.type === "failed")) {
