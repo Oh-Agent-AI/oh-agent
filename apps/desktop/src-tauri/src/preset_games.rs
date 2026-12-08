@@ -6,8 +6,11 @@
 //! sealed digest 核验（与 CAS 运行时共用 creator_code_game::verify_sealed_build，
 //! 不长第二份校验）→ 注册表 pin（buildId/contentDigest）与实际产物比对 → 临时
 //! staging 目录核验后原子改名进 CAS `code-games/builds/<buildId>` → 安装注册表落行。
-//! 幂等边界：`city_preset_games` 以 game_id 为主键——已预置（任意 build）不重装、
-//! 不随注册表升级（SPEC：升级走既有 updateConfirmation CAS 流程）；用户已在
+//! 幂等边界：`city_preset_games` 以 game_id 为主键——已预置同 build 不重装；
+//! 注册表钉住的打包构建变了时（F34，Bear 2026-12-08 批准，偏离原 SPEC 的“只走
+//! updateConfirmation”）启动即把内置预置行与仍停在旧预置构建上的城市安装升级到
+//! 打包构建，安装 status（含 disabled）原样保留；存在用户自装/改动过的同 ID 安装
+//! 或正式 Run 进行中时整条跳过（见 upgrade_entry）；用户已在
 //! `city_game_installations` 装过同 ID（任意城市/任意 build）时跳过，绝不覆盖用户
 //! 安装；CAS 内已有同 buildId 目录时只核验不覆盖，损坏即 fail-closed 拒装上报
 //! （§11 game_package_missing / builtin_games_config_invalid 语义，不回退任何内嵌
@@ -164,16 +167,21 @@ fn install_all_locked(data_home: &Path, resource_dir: Option<&Path>) -> Result<V
     // load_registry 对 None 已返回 missing；这里取实参供逐条核验使用。
     let resource_dir = resource_dir.ok_or("builtin_games_config_missing")?;
     let mut installed = Vec::new();
+    let mut upgraded = Vec::new();
     let mut skipped = Vec::new();
     let mut failed = Vec::new();
     for entry in &registry.games {
         match install_entry(data_home, resource_dir, entry) {
-            Ok(outcome) => if outcome["outcome"] == "installed" { installed.push(outcome) } else { skipped.push(outcome) },
+            Ok(outcome) => match outcome["outcome"].as_str() {
+                Some("installed") => installed.push(outcome),
+                Some("upgraded") => upgraded.push(outcome),
+                _ => skipped.push(outcome),
+            },
             Err(code) => failed.push(json!({"gameId": entry.game_id, "code": code})),
         }
     }
     Ok(json!({"schemaVersion":1,"registry":{"status":"ok","count":registry.games.len()},
-        "installed":installed,"skipped":skipped,"failed":failed}))
+        "installed":installed,"upgraded":upgraded,"skipped":skipped,"failed":failed}))
 }
 
 /// 单条目安装：幂等检查（已预置/用户已装即跳过）→ bundle 核验与 pin 比对 →
@@ -184,13 +192,42 @@ fn install_entry(data_home: &Path, resource_dir: &Path, entry: &PresetEntry) -> 
         let db = database(data_home)?;
         migrate(&db)?;
         if let Some((build_id, status)) = preset_row(&db, &entry.game_id)? {
-            return Ok(json!({"gameId": entry.game_id, "outcome": "skipped", "reason": "preset_installed",
-                "presetBuildId": build_id, "presetStatus": status}));
+            if build_id == entry.build_id {
+                return Ok(json!({"gameId": entry.game_id, "outcome": "skipped", "reason": "preset_installed",
+                    "presetBuildId": build_id, "presetStatus": status}));
+            }
+            drop(db);
+            // F34：打包的预置构建变了 → 升级内置预置安装（用户安装/改动过的绝不动）。
+            return upgrade_entry(data_home, resource_dir, entry, &build_id);
         }
         if user_installed(&db, &entry.game_id)? {
             return Ok(json!({"gameId": entry.game_id, "outcome": "skipped", "reason": "user_installed"}));
         }
     }
+    stage_entry(data_home, resource_dir, entry)?;
+    // 安装注册表落行；进程锁 + Immediate 事务内复检（跨进程并发兜底）。
+    let now = now_ms();
+    let mut db = database(data_home)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_| "creator_store_unavailable")?;
+    if tx.query_row("SELECT 1 FROM city_preset_games WHERE game_id=?1", [&entry.game_id], |_| Ok(())).optional()
+        .map_err(|_| "creator_store_unavailable")?.is_some() {
+        return Ok(skip(entry, "preset_installed"));
+    }
+    if tx.query_row("SELECT 1 FROM city_game_installations WHERE game_id=?1", [&entry.game_id], |_| Ok(()))
+        .optional().map_err(|_| "creator_store_unavailable")?.is_some() {
+        return Ok(skip(entry, "user_installed"));
+    }
+    tx.execute("INSERT INTO city_preset_games(game_id,build_id,content_digest,pinned_ref,status,installed_at_ms,updated_at_ms)
+        VALUES (?1,?2,?3,?4,'installed',?5,?5)",
+        rusqlite::params![entry.game_id, entry.build_id, entry.content_digest, entry.pinned_ref, now])
+        .map_err(|_| "creator_store_unavailable")?;
+    tx.commit().map_err(|_| "creator_store_unavailable")?;
+    Ok(json!({"gameId": entry.game_id, "outcome": "installed", "buildId": entry.build_id,
+        "contentDigest": entry.content_digest}))
+}
+
+/// bundle 核验 + pin 比对 + CAS 发布（首装与 F34 升级共用）。返回核验过的产物。
+fn stage_entry(data_home: &Path, resource_dir: &Path, entry: &PresetEntry) -> Result<crate::creator_code_game::SealedBuild, &'static str> {
     // bundle 根：资源根 + 注册表声明的 bundleDir；canonicalize 后必须仍在资源根下
     // （bundleDir 已收口字符集，这里再防符号链接逃逸；sealed_file 在文件层也拒绝
     // symlink，双保险）。
@@ -215,25 +252,76 @@ fn install_entry(data_home: &Path, resource_dir: &Path, entry: &PresetEntry) -> 
     if !publish_to_cas(&target, &bundle_root, &verified)? {
         return Err("game_package_integrity_failed");
     }
-    // 安装注册表落行；进程锁 + Immediate 事务内复检（跨进程并发兜底）。
+    Ok(verified)
+}
+
+/// F34 升级阻断条件（只读判定，事务内复检）：
+/// - `user_installed`：该 gameId 存在不是旧/新预置构建的城市安装（用户自装或改过）；
+/// - `run_active`：该 gameId 有未过期的正式 Run。
+fn upgrade_blocker(db: &rusqlite::Connection, game_id: &str, old_build: &str, new_build: &str, now: u64) -> Result<Option<&'static str>, &'static str> {
+    let foreign: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM city_game_installations WHERE game_id=?1 AND build_id NOT IN (?2,?3))",
+        rusqlite::params![game_id, old_build, new_build], |row| row.get(0)).map_err(|_| "creator_store_unavailable")?;
+    if foreign { return Ok(Some("user_installed")); }
+    let running: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM city_game_runs WHERE game_id=?1 AND status='active' AND expires_at_ms>?2)",
+        rusqlite::params![game_id, now], |row| row.get(0)).map_err(|_| "creator_store_unavailable")?;
+    if running { return Ok(Some("run_active")); }
+    Ok(None)
+}
+
+/// F34：打包的预置构建与已装预置不同 → 把内置预置（city_preset_games 行 + 仍
+/// 停在旧预置构建上的城市安装）升级到打包构建。用户自装/改动过的安装、
+/// 正式 Run 进行中、新构建与某城市不兼容时整条跳过；安装 status（含
+/// disabled）与 city_revision 原样保留；旧 CAS 构建不删。
+fn upgrade_entry(data_home: &Path, resource_dir: &Path, entry: &PresetEntry, old_build: &str) -> Result<Value, &'static str> {
+    let skip_upgrade = |reason: &'static str| {
+        agent_vitals_runtime::logging::log_info("preset_games", &format!(
+            "upgrade skipped game={} from={} to={} reason={reason}", entry.game_id, old_build, entry.build_id));
+        Ok(json!({"gameId": entry.game_id, "outcome": "skipped", "reason": reason,
+            "presetBuildId": old_build, "packagedBuildId": entry.build_id}))
+    };
+    {
+        let db = database(data_home)?;
+        crate::city_runtime::migrate(&db)?;
+        if let Some(reason) = upgrade_blocker(&db, &entry.game_id, old_build, &entry.build_id, now_ms())? { return skip_upgrade(reason); }
+    }
+    let verified = stage_entry(data_home, resource_dir, entry)?;
     let now = now_ms();
     let mut db = database(data_home)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_| "creator_store_unavailable")?;
-    if tx.query_row("SELECT 1 FROM city_preset_games WHERE game_id=?1", [&entry.game_id], |_| Ok(())).optional()
-        .map_err(|_| "creator_store_unavailable")?.is_some() {
-        return Ok(skip(entry, "preset_installed"));
+    // 事务内复检：预置行仍停在旧构建、阻断条件仍不成立。
+    if preset_row(&tx, &entry.game_id)?.map(|(build, _)| build).as_deref() != Some(old_build) {
+        return skip_upgrade("preset_changed");
     }
-    if tx.query_row("SELECT 1 FROM city_game_installations WHERE game_id=?1", [&entry.game_id], |_| Ok(()))
-        .optional().map_err(|_| "creator_store_unavailable")?.is_some() {
-        return Ok(skip(entry, "user_installed"));
+    if let Some(reason) = upgrade_blocker(&tx, &entry.game_id, old_build, &entry.build_id, now)? { return skip_upgrade(reason); }
+    let installations = {
+        let mut statement = tx.prepare("SELECT installation_id,city_id,city_revision,status FROM city_game_installations
+            WHERE game_id=?1 AND build_id=?2 ORDER BY installation_id")
+            .map_err(|_| "creator_store_unavailable")?;
+        let rows = statement.query_map(rusqlite::params![entry.game_id, old_build], |row| Ok((
+            row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, u64>(2)?, row.get::<_, String>(3)?)))
+            .map_err(|_| "creator_store_unavailable")?
+            .collect::<Result<Vec<_>, _>>().map_err(|_| "creator_store_unavailable")?;
+        rows
+    };
+    for (_, city_id, revision, status) in &installations {
+        if status != "installed" { continue; }
+        let compatible = crate::city_game_install::compatibility(&tx, &verified.manifest, city_id, *revision)
+            .map(|(compatible, _)| compatible).unwrap_or(false);
+        if !compatible { return skip_upgrade("city_game_incompatible"); }
     }
-    tx.execute("INSERT INTO city_preset_games(game_id,build_id,content_digest,pinned_ref,status,installed_at_ms,updated_at_ms)
-        VALUES (?1,?2,?3,?4,'installed',?5,?5)",
-        rusqlite::params![entry.game_id, entry.build_id, entry.content_digest, entry.pinned_ref, now])
+    tx.execute("UPDATE city_preset_games SET build_id=?2,content_digest=?3,pinned_ref=?4,updated_at_ms=MAX(updated_at_ms+1,?5)
+        WHERE game_id=?1 AND build_id=?6",
+        rusqlite::params![entry.game_id, entry.build_id, entry.content_digest, entry.pinned_ref, now, old_build])
         .map_err(|_| "creator_store_unavailable")?;
+    let upgraded = tx.execute("UPDATE city_game_installations SET build_id=?3,updated_at_ms=MAX(updated_at_ms+1,?4)
+        WHERE game_id=?1 AND build_id=?2",
+        rusqlite::params![entry.game_id, old_build, entry.build_id, now]).map_err(|_| "creator_store_unavailable")?;
     tx.commit().map_err(|_| "creator_store_unavailable")?;
-    Ok(json!({"gameId": entry.game_id, "outcome": "installed", "buildId": entry.build_id,
-        "contentDigest": entry.content_digest}))
+    let ids: Vec<&str> = installations.iter().map(|(id, _, _, _)| id.as_str()).collect();
+    agent_vitals_runtime::logging::log_info("preset_games", &format!(
+        "upgrade game={} from={} to={} installations={} ids={}", entry.game_id, old_build, entry.build_id, upgraded, ids.join(",")));
+    Ok(json!({"gameId": entry.game_id, "outcome": "upgraded", "fromBuildId": old_build, "buildId": entry.build_id,
+        "contentDigest": entry.content_digest, "installations": upgraded}))
 }
 
 fn skip(entry: &PresetEntry, reason: &str) -> Value {
@@ -745,7 +833,7 @@ mod tests {
     }
 
     #[test]
-    fn first_launch_install_is_idempotent_and_never_reinstalls_over_a_changed_bundle() {
+    fn first_launch_install_is_idempotent_and_upgrades_only_when_the_pinned_build_changes() {
         let fixture = Fixture::new("idempotent");
         let (build_id, content_digest) = write_bundle(&fixture.resource, "preset.alpha", "1.0.0", "export default {};");
         write_registry(&fixture.resource, &[entry_json("preset.alpha", &build_id, &content_digest)]);
@@ -777,6 +865,96 @@ mod tests {
         assert_eq!(listed["games"][0]["presetStatus"], "installed");
         assert_eq!(listed["games"][0]["casStatus"], "present");
         assert_eq!(listed["games"][0]["userInstalled"], false);
+
+        // F34：注册表钉住的打包构建真的变了（新 buildId）→ 启动时升级内置预置；
+        // 旧 CAS 构建不删不改。
+        let (new_build, new_digest) = write_bundle(&fixture.resource, "preset.alpha", "1.0.1", "export default {v:2};");
+        write_registry(&fixture.resource, &[entry_json("preset.alpha", &new_build, &new_digest)]);
+        let third = install_all(&fixture.home, Some(&fixture.resource)).unwrap();
+        assert_eq!(third["upgraded"][0]["fromBuildId"], build_id.as_str(), "{third}");
+        assert_eq!(third["upgraded"][0]["buildId"], new_build.as_str());
+        assert!(crate::creator_code_game::verify_sealed_build(&cas_build_dir(&fixture.home, &new_build)).is_ok());
+        assert_eq!(std::fs::read(cas.join("game.js")).unwrap(), b"export default {};");
+        assert_eq!(preset_build_id(&fixture.home, "preset.alpha").unwrap(), new_build);
+    }
+
+    fn seed_installation(home: &Path, id: &str, city: &str, game_id: &str, build_id: &str, status: &str) {
+        let db = database(home).unwrap();
+        db.execute("INSERT INTO city_game_installations(installation_id,city_id,game_id,build_id,city_revision,status,installed_at_ms,updated_at_ms)
+            VALUES (?1,?2,?3,?4,0,?5,10,10)", rusqlite::params![id, city, game_id, build_id, status]).unwrap();
+    }
+
+    fn installation(home: &Path, id: &str) -> (String, String, u64) {
+        database(home).unwrap().query_row("SELECT build_id,status,updated_at_ms FROM city_game_installations WHERE installation_id=?1", [id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).unwrap()
+    }
+
+    /// F34 夹具：旧构建已预置并装进两个城市（一个 installed、一个 disabled），
+    /// 资源根随后换成新的打包构建。返回 (旧, 新) buildId。
+    fn stale_preset(fixture: &Fixture, game_id: &str) -> (String, String) {
+        let (old_build, old_digest) = write_bundle(&fixture.resource, game_id, "1.0.0", "export default {};");
+        write_registry(&fixture.resource, &[entry_json(game_id, &old_build, &old_digest)]);
+        assert_eq!(install_all(&fixture.home, Some(&fixture.resource)).unwrap()["installed"][0]["buildId"], old_build.as_str());
+        seed_installation(&fixture.home, "installation-a", "city-a", game_id, &old_build, "installed");
+        seed_installation(&fixture.home, "installation-b", "city-b", game_id, &old_build, "disabled");
+        let (new_build, new_digest) = write_bundle(&fixture.resource, game_id, "1.1.0", "export default {upgraded:true};");
+        write_registry(&fixture.resource, &[entry_json(game_id, &new_build, &new_digest)]);
+        (old_build, new_build)
+    }
+
+    #[test]
+    fn stale_builtin_preset_upgrades_on_launch_keeps_disabled_and_is_idempotent() {
+        let fixture = Fixture::new("preset-upgrade");
+        let (old_build, new_build) = stale_preset(&fixture, "preset.upgrade");
+        let outcome = install_all(&fixture.home, Some(&fixture.resource)).unwrap();
+        assert_eq!(outcome["upgraded"].as_array().unwrap().len(), 1, "{outcome}");
+        assert_eq!(outcome["upgraded"][0]["installations"], 2);
+        assert_eq!(preset_build_id(&fixture.home, "preset.upgrade").unwrap(), new_build);
+        let (build_a, status_a, updated_a) = installation(&fixture.home, "installation-a");
+        assert_eq!((build_a.as_str(), status_a.as_str()), (new_build.as_str(), "installed"));
+        assert!(updated_a > 10);
+        let (build_b, status_b, _) = installation(&fixture.home, "installation-b");
+        assert_eq!((build_b.as_str(), status_b.as_str()), (new_build.as_str(), "disabled"), "disabled stays disabled");
+        assert!(cas_build_dir(&fixture.home, &old_build).exists(), "the old CAS build is never deleted");
+        // 幂等：再次启动只跳过，不再改任何行。
+        let again = install_all(&fixture.home, Some(&fixture.resource)).unwrap();
+        assert_eq!(again["upgraded"].as_array().unwrap().len(), 0);
+        assert_eq!(again["skipped"][0]["reason"], "preset_installed");
+        assert_eq!(installation(&fixture.home, "installation-a").2, updated_a);
+    }
+
+    #[test]
+    fn preset_upgrade_never_touches_a_user_install_of_the_same_game() {
+        let fixture = Fixture::new("preset-upgrade-user");
+        let (old_build, new_build) = stale_preset(&fixture, "preset.user");
+        seed_installation(&fixture.home, "installation-user", "city-user", "preset.user", &"e".repeat(64), "installed");
+        let outcome = install_all(&fixture.home, Some(&fixture.resource)).unwrap();
+        assert_eq!(outcome["skipped"][0]["reason"], "user_installed", "{outcome}");
+        assert_eq!(preset_build_id(&fixture.home, "preset.user").unwrap(), old_build);
+        assert_eq!(installation(&fixture.home, "installation-a").0, old_build);
+        assert_eq!(installation(&fixture.home, "installation-user").0, "e".repeat(64));
+        assert!(!cas_build_dir(&fixture.home, &new_build).exists());
+    }
+
+    #[test]
+    fn preset_upgrade_waits_while_a_formal_run_is_active() {
+        let fixture = Fixture::new("preset-upgrade-run");
+        let (old_build, new_build) = stale_preset(&fixture, "preset.run");
+        let db = database(&fixture.home).unwrap();
+        crate::city_runtime::migrate(&db).unwrap();
+        let now = now_ms();
+        db.execute("INSERT INTO city_game_runs(run_id,city_instance_id,city_id,game_id,player_id,build_id,installation_id,status,active_slot,created_at_ms,expires_at_ms)
+            VALUES ('run-live','city-instance','city-a','preset.run','player',?1,'installation-a','active','slot-a',?2,?3)",
+            rusqlite::params![old_build, now, now + 600_000]).unwrap();
+        drop(db);
+        let outcome = install_all(&fixture.home, Some(&fixture.resource)).unwrap();
+        assert_eq!(outcome["skipped"][0]["reason"], "run_active", "{outcome}");
+        assert_eq!(installation(&fixture.home, "installation-a").0, old_build);
+        // Run 结束后的下一次启动才升级。
+        database(&fixture.home).unwrap().execute("UPDATE city_game_runs SET status='stopped',active_slot=NULL WHERE run_id='run-live'", []).unwrap();
+        let later = install_all(&fixture.home, Some(&fixture.resource)).unwrap();
+        assert_eq!(later["upgraded"][0]["buildId"], new_build.as_str(), "{later}");
+        assert_eq!(installation(&fixture.home, "installation-a").0, new_build);
     }
 
     #[test]

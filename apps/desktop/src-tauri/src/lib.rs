@@ -6101,7 +6101,8 @@ pub fn run() {
                 agent_vitals_runtime::logging::log_warn("creator_store", &format!("startup health: {creator_health}"));
             }
             // 首启预置安装（迁移 SPEC §8.2）：builtin-games.json 与 pinned sealed bundle
-            // 随打包资源分发；幂等（已预置/用户已装即跳过），digest 或注册表不一致
+            // 随打包资源分发；幂等（已预置同 build/用户已装即跳过；打包构建变了则升级
+            // 内置预置安装，F34），digest 或注册表不一致
             // fail-closed 只拒装上报。缺失/损坏只记日志不阻断启动（§11：预置缺席不影
             // 响其余功能）。真机桌面启动链的贯通验证待真机。
             match crate::preset_games::install_all(&overview::data_home(),
