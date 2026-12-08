@@ -567,6 +567,14 @@ fn close_claimed_playtests(home: &Path, predicate: &str, instance_id: &str) -> R
     Ok(changed > 0)
 }
 
+/// F30：是否有尚未被任何 City 认领、也未过期的试玩。试玩只在 City 开机时认领，
+/// 有这样的试玩时宿主不复用隐藏保留的 City，而是新建（F30 之前的行为）。
+pub(crate) fn unclaimed_playtest_waiting(home: &Path) -> Result<bool, &'static str> {
+    let db = database(home)?;
+    db.query_row("SELECT EXISTS(SELECT 1 FROM creator_playtest_runs WHERE active_slot=1 AND status='pending' AND expires_at_ms>?1)",
+        [now_ms()], |row| row.get(0)).map_err(|_| "creator_store_unavailable")
+}
+
 pub(crate) fn finalize_retired_city_claim(home: &Path, retired_city_instance: &str) -> Result<bool, &'static str> {
     close_claimed_playtests(home, "city_instance_id=?3", retired_city_instance)
 }

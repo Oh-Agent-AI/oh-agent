@@ -6189,6 +6189,8 @@ pub fn run() {
         .build(context)
         .expect("error while building agent-vitals menubar")
         .run(|app, event| {
+            // F30：应用退出时拆掉所有插件实例（含隐藏保留的 City），其正式 Run 落停、Runner 释放。
+            if let tauri::RunEvent::Exit = event { plugin_host::retire_instances_on_exit(app); }
             // 点 Dock 图标重开工作台（应用常驻 Dock 后，这是与菜单栏入口并列的唤起路径）。
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
