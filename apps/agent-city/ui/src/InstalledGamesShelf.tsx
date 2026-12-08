@@ -119,8 +119,10 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
 
   const deactivate = (row: CityGameInstallRowV1, action: "disable" | "uninstall"): void => {
     if (busyId) return;
-    const label = action === "disable" ? "停用" : "卸载";
-    if (!window.confirm(`确认${label}「${row.displayName}」？${action === "uninstall" ? "卸载后可重新安装。" : "停用后可在官方游戏里重新启用。"}`)) {
+    const confirmText = action === "disable"
+      ? `停用「${row.displayName}」？停用后可在官方游戏里重新启用。`
+      : `卸载「${row.displayName}」？卸载后可重新安装。`;
+    if (!window.confirm(confirmText)) {
       return;
     }
     setBusyId(row.installationId);
