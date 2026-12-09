@@ -75,3 +75,6 @@ objc = "0.2"
 # version tauri/wry already link, so no new native dependency.
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
+# F40：Runner/Preview 关窗前终止各自的 WebKitWebProcess（webkit_web_view_terminate_web_process，2.34+）。
+# 与 wry 用的同一版本（Cargo.lock 已有），只多开 v2_34 特性。
+webkit2gtk = { version = "=2.0.2", features = ["v2_34"] }

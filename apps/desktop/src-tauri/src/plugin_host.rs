@@ -605,6 +605,17 @@ fn refresh_fault(i: &mut Instance) -> bool {
     false
 }
 
+/// F38：`plugin_unresponsive` 只是心跳超时（页面 JS 被阻塞 ≥5s，如原生模态
+/// 对话框或软渲染长帧）。页面恢复发心跳即说明实例仍活着：清除该故障，否则
+/// 实例永久 failed，之后每个请求都以 reason=failed 拒绝，只能重启进程。
+/// 其它故障（运行时错误、命令超时/拒绝、重载）仍然是粘滞的。
+fn recover_from_stall(i: &mut Instance) -> bool {
+    if i.failed != Some("plugin_unresponsive") { return false; }
+    i.failed = None;
+    note(i, "plugin_recovered");
+    true
+}
+
 fn presence_of(i: &Instance, generation: u64) -> agent_vitals_runtime::query::plugin_calls::ConsumerPresence {
     let hidden_for = i.hidden_since.map(|since| since.elapsed().as_millis() as u64).unwrap_or(0);
     let acceptance = if i.failed.is_some() { "failed" } else if i.suspended { "suspended" } else if i.ready { "ready" } else { "loading" };
@@ -689,6 +700,24 @@ mod close_instance_tests {
 
 /// F30 回归：City → Studio 不再拆 City 实例与它的正式 Runner；回到 City 复用同一实例。
 #[cfg(test)]
+mod acceptance_jitter_tests {
+    use super::*;
+
+    #[test]
+    fn list_jitter_is_off_by_default_bounded_and_spread() {
+        assert_eq!(parse_list_jitter(None), None);
+        assert_eq!(parse_list_jitter(Some("0")), None);
+        assert_eq!(parse_list_jitter(Some("abc")), None);
+        assert_eq!(parse_list_jitter(Some("1500")), Some(1500));
+        assert_eq!(parse_list_jitter(Some("99999")), Some(5000));
+        let delays: Vec<u64> = (0..50).map(|index| jitter_for(&format!("city-runtime-{index}"), 1500)).collect();
+        assert!(delays.iter().all(|delay| *delay <= 1500));
+        assert!(delays.iter().any(|delay| *delay < 500) && delays.iter().any(|delay| *delay > 1000), "{delays:?}");
+        assert_eq!(jitter_for("same", 1500), jitter_for("same", 1500));
+    }
+}
+
+#[cfg(test)]
 mod retained_city_tests {
     use super::*;
 
@@ -748,6 +777,40 @@ mod retained_city_tests {
         assert_eq!(run_status(&home, "plugin-city-1", &run), "active", "the formal run survives the switch to Studio");
         assert_eq!(playtest_status(&home, "playtest-f30-claimed"), "failed", "a claimed playtest still settles as before F30");
         std::fs::remove_dir_all(home).ok();
+    }
+
+    #[test]
+    fn suspended_plugin_mismatch_is_not_logged() {
+        assert!(!should_log_plugin_mismatch("suspended"));
+        assert!(!should_log_plugin_mismatch("retained"), "F39: a parked City's own poll is expected traffic");
+        assert!(should_log_plugin_mismatch("webview"));
+        assert!(should_log_plugin_mismatch("instance"));
+        assert!(should_log_plugin_mismatch("failed"));
+    }
+
+    /// F38 回归：心跳超时（JS 被模态框/长帧阻塞 ≥5s）后页面恢复心跳，实例回到健康；
+    /// 之前 plugin_unresponsive 粘滞，之后所有请求 reason=failed，只能重启进程。
+    #[test]
+    fn a_stalled_city_recovers_on_the_next_heartbeat() {
+        let mut city = instance("plugin-city-1", "city", false);
+        city.pulse = Instant::now() - Duration::from_secs(6);
+        assert!(refresh_fault(&mut city), "a 6s stall trips the watchdog");
+        assert_eq!(city.failed, Some("plugin_unresponsive"));
+        apply_message(&mut city, "plugin-city-1", json!({"type":"heartbeat","instanceId":"plugin-city-1","version":1})).unwrap();
+        assert!(city.failed.is_none(), "a live heartbeat clears the stall fault");
+        assert!(city.events.iter().any(|e| e["code"] == "plugin_recovered"));
+        let host = HostState { current: Some(city), ..HostState::default() };
+        assert!(plugin_response_owner_active(&host, "plugin-city-1", "city"), "requests from the recovered City are accepted again");
+    }
+
+    #[test]
+    fn non_stall_faults_stay_sticky() {
+        for code in ["plugin_runtime_error", "plugin_command_timeout", "plugin_command_rejected", "plugin_reloaded"] {
+            let mut city = instance("plugin-city-1", "city", false);
+            city.failed = Some(code);
+            apply_message(&mut city, "plugin-city-1", json!({"type":"heartbeat","instanceId":"plugin-city-1","version":1})).unwrap();
+            assert_eq!(city.failed, Some(code), "{code} is not cleared by a heartbeat");
+        }
     }
 
     /// 只有健康、已 suspend 的 City 被保留；未 suspend / 故障 / 非 City / 新开 City 都照旧拆。
@@ -1837,21 +1900,26 @@ pub fn plugin_message(app: tauri::AppHandle, webview: Webview, state: tauri::Sta
     let kind = message["type"].as_str().unwrap_or("").to_string();
     let hidden_declared = message.get("diagnostic").and_then(|diagnostic| diagnostic.get("hidden")).and_then(Value::as_bool).is_some();
     let changed = kind != "heartbeat" && kind != "plugin.performance";
-    let (result, presence, faulted) = {
+    let (result, presence, faulted, recovered) = {
         let mut host = state.0.lock().unwrap();
         let generation = host.generation;
         let i = host.current.as_mut().ok_or("plugin_instance_unavailable")?;
         let failed_before = i.failed;
         let result = apply_message(i, webview.label(), message);
         let faulted = result.is_ok() && i.failed.is_some() && failed_before.is_none();
-        let publish = result.is_ok() && (faulted || kind == "toolbar.update" || (kind == "heartbeat" && hidden_declared));
+        let recovered = result.is_ok() && failed_before.is_some() && i.failed.is_none();
+        if recovered {
+            agent_vitals_runtime::logging::log_info("plugin_host", &format!("recovered plugin={} instance={} from={}", i.plugin_id, i.id, failed_before.unwrap_or("")));
+        }
+        let publish = result.is_ok() && (faulted || recovered || kind == "toolbar.update" || (kind == "heartbeat" && hidden_declared));
         let presence = if publish { Some(presence_of(i, generation)) } else { None };
-        (result, presence, faulted)
+        (result, presence, faulted, recovered)
     };
     if let Some(presence) = presence {
         if faulted { report_new_fault(&presence); } else { publish_presence(&presence); }
     }
-    if result.is_ok() && changed { notify_host(&app); }
+    // 恢复后让 host UI 立刻重新拉 snapshot（心跳本身不触发 notify）。
+    if result.is_ok() && (changed || recovered) { notify_host(&app); }
     result
 }
 
@@ -1860,6 +1928,7 @@ fn apply_message(i: &mut Instance, sender: &str, message: Value) -> Result<(), S
     match message["type"].as_str() {
         Some("heartbeat") => {
             i.pulse = Instant::now();
+            recover_from_stall(i);
             if let Some(source) = message["diagnostic"].as_object() {
                     if let Some(hidden) = source.get("hidden").and_then(Value::as_bool) {
                         i.page_hidden = hidden;
@@ -1900,6 +1969,7 @@ fn apply_message(i: &mut Instance, sender: &str, message: Value) -> Result<(), S
         Some("plugin.performance") => {
             let fields = performance_fields(&i.performance_metrics, &message)?;
             i.pulse = Instant::now();
+            recover_from_stall(i);
             log_plugin_performance(&i.plugin_id, &fields);
         }
         Some("code-game.state") => {
@@ -2010,7 +2080,17 @@ fn log_plugin_performance(plugin_id: &str, fields: &str) {
 /// Record a rejected plugin request without its payload. The 2026-11-20 Linux
 /// acceptance showed `plugin_instance_mismatch` in the Studio UI and nothing
 /// in app.log: the host returned the code and did not name the instance.
+/// F33：保留/挂起的 City 被 Studio 探测（如 city.code.preview.next）打到时，
+/// reason=suspended 是预期流量，不再刷 INFO。其它 mismatch 仍记日志。
+/// F39：Studio 打开时被保留（retained）的 City 页面仍在跑自己的
+/// city.code.preview.next 拉取循环；它不是 current，按设计一律拒绝，但这是
+/// 合法挂起状态的预期流量（切回 City 时同一实例立即复用），不刷 INFO。
+fn should_log_plugin_mismatch(reason: &str) -> bool {
+    reason != "suspended" && reason != "retained"
+}
+
 fn log_plugin_request_rejected(plugin_id: &str, instance_id: &str, method: &str, request_id: &str, reason: &str) {
+    if !should_log_plugin_mismatch(reason) { return; }
     #[cfg(not(test))]
     {
         let safe = |value: &str| !value.is_empty() && value.len() <= 80
@@ -2044,7 +2124,8 @@ pub async fn plugin_request(app: tauri::AppHandle, webview: Webview, state: taur
         let host = state.0.lock().unwrap();
         let i = host.current.as_ref().ok_or("plugin_instance_unavailable")?;
         if i.id != webview.label() || i.failed.is_some() || i.suspended || request.instance_id != i.id {
-            let reason = if i.id != webview.label() { "webview" }
+            let reason = if i.id != webview.label() && host.retained.as_ref().is_some_and(|r| r.id == webview.label()) { "retained" }
+                else if i.id != webview.label() { "webview" }
                 else if i.failed.is_some() { "failed" }
                 else if i.suspended { "suspended" }
                 else { "instance" };
@@ -2088,6 +2169,20 @@ pub async fn plugin_request(app: tauri::AppHandle, webview: Webview, state: taur
             Err(code) => plugin_request_error(request.request_id, code, matches!(code, "creator_store_unavailable")),
         });
     }
+    // F26：City 货架停止正式 Run，关窗与 DB 落停同路径。
+    if method == "city.game.run.stop" {
+        {
+            let host = state.0.lock().unwrap();
+            if !city_creator_runtime_authorized(&host, &plugin_id, &request.instance_id, &local_calls, &method) {
+                return Err("plugin_instance_mismatch".into());
+            }
+        }
+        let run_id = payload.get("runId").and_then(Value::as_str).unwrap_or("").to_owned();
+        return Ok(match crate::city_run_window::stop_and_close(&app, &request.instance_id, &run_id) {
+            Ok(value) => PluginResponseV1 { version: 1, request_id: request.request_id, ok: true, result: Some(value), error: None },
+            Err(code) => plugin_request_error(request.request_id, code, matches!(code, "creator_store_unavailable")),
+        });
+    }
     if crate::creator_city_host::classify_local_call(&method) == Some(crate::creator_city_host::LocalCall::LayoutPublish) {
         let _operation = state.1.lock().unwrap();
         {
@@ -2116,6 +2211,14 @@ pub async fn plugin_request(app: tauri::AppHandle, webview: Webview, state: taur
         }
         let result = crate::creator_projects::dispatch_city_runtime(&crate::overview::data_home(), &request.instance_id, &method, &payload);
         drop(_operation);
+        // Release Gate 8（轮询乱序）真机验收钩子：仅当设置了环境变量时，安装列表响应在
+        // 释放操作锁之后按 requestId 派生的 0..N ms 延迟返回，让较早的轮询可能晚于
+        // 操作后的强制刷新到达。默认关闭；不改变结果内容。
+        if method == "city.game.install.list" {
+            if let Some(delay) = acceptance_list_jitter_ms(&request.request_id) {
+                tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+            }
+        }
         if crate::creator_city_host::is_playtest_finish(&method) {
             if let Ok(value) = &result {
                 let _ = app.emit("app-event", json!({"type":"CreatorPlaytestReturnRequested","runId":value["runId"],
@@ -2776,6 +2879,30 @@ fn take_unacked_playtest_open(call_id: &str) -> Option<String> {
 fn plugin_response_owner_active(host: &HostState, instance_id: &str, plugin_id: &str) -> bool {
     host.current.as_ref().is_some_and(|instance| instance.id == instance_id && instance.plugin_id == plugin_id
         && instance.failed.is_none() && !instance.suspended)
+}
+
+const ACCEPTANCE_LIST_JITTER_ENV: &str = "OH_AGENT_ACCEPTANCE_LIST_JITTER_MS";
+
+fn parse_list_jitter(raw: Option<&str>) -> Option<u64> {
+    raw.and_then(|value| value.trim().parse::<u64>().ok()).filter(|value| *value > 0).map(|value| value.min(5_000))
+}
+
+fn jitter_for(request_id: &str, max: u64) -> u64 {
+    // FNV-1a：同一 requestId 稳定，不同请求分散在 0..=max。
+    let hash = request_id.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3));
+    hash % (max + 1)
+}
+
+fn acceptance_list_jitter_ms(request_id: &str) -> Option<u64> {
+    static MAX: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    let max = *MAX.get_or_init(|| {
+        let max = parse_list_jitter(std::env::var(ACCEPTANCE_LIST_JITTER_ENV).ok().as_deref());
+        if let Some(max) = max {
+            agent_vitals_runtime::logging::log_warn("plugin_request", &format!("acceptance hook enabled: city.game.install.list jitter 0..{max}ms"));
+        }
+        max
+    });
+    max.map(|max| jitter_for(request_id, max))
 }
 
 fn city_creator_runtime_authorized(host: &HostState, plugin_id: &str, instance_id: &str, local_calls: &[String], method: &str) -> bool {

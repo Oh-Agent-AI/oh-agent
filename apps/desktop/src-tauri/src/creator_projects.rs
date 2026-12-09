@@ -2407,6 +2407,9 @@ pub fn dispatch_city_runtime(home: &Path, city_instance: &str, method: &str, pay
             => crate::city_game_install::player_city_list(home, payload),
         "city.game.install.preset" if exact_payload(payload, &["gameId", "cityId", "expectedCityRevision", "operationId"])
             => crate::city_game_install::install_preset(home, payload),
+        // F27：玩家面货架停用/卸载，复用 Studio 同一 deactivate 实现。
+        "city.game.install.deactivate" if exact_payload(payload, &["installationId", "cityId", "buildId", "expectedUpdatedAtMs", "operationId", "action"])
+            => crate::city_game_install::deactivate(home, payload),
         "city.game.run.start" if exact_payload(payload, &["cityId", "gameId"])
             || exact_payload(payload, &["cityId", "gameId", "buildId"])
             || exact_payload(payload, &["cityId", "gameId", "storyRunId"])

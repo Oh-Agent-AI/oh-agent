@@ -21,14 +21,28 @@ pub(crate) enum RunConfirmOutcome {
     TimedOut,
     /// 无法显示确认框（后端缺失或窗口不可用）——不是用户拒绝。
     Unavailable,
+    /// 用户没作答就把对话框关掉（窗口 × / Esc → GTK DeleteEvent），或对话框随父窗口
+    /// 销毁、通道断开。与 No 一样不启动，但日志里区分「拒绝」与「关掉」。
+    Closed,
 }
 
 impl RunConfirmOutcome {
+    /// F25：写入 app.log 的决策标签（authorized/declined/expired/unavailable/closed）。
+    pub(crate) fn decision_label(self) -> &'static str {
+        match self {
+            Self::Yes => "authorized",
+            Self::No => "declined",
+            Self::TimedOut => "expired",
+            Self::Unavailable => "unavailable",
+            Self::Closed => "closed",
+        }
+    }
+
     /// 映射到 launch 的原因码；Yes 返回 Ok。
     pub(crate) fn into_result(self) -> Result<(), &'static str> {
         match self {
             Self::Yes => Ok(()),
-            Self::No => Err("game_run_authorization_required"),
+            Self::No | Self::Closed => Err("game_run_authorization_required"),
             Self::TimedOut => Err("game_launch_expired"),
             Self::Unavailable => Err("game_confirm_unavailable"),
         }
@@ -62,9 +76,14 @@ pub(crate) async fn confirm(window: &tauri::Window, title: &str, description: &s
         {
             let reply = reply.clone();
             dialog.connect_response(move |dialog, response| {
-                reply(if response == gtk::ResponseType::Yes { RunConfirmOutcome::Yes } else { RunConfirmOutcome::No });
+                reply(outcome_for_response(response));
                 dialog.close();
             });
+        }
+        {
+            // 对话框被销毁而尚未作答（父窗口销毁等）：Closed。已作答/已过期时 reply 已取走，no-op。
+            let reply = reply.clone();
+            dialog.connect_destroy(move |_| reply(RunConfirmOutcome::Closed));
         }
         {
             let dialog = dialog.clone();
@@ -79,7 +98,18 @@ pub(crate) async fn confirm(window: &tauri::Window, title: &str, description: &s
     });
     if scheduled.is_err() { return RunConfirmOutcome::Unavailable; }
     // 对话框随父窗口销毁而未作答：按 No 处理（用户关掉了 City）。
-    receiver.await.unwrap_or(RunConfirmOutcome::No)
+    receiver.await.unwrap_or(RunConfirmOutcome::Closed)
+}
+
+/// GTK 响应 → 结果：Yes 才启动；No 是明确拒绝；窗口 × / Esc（DeleteEvent）及其他
+/// 非按钮响应是「没作答就关掉」= Closed（同样不启动）。
+#[cfg(target_os = "linux")]
+pub(crate) fn outcome_for_response(response: gtk::ResponseType) -> RunConfirmOutcome {
+    match response {
+        gtk::ResponseType::Yes => RunConfirmOutcome::Yes,
+        gtk::ResponseType::No => RunConfirmOutcome::No,
+        _ => RunConfirmOutcome::Closed,
+    }
 }
 
 /// 非 Linux：rfd 原生消息框（set_parent 生效）。行为保持 1122e4ba 以来的
@@ -112,12 +142,33 @@ pub(crate) fn permission_line(permission: &str) -> String {
 mod tests {
     use super::RunConfirmOutcome;
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gtk_dismissal_is_closed_not_declined() {
+        use super::outcome_for_response;
+        assert_eq!(outcome_for_response(gtk::ResponseType::Yes), RunConfirmOutcome::Yes);
+        assert_eq!(outcome_for_response(gtk::ResponseType::No), RunConfirmOutcome::No);
+        assert_eq!(outcome_for_response(gtk::ResponseType::DeleteEvent), RunConfirmOutcome::Closed);
+        assert_eq!(outcome_for_response(gtk::ResponseType::Cancel), RunConfirmOutcome::Closed);
+        assert_eq!(RunConfirmOutcome::Closed.decision_label(), "closed");
+    }
+
     #[test]
     fn only_yes_launches_and_a_missing_dialog_is_not_a_refusal() {
         assert_eq!(RunConfirmOutcome::Yes.into_result(), Ok(()));
         assert_eq!(RunConfirmOutcome::No.into_result(), Err("game_run_authorization_required"));
+        assert_eq!(RunConfirmOutcome::Closed.into_result(), Err("game_run_authorization_required"));
         assert_eq!(RunConfirmOutcome::TimedOut.into_result(), Err("game_launch_expired"));
         assert_eq!(RunConfirmOutcome::Unavailable.into_result(), Err("game_confirm_unavailable"));
+    }
+
+    #[test]
+    fn decision_labels_cover_every_confirm_outcome() {
+        assert_eq!(RunConfirmOutcome::Yes.decision_label(), "authorized");
+        assert_eq!(RunConfirmOutcome::No.decision_label(), "declined");
+        assert_eq!(RunConfirmOutcome::TimedOut.decision_label(), "expired");
+        assert_eq!(RunConfirmOutcome::Unavailable.decision_label(), "unavailable");
+        assert_eq!(RunConfirmOutcome::Closed.decision_label(), "closed");
     }
 
     #[test]

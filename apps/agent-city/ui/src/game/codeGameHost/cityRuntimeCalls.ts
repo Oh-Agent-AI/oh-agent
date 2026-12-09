@@ -111,6 +111,7 @@ export type CityGameInstallRowV1 = Readonly<{
   installationId: string; cityId: string; cityName: string; gameId: string; displayName: string; buildId: string;
   installedCityRevision: number; currentCityRevision: number | null; status: "installed";
   installedAtMs: number; updatedAtMs: number;
+  activeRunId: string | null;
   entries: readonly Readonly<{ id: string; presentation: readonly string[] }>[];
   launchable: boolean; reason: string | null;
 }>;
@@ -166,6 +167,14 @@ export async function installCityGamePreset(input: Readonly<{
   }
   const diagnostics = Array.isArray(result.diagnostics) ? (result.diagnostics as readonly Readonly<{ code: string }>[]) : [];
   return { kind: "blocked", canInstall: false, diagnostics };
+}
+
+/** F27：玩家面停用/卸载，走与 Studio 相同的 city.game.install.deactivate。 */
+export async function deactivateCityGameInstall(input: Readonly<{
+  installationId: string; cityId: string; buildId: string; expectedUpdatedAtMs: number;
+  action: "disable" | "uninstall"; operationId: string;
+}>): Promise<Readonly<{ installationId: string; cityId: string; buildId: string; status: string }>> {
+  return hostCall("city.game.install.deactivate", { ...input });
 }
 
 export type CityGameLaunchSummaryV1 = Readonly<{

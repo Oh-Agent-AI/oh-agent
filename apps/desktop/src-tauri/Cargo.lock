@@ -126,6 +126,7 @@ dependencies = [
  "tauri-plugin-notification",
  "tokio",
  "tokio-websockets",
+ "webkit2gtk",
 ]
 
 [[package]]

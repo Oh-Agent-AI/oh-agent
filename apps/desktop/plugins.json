@@ -1235,6 +1235,7 @@
         "city.game.preset.list",
         "city.game.city.list",
         "city.game.install.preset",
+        "city.game.install.deactivate",
         "city.game.run.start",
         "city.game.run.stop",
         "city.game.run.read",
