@@ -90,20 +90,19 @@ export function useCodeGameRun(options: Readonly<{
         const frozen = await loadRunnerFrozenWorld(options.boot);
         if (!active) return;
         if (frozen.candidate) {
-          let overlayStatus: "pending" | "rendered" | "failed" = "pending";
+          const overlay = { status: "pending" as "pending" | "rendered" | "failed" };
           options.setWorldSceneCandidate?.({
             ...frozen.candidate,
             onStatus: (status) => {
-              if (status === "rendered") overlayStatus = "rendered";
-              if (status === "failed") overlayStatus = "failed";
+              if (status === "rendered" || status === "failed") overlay.status = status;
             },
           });
           for (let attempt = 0; attempt < 240; attempt += 1) {
-            if (overlayStatus !== "pending") break;
+            if (overlay.status === "rendered" || overlay.status === "failed") break;
             await new Promise((resolve) => setTimeout(resolve, 250));
           }
           if (!active) return;
-          if (overlayStatus !== "rendered") throw new Error("run_city_scene_invalid");
+          if (overlay.status !== "rendered") throw new Error("run_city_scene_invalid");
         } else {
           options.setWorldSceneCandidate?.(undefined);
         }
