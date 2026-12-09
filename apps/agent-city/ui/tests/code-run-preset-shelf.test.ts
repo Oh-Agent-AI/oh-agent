@@ -127,3 +127,21 @@ test("installed games shelf routes polling and actions through the latest-only l
     assert.match(source, new RegExp(`mutate\\(\\(\\) => ${call}\\(`), `${call} invalidates in-flight polls`);
   }
 });
+
+/** F42：City 页与 Runner 页（同一 apps/agent-city/ui/src 源）任何地方都不得调用原生阻塞对话框。 */
+test("no City or Runner page source calls a native blocking dialog", async () => {
+  const { readdir, readFile } = await import("node:fs/promises");
+  const root = new URL("../src/", import.meta.url);
+  const offenders: string[] = [];
+  const walk = async (dir: URL): Promise<void> => {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const next = new URL(entry.name + (entry.isDirectory() ? "/" : ""), dir);
+      if (entry.isDirectory()) { await walk(next); continue; }
+      if (!/\.(ts|tsx|js|mjs)$/.test(entry.name)) continue;
+      const code = (await readFile(next, "utf8")).replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "");
+      if (/\bwindow\.(confirm|alert|prompt)\s*\(|(^|[^.\w])(alert|prompt)\s*\(/m.test(code)) offenders.push(next.pathname.split("/src/").pop()!);
+    }
+  };
+  await walk(root);
+  assert.deepEqual(offenders, [], `native dialogs freeze the page JS (F38/F42): ${offenders.join(", ")}`);
+});

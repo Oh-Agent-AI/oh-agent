@@ -80,6 +80,10 @@ export function SequentialMechaMatch({ engine, site, locale, onClose, requestClo
   const [paused, setPaused] = useState(false);
   const [replaySpeed, setReplaySpeed] = useState<0.5 | 1 | 2>(1);
   const [confirmEnd, setConfirmEnd] = useState(false);
+  // F42：不用 window.confirm —— 原生模态框冻结 City 页 JS（心跳停 ≥5s → Host 判
+  // plugin_unresponsive，见 F38）。改为游戏内二次确认卡。
+  const [pendingConfirm, setPendingConfirm] = useState<Readonly<{ message: string; confirmLabel: string; run: () => void }> | null>(null);
+  const askConfirm = (message: string, confirmLabel: string, run: () => void): void => setPendingConfirm({ message, confirmLabel, run });
   const [viewError, setViewError] = useState<string | null>(null);
   const [mapFocused, setMapFocused] = useState(false);
   const [inspectedCell, setInspectedCell] = useState<Cell | null>(null);
@@ -350,8 +354,9 @@ export function SequentialMechaMatch({ engine, site, locale, onClose, requestClo
     confirmAction: () => { if (action && !locked) issue({ kind: "act", mech: state.selected, action }); clearCommandSelection(); },
     undoMove: () => { if (!locked && state.canUndo) { issue({ kind: "undo", mech: state.selected }); clearCommandSelection(); } },
     resetTurn: () => {
-      if (locked || state.resetUsed || !window.confirm(t("重置本回合？每局只能使用一次。", "Reset this turn? This can be used once per match."))) return;
-      issue({ kind: "reset" }); clearCommandSelection();
+      if (locked || state.resetUsed) return;
+      askConfirm(t("重置本回合？每局只能使用一次。", "Reset this turn? This can be used once per match."), t("确认重置", "Reset turn"),
+        () => { issue({ kind: "reset" }); clearCommandSelection(); });
     },
     endTurn: () => {
       if (locked) return;
@@ -447,8 +452,12 @@ export function SequentialMechaMatch({ engine, site, locale, onClose, requestClo
     } catch { setArchiveMessage(t("回放损坏或与当前战场不兼容。", "Replay is damaged or incompatible with this battlefield.")); }
     finally { setArchiveBusy(false); }
   };
-  const remove = async () => {
-    if (!archiveChoice || archiveBusy || !window.confirm(t("删除选中的本地回放？", "Delete the selected local replay?"))) return;
+  const remove = (): void => {
+    if (!archiveChoice || archiveBusy) return;
+    askConfirm(t("删除选中的本地回放？", "Delete the selected local replay?"), t("确认删除", "Delete"), () => { void removeConfirmed(); });
+  };
+  const removeConfirmed = async () => {
+    if (!archiveChoice || archiveBusy) return;
     setArchiveBusy(true); setArchiveMessage(null);
     try { await deleteSequentialReplay(archiveChoice); setArchiveEntries(await listSequentialReplays()); setArchiveChoice(""); setArchiveMessage(t("回放已删除。", "Replay deleted.")); }
     catch { setArchiveMessage(t("删除失败，请重试。", "Delete failed. Please try again.")); }
@@ -458,7 +467,11 @@ export function SequentialMechaMatch({ engine, site, locale, onClose, requestClo
     if (!replay || !recovery || replayAnimation || archiveBusy || state.persistence === "saving" || recovery.pending || recoveryError) return;
     const evidence = { initial: replay.initial, placements: replay.placements, records: replay.records, enemyPolicy: replay.enemyPolicy };
     if (!controller.canRestore(evidence)) { setArchiveMessage(t("该回放属于其他遭遇，请切换回对应战场。", "This replay belongs to a different encounter; reopen its battlefield.")); return; }
-    if (!window.confirm(t("继续此回放将替换当前对局，是否继续？", "Continue this replay and replace the current match?"))) return;
+    askConfirm(t("继续此回放将替换当前对局，是否继续？", "Continue this replay and replace the current match?"), t("确认继续", "Continue"),
+      () => { void resumeConfirmed(evidence); });
+  };
+  const resumeConfirmed = async (evidence: Parameters<typeof controller.restore>[0]) => {
+    if (!replay || !recovery || replayAnimation || archiveBusy || state.persistence === "saving" || recovery.pending || recoveryError) return;
     setArchiveBusy(true);
     try {
       const current = await recovery.backend.read();
@@ -469,8 +482,13 @@ export function SequentialMechaMatch({ engine, site, locale, onClose, requestClo
     } catch { setRecoveryError(true); setArchiveMessage(t("无法确认恢复，请重新读取自动检查点。", "Resume could not be confirmed; reload the automatic checkpoint.")); }
     finally { setArchiveBusy(false); }
   };
-  const restartMatch = async () => {
-    if (!recovery || archiveBusy || !window.confirm(t("开始新对局会清除当前自动检查点，是否继续？", "Start a new match and clear the current checkpoint?"))) return;
+  const restartMatch = (): void => {
+    if (!recovery || archiveBusy) return;
+    askConfirm(t("开始新对局会清除当前自动检查点，是否继续？", "Start a new match and clear the current checkpoint?"), t("确认新对局", "Start new match"),
+      () => { void restartConfirmed(); });
+  };
+  const restartConfirmed = async () => {
+    if (!recovery || archiveBusy) return;
     setArchiveBusy(true);
     try {
       const current = await recovery.backend.read();
@@ -493,6 +511,14 @@ export function SequentialMechaMatch({ engine, site, locale, onClose, requestClo
     setShowResult(false); setReplay({ ...source, index: 0 }); setReplayAnimation(null);
   };
   return <MechaHud className="mecha-overlay is-city has-match is-reference-hud mecha-v15" model={hudModel} actions={hudActions} mapFocus={mapFocused} dataMechaV15>
+    {pendingConfirm && <div role="alertdialog" aria-label={pendingConfirm.confirmLabel} className="mecha-v15-confirm mecha-v15-inline-confirm" data-mecha-confirm
+      style={{ position: "fixed", left: "50%", top: "40%", transform: "translate(-50%, -50%)", zIndex: 1000 }}>
+      <p>{pendingConfirm.message}</p>
+      <div className="mecha-v15-row">
+        <button type="button" onClick={() => { const run = pendingConfirm.run; setPendingConfirm(null); run(); }}>{pendingConfirm.confirmLabel}</button>
+        <button type="button" onClick={() => setPendingConfirm(null)}>{t("取消", "Cancel")}</button>
+      </div>
+    </div>}
     <CityMechaWorld ref={worldRef} engine={engine} site={site} locale={locale} view={view} performance={performance} paused={paused} performanceSpeed={replaySpeed} connectedAssault={connectedAssault} onPerformanceComplete={finishPresentation} onCell={(x, y) => {
       const cell = { x, y };
       setMapFocused(false);
