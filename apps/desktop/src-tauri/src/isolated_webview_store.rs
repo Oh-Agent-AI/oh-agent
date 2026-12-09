@@ -144,9 +144,55 @@ impl WindowStore {
     }
 }
 
+/// F40：隔离窗口（Runner `city-run-*`、Preview `code-preview-*`）的 label 判定。
+pub(crate) fn is_isolated_window_label(label: &str) -> bool {
+    label.starts_with("city-run-") || label.starts_with("code-preview-")
+}
+
+/// F40 根因：Linux 上 tauri-runtime-wry 故意让每个 data_directory 的 WebContext 活到
+/// 应用退出（tauri#14626，规避 WebKit 网络进程不退）。隔离窗口每次用独立 data
+/// directory → 每个 Run/Preview 都有自己的 WebContext；webview 销毁后该 context 的
+/// WebKitWebProcess 仍被保留（进程缓存），约 660MB 常驻到退出。关窗前显式
+/// `terminate_web_process()` 让这个 Run 的渲染进程立刻退出。只作用于该 webview
+/// 自己的 context，不影响 City/Studio（plugin-webview context）。
+/// 必须在 webview 还活着时调用：CloseRequested、或 destroy 之前。
+pub(crate) fn terminate_web_process(window: &tauri::WebviewWindow, log_target: &str) {
+    #[cfg(target_os = "linux")]
+    {
+        let label = window.label().to_owned();
+        let target = log_target.to_owned();
+        let result = window.with_webview(move |platform| {
+            use webkit2gtk::WebViewExt;
+            platform.inner().terminate_web_process();
+            agent_vitals_runtime::logging::log_info(&target, &format!("web process terminated window={label}"));
+        });
+        if let Err(error) = result {
+            agent_vitals_runtime::logging::log_warn(log_target, &format!("terminate web process failed window={} error={error}", window.label()));
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    { let _ = (window, log_target); }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// F40：只有 Runner/Preview 隔离窗口在关闭前终止渲染进程；City/Studio/工作台不受影响，
+    /// 且所有关窗路径（× / close / destroy 兜底）都先终止。
+    #[test]
+    fn isolated_windows_terminate_their_web_process_before_closing() {
+        assert!(is_isolated_window_label("city-run-game-run-1"));
+        assert!(is_isolated_window_label("code-preview-preview-a"));
+        for label in ["workbench", "plugin-city-1", "plugin-creator-studio-2"] { assert!(!is_isolated_window_label(label), "{label}"); }
+        let lib = include_str!("lib.rs");
+        let close = lib.split("WindowEvent::CloseRequested { api, .. } = event {").nth(1).unwrap();
+        assert!(close.split("if window.label() == \"workbench\"").next().unwrap().contains("terminate_web_process"),
+            "CloseRequested must terminate an isolated window's web process before it closes");
+        let runner = include_str!("city_run_window.rs");
+        let handle = runner.split("impl RunnerWindowHandle for WebviewWindow").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert_eq!(handle.matches("terminate_web_process").count(), 2, "close and destroy fallback both terminate first");
+    }
 
     fn temp_home(tag: &str) -> PathBuf {
         std::env::temp_dir().join(format!("{tag}-{}-{}", crate::creator_store::now_ms(), std::process::id()))

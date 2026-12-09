@@ -5907,6 +5907,13 @@ pub fn run() {
             // 之后 reopen 是 no-op（get_webview_window 返回 None）；hide 保状态——
             // 当前 tab/月/分页游标都在，再开就是上次的样子。
             if let WindowEvent::CloseRequested { api, .. } = event {
+                // F40：用户点 × 或代码 close() 关 Runner/Preview 时，webview 仍在——先终止
+                // 它的 WebKitWebProcess（主线程上同步执行），再让关闭继续。
+                if crate::isolated_webview_store::is_isolated_window_label(window.label()) {
+                    if let Some(webview_window) = window.app_handle().get_webview_window(window.label()) {
+                        crate::isolated_webview_store::terminate_web_process(&webview_window, "isolated_window");
+                    }
+                }
                 if window.label() == "workbench" {
                     api.prevent_close();
                     agent_vitals_runtime::logging::log_info("workbench", "close-requested -> hide");

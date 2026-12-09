@@ -407,8 +407,14 @@ pub(crate) trait RunnerWindowHandle {
 }
 
 impl RunnerWindowHandle for WebviewWindow {
-    fn close_window(&self) -> Result<(), String> { self.close().map_err(|error| error.to_string()) }
-    fn destroy_window(&self) -> Result<(), String> { self.destroy().map_err(|error| error.to_string()) }
+    fn close_window(&self) -> Result<(), String> {
+        crate::isolated_webview_store::terminate_web_process(self, "city_run");
+        self.close().map_err(|error| error.to_string())
+    }
+    fn destroy_window(&self) -> Result<(), String> {
+        crate::isolated_webview_store::terminate_web_process(self, "city_run");
+        self.destroy().map_err(|error| error.to_string())
+    }
 }
 
 pub(crate) fn close_runner_window(window: &impl RunnerWindowHandle, run_id: &str) -> RunnerWindowClose {
