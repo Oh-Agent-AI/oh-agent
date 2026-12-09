@@ -145,3 +145,16 @@ test("no City or Runner page source calls a native blocking dialog", async () =>
   await walk(root);
   assert.deepEqual(offenders, [], `native dialogs freeze the page JS (F38/F42): ${offenders.join(", ")}`);
 });
+
+/** F44：Studio 往返后，挂起期的轮询拒绝不得在货架上残留 plugin_instance_mismatch 红字。 */
+test("shelf polling ignores transient host suspension rejections", async () => {
+  const { isTransientShelfPollError } = await import("../src/game/codeGameHost/launchBlockers");
+  assert.equal(isTransientShelfPollError(new Error("plugin_instance_mismatch")), true);
+  assert.equal(isTransientShelfPollError("plugin_instance_unavailable"), true);
+  assert.equal(isTransientShelfPollError("city_game_installation_changed"), false);
+  assert.equal(isTransientShelfPollError("plugin_instance_mismatch_extra"), false);
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("../src/InstalledGamesShelf.tsx", import.meta.url), "utf8");
+  assert.equal((source.match(/\}, reportPollError\)/g) ?? []).length, 2, "both poll loaders use the transient-aware error sink");
+  assert.match(source, /setRows\(installations\);\s*clearPollError\(\);/, "a successful install poll clears the previous poll error");
+});

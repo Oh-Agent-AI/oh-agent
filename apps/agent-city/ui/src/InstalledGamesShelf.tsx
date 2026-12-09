@@ -14,7 +14,7 @@ import {
   stopCityGameRun, deactivateCityGameInstall,
   type CityGameInstallRowV1, type CityGamePresetRowV1, type CityGameCityRowV1,
 } from "./game/codeGameHost/cityRuntimeCalls";
-import { launchBlockerText, pickInstallTargets, pickLaunchEntry } from "./game/codeGameHost/launchBlockers";
+import { isTransientShelfPollError, launchBlockerText, pickInstallTargets, pickLaunchEntry } from "./game/codeGameHost/launchBlockers";
 import { createLatestOnlyLoader, type LatestOnlyLoader } from "./game/codeGameHost/latestOnly";
 
 const SHELF_REFRESH_MS = 2500;
@@ -40,6 +40,21 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
   const [confirming, setConfirming] = useState<Readonly<{ installationId: string; action: "disable" | "uninstall" }> | null>(null);
 
   const reportError = (reason: unknown): void => setError(reason instanceof Error ? reason.message : String(reason));
+  // F44：轮询错误单独记；挂起期的瞬时拒绝不显示，成功轮询清掉上次轮询留下的错误。
+  // 用户操作（启动/停止/停用/安装）的错误仍走 setError，不被轮询覆盖。
+  const pollError = useRef<string | null>(null);
+  const reportPollError = (reason: unknown): void => {
+    if (isTransientShelfPollError(reason)) return;
+    const message = reason instanceof Error ? reason.message : String(reason);
+    pollError.current = message;
+    setError(message);
+  };
+  const clearPollError = (): void => {
+    const stale = pollError.current;
+    if (stale === null) return;
+    pollError.current = null;
+    setError((current) => (current === stale ? null : current));
+  };
   // P0：轮询只认最新响应、不重叠；用户操作期间暂停轮询并作废在飞请求。
   const loaders = useRef<{ installs: LatestOnlyLoader; catalog: LatestOnlyLoader } | null>(null);
   const mutating = useRef(0);
@@ -47,6 +62,7 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
     loaders.current = {
       installs: createLatestOnlyLoader(listCityGameInstallations, (installations) => {
         setRows(installations);
+        clearPollError();
         // Host activeRunId 为准；本地 launch 刚返回、列表尚未跟上时保留 localRuns。
         setLocalRuns((current) => {
           const next: Record<string, string> = { ...current };
@@ -59,7 +75,7 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
           }
           return next;
         });
-      }, reportError),
+      }, reportPollError),
       catalog: createLatestOnlyLoader(async () => {
         const presetRows = await listCityGamePresets();
         const cityRows = await listCityGameCities().catch(() => null);
@@ -72,7 +88,7 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
         if (candidates.length > 0) {
           setTarget((current) => (current && candidates.some((city) => city.cityId === current) ? current : candidates[0].cityId));
         }
-      }, reportError),
+      }, reportPollError),
     };
   }
 

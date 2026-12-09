@@ -49,3 +49,14 @@ export type LaunchEntryCandidateV1 = Readonly<{ id: string; presentation: readon
 export function pickLaunchEntry<T extends LaunchEntryCandidateV1>(entries: readonly T[]): T | null {
   return entries.find((entry) => entry.presentation.includes("exclusive") && !/(^|[-_.])preview$/i.test(entry.id)) ?? null;
 }
+
+/**
+ * F44：City 被 Studio 挂起/保留期间，货架后台轮询会被 Host 以
+ * plugin_instance_mismatch / plugin_instance_unavailable 拒绝（预期流量，见
+ * plugin_host.rs should_log_plugin_mismatch）。这类拒绝不是用户操作失败，
+ * 不应变成货架上常驻的红字；下一次成功轮询自然恢复。
+ */
+export function isTransientShelfPollError(reason: unknown): boolean {
+  const raw = reason instanceof Error ? reason.message : String(reason);
+  return /^plugin_(instance_mismatch|instance_unavailable|view_unavailable|unresponsive)$/.test(raw.trim());
+}
