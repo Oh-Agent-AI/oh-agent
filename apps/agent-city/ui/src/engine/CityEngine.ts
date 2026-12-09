@@ -189,6 +189,20 @@ const IDLE_FRAME_INTERVAL_MS = 50;
 const FRAME_STATS_INTERVAL_MS = 15_000;
 const STALL_FRAME_MS = 100;
 
+export type AcceptanceViewReadout = Readonly<{
+  entityId: string | null;
+  found: boolean;
+  worldUnits: { x: number; y: number; z: number } | null;
+  meters: { x: number; y: number; z: number } | null;
+  camera: { position: [number, number, number]; fov: number } | null;
+  /** 实体中心在 canvas 内的 CSS 像素位置与归一化坐标（0..1）。 */
+  screen: { x: number; y: number; nx: number; ny: number } | null;
+  canvas: { width: number; height: number };
+  /** canvas 相对窗口视口的 CSS 像素偏移（DOM 标记定位用）。 */
+  canvasOffset: { left: number; top: number };
+}>;
+
+
 export class CityEngine {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
@@ -659,10 +673,108 @@ export class CityEngine {
     parts.setMirror(this.mirror.getRenderTarget().texture, this.mirrorMatrix);
   }
 
+  /** 仅验收（OH_AGENT_ACCEPTANCE=1）：把相机固定对准某个 overlay 实体，并提亮软 GL 下的暗场景。
+   *  在 renderFrame 开头、所有相机更新之后应用，所以游戏/轨道相机每帧都会被覆盖。
+   *  默认 null，不调用时行为不变。 */
+  private acceptanceView: { entityId: string | null; distanceUnits: number } | null = null;
+  private acceptanceLight: THREE.PointLight | null = null;
+  private acceptanceReadout: AcceptanceViewReadout | null = null;
+
+  setAcceptanceView(view: { entityId: string | null; distanceUnits?: number } | null): void {
+    this.acceptanceView = view ? { entityId: view.entityId, distanceUnits: view.distanceUnits ?? 60 } : null;
+    if (!view && this.acceptanceLight) {
+      this.scene.remove(this.acceptanceLight);
+      this.acceptanceLight.dispose();
+      this.acceptanceLight = null;
+    }
+  }
+
+  acceptanceViewReadout(): AcceptanceViewReadout | null {
+    return this.acceptanceReadout;
+  }
+
+  private applyAcceptanceView(): void {
+    const view = this.acceptanceView;
+    if (!view) return;
+    const canvas = this.renderer.domElement;
+    const width = canvas.clientWidth || canvas.width;
+    const height = canvas.clientHeight || canvas.height;
+    let target: THREE.Vector3 | null = null;
+    let entityId = view.entityId;
+    if (entityId) {
+      const object = this.previewEntities.get(entityId);
+      if (object) {
+        object.updateWorldMatrix(true, true);
+        const box = new THREE.Box3().setFromObject(object);
+        target = box.isEmpty() ? object.getWorldPosition(new THREE.Vector3()) : box.getCenter(new THREE.Vector3());
+      }
+    }
+    if (!target) {
+      let best = Number.POSITIVE_INFINITY;
+      for (const root of this.previewEntities.pickableRoots()) {
+        root.updateWorldMatrix(true, true);
+        const box = new THREE.Box3().setFromObject(root);
+        const center = box.isEmpty() ? root.getWorldPosition(new THREE.Vector3()) : box.getCenter(new THREE.Vector3());
+        const distance = Math.hypot(center.x, center.z);
+        if (distance < best) { best = distance; target = center; entityId = this.previewEntities.entityIdFor(root); }
+      }
+    }
+    // 提亮：固定白天曝光 + 实体旁补一盏点光。
+    this.renderer.toneMappingExposure = Math.max(this.renderer.toneMappingExposure, 1.6);
+    if (!target) {
+      this.acceptanceReadout = { entityId: null, found: false, worldUnits: null, meters: null, camera: null, screen: null, canvas: { width, height }, canvasOffset: { left: 0, top: 0 } };
+      return;
+    }
+    if (!this.acceptanceLight) {
+      this.acceptanceLight = new THREE.PointLight(0xffffff, 0, 0, 2);
+      this.scene.add(this.acceptanceLight);
+    }
+    // 距离按实体包围球放大，保证大号 overlay 实体完整入画；两侧窗口用同一公式。
+    const focusRoot = entityId ? this.previewEntities.get(entityId) : null;
+    const radius = focusRoot ? new THREE.Box3().setFromObject(focusRoot).getBoundingSphere(new THREE.Sphere()).radius : 0;
+    const d = Math.max(view.distanceUnits, Number.isFinite(radius) ? radius * 3.2 : 0);
+    this.acceptanceLight.position.set(target.x + d * 0.4, target.y + d * 0.6, target.z + d * 0.4);
+    this.acceptanceLight.intensity = d * d * 1.5;
+    // 固定方位：从 +X+Z 一侧、仰角约 30° 看向实体，两侧窗口用同一公式。
+    const azimuth = Math.PI / 4;
+    const elevation = Math.PI / 6;
+    this.camera.up.set(0, 1, 0);
+    this.camera.position.set(
+      target.x + Math.cos(azimuth) * Math.cos(elevation) * d,
+      target.y + Math.sin(elevation) * d,
+      target.z + Math.sin(azimuth) * Math.cos(elevation) * d,
+    );
+    this.controls.target.copy(target);
+    this.camera.lookAt(target);
+    this.camera.updateMatrixWorld(true);
+    const projected = target.clone().project(this.camera);
+    const round = (value: number) => Math.round(value * 100) / 100;
+    this.acceptanceReadout = {
+      entityId,
+      found: true,
+      worldUnits: { x: round(target.x), y: round(target.y), z: round(target.z) },
+      meters: { x: round(target.x * 2), y: round(target.y * 2), z: round(target.z * 2) },
+      camera: {
+        position: this.camera.position.toArray().map(round) as [number, number, number],
+        fov: this.camera.fov,
+      },
+      screen: {
+        x: round((projected.x * 0.5 + 0.5) * width),
+        y: round((-projected.y * 0.5 + 0.5) * height),
+        nx: round(projected.x * 0.5 + 0.5),
+        ny: round(-projected.y * 0.5 + 0.5),
+      },
+      canvas: { width, height },
+      canvasOffset: (() => { const rect = canvas.getBoundingClientRect(); return { left: Math.round(rect.left), top: Math.round(rect.top) }; })(),
+    };
+  }
+
+
   /** 后处理链：环境光遮蔽（GTAO，画质≥1）给楼脚、街角、楼间缝隙压出体积感；
    *  bloom 只在霓虹主题。都不需要时直渲，省一整条链。省电档（0）两者都关。 */
   private renderFrame(): void {
     // Never yield to the compositor between resetting the drawing buffer and drawing.
+    this.applyAcceptanceView();
     this.flushSurface();
     this.renderMirror();
     const wantAo = this.quality >= 1;

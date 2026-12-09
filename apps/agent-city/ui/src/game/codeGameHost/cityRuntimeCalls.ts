@@ -85,6 +85,25 @@ export async function claimCityGameRun(): Promise<CityGameRunClaimV1> {
   return invokeHost<CityGameRunClaimV1>("claim", {});
 }
 
+/** RUN-02A：只读本 Run 启动时冻结的世界（Scene Overlay + 资产目录）。 */
+export type CityGameRunWorldV1 = Readonly<{
+  cityId: string;
+  cityRevision: number;
+  sceneDigest: string | null;
+  sceneOverlay: Readonly<{ schemaVersion: 1; sceneDigest: string; scene: unknown }> | null;
+  worldPackage: Readonly<{ packageId: string; version: string; contentDigest?: string | null }> | null;
+  assets: unknown | null;
+}>;
+
+export async function readCityGameRunWorld(runId?: string): Promise<CityGameRunWorldV1> {
+  return hostCall<CityGameRunWorldV1>("city.game.run.world.read", runId ? { runId } : {});
+}
+
+/** RUN-02A：分块读冻结 world-package 内相对路径文件。 */
+export async function readCityGameRunWorldAsset(path: string): Promise<Uint8Array> {
+  return readChunkedBase64((path, offset) => hostCall("city.game.run.world.asset", { path, offset }), path);
+}
+
 export async function readCityGameRunBytes(path: string): Promise<Uint8Array> {
   return readChunkedBase64((path, offset) => hostCall("city.game.run.bytes", { path, offset }), path);
 }

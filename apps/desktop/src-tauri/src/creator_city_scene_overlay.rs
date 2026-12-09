@@ -566,6 +566,58 @@ pub(crate) fn discard_city_scene(home: &Path, owner: &str, instance: &str, city_
 
 /// Read the committed City scene overlay at one revision. Missing overlay is a
 /// legacy City with an empty Scene V2, not an error.
+
+/// RUN-02A：按 City revision 冻结已提交 Scene Overlay（及可选 world-package 资产）给正式 Run。
+/// 无 overlay → Ok(空)；overlay 损坏 → Err（fail-closed）。不新建世界状态协议。
+#[derive(Clone, Debug)]
+pub(crate) struct FrozenCitySceneForRun {
+    pub overlay: Option<Value>,
+    pub world_package: Option<Value>,
+    pub assets: Option<Value>,
+    pub files: std::collections::BTreeMap<String, Vec<u8>>,
+}
+
+pub(crate) fn freeze_city_scene_for_run(home: &Path, city_id: &str, revision: u64) -> Result<FrozenCitySceneForRun, &'static str> {
+    let read = read_city_scene(home, city_id, Some(revision))?;
+    let overlay = match read.get("sceneOverlay") {
+        None | Some(Value::Null) => None,
+        Some(value) if value.is_object() => Some(value.clone()),
+        _ => return Err("run_city_scene_invalid"),
+    };
+    let Some(overlay_value) = overlay.clone() else {
+        return Ok(FrozenCitySceneForRun { overlay: None, world_package: None, assets: None, files: std::collections::BTreeMap::new() });
+    };
+    let scene = overlay_value.get("scene").ok_or("run_city_scene_invalid")?;
+    let needs_model = scene.get("objects").and_then(Value::as_array).into_iter().flatten().any(|object|
+        object.get("kind").and_then(Value::as_str) == Some("model")
+            && object.get("asset").and_then(|asset| asset.get("kind")).and_then(Value::as_str) == Some("model"));
+    if !needs_model {
+        return Ok(FrozenCitySceneForRun { overlay, world_package: None, assets: None, files: std::collections::BTreeMap::new() });
+    }
+    let grant = world_asset_grant(home, city_id)?.ok_or("run_city_scene_invalid")?;
+    validate_scene_assets_with_grant(scene, Some(&grant))?;
+    let (package_id, version, catalog, files) = grant;
+    let content_digest = crate::creator_cities::read_world_package_ref(home, city_id).ok()
+        .and_then(|value| value.get("worldPackage").cloned())
+        .and_then(|pkg| pkg.get("contentDigest").and_then(Value::as_str).map(str::to_owned));
+    let world_package = json!({"packageId": package_id, "version": version, "contentDigest": content_digest});
+    let mut kept = std::collections::BTreeMap::new();
+    for object in scene.get("objects").and_then(Value::as_array).into_iter().flatten() {
+        if object.get("kind").and_then(Value::as_str) != Some("model") { continue; }
+        let asset = match object.get("asset") { Some(asset) => asset, None => continue };
+        if asset.get("kind").and_then(Value::as_str) != Some("model") { continue; }
+        let reference = asset.get("ref").and_then(Value::as_object).ok_or("run_city_scene_invalid")?;
+        let asset_id = reference.get("assetId").and_then(Value::as_str).ok_or("run_city_scene_invalid")?;
+        let digest = reference.get("digest").and_then(Value::as_str).ok_or("run_city_scene_invalid")?;
+        let entries = catalog.get("entries").and_then(Value::as_array).ok_or("content_store_corrupt")?;
+        let entry = entries.iter().find(|entry| entry.get("assetId").and_then(Value::as_str) == Some(asset_id)
+            && entry.get("sha256").and_then(Value::as_str) == Some(digest)).ok_or("run_city_scene_invalid")?;
+        let relative_path = entry.get("relativePath").and_then(Value::as_str).ok_or("content_store_corrupt")?;
+        if let Some(bytes) = files.get(relative_path) { kept.insert(relative_path.to_owned(), bytes.clone()); }
+    }
+    Ok(FrozenCitySceneForRun { overlay, world_package: Some(world_package), assets: Some(catalog), files: kept })
+}
+
 pub(crate) fn read_city_scene(home: &Path, city_id: &str, revision: Option<u64>) -> Result<Value, &'static str> {
     if !valid_id(city_id) { return Err("city_scene_identity_invalid"); }
     let revision = match revision {

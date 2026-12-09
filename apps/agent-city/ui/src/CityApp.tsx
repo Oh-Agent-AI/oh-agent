@@ -44,6 +44,8 @@ import { InstalledGamesShelf } from "./InstalledGamesShelf";
 import { readCityGameRunById } from "./game/codeGameHost/cityRuntimeCalls";
 import { resolveCityBoot } from "./game/activity/resolveCityBoot";
 import { WorldSceneCandidateLayer } from "./viewport/worldSceneCandidateLayer";
+import { AcceptanceOverlayHud } from "./acceptance/AcceptanceOverlayHud";
+import { readAcceptanceCityScene } from "./acceptance/acceptanceOverlayView";
 import type { PlanPatchV1 } from "./engine/planPatch";
 import { createCreatorMiniGamePlan, CreatorMiniGameRuntimeControllerV1, type CreatorPublishedMiniGameV1 } from "./game/activity/creatorMiniGame";
 import { playtestOutcome } from "./game/activity/playtestOutcome";
@@ -130,7 +132,9 @@ function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; o
   const [gamesOpen, setGamesOpen] = useState(false);
   const [formalRunnerRunId, setFormalRunnerRunId] = useState<string | null>(null);
   const language = useCityLanguage();
-  const [worldProfile, setWorldProfile] = useState<CityWorldProfileV1>(() => boot?.city.profile ?? readCityAppearancePreference());
+  // 仅验收（OH_AGENT_ACCEPTANCE=1）：非 playtest 的主 City 用已提交 City 的 seed/profile，便于与 Runner 对照。
+  const [acceptanceCity] = useState(() => boot ? null : readAcceptanceCityScene());
+  const [worldProfile, setWorldProfile] = useState<CityWorldProfileV1>(() => boot?.city.profile ?? acceptanceCity?.profile ?? readCityAppearancePreference());
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<CityEngine | null>(null);
   const onFormalRunner = useCallback((runId: string) => {
@@ -216,7 +220,7 @@ function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; o
   const mechaActive = useRef(false);
   mechaActive.current = mechaOpen;
   const [refresh, setRefresh] = useState(0);
-  const experience = useCityExperience(engineRef, projection, worldProfile, boot?.city.seed);
+  const experience = useCityExperience(engineRef, projection, worldProfile, boot?.city.seed ?? acceptanceCity?.seed ?? undefined);
   const [creatorExperiences, setCreatorExperiences] = useState<readonly CreatorPublishedMiniGameV1[]>([]);
   const [creatorPlaytest, setCreatorPlaytest] = useState<CreatorPlaytestHandoffV1 | null>(null);
   const [playtestError, setPlaytestError] = useState<string | null>(null);
@@ -239,6 +243,23 @@ function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; o
     }).catch(() => { if (!cancelled) setPlaytestError("试玩城市的持久实体加载失败，试玩未启动。"); });
     return () => { cancelled = true; layer.dispose(); };
   }, [boot, firstModelFrame, worldProfile]);
+  // 仅验收（OH_AGENT_ACCEPTANCE=1）：非 playtest 主 City 渲染同一份已提交 overlay（W05 base 层）。
+  const [acceptanceOverlayStatus, setAcceptanceOverlayStatus] = useState<string>("off");
+  useEffect(() => {
+    const candidate = acceptanceCity?.candidate;
+    const engine = engineRef.current;
+    if (boot || !candidate || !firstModelFrame || !engine) return;
+    let cancelled = false;
+    const layer = new WorldSceneCandidateLayer(engine, candidate.assets, candidate.files, {
+      scope: candidate.scope,
+      onStatus: (status) => { if (!cancelled) setAcceptanceOverlayStatus(status); },
+    });
+    void layer.reconcile({ baseRevision: candidate.baseRevision, candidateRevision: candidate.candidateRevision,
+      sceneDigest: candidate.sceneDigest, definition: candidate.definition }).then(result => {
+      if (!cancelled) setAcceptanceOverlayStatus(result.status);
+    }).catch(() => { if (!cancelled) setAcceptanceOverlayStatus("failed"); });
+    return () => { cancelled = true; layer.dispose(); };
+  }, [boot, acceptanceCity, firstModelFrame, worldProfile]);
   useEffect(() => {
     if (!boot?.worldPackage) { setWorldSceneReady(true); return; }
     setWorldSceneReady(false);
@@ -1168,6 +1189,12 @@ function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; o
       {codeGamePreview.state.error && <div role="alert" className="city-playtest-error">Code Game: {codeGamePreview.state.error}</div>}
       {finishRetry && <div role="alert" className="city-playtest-error">试玩结果未保存。 <button onClick={() => { void finishPlaytest(...finishRetry); }}>重试保存</button></div>}
       <canvas className="city-canvas" ref={canvasRef} aria-label="Agent City 三维城市" style={{ visibility: presentation.hideCanvas ? "hidden" : "visible" }} />
+      {acceptanceCity && !boot && <AcceptanceOverlayHud
+        engine={() => engineRef.current}
+        label={"CITY · overlay " + acceptanceOverlayStatus}
+        sceneDigest={acceptanceCity.sceneDigest}
+        focusEntityId={acceptanceCity.focusEntityId}
+      />}
       {cityLoading && <div className="city-loading" role="status" aria-live="polite">
         <div className="city-loading-card"><div className="city-loading-mark" aria-hidden="true"><span /><span /><span /><i /></div>
           <p className="city-loading-kicker">AGENT CITY</p>
