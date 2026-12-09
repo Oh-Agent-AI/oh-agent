@@ -700,6 +700,24 @@ mod close_instance_tests {
 
 /// F30 回归：City → Studio 不再拆 City 实例与它的正式 Runner；回到 City 复用同一实例。
 #[cfg(test)]
+mod acceptance_jitter_tests {
+    use super::*;
+
+    #[test]
+    fn list_jitter_is_off_by_default_bounded_and_spread() {
+        assert_eq!(parse_list_jitter(None), None);
+        assert_eq!(parse_list_jitter(Some("0")), None);
+        assert_eq!(parse_list_jitter(Some("abc")), None);
+        assert_eq!(parse_list_jitter(Some("1500")), Some(1500));
+        assert_eq!(parse_list_jitter(Some("99999")), Some(5000));
+        let delays: Vec<u64> = (0..50).map(|index| jitter_for(&format!("city-runtime-{index}"), 1500)).collect();
+        assert!(delays.iter().all(|delay| *delay <= 1500));
+        assert!(delays.iter().any(|delay| *delay < 500) && delays.iter().any(|delay| *delay > 1000), "{delays:?}");
+        assert_eq!(jitter_for("same", 1500), jitter_for("same", 1500));
+    }
+}
+
+#[cfg(test)]
 mod retained_city_tests {
     use super::*;
 
@@ -2193,6 +2211,14 @@ pub async fn plugin_request(app: tauri::AppHandle, webview: Webview, state: taur
         }
         let result = crate::creator_projects::dispatch_city_runtime(&crate::overview::data_home(), &request.instance_id, &method, &payload);
         drop(_operation);
+        // Release Gate 8（轮询乱序）真机验收钩子：仅当设置了环境变量时，安装列表响应在
+        // 释放操作锁之后按 requestId 派生的 0..N ms 延迟返回，让较早的轮询可能晚于
+        // 操作后的强制刷新到达。默认关闭；不改变结果内容。
+        if method == "city.game.install.list" {
+            if let Some(delay) = acceptance_list_jitter_ms(&request.request_id) {
+                tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+            }
+        }
         if crate::creator_city_host::is_playtest_finish(&method) {
             if let Ok(value) = &result {
                 let _ = app.emit("app-event", json!({"type":"CreatorPlaytestReturnRequested","runId":value["runId"],
@@ -2853,6 +2879,30 @@ fn take_unacked_playtest_open(call_id: &str) -> Option<String> {
 fn plugin_response_owner_active(host: &HostState, instance_id: &str, plugin_id: &str) -> bool {
     host.current.as_ref().is_some_and(|instance| instance.id == instance_id && instance.plugin_id == plugin_id
         && instance.failed.is_none() && !instance.suspended)
+}
+
+const ACCEPTANCE_LIST_JITTER_ENV: &str = "OH_AGENT_ACCEPTANCE_LIST_JITTER_MS";
+
+fn parse_list_jitter(raw: Option<&str>) -> Option<u64> {
+    raw.and_then(|value| value.trim().parse::<u64>().ok()).filter(|value| *value > 0).map(|value| value.min(5_000))
+}
+
+fn jitter_for(request_id: &str, max: u64) -> u64 {
+    // FNV-1a：同一 requestId 稳定，不同请求分散在 0..=max。
+    let hash = request_id.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3));
+    hash % (max + 1)
+}
+
+fn acceptance_list_jitter_ms(request_id: &str) -> Option<u64> {
+    static MAX: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    let max = *MAX.get_or_init(|| {
+        let max = parse_list_jitter(std::env::var(ACCEPTANCE_LIST_JITTER_ENV).ok().as_deref());
+        if let Some(max) = max {
+            agent_vitals_runtime::logging::log_warn("plugin_request", &format!("acceptance hook enabled: city.game.install.list jitter 0..{max}ms"));
+        }
+        max
+    });
+    max.map(|max| jitter_for(request_id, max))
 }
 
 fn city_creator_runtime_authorized(host: &HostState, plugin_id: &str, instance_id: &str, local_calls: &[String], method: &str) -> bool {
