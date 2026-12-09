@@ -479,3 +479,29 @@ Flight 换掉 `flight-preview` 壳时须满足：
 | R-5 | 对话框打开期间该 City 实例的故障检测被抑制（F-20），真实故障要到对话框结束才会被发现 | 对话框期间实例无响应的概率低；A13 记录行为。若 unacceptable，可在 `refresh_fault` 里对 launch 请求单独豁免，属 `plugin_host.rs` 的独立改动 |
 | R-6 | G-6 的判断来自静态阅读，未经运行验证 | A9 直接验证；D-5 同批时 Preview 也验证 |
 | R-7 | 同一数据目录双进程 | 已由宿主所有权锁解决（P0-1，T-R13 + A17）：未持锁进程直接 `game_run_host_busy` |
+
+## 15. 验收状态（2026-12-09，#73 合入 dev 后）
+
+> **RUN-01 未完整验收通过，未达正式发布标准。** 开发分支合并门槛与产品发布门槛分开管理：#73 合入 dev 只表示代码审查通过，不表示 RUN-01 验收关闭。
+
+- `dev` 已包含：#71（merge `b1d436d1`）、#72（merge `172700c9`）、#73（merge `02a61196`，PR head `0495497d`）。
+- **Release Gate：9/12。**
+
+| Gate | 状态 | 说明 / 跟踪 |
+|---|---|---|
+| 1 Windows / Linux 包构建 | ✅ | Packages 48234022655 成功（Windows nsis 仅构建，未在 Windows 运行） |
+| 2 Linux 新包真机 | ✅ | bfb37a8b / 0495497d deb，display :9 |
+| 3 授权 Yes / No / Timeout / Closed | ✅ | 四种结果均在真机验证；× / Esc 记为 `closed` |
+| 4 启动 → 运行 → 手动停止 | ✅ | |
+| 5 运行中停用 / 卸载 | ✅ | |
+| 6 停用 / 卸载后重装 | ✅ | |
+| 7 Studio + City 并发修改安装 | ✅ | 真机：旧卡被拒「安装已变更，请刷新后重试」，DB 一致 |
+| 8 轮询乱序 / 延迟 | ✅ | 注入 jitter 0–2000 ms，无回弹 |
+| 9 心跳停滞 → 自动恢复 | ✅ | 单次 9 s SIGSTOP；更长/重复停滞未测 |
+| 10 Runner 关窗与资源释放 | ❌ 部分 | WebKitWebProcess 关闭后 ≤5 s 退出（F40 已修）；每次运行仍残留 1 个 WebKitNetworkProcess（~53 MB，F43，上游 tauri#14626）→ [#74](https://github.com/Oh-Agent-AI/oh-agent/issues/74) |
+| 11 F16 B1–B6 | ❌ | Linux B1/B3/B4/B5 通过；B2 最近一轮未重测；B6 macOS/Windows 未测 → [#76](https://github.com/Oh-Agent-AI/oh-agent/issues/76)、[#77](https://github.com/Oh-Agent-AI/oh-agent/issues/77) |
+| 12 F31 软件渲染诊断 | ❌ | 无产品结论 → [#78](https://github.com/Oh-Agent-AI/oh-agent/issues/78) |
+
+其他未结项：F42 Mecha 游戏内确认卡的真机对战验收（测试 City 无 apron）→ [#75](https://github.com/Oh-Agent-AI/oh-agent/issues/75)。
+
+详细记录见 [RUN-01 验收记录 2026-12-09](RUN01_ACCEPTANCE_RECORD_2026-12-09.md)。

@@ -132,3 +132,26 @@ DoD：所有必需门禁通过，或有明确的产品决策及其影响；不�
 ## 6. 交付给开发 Agent 的执行指令
 
 以本 SPEC 与仓库当前 `AGENTS.md` 为准，先执行 D0；保留所有用户工作树，查验分支与未提交状态。独立处理 D1；建立 D2 集成线；逐项核对 `d565be49` 的提交树与报告，并把 `9b3a8d4a` 的 Host 能力安全集成。以真实 sealed 包、授权与 Desktop 试玩完成 D3/D4，再分游戏删除旧路径。不要把 preview shell、假数据、单张截图、未运行的 CI 或构建成功视为验收通过。对无法执行的检查记录实际原因与可复现命令；遇到新的重大行为变化先提供可审查的具体证据与选择。
+
+## 7. 进度与后续路线（2026-12-09）
+
+> **RUN-01 未完整验收通过，未达正式发布标准。**
+
+| 阶段 | 状态 |
+|---|---|
+| #71 fix(run01): Linux 正式 Flight 运行 | ✅ 已合入 dev（merge `b1d436d1`） |
+| #72 City Onboarding（F16） | ✅ 已合入 dev（merge `172700c9`） |
+| #73 RUN-01 未结发现（F25–F44 等） | ✅ 已合入 dev（merge `02a61196`） |
+
+后续顺序：
+1. **RUN-02 规格审查**（Flight 正式玩法、世界快照、真实通关）——下一阶段，暂不开始实现。
+2. **W00**：Living World 持久化和重启恢复。
+3. **W06 / COMM-02**：可信 Agent 创作与用户确认。
+4. **Alpha Release**：完成目标平台发布验收。
+
+并行推进（不阻塞 RUN-02 开发）：
+- F43 Linux 网络进程累积（Linux Release Blocker）→ [#74](https://github.com/Oh-Agent-AI/oh-agent/issues/74)
+- 跨平台真机验收（macOS / Windows）→ [#77](https://github.com/Oh-Agent-AI/oh-agent/issues/77)
+- F42 Mecha 真机对战 → [#75](https://github.com/Oh-Agent-AI/oh-agent/issues/75)；F16 B1–B6 → [#76](https://github.com/Oh-Agent-AI/oh-agent/issues/76)；F31 诊断 → [#78](https://github.com/Oh-Agent-AI/oh-agent/issues/78)
+
+RUN-01 Release Gate：9/12。详见 [RUN-01 验收记录 2026-12-09](RUN01_ACCEPTANCE_RECORD_2026-12-09.md)。
