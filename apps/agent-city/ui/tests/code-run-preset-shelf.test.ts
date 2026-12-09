@@ -129,7 +129,68 @@ test("installed games shelf routes polling and actions through the latest-only l
 });
 
 /** F42：City 页与 Runner 页（同一 apps/agent-city/ui/src 源）任何地方都不得调用原生阻塞对话框。 */
-test("no City or Runner page source calls a native blocking dialog", async () => {
+/** F44：Studio 往返后，挂起期的轮询拒绝不得在货架上残留 plugin_instance_mismatch 红字。
+ *  最终评审：actionError 与 pollError 两路分离，visibleError = actionError ?? pollError。 */
+test("shelf error channels: poll errors never overwrite or clear action errors", async () => {
+  const m = await import("../src/game/codeGameHost/shelfErrors");
+  let s = m.EMPTY_SHELF_ERRORS;
+  // 用户操作失败 → actionError
+  s = m.setShelfActionError(s, new Error("city_game_installation_changed"));
+  assert.equal(m.visibleShelfError(s), "city_game_installation_changed");
+  // 非瞬时轮询错误不能覆盖 actionError
+  s = m.recordShelfPollError(s, new Error("city_game_list_failed"));
+  assert.equal(s.pollError, "city_game_list_failed");
+  assert.equal(m.visibleShelfError(s), "city_game_installation_changed");
+  // 瞬时挂起期拒绝不记录
+  const before = s;
+  s = m.recordShelfPollError(s, new Error("plugin_instance_mismatch"));
+  assert.equal(s, before);
+  // 轮询成功只清 pollError，actionError 保留
+  s = m.clearShelfPollError(s);
+  assert.equal(s.pollError, null);
+  assert.equal(m.visibleShelfError(s), "city_game_installation_changed");
+  // 两路文本相同时，轮询成功也不会误清 actionError
+  s = m.setShelfActionError(s, "plugin_timeout");
+  s = m.recordShelfPollError(s, "plugin_timeout");
+  s = m.clearShelfPollError(s);
+  assert.equal(m.visibleShelfError(s), "plugin_timeout");
+  // 用户开始新操作只清 actionError；之后可见的是仍存在的 pollError
+  s = m.recordShelfPollError(s, "city_game_list_failed");
+  s = m.clearShelfActionError(s);
+  assert.equal(s.actionError, null);
+  assert.equal(m.visibleShelfError(s), "city_game_list_failed");
+  // 只有轮询错误时显示轮询错误
+  assert.equal(m.visibleShelfError({ actionError: null, pollError: "p" }), "p");
+
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("../src/InstalledGamesShelf.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /\bsetError\b/, "the shared error state is gone");
+  assert.match(source, /const \[actionError, setActionError\] = useState<string \| null>\(null\);/);
+  assert.match(source, /const \[pollError, setPollError\] = useState<string \| null>\(null\);/);
+  assert.match(source, /visibleShelfError\(\{ actionError, pollError \}\)/);
+  assert.equal((source.match(/\}, reportPollError\)/g) ?? []).length, 2, "both poll loaders use the poll error sink");
+  assert.match(source, /setRows\(installations\);\s*clearPollError\(\);/, "a successful install poll clears only pollError");
+});
+
+/** F42 最终评审：源码守卫覆盖裸 confirm()/alert()/prompt() 与全局对象成员，且不误报方法声明。 */
+test("native dialog guard catches bare and global dialog calls without false positives", async () => {
+  const { findNativeDialogCalls } = await import("../src/game/codeGameHost/nativeDialogGuard");
+  const flagged = [
+    'confirm("x")', 'if (a) confirm("x");', 'prompt("x")', 'alert(1)',
+    'window.confirm("x")', 'globalThis.prompt("x")', 'self.alert("x")', 'window["confirm"]("x")', "window . confirm('x')",
+    'const url = "https://x"; confirm(y)',
+  ];
+  for (const code of flagged) assert.equal(findNativeDialogCalls(code).length, 1, `should flag: ${code}`);
+  const clean = [
+    'confirm(binding: SpawnConfirmationBinding, spawnId: string): boolean {', '  async confirm(x) {', 'function confirm(x) {}',
+    'store.confirm(x)', 'askConfirm(a)', 'SpawnConfirmation.confirm(a)', 'onConfirm()',
+    '// window.confirm("x")', '/* confirm("x") */', 'confirm(): void;', 'private confirm(x): boolean {', 'confirm(x): Promise<void>;',
+  ];
+  for (const code of clean) assert.deepEqual(findNativeDialogCalls(code), [], `should not flag: ${code}`);
+});
+
+test("no City or Runner page source calls a native blocking dialog (bare or window.*)", async () => {
+  const { findNativeDialogCalls } = await import("../src/game/codeGameHost/nativeDialogGuard");
   const { readdir, readFile } = await import("node:fs/promises");
   const root = new URL("../src/", import.meta.url);
   const offenders: string[] = [];
@@ -138,23 +199,10 @@ test("no City or Runner page source calls a native blocking dialog", async () =>
       const next = new URL(entry.name + (entry.isDirectory() ? "/" : ""), dir);
       if (entry.isDirectory()) { await walk(next); continue; }
       if (!/\.(ts|tsx|js|mjs)$/.test(entry.name)) continue;
-      const code = (await readFile(next, "utf8")).replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "");
-      if (/\bwindow\.(confirm|alert|prompt)\s*\(|(^|[^.\w])(alert|prompt)\s*\(/m.test(code)) offenders.push(next.pathname.split("/src/").pop()!);
+      const hits = findNativeDialogCalls(await readFile(next, "utf8"));
+      if (hits.length) offenders.push(`${next.pathname.split("/src/").pop()!} ${hits.join(" ")}`);
     }
   };
   await walk(root);
   assert.deepEqual(offenders, [], `native dialogs freeze the page JS (F38/F42): ${offenders.join(", ")}`);
-});
-
-/** F44：Studio 往返后，挂起期的轮询拒绝不得在货架上残留 plugin_instance_mismatch 红字。 */
-test("shelf polling ignores transient host suspension rejections", async () => {
-  const { isTransientShelfPollError } = await import("../src/game/codeGameHost/launchBlockers");
-  assert.equal(isTransientShelfPollError(new Error("plugin_instance_mismatch")), true);
-  assert.equal(isTransientShelfPollError("plugin_instance_unavailable"), true);
-  assert.equal(isTransientShelfPollError("city_game_installation_changed"), false);
-  assert.equal(isTransientShelfPollError("plugin_instance_mismatch_extra"), false);
-  const { readFile } = await import("node:fs/promises");
-  const source = await readFile(new URL("../src/InstalledGamesShelf.tsx", import.meta.url), "utf8");
-  assert.equal((source.match(/\}, reportPollError\)/g) ?? []).length, 2, "both poll loaders use the transient-aware error sink");
-  assert.match(source, /setRows\(installations\);\s*clearPollError\(\);/, "a successful install poll clears the previous poll error");
 });

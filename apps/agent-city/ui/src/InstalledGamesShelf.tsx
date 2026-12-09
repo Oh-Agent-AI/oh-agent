@@ -14,7 +14,8 @@ import {
   stopCityGameRun, deactivateCityGameInstall,
   type CityGameInstallRowV1, type CityGamePresetRowV1, type CityGameCityRowV1,
 } from "./game/codeGameHost/cityRuntimeCalls";
-import { isTransientShelfPollError, launchBlockerText, pickInstallTargets, pickLaunchEntry } from "./game/codeGameHost/launchBlockers";
+import { launchBlockerText, pickInstallTargets, pickLaunchEntry } from "./game/codeGameHost/launchBlockers";
+import { clearShelfActionError, clearShelfPollError, recordShelfPollError, setShelfActionError, visibleShelfError } from "./game/codeGameHost/shelfErrors";
 import { createLatestOnlyLoader, type LatestOnlyLoader } from "./game/codeGameHost/latestOnly";
 
 const SHELF_REFRESH_MS = 2500;
@@ -33,28 +34,21 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
   const [cities, setCities] = useState<readonly CityGameCityRowV1[]>([]);
   const [target, setTarget] = useState<string>("");
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // F44 最终评审：用户操作错误与轮询错误拆成两路（shelfErrors.ts），显示 actionError ?? pollError。
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [pollError, setPollError] = useState<string | null>(null);
+  const visibleError = visibleShelfError({ actionError, pollError });
   const [localRuns, setLocalRuns] = useState<Readonly<Record<string, string>>>({});
   // F38：不用 window.confirm —— 原生模态框会阻塞 City 页面的 JS（心跳停 ≥5s →
   // Host 判 plugin_unresponsive）。改为卡片内二次确认。
   const [confirming, setConfirming] = useState<Readonly<{ installationId: string; action: "disable" | "uninstall" }> | null>(null);
 
-  const reportError = (reason: unknown): void => setError(reason instanceof Error ? reason.message : String(reason));
-  // F44：轮询错误单独记；挂起期的瞬时拒绝不显示，成功轮询清掉上次轮询留下的错误。
-  // 用户操作（启动/停止/停用/安装）的错误仍走 setError，不被轮询覆盖。
-  const pollError = useRef<string | null>(null);
-  const reportPollError = (reason: unknown): void => {
-    if (isTransientShelfPollError(reason)) return;
-    const message = reason instanceof Error ? reason.message : String(reason);
-    pollError.current = message;
-    setError(message);
-  };
-  const clearPollError = (): void => {
-    const stale = pollError.current;
-    if (stale === null) return;
-    pollError.current = null;
-    setError((current) => (current === stale ? null : current));
-  };
+  // 轮询只读写 pollError；瞬时的挂起期拒绝由 recordShelfPollError 丢弃。
+  const reportPollError = (reason: unknown): void => setPollError((current) => recordShelfPollError({ actionError: null, pollError: current }, reason).pollError);
+  const clearPollError = (): void => setPollError((current) => clearShelfPollError({ actionError: null, pollError: current }).pollError);
+  // 用户操作只读写 actionError。
+  const beginAction = (): void => setActionError((current) => clearShelfActionError({ actionError: current, pollError: null }).actionError);
+  const failAction = (reason: unknown): void => setActionError((current) => setShelfActionError({ actionError: current, pollError: null }, reason).actionError);
   // P0：轮询只认最新响应、不重叠；用户操作期间暂停轮询并作废在飞请求。
   const loaders = useRef<{ installs: LatestOnlyLoader; catalog: LatestOnlyLoader } | null>(null);
   const mutating = useRef(0);
@@ -126,9 +120,9 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
   const launch = (row: CityGameInstallRowV1): void => {
     if (!row.launchable || busyId || activeRunIdFor(row)) return;
     const entry = pickLaunchEntry(row.entries);
-    if (!entry) { setError("game_entry_preview_only"); return; }
+    if (!entry) { failAction("game_entry_preview_only"); return; }
     setBusyId(row.installationId);
-    setError(null);
+    beginAction();
     void mutate(() => launchCityGameRun({
       installationId: row.installationId,
       cityId: row.cityId,
@@ -141,7 +135,7 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
     })
       .catch((reason) => {
         const message = reason instanceof Error ? reason.message : String(reason);
-        setError(errorText(message));
+        failAction(errorText(message));
       })
       .finally(() => setBusyId(null));
   };
@@ -150,7 +144,7 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
     const runId = activeRunIdFor(row);
     if (!runId || busyId) return;
     setBusyId(row.installationId);
-    setError(null);
+    beginAction();
     void mutate(() => stopCityGameRun(runId))
       .then(() => {
         setLocalRuns((current) => {
@@ -159,7 +153,7 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
           return next;
         });
       })
-      .catch((reason) => setError(errorText(reason instanceof Error ? reason.message : String(reason))))
+      .catch((reason) => failAction(errorText(reason instanceof Error ? reason.message : String(reason))))
       .finally(() => setBusyId(null));
   };
 
@@ -167,7 +161,7 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
     if (busyId) return;
     setConfirming(null);
     setBusyId(row.installationId);
-    setError(null);
+    beginAction();
     void mutate(() => deactivateCityGameInstall({
       installationId: row.installationId,
       cityId: row.cityId,
@@ -182,16 +176,16 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
         return next;
       });
     }).catch((reason) => {
-      setError(errorText(reason instanceof Error ? reason.message : String(reason)));
+      failAction(errorText(reason instanceof Error ? reason.message : String(reason)));
     }).finally(() => setBusyId(null));
   };
 
   const install = (row: CityGamePresetRowV1): void => {
     if (busyId || !target) return;
     const city = cities.find((candidate) => candidate.cityId === target);
-    if (!city) { setError("city_not_selected"); return; }
+    if (!city) { failAction("city_not_selected"); return; }
     setBusyId(row.gameId);
-    setError(null);
+    beginAction();
     void mutate(() => installCityGamePreset({
       gameId: row.gameId,
       cityId: city.cityId,
@@ -199,9 +193,9 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
       operationId: `city-preset-${crypto.randomUUID()}`,
     })).then((result) => {
       if (result.kind === "installed") return;
-      setError(errorText(result.diagnostics[0]?.code ?? "city_game_incompatible"));
+      failAction(errorText(result.diagnostics[0]?.code ?? "city_game_incompatible"));
     }).catch((reason) => {
-      setError(errorText(reason instanceof Error ? reason.message : String(reason)));
+      failAction(errorText(reason instanceof Error ? reason.message : String(reason)));
     }).finally(() => setBusyId(null));
   };
 
@@ -210,8 +204,8 @@ export function InstalledGamesShelf(props: Readonly<{ onClose: () => void; onFor
       <h2>已安装游戏</h2>
       <button type="button" onClick={props.onClose} aria-label="关闭已安装游戏">关闭</button>
     </header>
-    {error && <p role="alert" className="city-games-error">{errorText(error)}</p>}
-    {!rows && !error && <p className="city-games-note" role="status">正在读取安装列表…</p>}
+    {visibleError && <p role="alert" className="city-games-error">{errorText(visibleError)}</p>}
+    {!rows && !visibleError && <p className="city-games-note" role="status">正在读取安装列表…</p>}
     {rows?.length === 0 && <p className="city-games-note">这座城市还没有安装任何游戏。</p>}
     {rows && rows.length > 0 && <ul>
       {rows.map((row) => {
