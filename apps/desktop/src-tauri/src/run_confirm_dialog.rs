@@ -21,7 +21,8 @@ pub(crate) enum RunConfirmOutcome {
     TimedOut,
     /// 无法显示确认框（后端缺失或窗口不可用）——不是用户拒绝。
     Unavailable,
-    /// 父窗口销毁或通道断开，用户未作答（关掉了 City）。
+    /// 用户没作答就把对话框关掉（窗口 × / Esc → GTK DeleteEvent），或对话框随父窗口
+    /// 销毁、通道断开。与 No 一样不启动，但日志里区分「拒绝」与「关掉」。
     Closed,
 }
 
@@ -75,9 +76,14 @@ pub(crate) async fn confirm(window: &tauri::Window, title: &str, description: &s
         {
             let reply = reply.clone();
             dialog.connect_response(move |dialog, response| {
-                reply(if response == gtk::ResponseType::Yes { RunConfirmOutcome::Yes } else { RunConfirmOutcome::No });
+                reply(outcome_for_response(response));
                 dialog.close();
             });
+        }
+        {
+            // 对话框被销毁而尚未作答（父窗口销毁等）：Closed。已作答/已过期时 reply 已取走，no-op。
+            let reply = reply.clone();
+            dialog.connect_destroy(move |_| reply(RunConfirmOutcome::Closed));
         }
         {
             let dialog = dialog.clone();
@@ -93,6 +99,17 @@ pub(crate) async fn confirm(window: &tauri::Window, title: &str, description: &s
     if scheduled.is_err() { return RunConfirmOutcome::Unavailable; }
     // 对话框随父窗口销毁而未作答：按 No 处理（用户关掉了 City）。
     receiver.await.unwrap_or(RunConfirmOutcome::Closed)
+}
+
+/// GTK 响应 → 结果：Yes 才启动；No 是明确拒绝；窗口 × / Esc（DeleteEvent）及其他
+/// 非按钮响应是「没作答就关掉」= Closed（同样不启动）。
+#[cfg(target_os = "linux")]
+pub(crate) fn outcome_for_response(response: gtk::ResponseType) -> RunConfirmOutcome {
+    match response {
+        gtk::ResponseType::Yes => RunConfirmOutcome::Yes,
+        gtk::ResponseType::No => RunConfirmOutcome::No,
+        _ => RunConfirmOutcome::Closed,
+    }
 }
 
 /// 非 Linux：rfd 原生消息框（set_parent 生效）。行为保持 1122e4ba 以来的
@@ -124,6 +141,17 @@ pub(crate) fn permission_line(permission: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::RunConfirmOutcome;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gtk_dismissal_is_closed_not_declined() {
+        use super::outcome_for_response;
+        assert_eq!(outcome_for_response(gtk::ResponseType::Yes), RunConfirmOutcome::Yes);
+        assert_eq!(outcome_for_response(gtk::ResponseType::No), RunConfirmOutcome::No);
+        assert_eq!(outcome_for_response(gtk::ResponseType::DeleteEvent), RunConfirmOutcome::Closed);
+        assert_eq!(outcome_for_response(gtk::ResponseType::Cancel), RunConfirmOutcome::Closed);
+        assert_eq!(RunConfirmOutcome::Closed.decision_label(), "closed");
+    }
 
     #[test]
     fn only_yes_launches_and_a_missing_dialog_is_not_a_refusal() {
