@@ -35,6 +35,7 @@ mod preset_games;
 mod code_preview_window;
 mod isolated_webview_store;
 mod city_run_window;
+mod acceptance_hooks;
 mod run_confirm_dialog;
 // 宿主侧规则复算器（City SDK V3 S-6b / V3-16）：镜像 city-sdk runtime.ts 子集，
 // 供 creator_playtest 的 finish 路径把结算证据升级为 host-verified。

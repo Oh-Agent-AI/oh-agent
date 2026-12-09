@@ -1561,7 +1561,9 @@ pub async fn plugin_open(app: tauri::AppHandle, webview: Webview, state: tauri::
     let (id, created) = id;
     publish_presence(&created);
     adopt_opened_playtest(&definition.id, &id);
-    let initialization = format!("window.__AV_PLUGIN_INSTANCE__ = {}; window.__AV_PLUGIN_LOCALE__ = '{}';", serde_json::to_string(&id).unwrap(), locale);
+    let mut initialization = format!("window.__AV_PLUGIN_INSTANCE__ = {}; window.__AV_PLUGIN_LOCALE__ = '{}';", serde_json::to_string(&id).unwrap(), locale);
+    // 验收开关（默认关闭）：City 插件窗口带上已提交 overlay 与 seed/profile，供主 City 对照 Runner。
+    if definition.id == "city" { initialization.push_str(&crate::acceptance_hooks::acceptance_init_script(true)); }
     let allow_local_exports = definition.allow_local_exports;
     let builder = apply_plugin_webview_platform(&app, WebviewBuilder::new(&id, WebviewUrl::App(definition.entry.clone().into()))
         // Resize white flash: the WebView's own NSView background must match

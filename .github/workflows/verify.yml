@@ -495,7 +495,7 @@ jobs:
       - name: Preview 启动轮询回归
         run: node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/preview-launch-poller.test.ts apps/agent-city/ui/tests/code-game-session-v2.test.ts apps/agent-city/ui/tests/game-storage-migration.test.ts apps/agent-city/ui/tests/mecha-checkpoint-migration.test.ts apps/agent-city/ui/tests/mecha-replay-pointer-migration.test.ts
       - name: 正式 Runner 合同（RUN-01）
-        run: node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/code-run-boot.test.ts apps/agent-city/ui/tests/runner-frozen-world.test.ts apps/agent-city/ui/tests/code-run-status-poller.test.ts apps/agent-city/ui/tests/code-run-grant.test.ts apps/agent-city/ui/tests/runner-outcome.test.ts
+        run: node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/code-run-boot.test.ts apps/agent-city/ui/tests/runner-frozen-world.test.ts apps/agent-city/ui/tests/acceptance-overlay-view.test.ts apps/agent-city/ui/tests/code-run-status-poller.test.ts apps/agent-city/ui/tests/code-run-grant.test.ts apps/agent-city/ui/tests/runner-outcome.test.ts
 
   creator_evals:
     name: Creator tool-face evals (E9 self-test)

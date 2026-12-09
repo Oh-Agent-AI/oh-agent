@@ -13,6 +13,8 @@ import { stopRunnerRun } from "../game/codeGameHost/cityRuntimeCalls";
 import { readCodeRunBoot } from "./boot";
 import { useCodeGameRun, type CodeGameRunPhase } from "./useCodeGameRun";
 import "./run.css";
+import { AcceptanceOverlayHud } from "../acceptance/AcceptanceOverlayHud";
+import { acceptanceEnabled, pickFocusEntity } from "../acceptance/acceptanceOverlayView";
 
 const PHASE_TITLE: Record<CodeGameRunPhase, string> = {
   claiming: "正在获取运行授权",
@@ -77,6 +79,12 @@ export function RunnerApp() {
       {finishedOutcome?.reason && <p className="city-run-reason">结束原因代码 <code>{finishedOutcome.reason}</code></p>}
       <code>Run {boot.value.runId}</code>
     </section>}
+    {acceptanceEnabled() && <AcceptanceOverlayHud
+      engine={() => engineRef.current}
+      label="RUNNER"
+      sceneDigest={source.sceneDigest}
+      focusEntityId={worldSceneCandidate ? pickFocusEntity(worldSceneCandidate.definition.objects as never) : null}
+    />}
     <footer className="city-run-footer">
       <span>冻结构建 <code>{boot.value.contentDigest.slice(0, 12)}</code></span>
       {source.sceneDigest && <span>世界 <code>{source.sceneDigest.slice(0, 15)}</code></span>}

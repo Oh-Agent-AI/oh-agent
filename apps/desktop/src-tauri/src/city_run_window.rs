@@ -234,9 +234,11 @@ pub async fn launch(app: AppHandle, webview: Webview, city_instance: String, pay
 fn open(app: &AppHandle, run_id: &str, bootstrap: &Value) -> Result<(), &'static str> {
     let window_label = format!("{RUNNER_WINDOW_PREFIX}{run_id}");
     let bootstrap = serde_json::to_string(bootstrap).map_err(|_| "run_request_invalid")?;
-    let script = format!("window.__AV_RUN_ID__={};window.__AV_PLUGIN_INSTANCE__={};window.__AV_RUN_BOOT__={};",
+    let mut script = format!("window.__AV_RUN_ID__={};window.__AV_PLUGIN_INSTANCE__={};window.__AV_RUN_BOOT__={};",
         serde_json::to_string(run_id).map_err(|_| "run_request_invalid")?,
         serde_json::to_string(&window_label).map_err(|_| "run_request_invalid")?, bootstrap);
+    // 验收开关（默认关闭）：Runner 对准 overlay 实体并提亮。
+    script.push_str(&crate::acceptance_hooks::acceptance_init_script(false));
     let builder = tauri::WebviewWindowBuilder::new(app, &window_label,
         tauri::WebviewUrl::App("plugins/AgentCity.plugin/ui/run.html".into()))
         .title("City Game")
