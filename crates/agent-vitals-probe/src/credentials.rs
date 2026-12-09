@@ -99,6 +99,8 @@ pub fn resolve(credential_ref: &str, harness_kind: &str) -> Result<LaunchCredent
 
 #[cfg(test)]
 mod tests {
+    /// 两个测试都改进程级 $HOME；并行跑会互相覆盖（CI 上偶发 "cc-switch db not found"）。串行化。
+    static HOME_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     use super::*;
 
     #[test]
@@ -114,6 +116,7 @@ mod tests {
 
     #[test]
     fn ccswitch_resolution_reads_env_fields_from_readonly_db() {
+        let _home = HOME_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let dir = std::env::temp_dir().join(format!("av-ccsw-{}", std::process::id()));
         let switch_dir = dir.join(".cc-switch");
         std::fs::create_dir_all(&switch_dir).unwrap();
@@ -142,6 +145,7 @@ mod tests {
     /// `parse::<i64>()` 会把所有真实引用拒成 "needs a numeric provider row id"。
     #[test]
     fn ccswitch_resolution_accepts_uuid_shaped_provider_ids() {
+        let _home = HOME_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let dir = std::env::temp_dir().join(format!("av-ccsw-uuid-{}", std::process::id()));
         let switch_dir = dir.join(".cc-switch");
         std::fs::create_dir_all(&switch_dir).unwrap();
