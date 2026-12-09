@@ -54,6 +54,7 @@ import { monsterCatalogEntry } from "./mecha/monsters/catalog";
 import { SequentialRemoteControls } from "./mecha/SequentialRemoteControls";
 import { restoreRemoteCheckpoint } from "./mecha/restoreRemoteCheckpoint";
 import type { EnemyPolicy } from "./mecha/enemy/contracts";
+import { mechaReplayFingerprint, resolveMechaConfirm, type MechaConfirmIntent } from "./mecha/mechaConfirm";
 import { createCityDisplayProjector } from "../remote/city/cityDisplayProjection";
 
 const NAMES: Record<MechId, string> = { Assault: "突击", Gunner: "射手", Support: "支援" };
@@ -82,8 +83,11 @@ export function SequentialMechaMatch({ engine, site, locale, onClose, requestClo
   const [confirmEnd, setConfirmEnd] = useState(false);
   // F42：不用 window.confirm —— 原生模态框冻结 City 页 JS（心跳停 ≥5s → Host 判
   // plugin_unresponsive，见 F38）。改为游戏内二次确认卡。
-  const [pendingConfirm, setPendingConfirm] = useState<Readonly<{ message: string; confirmLabel: string; run: () => void }> | null>(null);
-  const askConfirm = (message: string, confirmLabel: string, run: () => void): void => setPendingConfirm({ message, confirmLabel, run });
+  // 最终评审：只存「意图 + 打开时的目标指纹」，点确认时按最新状态重新解析（mechaConfirm.ts）。
+  const [pendingConfirm, setPendingConfirm] = useState<Readonly<{ message: string; confirmLabel: string; intent: MechaConfirmIntent }> | null>(null);
+  const askConfirm = (message: string, confirmLabel: string, intent: MechaConfirmIntent): void => setPendingConfirm({ message, confirmLabel, intent });
+  const confirmOpen = pendingConfirm !== null;
+  const [confirmCancelled, setConfirmCancelled] = useState(false);
   const [viewError, setViewError] = useState<string | null>(null);
   const [mapFocused, setMapFocused] = useState(false);
   const [inspectedCell, setInspectedCell] = useState<Cell | null>(null);
@@ -150,7 +154,9 @@ export function SequentialMechaMatch({ engine, site, locale, onClose, requestClo
   const selected = mech(state.match, state.selected);
   const restrictions = (id: MechId) => state.match.statusEncounter ? statusBlocks(state.match.statusEncounter.statuses, id) ?? { move: true, action: true } : { move: false, action: false };
   const canAct = (id: MechId) => Boolean(state.rights?.[id].action && !restrictions(id).action);
-  const locked = Boolean(handedOff || presentation || state.match.outcome || viewError || archiveBusy || replay || !recovery || recovery.pending || recoveryError || state.persistence === "saving" || state.persistence === "unconfirmed");
+  const baseLocked = Boolean(handedOff || presentation || state.match.outcome || viewError || archiveBusy || replay || !recovery || recovery.pending || recoveryError || state.persistence === "saving" || state.persistence === "unconfirmed");
+  // F42 最终评审：确认卡打开期间锁住会冲突的游戏操作（按钮 disabled + 处理函数忽略）。
+  const locked = baseLocked || confirmOpen;
   useEffect(() => {
     if (!auto) return;
     if (state.match.outcome || state.error || viewError) { setAuto(false); return; }
@@ -355,8 +361,9 @@ export function SequentialMechaMatch({ engine, site, locale, onClose, requestClo
     undoMove: () => { if (!locked && state.canUndo) { issue({ kind: "undo", mech: state.selected }); clearCommandSelection(); } },
     resetTurn: () => {
       if (locked || state.resetUsed) return;
+      setConfirmCancelled(false);
       askConfirm(t("重置本回合？每局只能使用一次。", "Reset this turn? This can be used once per match."), t("确认重置", "Reset turn"),
-        () => { issue({ kind: "reset" }); clearCommandSelection(); });
+        { kind: "resetTurn", revision: state.match.revision });
     },
     endTurn: () => {
       if (locked) return;
@@ -453,22 +460,25 @@ export function SequentialMechaMatch({ engine, site, locale, onClose, requestClo
     finally { setArchiveBusy(false); }
   };
   const remove = (): void => {
-    if (!archiveChoice || archiveBusy) return;
-    askConfirm(t("删除选中的本地回放？", "Delete the selected local replay?"), t("确认删除", "Delete"), () => { void removeConfirmed(); });
+    if (!archiveChoice || archiveBusy || confirmOpen) return;
+    setConfirmCancelled(false);
+    askConfirm(t("删除选中的本地回放？", "Delete the selected local replay?"), t("确认删除", "Delete"),
+      { kind: "removeReplay", archiveKey: archiveChoice });
   };
-  const removeConfirmed = async () => {
-    if (!archiveChoice || archiveBusy) return;
+  const removeConfirmed = async (archiveKey: string) => {
+    if (archiveKey !== archiveChoice || archiveBusy) return;
     setArchiveBusy(true); setArchiveMessage(null);
-    try { await deleteSequentialReplay(archiveChoice); setArchiveEntries(await listSequentialReplays()); setArchiveChoice(""); setArchiveMessage(t("回放已删除。", "Replay deleted.")); }
+    try { await deleteSequentialReplay(archiveKey); setArchiveEntries(await listSequentialReplays()); setArchiveChoice(""); setArchiveMessage(t("回放已删除。", "Replay deleted.")); }
     catch { setArchiveMessage(t("删除失败，请重试。", "Delete failed. Please try again.")); }
     finally { setArchiveBusy(false); }
   };
   const resumeSaved = async () => {
-    if (!replay || !recovery || replayAnimation || archiveBusy || state.persistence === "saving" || recovery.pending || recoveryError) return;
+    if (!replay || !recovery || replayAnimation || archiveBusy || state.persistence === "saving" || recovery.pending || recoveryError || confirmOpen) return;
     const evidence = { initial: replay.initial, placements: replay.placements, records: replay.records, enemyPolicy: replay.enemyPolicy };
     if (!controller.canRestore(evidence)) { setArchiveMessage(t("该回放属于其他遭遇，请切换回对应战场。", "This replay belongs to a different encounter; reopen its battlefield.")); return; }
+    setConfirmCancelled(false);
     askConfirm(t("继续此回放将替换当前对局，是否继续？", "Continue this replay and replace the current match?"), t("确认继续", "Continue"),
-      () => { void resumeConfirmed(evidence); });
+      { kind: "resumeReplay", replayFingerprint: mechaReplayFingerprint(replay)! });
   };
   const resumeConfirmed = async (evidence: Parameters<typeof controller.restore>[0]) => {
     if (!replay || !recovery || replayAnimation || archiveBusy || state.persistence === "saving" || recovery.pending || recoveryError) return;
@@ -483,9 +493,10 @@ export function SequentialMechaMatch({ engine, site, locale, onClose, requestClo
     finally { setArchiveBusy(false); }
   };
   const restartMatch = (): void => {
-    if (!recovery || archiveBusy) return;
+    if (!recovery || archiveBusy || confirmOpen) return;
+    setConfirmCancelled(false);
     askConfirm(t("开始新对局会清除当前自动检查点，是否继续？", "Start a new match and clear the current checkpoint?"), t("确认新对局", "Start new match"),
-      () => { void restartConfirmed(); });
+      { kind: "restartMatch", revision: state.match.revision });
   };
   const restartConfirmed = async () => {
     if (!recovery || archiveBusy) return;
@@ -505,6 +516,35 @@ export function SequentialMechaMatch({ engine, site, locale, onClose, requestClo
     } catch { setRecoveryError(true); }
     finally { setArchiveBusy(false); }
   };
+  /** 点确认：按最新状态重新解析意图；目标或状态变了就取消并提示，不执行打开时的旧目标。 */
+  const confirmPending = (): void => {
+    if (!pendingConfirm) return;
+    const resolution = resolveMechaConfirm(pendingConfirm.intent, {
+      locked: baseLocked,
+      revision: state.match.revision,
+      resetUsed: state.resetUsed,
+      archiveChoice,
+      archiveKeys: archiveEntries.map(entry => entry.key),
+      replayFingerprint: mechaReplayFingerprint(replay),
+      resumeAvailable: Boolean(replay && replay.index === replay.records.length && !display.outcome && !replayAnimation
+        && !archiveBusy && !recoveryError && recovery && !recovery.pending),
+      archiveBusy,
+      recoveryAvailable: Boolean(recovery),
+    });
+    setPendingConfirm(null);
+    if (resolution.status === "cancelled") { setConfirmCancelled(true); return; }
+    setConfirmCancelled(false);
+    switch (resolution.kind) {
+      case "resetTurn": issue({ kind: "reset" }); clearCommandSelection(); return;
+      case "removeReplay": void removeConfirmed(resolution.archiveKey); return;
+      case "resumeReplay": {
+        if (!replay) return;
+        void resumeConfirmed({ initial: replay.initial, placements: replay.placements, records: replay.records, enemyPolicy: replay.enemyPolicy });
+        return;
+      }
+      case "restartMatch": void restartConfirmed(); return;
+    }
+  };
   const replayResult = () => {
     const source = replay ? { initial: replay.initial, placements: replay.placements, records: replay.records, enemyPolicy: replay.enemyPolicy } : controller.replayEvidence();
     if (!source?.records.length) return;
@@ -515,9 +555,14 @@ export function SequentialMechaMatch({ engine, site, locale, onClose, requestClo
       style={{ position: "fixed", left: "50%", top: "40%", transform: "translate(-50%, -50%)", zIndex: 1000 }}>
       <p>{pendingConfirm.message}</p>
       <div className="mecha-v15-row">
-        <button type="button" onClick={() => { const run = pendingConfirm.run; setPendingConfirm(null); run(); }}>{pendingConfirm.confirmLabel}</button>
+        <button type="button" onClick={confirmPending}>{pendingConfirm.confirmLabel}</button>
         <button type="button" onClick={() => setPendingConfirm(null)}>{t("取消", "Cancel")}</button>
       </div>
+    </div>}
+    {confirmCancelled && !pendingConfirm && <div role="status" className="mecha-v15-confirm mecha-v15-inline-confirm" data-mecha-confirm-cancelled
+      style={{ position: "fixed", left: "50%", top: "40%", transform: "translate(-50%, -50%)", zIndex: 1000 }}>
+      <p>{t("状态已变化，已取消该操作，请重新确认。", "The state changed, so this action was cancelled. Please confirm again.")}</p>
+      <div className="mecha-v15-row"><button type="button" onClick={() => setConfirmCancelled(false)}>{t("知道了", "OK")}</button></div>
     </div>}
     <CityMechaWorld ref={worldRef} engine={engine} site={site} locale={locale} view={view} performance={performance} paused={paused} performanceSpeed={replaySpeed} connectedAssault={connectedAssault} onPerformanceComplete={finishPresentation} onCell={(x, y) => {
       const cell = { x, y };
@@ -575,7 +620,7 @@ export function SequentialMechaMatch({ engine, site, locale, onClose, requestClo
       {lastTurn && !replay && !presentation && !showResult && <MechaLastResult lastLog={lastTurn.events} healthTimeline={lastTurn.health} finalState={lastTurn.after} t={text => gameText(text, locale)} locale={locale} />}
       {(viewError || state.error || recoveryError || state.persistence === "unconfirmed" || (currentPresentation && !verified?.ok)) && <div className="mecha-v15-alert" role="alert"><p>{viewError ? t("三维战场不可用，请退出后重试。", "The 3D battlefield is unavailable. Exit and try again.") : state.error ? t("操作未执行", "Command rejected") + ": " + state.error : recoveryError || state.persistence === "unconfirmed" ? t("自动检查点状态未确认，行动已锁定。", "Checkpoint status is unconfirmed; actions are locked.") : t("演出证据不足；可跳过演出并查看权威结果。", "Animation evidence is incomplete; skip to the authoritative result.")}</p>{recoveryError || state.persistence === "unconfirmed" ? <button type="button" disabled={archiveBusy} onClick={() => { setReplay(null); void readRecovery(); }}>{t("重新读取恢复", "Reload recovery")}</button> : null}{currentPresentation && !verified?.ok ? <button type="button" onClick={finishPresentation}>{t("查看结果", "Show result")}</button> : null}</div>}
       {handedOff && <p className="mecha-v15-note" role="status">{t("已交给手机，桌面操作已暂停；停止远程后解除。", "Handed off to phone; desktop input is paused until remote stops.")}</p>}
-      {recovery?.pending && !recoveryError && !replay && <div className="mecha-v15-recovery"><p>{recovery.restored ? recovery.restored.session.snapshot().match.outcome ? t("自动检查点已结束，可以查看结果。", "The automatic checkpoint is finished; you can review it.") : t("发现未完成的自动检查点。", "An unfinished automatic checkpoint was found.") : t("自动检查点损坏或与当前战场不兼容。", "The checkpoint is damaged or incompatible with this battlefield.")}</p><div className="mecha-v15-row">{recovery.restored?.session.snapshot().match.outcome ? <button type="button" disabled={archiveBusy} onClick={() => { const restored = recovery.restored!; const records = restored.session.records(); setReplay({ initial: restored.initial, placements: restored.placements, records, enemyPolicy: restored.enemyPolicy, index: records.length }); }}>{t("查看已结束对局", "Review finished match")}</button> : <button type="button" disabled={archiveBusy || !recovery.restored} onClick={recover}>{t("恢复对局", "Recover match")}</button>}<button type="button" disabled={archiveBusy} onClick={() => void discardRecovery()}>{t("删除并新开", "Discard and start")}</button></div></div>}
+      {recovery?.pending && !recoveryError && !replay && <div className="mecha-v15-recovery"><p>{recovery.restored ? recovery.restored.session.snapshot().match.outcome ? t("自动检查点已结束，可以查看结果。", "The automatic checkpoint is finished; you can review it.") : t("发现未完成的自动检查点。", "An unfinished automatic checkpoint was found.") : t("自动检查点损坏或与当前战场不兼容。", "The checkpoint is damaged or incompatible with this battlefield.")}</p><div className="mecha-v15-row">{recovery.restored?.session.snapshot().match.outcome ? <button type="button" disabled={archiveBusy || confirmOpen} onClick={() => { const restored = recovery.restored!; const records = restored.session.records(); setReplay({ initial: restored.initial, placements: restored.placements, records, enemyPolicy: restored.enemyPolicy, index: records.length }); }}>{t("查看已结束对局", "Review finished match")}</button> : <button type="button" disabled={archiveBusy || confirmOpen || !recovery.restored} onClick={recover}>{t("恢复对局", "Recover match")}</button>}<button type="button" disabled={archiveBusy || confirmOpen} onClick={() => void discardRecovery()}>{t("删除并新开", "Discard and start")}</button></div></div>}
       {!recovery && !recoveryError && <p className="mecha-v15-alert" role="status">{t("正在读取自动检查点…", "Reading automatic checkpoint…")}</p>}
       <MechaTeamPanel label={t("回合与队伍规划", "Turn and squad planning")}>
       {state.placements && !replay ? <MechaDeploymentView locale={locale} units={state.match.mechs.map(unit => unit.id)} selected={state.selected}
@@ -638,7 +683,7 @@ export function SequentialMechaMatch({ engine, site, locale, onClose, requestClo
         {selectedStatuses.length > 0 && <details className="mecha-v15-status"><summary>{t("当前状态", "Current statuses")}</summary><ul>{selectedStatuses.map(status => { const name = locale === "en" ? { poison: "Poison", burn: "Burn", freeze: "Freeze", stun: "Stun" }[status.kind] : { poison: "中毒", burn: "燃烧", freeze: "冻结", stun: "眩晕" }[status.kind]; const effect = status.kind === "poison" || status.kind === "burn" ? t("回合结束伤害", "End-of-turn damage") + " " + status.magnitude : status.kind === "freeze" ? t("不能主动移动", "Cannot move voluntarily") : t("不能主动移动或行动", "Cannot move or act voluntarily"); return <li key={status.target + ":" + status.kind + ":" + status.source}>{name} · {effect} · {t("剩余回合", "Turns remaining")} {status.remainingTurns} · {t("来源", "Source")}: {status.source === "boss" ? t("大怪", "Boss") : t("敌人", "Enemy")}</li>; })}</ul></details>}
       </MechaCommandPanel> : null}
       {cellInfo && <MechaCellInspector key={cellKey(cellInfo.cell)} info={cellInfo} locale={locale} onClose={() => setInspectedCell(null)} sequential />}
-      {!replay && <details className="mecha-v15-replays"><summary>{t("本地回放", "Local replays")}</summary><p className="mecha-v15-note">{t("仅能在相同城市战场重建；保存后会重新校验。", "Rebuilds only on the same city battlefield; saves are rechecked.")}</p><button type="button" disabled={archiveBusy || Boolean(presentation) || state.persistence !== "ready" || !controller.hasReplayEvidence()} onClick={() => void save()}>{t("保存当前回放", "Save current replay")}</button><label htmlFor="v15-replay-choice">{t("选择回放", "Select replay")}</label><select id="v15-replay-choice" value={archiveChoice} disabled={archiveBusy || !archiveEntries.length} onChange={event => setArchiveChoice(event.currentTarget.value)}><option value="">{t("选择回放", "Select replay")}</option>{archiveEntries.map(entry => <option key={entry.key} value={entry.key}>{entry.damaged ? t("损坏的记录", "Damaged record") : entry.savedAt}</option>)}</select><div className="mecha-v15-row"><button type="button" disabled={archiveBusy || Boolean(presentation) || state.persistence === "saving" || state.persistence === "unconfirmed" || !archiveChoice || archiveEntries.find(entry => entry.key === archiveChoice)?.damaged} onClick={() => void load()}>{t("查看回放", "View replay")}</button><button type="button" disabled={archiveBusy || !archiveChoice} onClick={() => void remove()}>{t("删除回放", "Delete replay")}</button></div></details>}
+      {!replay && <details className="mecha-v15-replays"><summary>{t("本地回放", "Local replays")}</summary><p className="mecha-v15-note">{t("仅能在相同城市战场重建；保存后会重新校验。", "Rebuilds only on the same city battlefield; saves are rechecked.")}</p><button type="button" disabled={archiveBusy || confirmOpen || Boolean(presentation) || state.persistence !== "ready" || !controller.hasReplayEvidence()} onClick={() => void save()}>{t("保存当前回放", "Save current replay")}</button><label htmlFor="v15-replay-choice">{t("选择回放", "Select replay")}</label><select id="v15-replay-choice" value={archiveChoice} disabled={archiveBusy || confirmOpen || !archiveEntries.length} onChange={event => setArchiveChoice(event.currentTarget.value)}><option value="">{t("选择回放", "Select replay")}</option>{archiveEntries.map(entry => <option key={entry.key} value={entry.key}>{entry.damaged ? t("损坏的记录", "Damaged record") : entry.savedAt}</option>)}</select><div className="mecha-v15-row"><button type="button" disabled={archiveBusy || confirmOpen || Boolean(presentation) || state.persistence === "saving" || state.persistence === "unconfirmed" || !archiveChoice || archiveEntries.find(entry => entry.key === archiveChoice)?.damaged} onClick={() => void load()}>{t("查看回放", "View replay")}</button><button type="button" disabled={archiveBusy || confirmOpen || !archiveChoice} onClick={() => void remove()}>{t("删除回放", "Delete replay")}</button></div></details>}
       {presentation && !replay && verified?.ok && performance && <div className="mecha-v15-skip">
         <button type="button" onClick={() => setPaused(value => !value)}>{paused ? t("继续演出", "Resume animation") : t("暂停演出", "Pause animation")}</button>
         <label>{t("播放速度", "Playback speed")} <select value={replaySpeed} onChange={event => { const speed = Number(event.currentTarget.value); if (speed === 0.5 || speed === 1 || speed === 2) setReplaySpeed(speed); }}><option value={0.5}>0.5×</option><option value={1}>1×</option><option value={2}>2×</option></select></label>
@@ -647,16 +692,16 @@ export function SequentialMechaMatch({ engine, site, locale, onClose, requestClo
     </div>
     {replay && <div className="mecha-replay-bar" role="region" aria-label={t("回放控制", "Replay controls")}>
       <strong>{t("回放步骤", "Replay step")} {replay.index}/{replay.records.length} · {replay.index ? replayLabel(replay.records[replay.index - 1]!) : t("部署完成", "Deployment complete")}</strong>
-      <button type="button" disabled={Boolean(replayAnimation) || replay.index === 0} onClick={() => setReplay({ ...replay, index: replay.index - 1 })}>{t("上一步", "Previous")}</button>
-      <button type="button" disabled={Boolean(replayAnimation) || replay.index === replay.records.length} onClick={() => { const record = replay.records[replay.index]!; const before = replay.index === 0 ? replay.initial : replay.records[replay.index - 1]!.snapshot.match; setReplay({ ...replay, index: replay.index + 1 }); if (record.events.length) setReplayAnimation({ before, after: record.snapshot.match, record }); }}>{t("下一步", "Next")}</button>
+      <button type="button" disabled={confirmOpen || Boolean(replayAnimation) || replay.index === 0} onClick={() => setReplay({ ...replay, index: replay.index - 1 })}>{t("上一步", "Previous")}</button>
+      <button type="button" disabled={confirmOpen || Boolean(replayAnimation) || replay.index === replay.records.length} onClick={() => { const record = replay.records[replay.index]!; const before = replay.index === 0 ? replay.initial : replay.records[replay.index - 1]!.snapshot.match; setReplay({ ...replay, index: replay.index + 1 }); if (record.events.length) setReplayAnimation({ before, after: record.snapshot.match, record }); }}>{t("下一步", "Next")}</button>
       <label>{t("播放速度", "Playback speed")} <select value={replaySpeed} onChange={event => { const speed = Number(event.currentTarget.value); if (speed === 0.5 || speed === 1 || speed === 2) setReplaySpeed(speed); }}><option value={0.5}>0.5×</option><option value={1}>1×</option><option value={2}>2×</option></select></label>
       {replayAnimation && performance && <><button type="button" onClick={() => setPaused(value => !value)}>{paused ? t("继续演出", "Resume animation") : t("暂停演出", "Pause animation")}</button><button type="button" onClick={() => { setPaused(false); finishPresentation(); }}>{t("跳过演出", "Skip animation")}</button></>}
       {lastTurn && <details className="mecha-replay-recap"><summary>{t("本回合记录", "Round summary")}</summary><MechaLastResult mode="replay" lastLog={lastTurn.events} healthTimeline={lastTurn.health} finalState={lastTurn.after} t={text => gameText(text, locale)} locale={locale} /></details>}
-      <button type="button" onClick={() => { setPaused(false); setReplayAnimation(null); setReplay(null); }}>{t("返回对局", "Return to match")}</button>
-      {replay.index === replay.records.length && !display.outcome && <button type="button" disabled={Boolean(replayAnimation) || archiveBusy || recoveryError || !recovery || recovery.pending} onClick={() => void resumeSaved()}>{t("继续此对局", "Resume this match")}</button>}
+      <button type="button" disabled={confirmOpen} onClick={() => { setPaused(false); setReplayAnimation(null); setReplay(null); }}>{t("返回对局", "Return to match")}</button>
+      {replay.index === replay.records.length && !display.outcome && <button type="button" disabled={confirmOpen || Boolean(replayAnimation) || archiveBusy || recoveryError || !recovery || recovery.pending} onClick={() => void resumeSaved()}>{t("继续此对局", "Resume this match")}</button>}
     </div>}
     {resultReady && showResult && <MechaBattleResult state={display} locale={locale} matchRecap={resultReview?.matchRecap} onView={() => { setShowResult(false); requestAnimationFrame(() => resultTrigger.current?.focus()); }}
-      onReplay={records.length ? replayResult : undefined} archiveBusy={archiveBusy} archiveMessage={archiveMessage}
+      onReplay={records.length ? replayResult : undefined} archiveBusy={archiveBusy || confirmOpen} archiveMessage={archiveMessage}
       getVerifiedReview={() => resultReview ?? { review: { status: "unavailable", rounds: [] }, achievements: null }}
       onRestart={() => { if (practice) { controller.restartDeployment(); setShowResult(false); setReplay(null); } else void restartMatch(); }} onExit={requestClose} />}
     {showGuide && <MechaQuickGuide locale={locale} mode="sequential" returnFocusRef={guideTrigger} onClose={() => setShowGuide(false)} />}
