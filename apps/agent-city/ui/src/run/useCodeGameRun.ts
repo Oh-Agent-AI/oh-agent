@@ -16,9 +16,11 @@ import {
 } from "../game/codeGameHost/cityRuntimeCalls";
 import { resolveEntryExport, startCodeGameRunV2, validateRunBootPairing } from "../game/codeGameHost/codeGameRunV2";
 import type { CodeRunBoot } from "./boot";
+import { loadRunnerFrozenWorld } from "./runnerFrozenWorld";
 import { createRunStatusPoller } from "./runStatusPoller";
 import { createRunnerKeyboard } from "./runnerKeyboard";
 import { describeRunOutcome, type RunOutcomeView } from "./runOutcome";
+import type { WorldSceneCandidateProps } from "@oh-agent/city-sdk/scene-runtime";
 
 export type CodeGameRunPhase = "claiming" | "preparing" | "starting" | "running" | "finished" | "revoked" | "error";
 
@@ -37,6 +39,8 @@ export function useCodeGameRun(options: Readonly<{
   coordinator: CityActivityCoordinator;
   seed: number;
   boot: CodeRunBoot | null;
+  /** RUN-02A：把冻结 overlay 交给 CityViewport 的 W05 层；无 overlay 传 undefined。 */
+  setWorldSceneCandidate?: (candidate: WorldSceneCandidateProps | undefined) => void;
 }>) {
   const { engineRef, coordinator } = options;
   const [phase, setPhase] = useState<CodeGameRunPhase>("claiming");
@@ -81,6 +85,28 @@ export function useCodeGameRun(options: Readonly<{
         }
         if (!active) return;
         if (!ready) throw new Error("city_layout_not_ready");
+        // RUN-02A：挂载启动时冻结的 Scene Overlay；无 overlay 旧 City 直接继续。
+        // 损坏 / 身份不一致 fail-closed（不降级到空世界冒充成功）。
+        const frozen = await loadRunnerFrozenWorld(options.boot);
+        if (!active) return;
+        if (frozen.candidate) {
+          let overlayStatus: "pending" | "rendered" | "failed" = "pending";
+          options.setWorldSceneCandidate?.({
+            ...frozen.candidate,
+            onStatus: (status) => {
+              if (status === "rendered") overlayStatus = "rendered";
+              if (status === "failed") overlayStatus = "failed";
+            },
+          });
+          for (let attempt = 0; attempt < 240; attempt += 1) {
+            if (overlayStatus !== "pending") break;
+            await new Promise((resolve) => setTimeout(resolve, 250));
+          }
+          if (!active) return;
+          if (overlayStatus !== "rendered") throw new Error("run_city_scene_invalid");
+        } else {
+          options.setWorldSceneCandidate?.(undefined);
+        }
         const parsed = validateCodeGameManifest(claim.manifest);
         if (!parsed.ok) throw new Error(parsed.diagnostics[0]?.code ?? "game_manifest_invalid");
         const manifest: CodeGameManifest = parsed.value;

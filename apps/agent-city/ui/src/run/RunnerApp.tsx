@@ -1,13 +1,13 @@
 /**
- * 正式 Runner 页面（RUN-01 SPEC §7）：与 Preview 同源的城市构建（seed /
- * profile / planPatch，SPEC D-6——已提交 Scene Overlay 在 RUN-02 前补齐），
- * 展示 Host 实际签发的权限清单与运行状态。本页在独立窗口运行第三方游戏代码；
- * 命令面只有 city_game_run_request 一条通道（SPEC §5.5）。
+ * 正式 Runner 页面（RUN-01 SPEC §7 + RUN-02A）：与 Preview 同源的城市构建
+ * （seed / profile / planPatch），叠加 Host 启动时冻结的已提交 Scene Overlay
+ * （W05 WorldSceneCandidateLayer，viewRole=base）。命令面只有
+ * city_game_run_request 一条通道（SPEC §5.5）。
  */
 import { useMemo, useRef, useState } from "react";
 import type { CityEngine } from "../engine/CityEngine";
 import { CityActivityCoordinator } from "../game/activity/CityActivityCoordinator";
-import { CityViewport } from "../viewport/CityViewport";
+import { CityViewport, type WorldSceneCandidateProps } from "../viewport/CityViewport";
 import { invokeHost } from "../host";
 import { stopRunnerRun } from "../game/codeGameHost/cityRuntimeCalls";
 import { readCodeRunBoot } from "./boot";
@@ -28,7 +28,14 @@ export function RunnerApp() {
   const boot = useMemo(readCodeRunBoot, []);
   const engineRef = useRef<CityEngine | null>(null);
   const [coordinator] = useState(() => new CityActivityCoordinator());
-  const run = useCodeGameRun({ engineRef, coordinator, seed: boot.ok ? boot.value.source.seed : 0, boot: boot.ok ? boot.value : null });
+  const [worldSceneCandidate, setWorldSceneCandidate] = useState<WorldSceneCandidateProps | undefined>(undefined);
+  const run = useCodeGameRun({
+    engineRef,
+    coordinator,
+    seed: boot.ok ? boot.value.source.seed : 0,
+    boot: boot.ok ? boot.value : null,
+    setWorldSceneCandidate,
+  });
   if (!boot.ok) {
     return <main className="city-run city-run--unavailable">
       <section className="city-run-status is-error" role="alert"><strong>无法启动正式游戏</strong><p>{boot.error}</p></section>
@@ -48,6 +55,7 @@ export function RunnerApp() {
       isolatedProjectPatch={source.planPatch}
       editable={false}
       registerProbe={false}
+      worldSceneCandidate={worldSceneCandidate}
       onEngineChange={(engine) => { engineRef.current = engine; }}
     />
     <header className="city-run-header">
@@ -71,6 +79,7 @@ export function RunnerApp() {
     </section>}
     <footer className="city-run-footer">
       <span>冻结构建 <code>{boot.value.contentDigest.slice(0, 12)}</code></span>
+      {source.sceneDigest && <span>世界 <code>{source.sceneDigest.slice(0, 15)}</code></span>}
       <button type="button" onClick={() => { void stopRunnerRun(); void invokeHost("close", {}).catch(() => {}); }}>关闭</button>
     </footer>
   </main>;

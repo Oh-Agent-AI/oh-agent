@@ -24,7 +24,28 @@ test("readCodeRunBoot accepts a complete boot", async () => {
     assert.equal(result.value.runId, "game-run-1");
     assert.equal(result.value.source.seed, 42);
     assert.equal(result.value.source.planPatch, null);
+    assert.equal(result.value.source.sceneDigest, null);
+    assert.equal(result.value.source.worldPackage, null);
   }
+});
+
+test("readCodeRunBoot accepts RUN-02A sceneDigest and rejects bad shapes", async () => {
+  const digest = `sha256:${"ab".repeat(32)}`;
+  withWindow({
+    ...VALID_BOOT,
+    source: { ...VALID_SOURCE, sceneDigest: digest, worldPackage: { packageId: "pkg-1", version: "1.0.0", contentDigest: digest } },
+  });
+  const { readCodeRunBoot } = await import("../src/run/boot");
+  const ok = readCodeRunBoot();
+  assert.equal(ok.ok, true);
+  if (ok.ok) {
+    assert.equal(ok.value.source.sceneDigest, digest);
+    assert.equal(ok.value.source.worldPackage?.packageId, "pkg-1");
+  }
+  withWindow({ ...VALID_BOOT, source: { ...VALID_SOURCE, sceneDigest: "not-a-digest" } });
+  assert.equal(readCodeRunBoot().ok, false);
+  withWindow({ ...VALID_BOOT, source: { ...VALID_SOURCE, worldPackage: { packageId: "", version: "1" } } });
+  assert.equal(readCodeRunBoot().ok, false);
 });
 
 test("readCodeRunBoot rejects incomplete identity or source", async () => {

@@ -36,7 +36,7 @@ pub(crate) fn migrate(db: &Connection) -> Result<(), &'static str> {
         run_id TEXT PRIMARY KEY, outcome TEXT NOT NULL, result TEXT NOT NULL,
         reason TEXT NOT NULL, recorded_at_ms INTEGER NOT NULL
     );").map_err(|_| "creator_store_unavailable")?;
-    if !has_run_column(db, "installation_id")? || !has_run_column(db, "city_revision")? {
+    if !has_run_column(db, "installation_id")? || !has_run_column(db, "city_revision")? || !has_run_column(db, "scene_digest")? {
         let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
             .map_err(|_| "creator_store_unavailable")?;
         if !has_run_column(&tx, "installation_id")? {
@@ -44,6 +44,9 @@ pub(crate) fn migrate(db: &Connection) -> Result<(), &'static str> {
         }
         if !has_run_column(&tx, "city_revision")? {
             tx.execute("ALTER TABLE city_game_runs ADD COLUMN city_revision INTEGER", []).map_err(|_| "creator_store_unavailable")?;
+        }
+        if !has_run_column(&tx, "scene_digest")? {
+            tx.execute("ALTER TABLE city_game_runs ADD COLUMN scene_digest TEXT", []).map_err(|_| "creator_store_unavailable")?;
         }
         tx.commit().map_err(|_| "creator_store_unavailable")?;
     }
@@ -658,6 +661,21 @@ pub(crate) fn classify_run_result(outcome: &str, reason: &str) -> Option<&'stati
         "failure" => Some("loss"),
         _ => None,
     }
+}
+
+
+/// RUN-02A：把启动时冻结的 sceneDigest 记到 city_game_runs（可空 = 无 overlay）。
+pub(crate) fn record_run_scene_digest(home: &Path, run_id: &str, scene_digest: Option<&str>) -> Result<(), &'static str> {
+    if !valid_id(run_id) { return Err("game_argument_invalid"); }
+    if let Some(digest) = scene_digest {
+        if digest.is_empty() || digest.len() > 128 { return Err("game_argument_invalid"); }
+    }
+    let db = database(home)?;
+    migrate(&db)?;
+    let updated = db.execute("UPDATE city_game_runs SET scene_digest=?2 WHERE run_id=?1",
+        params![run_id, scene_digest]).map_err(|_| "creator_store_unavailable")?;
+    if updated == 0 { return Err("game_run_not_found"); }
+    Ok(())
 }
 
 /// F37：记录一条正式 Run 的结局（首个判定为准，幂等）。只接受已存在的 Run 与

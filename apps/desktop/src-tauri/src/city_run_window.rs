@@ -7,6 +7,7 @@
 //! tauri 命令入口只做窗口接线。信封自报的 runId 只用于与窗口 label 配对，绝不
 //! 作为身份采信：字节与状态查询的 runId 一律由配对结果注入。Runner 自停是正常
 //! 路径；Host 的周期清扫（sweep）负责握手超时、撤销兜底与强制关窗。
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -44,6 +45,8 @@ struct CityRunEntry {
     run: crate::city_runtime::ActivatedInstalledRun,
     claimed: bool,
     claim_deadline_ms: u64,
+    /// RUN-02A：启动时冻结的已提交世界（Scene Overlay + 可选资产）。
+    world: crate::creator_city_scene_overlay::FrozenCitySceneForRun,
 }
 
 /// 进程级 Run 宿主所有权（SPEC v1.1 P0-1）：同一数据目录只允许一个进程持有
@@ -75,8 +78,9 @@ impl CityRunRegistry {
             .filter_map(|entry| entry.run.run()["runId"].as_str().map(str::to_owned)).collect()
     }
 
-    fn insert(&self, run_id: String, run: crate::city_runtime::ActivatedInstalledRun, now: u64) {
-        let entry = CityRunEntry { run, claimed: false, claim_deadline_ms: now.saturating_add(RUN_CLAIM_TIMEOUT_MS) };
+    fn insert(&self, run_id: String, run: crate::city_runtime::ActivatedInstalledRun,
+        world: crate::creator_city_scene_overlay::FrozenCitySceneForRun, now: u64) {
+        let entry = CityRunEntry { run, claimed: false, claim_deadline_ms: now.saturating_add(RUN_CLAIM_TIMEOUT_MS), world };
         self.runs.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(run_id, entry);
     }
 
@@ -125,12 +129,15 @@ pub(crate) fn validate_launch_payload(payload: &Value) -> Result<(), &'static st
 
 /// 注入 Runner 窗口的引导参数：键集固定，绝不含 grant、权限清单或任何字节
 ///（RUN-01 SPEC §5.2 / T-R10）。
-pub(crate) fn runner_bootstrap(run: &Value, city: &Value) -> Value {
+pub(crate) fn runner_bootstrap(run: &Value, city: &Value, world: &crate::creator_city_scene_overlay::FrozenCitySceneForRun) -> Value {
+    let scene_digest = world.overlay.as_ref().and_then(|overlay| overlay.get("sceneDigest").cloned()).unwrap_or(Value::Null);
+    let world_package = world.world_package.clone().unwrap_or(Value::Null);
     json!({"runId":run["runId"],"cityId":run["cityId"],"cityRevision":run["cityRevision"],"gameId":run["gameId"],
         "entry":run["entry"],"entryExport":run["entryExport"],"presentation":run["presentation"],
         "contentDigest":run["contentDigest"],
         "source":{"cityId":run["cityId"],"cityRevision":run["cityRevision"],"seed":city["seed"],
-            "profile":city["profile"],"planPatch":city.get("planPatch").cloned().unwrap_or(Value::Null)}})
+            "profile":city["profile"],"planPatch":city.get("planPatch").cloned().unwrap_or(Value::Null),
+            "sceneDigest":scene_digest,"worldPackage":world_package}})
 }
 
 /// 应用命令闸门（RUN-01 SPEC §5.5）：隔离 Runner 窗口只能到达本模块命令面；
@@ -183,14 +190,34 @@ pub async fn launch(app: AppHandle, webview: Webview, city_instance: String, pay
         }?;
         let run_id = activated.run()["runId"].as_str().ok_or("game_run_mismatch")?.to_owned();
         let summary = activated.run().clone();
-        let bootstrap = {
+        let (bootstrap, world) = {
             let city_id = activated.run()["cityId"].as_str().ok_or("game_run_mismatch")?;
             let revision = activated.run()["cityRevision"].as_u64().ok_or("game_run_mismatch")?;
             let city = crate::creator_cities::read_city_revision(&home, city_id, revision)
                 .map_err(|_| "run_city_source_unavailable")?;
-            runner_bootstrap(activated.run(), &city)
+            // RUN-02A P0-4：冻结同一 revision 的已提交 Scene Overlay；损坏 fail-closed。
+            let world = crate::creator_city_scene_overlay::freeze_city_scene_for_run(&home, city_id, revision)
+                .map_err(|code| if matches!(code, "run_city_scene_invalid" | "city_scene_invalid"
+                    | "city_scene_identity_invalid" | "city_scene_budget_exceeded"
+                    | "city_scene_asset_grant_required" | "city_scene_asset_grant_unavailable")
+                    { "run_city_scene_invalid" } else { "run_city_source_unavailable" })?;
+            let scene_digest = world.overlay.as_ref().and_then(|overlay| overlay.get("sceneDigest").and_then(Value::as_str));
+            // scene_digest 列是身份旁证，写失败不阻断启动，但必须记日志（否则静默丢身份）。
+            if let Err(code) = crate::city_runtime::record_run_scene_digest(&home, &run_id, scene_digest) {
+                #[cfg(not(test))]
+                agent_vitals_runtime::logging::log_info("city_run", &format!(
+                    "world-digest-failed run={run_id} city={city_id} revision={revision} code={code} sceneDigest={}",
+                    scene_digest.unwrap_or("none")));
+                #[cfg(test)]
+                let _digest_record_err = code;
+            }
+            #[cfg(not(test))]
+            agent_vitals_runtime::logging::log_info("city_run", &format!(
+                "world run={run_id} city={city_id} revision={revision} sceneDigest={}",
+                scene_digest.unwrap_or("none")));
+            (runner_bootstrap(activated.run(), &city, &world), world)
         };
-        registry.insert(run_id.clone(), activated, now);
+        registry.insert(run_id.clone(), activated, world, now);
         if let Err(error) = open(&app, &run_id, &bootstrap) {
             registry.release(&run_id);
             return Err(error);
@@ -346,6 +373,43 @@ fn run_plugin_request(registry: &CityRunRegistry, home: &Path, run_id: &str, met
             let city_id = bound_city_id(registry, run_id)?;
             if payload.get("cityId").and_then(Value::as_str) != Some(city_id.as_str()) { return Err("game_run_mismatch"); }
             crate::city_runtime::read_clock(home, &payload)
+        }
+        // RUN-02A：只读冻结世界（Scene Overlay + 资产目录）。键集 {} 或 {runId}（须匹配 label）。
+        "city.game.run.world.read" => {
+            let object = payload.as_object().ok_or("game_argument_invalid")?;
+            if !(object.is_empty() || (object.len() == 1 && object.contains_key("runId"))) { return Err("game_argument_invalid"); }
+            if let Some(claimed) = object.get("runId").and_then(Value::as_str) {
+                if claimed != run_id { return Err("game_run_mismatch"); }
+            }
+            let runs = registry.runs.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let Some(entry) = runs.get(run_id) else { return Err("game_run_authorization_required") };
+            let city_id = entry.run.run()["cityId"].as_str().ok_or("game_run_mismatch")?;
+            let city_revision = entry.run.run()["cityRevision"].as_u64().ok_or("game_run_mismatch")?;
+            let scene_digest = entry.world.overlay.as_ref().and_then(|overlay| overlay.get("sceneDigest").cloned()).unwrap_or(Value::Null);
+            Ok(json!({
+                "cityId": city_id,
+                "cityRevision": city_revision,
+                "sceneDigest": scene_digest,
+                "sceneOverlay": entry.world.overlay.clone().unwrap_or(Value::Null),
+                "worldPackage": entry.world.world_package.clone().unwrap_or(Value::Null),
+                "assets": entry.world.assets.clone().unwrap_or(Value::Null),
+            }))
+        }
+        // RUN-02A：分块读冻结的 world-package 文件（path 为包内相对路径）。
+        "city.game.run.world.asset" => {
+            if !payload.as_object().is_some_and(|object| object.len() == 2 && object.contains_key("path") && object.contains_key("offset")) {
+                return Err("game_argument_invalid");
+            }
+            let asset_path = payload["path"].as_str().filter(|value| !value.is_empty() && value.len() <= 512).ok_or("game_argument_invalid")?;
+            let offset = payload["offset"].as_u64().ok_or("game_argument_invalid")?;
+            let runs = registry.runs.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let Some(entry) = runs.get(run_id) else { return Err("game_run_authorization_required") };
+            let bytes = entry.world.files.get(asset_path).ok_or("game_asset_invalid")?;
+            let offset = usize::try_from(offset).map_err(|_| "game_argument_invalid")?;
+            if offset > bytes.len() { return Err("game_argument_invalid"); }
+            let end = offset.saturating_add(512 * 1024).min(bytes.len());
+Ok(json!({"contentBase64": BASE64.encode(&bytes[offset..end]),
+                "byteLength": bytes.len(), "nextOffset": end, "complete": end == bytes.len()}))
         }
         _ => Err("run_method_unavailable"),
     }
@@ -565,7 +629,14 @@ mod tests {
     }
 
     /// prepare → approve_for_test → activate 的测试快捷链（不依赖 rfd）。
-    fn activate_run(home: &Path, city: &Value, installation: &Value, city_instance: &str, now: u64) -> crate::city_runtime::ActivatedInstalledRun {
+
+    fn empty_world() -> crate::creator_city_scene_overlay::FrozenCitySceneForRun {
+        crate::creator_city_scene_overlay::FrozenCitySceneForRun {
+            overlay: None, world_package: None, assets: None, files: Default::default(),
+        }
+    }
+
+        fn activate_run(home: &Path, city: &Value, installation: &Value, city_instance: &str, now: u64) -> crate::city_runtime::ActivatedInstalledRun {
         let launch = json!({"installationId":installation["installationId"],"cityId":city["cityId"],
             "expectedCityRevision":city["revision"],"entry":"main","presentation":"exclusive"});
         crate::city_runtime::prepare_installed_run(home, city_instance, &launch, now).unwrap()
@@ -615,11 +686,13 @@ mod tests {
             "entry":"main","entryExport":"default","presentation":"exclusive","contentDigest":"sha256:abc",
             "playerScope":{"playerId":"p","kind":"local-profile"}});
         let city = json!({"seed":42,"profile":{"schemaVersion":1},"planPatch":{"seed":42}});
-        let bootstrap = runner_bootstrap(&run, &city);
+        let bootstrap = runner_bootstrap(&run, &city, &empty_world());
         let keys: Vec<&str> = bootstrap.as_object().unwrap().keys().map(String::as_str).collect();
         assert_eq!(keys, ["runId","cityId","cityRevision","gameId","entry","entryExport","presentation","contentDigest","source"]);
         let source = bootstrap["source"].as_object().unwrap();
-        assert_eq!(source.keys().map(String::as_str).collect::<Vec<_>>(), ["cityId","cityRevision","seed","profile","planPatch"]);
+        assert_eq!(source.keys().map(String::as_str).collect::<Vec<_>>(), ["cityId","cityRevision","seed","profile","planPatch","sceneDigest","worldPackage"]);
+        assert!(source["sceneDigest"].is_null());
+        assert!(source["worldPackage"].is_null());
         let text = bootstrap.to_string();
         assert!(!text.contains("grant") && !text.contains("grantedPermissions") && !text.contains("contentBase64"));
     }
@@ -653,7 +726,7 @@ mod tests {
         let activated = activate_run(&home, &city, &installation, "city-instance", now);
         let run_id = activated.run()["runId"].as_str().unwrap().to_owned();
         let registry = CityRunRegistry::default();
-        registry.insert(run_id.clone(), activated, now);
+        registry.insert(run_id.clone(), activated, empty_world(), now);
 
         // label ≠ city-run-<runId>：整体拒绝（伪造窗口）。
         for label in ["code-preview-x", "city-run-other", "plugin-city-1"] {
@@ -717,7 +790,7 @@ mod tests {
         let activated = activate_run(&home, &city, &installation, "city-instance", now);
         let run_id = activated.run()["runId"].as_str().unwrap().to_owned();
         let registry = CityRunRegistry::default();
-        registry.insert(run_id.clone(), activated, now);
+        registry.insert(run_id.clone(), activated, empty_world(), now);
         let label = format!("city-run-{run_id}");
         let state = |state: Value| run_request(&run_id, "plugin_message", json!({"message":{"type":"code-game.state","state":state}}));
         let read = || {
@@ -763,7 +836,7 @@ mod tests {
         let activated = activate_run(&home, &city, &installation, "city-instance", now);
         let run_id = activated.run()["runId"].as_str().unwrap().to_owned();
         let registry = CityRunRegistry::default();
-        registry.insert(run_id.clone(), activated, now);
+        registry.insert(run_id.clone(), activated, empty_world(), now);
         let label = format!("city-run-{run_id}");
 
         std::fs::write(cas_game_js(&home, &build_id), b"tampered").unwrap();
@@ -788,7 +861,7 @@ mod tests {
             rusqlite::params![city_id, revision]).unwrap();
         let second = activate_run(&home, &city, &installation, "city-instance", now);
         let second_id = second.run()["runId"].as_str().unwrap().to_owned();
-        registry.insert(second_id.clone(), second, now);
+        registry.insert(second_id.clone(), second, empty_world(), now);
         let second_label = format!("city-run-{second_id}");
         let deactivation = json!({"installationId":installation["installationId"],"cityId":city_id,"buildId":build_id,
             "action":"disable","expectedUpdatedAtMs":crate::city_game_install::list(&home, &json!({"cityId":city_id})).unwrap()["installations"][0]["updatedAtMs"],
@@ -813,7 +886,7 @@ mod tests {
         let activated = activate_run(&home, &city, &installation, "city-instance", now);
         let run_id = activated.run()["runId"].as_str().unwrap().to_owned();
         let registry = CityRunRegistry::default();
-        registry.insert(run_id.clone(), activated, now);
+        registry.insert(run_id.clone(), activated, empty_world(), now);
         registry.release(&run_id);
         let db = database(&home).unwrap();
         let (status, slot): (String, Option<String>) = db.query_row(
@@ -840,8 +913,8 @@ mod tests {
         let mine_id = mine.run()["runId"].as_str().unwrap().to_owned();
         let other_id = other.run()["runId"].as_str().unwrap().to_owned();
         let registry = CityRunRegistry::default();
-        registry.insert(mine_id.clone(), mine, now);
-        registry.insert(other_id.clone(), other, now);
+        registry.insert(mine_id.clone(), mine, empty_world(), now);
+        registry.insert(other_id.clone(), other, empty_world(), now);
         let labels = registry.retire_labels("city-instance-a");
         assert_eq!(labels, vec![format!("city-run-{mine_id}")]);
         let db = database(&home).unwrap();
@@ -942,14 +1015,14 @@ mod tests {
         let stale = activate_run(&home, &city, &installation, "city-instance", now);
         let stale_id = stale.run()["runId"].as_str().unwrap().to_owned();
         let registry = CityRunRegistry::default();
-        registry.insert(stale_id.clone(), stale, now);
+        registry.insert(stale_id.clone(), stale, empty_world(), now);
         assert_eq!(sweep_expired_runs(&registry, &home, now + 1_000), Vec::<String>::new());
         assert_eq!(sweep_expired_runs(&registry, &home, now + RUN_CLAIM_TIMEOUT_MS + 1), vec![stale_id.clone()]);
         assert!(sweep_expired_runs(&registry, &home, now + RUN_CLAIM_TIMEOUT_MS + 2).is_empty());
         // claimed 且 active：保留；Run 落停（撤销）后被释放。
         let active = activate_run(&home, &city, &installation, "city-instance", now);
         let active_id = active.run()["runId"].as_str().unwrap().to_owned();
-        registry.insert(active_id.clone(), active, now);
+        registry.insert(active_id.clone(), active, empty_world(), now);
         let label = format!("city-run-{active_id}");
         let claim = handle_run_request(&registry, &home, &label, &run_request(&active_id, "claim", json!({}))).unwrap();
         assert_eq!(claim["grant"]["runId"], json!(active_id));
@@ -978,17 +1051,119 @@ mod tests {
         assert!(shared.contains(".data_directory(dir).incognito(false)"));
     }
 
+    /// RUN-02A：启动冻结的 Scene Overlay 经 world.read 原样返回；无 overlay 时为空；
+    /// creator.* 与其它 Run 的数据一律拒绝；损坏的 overlay 在 freeze 时 fail-closed。
+    #[test]
+    fn frozen_scene_overlay_is_served_on_world_read() {
+        use crate::creator_city_scene_overlay::{commit_city_scene, preview_city_scene, tests::{receipt_for, scene_ops}};
+        let home = temp_home("city-run-world-read");
+        let build_id = write_build(&home, "community.world-read", "1.0.0");
+        let city = create_install_city(&home, "World Read", "city-create");
+        let city_id = city["cityId"].as_str().unwrap().to_owned();
+        // 无 overlay：freeze 为空。
+        let empty = crate::creator_city_scene_overlay::freeze_city_scene_for_run(&home, &city_id, 0).unwrap();
+        assert!(empty.overlay.is_none());
+        // 提交 factory 场景飞机。
+        let scene = preview_city_scene(&home, "local", "studio-test", &city_id, 0, None, None, &scene_ops("scenic-plane", 30)).unwrap();
+        commit_city_scene(&home, "local", "studio-test", &city_id, scene["candidateId"].as_str().unwrap(), 1,
+            scene["sceneDigest"].as_str().unwrap(), scene["previewId"].as_str().unwrap(), 0, "confirm-scenery", true, &receipt_for(&scene)).unwrap();
+        let city = crate::creator_cities::read_city(&home, &city_id).unwrap();
+        let revision = city["revision"].as_u64().unwrap();
+        assert_eq!(revision, 1);
+        // Scene commit 升 revision 后补一份同布局，供 install / activate 的兼容性检查。
+        {
+            let db = database(&home).unwrap();
+            let snapshot: String = db.query_row(
+                "SELECT snapshot_json FROM creator_city_layouts_v2 WHERE city_id=?1 AND city_revision=0",
+                [&city_id], |row| row.get(0)).unwrap();
+            db.execute(
+                "INSERT INTO creator_city_layouts_v2(city_id,city_revision,world_revision,layout_id,snapshot_json,snapshot_digest,created_at_ms)
+                 VALUES (?1,?2,'world-1','layout-1',?3,'digest',2)",
+                rusqlite::params![city_id, revision, snapshot]).unwrap();
+        }
+        let frozen = crate::creator_city_scene_overlay::freeze_city_scene_for_run(&home, &city_id, revision).unwrap();
+        assert_eq!(frozen.overlay.as_ref().unwrap()["sceneDigest"], scene["sceneDigest"]);
+        assert_eq!(frozen.overlay.as_ref().unwrap()["scene"]["objects"][0]["id"], "scenic-plane");
+        // 损坏：改 sceneDigest 后 freeze fail-closed。
+        {
+            let db = database(&home).unwrap();
+            let mut raw: String = db.query_row(
+                "SELECT document_json FROM creator_city_revisions WHERE city_id=?1 AND revision=?2",
+                rusqlite::params![city_id, revision], |row| row.get(0)).unwrap();
+            let mut doc: Value = serde_json::from_str(&raw).unwrap();
+            doc["sceneOverlay"]["sceneDigest"] = json!(format!("sha256:{}", "0".repeat(64)));
+            raw = doc.to_string();
+            db.execute(
+                "UPDATE creator_city_revisions SET document_json=?1 WHERE city_id=?2 AND revision=?3",
+                rusqlite::params![raw, city_id, revision]).unwrap();
+            db.execute(
+                "UPDATE creator_cities SET document_json=?1 WHERE city_id=?2",
+                rusqlite::params![raw, city_id]).unwrap();
+        }
+        assert_eq!(
+            crate::creator_city_scene_overlay::freeze_city_scene_for_run(&home, &city_id, revision).unwrap_err(),
+            "city_scene_invalid");
+        // 恢复正确 digest 再装 Run，验证 world.read / 越权。
+        {
+            let db = database(&home).unwrap();
+            let mut doc: Value = serde_json::from_str(&db.query_row(
+                "SELECT document_json FROM creator_city_revisions WHERE city_id=?1 AND revision=?2",
+                rusqlite::params![city_id, revision], |row| row.get::<_, String>(0)).unwrap()).unwrap();
+            doc["sceneOverlay"]["sceneDigest"] = scene["sceneDigest"].clone();
+            let raw = doc.to_string();
+            db.execute(
+                "UPDATE creator_city_revisions SET document_json=?1 WHERE city_id=?2 AND revision=?3",
+                rusqlite::params![raw, city_id, revision]).unwrap();
+            db.execute(
+                "UPDATE creator_cities SET document_json=?1 WHERE city_id=?2",
+                rusqlite::params![raw, city_id]).unwrap();
+        }
+        let installation = install(&home, &build_id, &city, "install-world");
+        let registry = CityRunRegistry::default();
+        let now = now_ms();
+        let activated = activate_run(&home, &city, &installation, "plugin-city-1", now);
+        let run_id = activated.run()["runId"].as_str().unwrap().to_owned();
+        let world = crate::creator_city_scene_overlay::freeze_city_scene_for_run(&home, &city_id, revision).unwrap();
+        let digest = world.overlay.as_ref().unwrap()["sceneDigest"].as_str().unwrap().to_owned();
+        crate::city_runtime::record_run_scene_digest(&home, &run_id, Some(&digest)).unwrap();
+        registry.insert(run_id.clone(), activated, world, now);
+        let label = format!("city-run-{run_id}");
+        let read = handle_run_request(&registry, &home, &label, &run_request(&run_id, "plugin_request",
+            json!({"request":{"requestId":"w1","method":"city.game.run.world.read","payload":{}}}))).unwrap();
+        assert_eq!(read["ok"], true);
+        assert_eq!(read["result"]["sceneDigest"], scene["sceneDigest"]);
+        assert_eq!(read["result"]["sceneOverlay"]["scene"]["objects"][0]["id"], "scenic-plane");
+        assert_eq!(read["result"]["cityRevision"], revision);
+        // DB 身份列。
+        let stored: Option<String> = database(&home).unwrap().query_row(
+            "SELECT scene_digest FROM city_game_runs WHERE run_id=?1", [&run_id], |row| row.get(0)).unwrap();
+        assert_eq!(stored.as_deref(), Some(digest.as_str()));
+        // 越权：creator.* / 错误 runId。
+        let forged = handle_run_request(&registry, &home, &label, &run_request(&run_id, "plugin_request",
+            json!({"request":{"requestId":"w2","method":"creator.city.scene.read","payload":{"cityId":city_id}}}))).unwrap();
+        assert_eq!(forged["error"]["code"], "run_method_unavailable");
+        let wrong = handle_run_request(&registry, &home, &label, &run_request(&run_id, "plugin_request",
+            json!({"request":{"requestId":"w3","method":"city.game.run.world.read","payload":{"runId":"game-run-other"}}}))).unwrap();
+        assert_eq!(wrong["error"]["code"], "game_run_mismatch");
+        // 资产路径不存在 → game_asset_invalid。
+        let missing = handle_run_request(&registry, &home, &label, &run_request(&run_id, "plugin_request",
+            json!({"request":{"requestId":"w4","method":"city.game.run.world.asset","payload":{"path":"missing.bin","offset":0}}}))).unwrap();
+        assert_eq!(missing["error"]["code"], "game_asset_invalid");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     /// PR #71 review：entities.write.owned 只活在 Runner 页面的 TS host 里
     ///（packages/city-game-sdk/tests/host-v2-owned-entities.test.ts 钉住范围），
     /// Runner 窗口到 Rust 的唯一通道是本模块命令面，这里钉住它没有任何 City
-    /// 写方法：方法名单恰好是只读字节/状态/时钟加停止自己的 Run。
+    /// 写方法：方法名单恰好是只读字节/状态/时钟/冻结世界加停止自己的 Run。
     #[test]
     fn runner_method_surface_has_no_city_write() {
         let source = include_str!("city_run_window.rs");
         let body = source.split("fn run_plugin_request(").nth(1).unwrap().split("\n}\n").next().unwrap();
         let arms: Vec<&str> = body.lines().filter_map(|line| line.trim().strip_prefix('"'))
             .filter_map(|rest| rest.split_once("\" =>").map(|(name, _)| name)).collect();
-        assert_eq!(arms, ["city.game.run.bytes", "city.game.run.read", "city.game.run.stop", "city.time.read"]);
+        assert_eq!(arms, ["city.game.run.bytes", "city.game.run.read", "city.game.run.stop", "city.time.read",
+            "city.game.run.world.read", "city.game.run.world.asset"]);
         assert!(command_allowed("city-run-game-run-x", "city_game_run_request"));
         for command in ["plugin_request", "plugin_message", "creator_city_save", "city_plan_apply", "data_query"] {
             assert!(!command_allowed("city-run-game-run-x", command), "{command}");
@@ -1008,7 +1183,7 @@ mod tests {
         let activated = activate_run(&home, &city, &installation, "city-instance", now);
         let run_id = activated.run()["runId"].as_str().unwrap().to_owned();
         let registry = CityRunRegistry::default();
-        registry.insert(run_id.clone(), activated, now);
+        registry.insert(run_id.clone(), activated, empty_world(), now);
         let label = format!("{RUNNER_WINDOW_PREFIX}{run_id}");
         crate::city_runtime::stop_run(&home, "city-instance", &json!({"runId": run_id})).unwrap();
         registry.release(&run_id);

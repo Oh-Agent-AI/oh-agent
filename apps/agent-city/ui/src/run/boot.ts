@@ -13,6 +13,10 @@ export type CodeRunSource = Readonly<{
   seed: number;
   profile: CityWorldProfileV1;
   planPatch: PlanPatchV1 | null;
+  /** RUN-02A：启动时冻结的 Scene Overlay digest；无 overlay 的旧 City 为 null。 */
+  sceneDigest: string | null;
+  /** RUN-02A：若 overlay 引用 model 资产，bootstrap 附带 world-package 身份；factory-only 为 null。 */
+  worldPackage: Readonly<{ packageId: string; version: string; contentDigest?: string | null }> | null;
 }>;
 
 export type CodeRunBoot = Readonly<{
@@ -85,8 +89,32 @@ export function readCodeRunBoot(): CodeRunBootResult {
     planPatch = coercePlanPatch(source.planPatch);
     if (!planPatch || planPatch.seed !== seed) return { ok: false, error: "城市编辑补丁无效或与当前城市不匹配。" };
   }
+  // RUN-02A：sceneDigest / worldPackage 可空（旧 City 无 overlay）；非法形状 fail-closed。
+  let sceneDigest: string | null = null;
+  if (source.sceneDigest !== undefined && source.sceneDigest !== null) {
+    if (typeof source.sceneDigest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(source.sceneDigest)) {
+      return { ok: false, error: "运行世界身份无效，请重新启动。" };
+    }
+    sceneDigest = source.sceneDigest;
+  }
+  let worldPackage: CodeRunSource["worldPackage"] = null;
+  if (source.worldPackage !== undefined && source.worldPackage !== null) {
+    if (!isRecord(source.worldPackage)) return { ok: false, error: "运行世界资产身份无效，请重新启动。" };
+    const packageId = requiredString(source.worldPackage, "packageId");
+    const version = requiredString(source.worldPackage, "version");
+    if (!packageId || !version) return { ok: false, error: "运行世界资产身份无效，请重新启动。" };
+    const contentDigest = source.worldPackage.contentDigest;
+    if (contentDigest !== undefined && contentDigest !== null
+      && (typeof contentDigest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(contentDigest))) {
+      return { ok: false, error: "运行世界资产身份无效，请重新启动。" };
+    }
+    worldPackage = {
+      packageId, version,
+      ...(typeof contentDigest === "string" ? { contentDigest } : contentDigest === null ? { contentDigest: null } : {}),
+    };
+  }
   return { ok: true, value: {
     runId, cityId, cityRevision, gameId, entry, entryExport, presentation, contentDigest,
-    source: { cityId: sourceCityId, cityRevision: sourceRevision, seed, profile, planPatch },
+    source: { cityId: sourceCityId, cityRevision: sourceRevision, seed, profile, planPatch, sceneDigest, worldPackage },
   } };
 }
