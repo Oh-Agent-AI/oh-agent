@@ -93,6 +93,9 @@ export const flightRun = defineGameV2({
     const terrainProbe = createTerrainProbe(context.world);
     const surface = readPhysicsSurface(context);
     const overlap = createPhysicsOverlapProbe(surface);
+    // One probe, two questions: the flight's per-step sweep and the course
+    // safety corridor sweep ask the same frozen collision index.
+    const collision = createPhysicsProbe(surface);
     const trial = createFlightTrial({
       cityId: header.cityId,
       seed: header.seed,
@@ -104,7 +107,7 @@ export const flightRun = defineGameV2({
       terrainHeight: terrainProbe,
       // Real buildings: the host's frozen solid set, swept every fixed step.
       // A missing surface stays visible instead of reading as "no obstacles".
-      collision: createPhysicsProbe(surface),
+      collision,
       // The host injects the frozen collision surface on the formal Run path
       // (compileRunPhysics), so a flight that could not be checked for
       // buildings is a failure, not a quietly unverified success.
@@ -121,6 +124,9 @@ export const flightRun = defineGameV2({
           rings,
           halfExtents: [params.planeRadius, params.planeRadius, params.planeRadius],
           overlap,
+          // The corridor is swept, not sampled: a midpoint check cannot see
+          // the wall standing between two checkpoints.
+          sweep: collision,
           terrainHeight: terrainProbe,
         });
         if (!report.safe) {
@@ -128,7 +134,9 @@ export const flightRun = defineGameV2({
         }
         return {
           rings: rings.map((ring, index) => ({ ...ring, y: report.ringHeights[index] })),
-          start: { ...start, x: report.spawn[0], y: report.ringHeights[0], z: report.spawn[2] },
+          // The spawn keeps its own verified height: the safety pass may have
+          // lifted it away from the first checkpoint's height.
+          start: { ...start, x: report.spawn[0], y: report.spawn[1], z: report.spawn[2] },
         };
       },
     });

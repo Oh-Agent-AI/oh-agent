@@ -236,10 +236,16 @@ test("the formal entry sweeps the host's collision surface every fixed step", ()
   const finished: { outcome: string; reason?: string }[] = [];
   const fixed: ((dt: number) => void)[] = [];
   let sweeps = 0;
+  // The course safety pass sweeps the corridor before the first tick, so the
+  // wall only meets the aircraft's own per-step sweeps.
+  let flying = false;
 
   const physics: PhysicsAPIV1 = {
     sweep: (query) => {
       queries.push(query);
+      if (!flying) {
+        return { status: "clear", reason: "none", revision: "rev-1", lastSafeFraction: 1, contact: null, tests: 1 };
+      }
       sweeps += 1;
       if (sweeps < 3) {
         return { status: "clear", reason: "none", revision: "rev-1", lastSafeFraction: 1, contact: null, tests: 1 };
@@ -279,6 +285,7 @@ test("the formal entry sweeps the host's collision surface every fixed step", ()
   };
 
   flightRun.setup(context as never);
+  flying = true;
   assert.equal(fixed.length, 1);
   for (let step = 0; step < 600 && finished.length === 0; step += 1) fixed[0](DT);
 

@@ -24,7 +24,8 @@ pub(crate) fn migrate(db: &Connection) -> Result<(), &'static str> {
         run_id TEXT PRIMARY KEY, city_instance_id TEXT NOT NULL, city_id TEXT NOT NULL,
         game_id TEXT NOT NULL, player_id TEXT NOT NULL, build_id TEXT, installation_id TEXT,
         status TEXT NOT NULL, active_slot TEXT UNIQUE, created_at_ms INTEGER NOT NULL,
-        expires_at_ms INTEGER NOT NULL, finished_at_ms INTEGER, city_revision INTEGER
+        expires_at_ms INTEGER NOT NULL, finished_at_ms INTEGER, city_revision INTEGER,
+        content_digest TEXT, stop_reason TEXT
     );
     CREATE TABLE IF NOT EXISTS city_game_story_bindings (
         run_id TEXT PRIMARY KEY, story_id TEXT NOT NULL, story_run_id TEXT NOT NULL
@@ -36,7 +37,8 @@ pub(crate) fn migrate(db: &Connection) -> Result<(), &'static str> {
         run_id TEXT PRIMARY KEY, outcome TEXT NOT NULL, result TEXT NOT NULL,
         reason TEXT NOT NULL, recorded_at_ms INTEGER NOT NULL
     );").map_err(|_| "creator_store_unavailable")?;
-    if !has_run_column(db, "installation_id")? || !has_run_column(db, "city_revision")? || !has_run_column(db, "scene_digest")? {
+    if !has_run_column(db, "installation_id")? || !has_run_column(db, "city_revision")? || !has_run_column(db, "scene_digest")?
+        || !has_run_column(db, "content_digest")? || !has_run_column(db, "stop_reason")? {
         let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
             .map_err(|_| "creator_store_unavailable")?;
         if !has_run_column(&tx, "installation_id")? {
@@ -47,6 +49,12 @@ pub(crate) fn migrate(db: &Connection) -> Result<(), &'static str> {
         }
         if !has_run_column(&tx, "scene_digest")? {
             tx.execute("ALTER TABLE city_game_runs ADD COLUMN scene_digest TEXT", []).map_err(|_| "creator_store_unavailable")?;
+        }
+        if !has_run_column(&tx, "content_digest")? {
+            tx.execute("ALTER TABLE city_game_runs ADD COLUMN content_digest TEXT", []).map_err(|_| "creator_store_unavailable")?;
+        }
+        if !has_run_column(&tx, "stop_reason")? {
+            tx.execute("ALTER TABLE city_game_runs ADD COLUMN stop_reason TEXT", []).map_err(|_| "creator_store_unavailable")?;
         }
         tx.commit().map_err(|_| "creator_store_unavailable")?;
     }
@@ -354,9 +362,16 @@ impl ActivatedInstalledRun {
     }
 
     /// Explicit stop reports durable errors and may be retried.
+    ///
+    /// Runner 自己请求的停止（city.game.run.stop）不是取消：它的终态由随后交出的
+    /// 结算行决定，所以按 RunnerStop 走——不写 cancelled 终态。
     pub(crate) fn stop(&mut self) -> Result<Value, &'static str> {
+        self.stop_with(RunStopReason::RunnerStop)
+    }
+
+    fn stop_with(&mut self, reason: RunStopReason) -> Result<Value, &'static str> {
         let run_id = self.run["runId"].as_str().ok_or("game_run_mismatch")?;
-        let result = stop_run(&self.home, &self.city_instance, &json!({"runId":run_id}))?;
+        let result = stop_run_with(&self.home, &self.city_instance, &json!({"runId":run_id}), reason)?;
         self.closed = true;
         Ok(result)
     }
@@ -364,7 +379,9 @@ impl ActivatedInstalledRun {
 
 impl Drop for ActivatedInstalledRun {
     fn drop(&mut self) {
-        if !self.closed { let _ = self.stop(); }
+        // 宿主终止（窗口关闭 / 城市回收 / 清扫）→ 终态记 cancelled（授权撤销则 revoked），
+        // 绝不记成 win/loss。
+        if !self.closed { let _ = self.stop_with(RunStopReason::HostStop); }
     }
 }
 
@@ -469,7 +486,8 @@ impl ApprovedInstalledRun {
         if now >= prepared.deadline_ms { return Err("game_launch_expired"); }
         let binding = prepared.binding;
         let request = json!({"cityId":binding.city_id,"gameId":binding.game_id,"buildId":binding.build_id});
-        let mut run = start_scoped_run_at(&prepared.home, city_instance, &request, now, None, Some((&binding, &prepared.sealed.manifest)))?;
+        let activation = InstalledActivation { binding: &binding, manifest: &prepared.sealed.manifest, content_digest: &prepared.sealed.content_digest };
+        let mut run = start_scoped_run_at(&prepared.home, city_instance, &request, now, None, Some(&activation))?;
         run["cityRevision"] = json!(binding.city_revision);
         run["contentDigest"] = json!(prepared.sealed.content_digest);
         run["entry"] = json!(binding.entry.id);
@@ -499,12 +517,18 @@ pub(crate) fn read_run(home: &Path, city_instance: &str, payload: &Value) -> Res
         match active_installed_run(&tx, city_instance, run_id, now) {
             Ok(_) => {}
             Err("game_run_cancelled" | "creator_city_revision_conflict" | "creator_city_not_found" | "creator_city_already_archived") => {
-                tx.execute("UPDATE city_game_runs SET status='stopped',active_slot=NULL,finished_at_ms=?2 WHERE run_id=?1",
+                tx.execute("UPDATE city_game_runs SET status='stopped',active_slot=NULL,stop_reason='revoked',finished_at_ms=?2 WHERE run_id=?1",
                     params![run_id,now]).map_err(|_| "creator_store_unavailable")?;
                 status = "stopped".to_owned();
+                // 授权撤销 → 终态记 revoked（不是 win/loss）。
+                let _ = write_host_terminal_state(&tx, &run_id, true, now);
             }
             Err(error) => return Err(error),
         }
+    }
+    // 授权撤销（安装被停用 / 卸载）→ 终态记 revoked：撤销不是 win/loss。
+    if installation_id.is_some() && installation_revoked(&tx, &run_id)? {
+        let _ = write_host_terminal_state(&tx, &run_id, true, now);
     }
     tx.commit().map_err(|_| "creator_store_unavailable")?;
     Ok(json!({"runId":run_id,"status":status,"expiresAtMs":expires_at,
@@ -571,7 +595,16 @@ pub(crate) fn prepare_installed_run(home: &Path, city_instance: &str, payload: &
     })
 }
 
-fn start_scoped_run_at(home: &Path, city_instance: &str, payload: &Value, now: u64, preview_player: Option<String>, installed: Option<(&InstalledRunBinding, &Value)>) -> Result<Value, &'static str> {
+/// 已安装 Run 激活时宿主侧的事实：绑定 + 清单 + 封存内容摘要。内容摘要在 Run 行
+/// 创建的同一事务里落库——它是**宿主冻结值**（启动时封存的构建内容摘要），不是
+/// 客户端上报值；结算核验拿它当基准。
+struct InstalledActivation<'a> {
+    binding: &'a InstalledRunBinding,
+    manifest: &'a Value,
+    content_digest: &'a str,
+}
+
+fn start_scoped_run_at(home: &Path, city_instance: &str, payload: &Value, now: u64, preview_player: Option<String>, installed: Option<&InstalledActivation<'_>>) -> Result<Value, &'static str> {
     let city_id = required(payload, "cityId")?;
     let game_id = required(payload, "gameId")?;
     let build_id = payload.get("buildId").and_then(Value::as_str).filter(|value| valid_id(value));
@@ -595,12 +628,13 @@ fn start_scoped_run_at(home: &Path, city_instance: &str, payload: &Value, now: u
     let player_kind = if is_preview { "preview" } else { "local-profile" };
     let run_id = new_id("game-run")?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_| "creator_store_unavailable")?;
-    if let Some((binding, manifest)) = installed {
+    if let Some(activation) = installed {
+        let binding = activation.binding;
         if crate::city_game_install::current_city_revision(&tx, &binding.city_id)? != binding.city_revision { return Err("creator_city_revision_conflict"); }
         let current = tx.query_row("SELECT 1 FROM city_game_installations WHERE installation_id=?1 AND city_id=?2 AND game_id=?3 AND build_id=?4 AND status='installed' AND updated_at_ms=?5",
             params![binding.installation_id,binding.city_id,binding.game_id,binding.build_id,binding.installation_updated_at_ms], |_| Ok(())).optional().map_err(|_| "creator_store_unavailable")?;
         if current.is_none() { return Err("city_game_installation_not_found"); }
-        let (compatible, _) = crate::city_game_install::compatibility(&tx, manifest, &binding.city_id, binding.city_revision)?;
+        let (compatible, _) = crate::city_game_install::compatibility(&tx, activation.manifest, &binding.city_id, binding.city_revision)?;
         if !compatible { return Err("city_game_incompatible"); }
     }
     let player_id = match preview_player { Some(player) => player, None => local_player(&tx, now)? };
@@ -611,9 +645,12 @@ fn start_scoped_run_at(home: &Path, city_instance: &str, payload: &Value, now: u
         ).optional().map_err(|_| "creator_store_unavailable")?.ok_or("story_run_not_active")?;
         Some((story_id, story_run_id))
     } else { None };
-    tx.execute("INSERT INTO city_game_runs(run_id,city_instance_id,city_id,game_id,player_id,build_id,status,active_slot,created_at_ms,expires_at_ms,installation_id,city_revision)
-        VALUES (?1,?2,?3,?4,?5,?6,'active',?2,?7,?8,?9,?10)",
-        params![run_id,city_instance,city_id,game_id,player_id,build_id,now,now + RUN_TTL_MS,installed.map(|(binding, _)| binding.installation_id.as_str()),installed.map(|(binding, _)| binding.city_revision)])
+    tx.execute("INSERT INTO city_game_runs(run_id,city_instance_id,city_id,game_id,player_id,build_id,status,active_slot,created_at_ms,expires_at_ms,installation_id,city_revision,content_digest)
+        VALUES (?1,?2,?3,?4,?5,?6,'active',?2,?7,?8,?9,?10,?11)",
+        params![run_id,city_instance,city_id,game_id,player_id,build_id,now,now + RUN_TTL_MS,
+            installed.map(|activation| activation.binding.installation_id.as_str()),
+            installed.map(|activation| activation.binding.city_revision),
+            installed.map(|activation| activation.content_digest)])
         .map_err(|error| if matches!(error, rusqlite::Error::SqliteFailure(_, _)) { "game_activity_busy" } else { "creator_store_unavailable" })?;
     if let Some((story_id, story_run_id)) = &story_binding {
         tx.execute("INSERT INTO city_game_story_bindings(run_id,story_id,story_run_id) VALUES (?1,?2,?3)",
@@ -625,7 +662,10 @@ fn start_scoped_run_at(home: &Path, city_instance: &str, payload: &Value, now: u
     else if installed.is_none() { read_clock_at(home, city_id, now)?; }
     let mut result = json!({"runId":run_id,"cityId":city_id,"gameId":game_id,"playerScope":{"playerId":player_id,"kind":player_kind},
         "status":"active","expiresAtMs":now + RUN_TTL_MS});
-    if let Some((binding, _)) = installed { result["installationId"] = json!(binding.installation_id); result["buildId"] = json!(binding.build_id); }
+    if let Some(activation) = installed {
+        result["installationId"] = json!(activation.binding.installation_id);
+        result["buildId"] = json!(activation.binding.build_id);
+    }
     if let Some((story_id, story_run_id)) = story_binding {
         result["storyId"] = json!(story_id);
         result["storyRunId"] = json!(story_run_id);
@@ -633,7 +673,25 @@ fn start_scoped_run_at(home: &Path, city_instance: &str, payload: &Value, now: u
     Ok(result)
 }
 
+/// 谁终止了这个 Run。两种终止必须可区分（RUN-02 Closeout P0-3）：
+/// - `RunnerStop`：Runner 自己请求停止（它的正常结束路径）。终态由它随后
+///   交出的结算行决定，所以这里**不**写终态，也不把 Run 判成取消。
+/// - `HostStop`：宿主终止（用户取消 / 窗口回收 / 清扫）。终态记 cancelled——
+///   除非授权已被撤销（记 revoked）。两者都不是 win/loss。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RunStopReason {
+    RunnerStop,
+    HostStop,
+}
+
+/// 停止一个 Run（按宿主终止处理：写 cancelled / revoked 终态）。
 pub(crate) fn stop_run(home: &Path, city_instance: &str, payload: &Value) -> Result<Value, &'static str> {
+    stop_run_with(home, city_instance, payload, RunStopReason::HostStop)
+}
+
+/// 停止一个 Run 并记录终止原因。终态写入是尽力而为：停止本身失败照常报错，
+/// 但终态写不进去不能让停止失败（只记日志）。
+pub(crate) fn stop_run_with(home: &Path, city_instance: &str, payload: &Value, reason: RunStopReason) -> Result<Value, &'static str> {
     let run_id = required(payload, "runId")?;
     let db = database(home)?;
     migrate(&db)?;
@@ -644,9 +702,38 @@ pub(crate) fn stop_run(home: &Path, city_instance: &str, payload: &Value) -> Res
         .ok_or("game_run_not_found")?;
     if row.0 != city_instance { return Err("game_run_mismatch"); }
     if row.1 != "active" { return Ok(json!({"runId":run_id,"status":row.1})); }
-    db.execute("UPDATE city_game_runs SET status='stopped',active_slot=NULL,finished_at_ms=?2 WHERE run_id=?1 AND status='active'",
-        params![run_id,now]).map_err(|_| "creator_store_unavailable")?;
+    let stop_reason = match reason { RunStopReason::RunnerStop => "runner_stop", RunStopReason::HostStop => "host_stop" };
+    db.execute("UPDATE city_game_runs SET status='stopped',active_slot=NULL,stop_reason=?2,finished_at_ms=?3 WHERE run_id=?1 AND status='active'",
+        params![run_id,stop_reason,now]).map_err(|_| "creator_store_unavailable")?;
+    if reason == RunStopReason::HostStop {
+        // 宿主终止 → 可区分的终态（撤销 revoked / 取消 cancelled），绝不记成 win/loss。
+        match installation_revoked(&db, run_id) {
+            Ok(revoked) => {
+                if let Err(code) = write_host_terminal_state(&db, run_id, revoked, now) {
+                    log_city_run(format!("terminal-state-failed run={run_id} code={code}"));
+                }
+            }
+            Err(code) => log_city_run(format!("terminal-state-failed run={run_id} code={code}")),
+        }
+    }
     Ok(json!({"runId":run_id,"status":"stopped"}))
+}
+
+/// 安装行是否已撤销（不再是 installed）。自由 Run 没有安装行 → 不算撤销。
+fn installation_revoked(db: &Connection, run_id: &str) -> Result<bool, &'static str> {
+    let installation_id: Option<String> = db.query_row("SELECT installation_id FROM city_game_runs WHERE run_id=?1", [run_id],
+        |row| row.get(0)).optional().map_err(|_| "creator_store_unavailable")?;
+    let Some(installation_id) = installation_id else { return Ok(false) };
+    let status: Option<String> = db.query_row("SELECT status FROM city_game_installations WHERE installation_id=?1", [&installation_id],
+        |row| row.get(0)).optional().map_err(|_| "creator_store_unavailable")?;
+    Ok(status.as_deref() != Some("installed"))
+}
+
+/// 宿主终止的终态：授权撤销记 revoked，用户取消记 cancelled——都不是 win/loss。
+/// 首个终态为准（INSERT OR IGNORE）。
+fn write_host_terminal_state(db: &Connection, run_id: &str, revoked: bool, now: u64) -> Result<bool, &'static str> {
+    let (outcome, reason) = if revoked { ("revoked", "authorization_revoked") } else { ("cancelled", "host_stopped") };
+    insert_run_outcome(db, run_id, outcome, outcome, reason, now)
 }
 
 /// F37：正式 Run 的胜负判定（win / loss / timeout）。与 Runner 结束面板
@@ -693,17 +780,107 @@ pub(crate) fn record_run_scene_digest(home: &Path, run_id: &str, scene_digest: O
 
 /// F37：记录一条正式 Run 的结局（首个判定为准，幂等）。只接受已存在的 Run 与
 /// success / failure；reason 归一为有界 id 字符。返回是否新写入。
+///
+/// 这是**未经宿主核验**的落库入口：写进去的是客户端交出的胜负。生产路径已被
+/// settle_run_outcome（先核验身份与授权，再落库）取代，所以本入口只留给测试
+/// 钉住落库语义——生产代码里不存在「不核验就写结局」的路。
+#[cfg(test)]
 pub(crate) fn record_run_outcome(home: &Path, run_id: &str, outcome: &str, reason: &str) -> Result<bool, &'static str> {
     if !valid_id(run_id) { return Err("game_argument_invalid"); }
-    let reason: String = reason.chars().take(120)
-        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, ':' | '.' | '_' | '-') { c } else { '_' }).collect();
+    let reason = normalize_reason(reason);
     let result = classify_run_result(outcome, &reason).ok_or("game_argument_invalid")?;
     let db = database(home)?;
     migrate(&db)?;
+    insert_run_outcome(&db, run_id, outcome, result, &reason, now_ms())
+}
+
+/// reason 归一为有界 id 字符（F37 既有口径）。
+fn normalize_reason(reason: &str) -> String {
+    reason.chars().take(120)
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, ':' | '.' | '_' | '-') { c } else { '_' }).collect()
+}
+
+/// 写一条终态（首个终态为准：INSERT OR IGNORE）。Run 不存在则不写。
+fn insert_run_outcome(db: &Connection, run_id: &str, outcome: &str, result: &str, reason: &str, now: u64) -> Result<bool, &'static str> {
     let written = db.execute("INSERT OR IGNORE INTO city_game_run_outcomes (run_id,outcome,result,reason,recorded_at_ms)
         SELECT ?1,?2,?3,?4,?5 WHERE EXISTS (SELECT 1 FROM city_game_runs WHERE run_id=?1)",
-        params![run_id,outcome,result,reason,now_ms()]).map_err(|_| "creator_store_unavailable")?;
+        params![run_id,outcome,result,reason,now]).map_err(|_| "creator_store_unavailable")?;
     Ok(written > 0)
+}
+
+/// 客户端上报的 Run 身份——**待核验的声明**，不是宿主已验证的事实。
+///
+/// 结算时宿主拿它与冻结记录逐项比对：声明了就必须吻合；宿主没冻结过的身份不许
+/// 被声明（无从核验）。声明缺项不算冲突（Runner 可以不回显）。
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct ReportedRunIdentity {
+    pub(crate) build_id: Option<String>,
+    pub(crate) content_digest: Option<String>,
+    pub(crate) city_id: Option<String>,
+    pub(crate) city_revision: Option<u64>,
+}
+
+/// 宿主侧结算核验（RUN-02 Closeout P0-3）：Run 存在、绑定本 City 实例、授权仍然
+/// 有效（安装未撤销 / 未过期），且**客户端上报的身份与冻结记录一致**。任一不成立
+/// → Err(错误码)，调用方不得写结局。
+fn verify_run_settlement(db: &Connection, city_instance: &str, run_id: &str, now: u64,
+    reported: &ReportedRunIdentity) -> Result<(), &'static str> {
+    let row: (String, String, String, Option<String>, Option<String>, Option<u64>, String, u64, Option<String>, Option<String>) =
+        db.query_row("SELECT city_instance_id,city_id,game_id,build_id,content_digest,city_revision,status,expires_at_ms,installation_id,stop_reason
+            FROM city_game_runs WHERE run_id=?1", [run_id], |row| Ok((
+                row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?, row.get(9)?)))
+            .optional().map_err(|_| "creator_store_unavailable")?.ok_or("game_run_not_found")?;
+    if row.0 != city_instance { return Err("game_run_mismatch"); }
+    // Run 已被宿主终止（用户取消 / 授权撤销）→ 不接受胜利。Runner 自己停的 Run
+    // 仍可交出终态：它的终态由结算行决定，不是取消。
+    if row.6 != "active" && row.9.as_deref() != Some("runner_stop") { return Err("game_run_cancelled"); }
+    // 授权仍然有效：未过期、未撤销。
+    if row.7 <= now { return Err("game_run_cancelled"); }
+    if let Some(installation_id) = row.8.as_deref() {
+        let installation: Option<(String, String, String, String)> = db.query_row(
+            "SELECT status,city_id,game_id,build_id FROM city_game_installations WHERE installation_id=?1", [installation_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional().map_err(|_| "creator_store_unavailable")?;
+        let Some((status, city, game, build)) = installation else { return Err("game_run_cancelled") };
+        if status != "installed" || city != row.1 || game != row.2 || Some(build.as_str()) != row.3.as_deref() {
+            return Err("game_run_cancelled");
+        }
+        // 城市 revision 必须仍是冻结时那一版，否则冻结的世界已失效。
+        let Some(city_revision) = row.5 else { return Err("game_run_cancelled") };
+        if crate::city_game_install::current_city_revision(db, &row.1)? != city_revision {
+            return Err("creator_city_revision_conflict");
+        }
+    }
+    // 上报身份逐项比对：声明了就必须与冻结记录（Run 行里宿主冻结的那份）吻合。
+    if let Some(reported_build) = reported.build_id.as_deref() {
+        if row.3.as_deref() != Some(reported_build) { return Err("game_run_mismatch"); }
+    }
+    if let Some(reported_digest) = reported.content_digest.as_deref() {
+        if row.4.as_deref() != Some(reported_digest) { return Err("game_run_mismatch"); }
+    }
+    if let Some(reported_city) = reported.city_id.as_deref() {
+        if row.1 != reported_city { return Err("game_run_mismatch"); }
+    }
+    if let Some(reported_revision) = reported.city_revision {
+        if row.5 != Some(reported_revision) { return Err("game_run_mismatch"); }
+    }
+    Ok(())
+}
+
+/// 宿主可信结算（RUN-02 Closeout P0-3）：核验通过才写终态；同一 Run 只接受首个
+/// 终态。返回是否新写入；核验失败返回错误码且**不写结局**。
+pub(crate) fn settle_run_outcome(home: &Path, city_instance: &str, run_id: &str,
+    outcome: &str, reason: &str, reported: &ReportedRunIdentity) -> Result<bool, &'static str> {
+    if !valid_id(run_id) { return Err("game_argument_invalid"); }
+    let reason = normalize_reason(reason);
+    let result = classify_run_result(outcome, &reason).ok_or("game_argument_invalid")?;
+    let mut db = database(home)?;
+    migrate(&db)?;
+    let now = now_ms();
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_| "creator_store_unavailable")?;
+    verify_run_settlement(&tx, city_instance, run_id, now, reported)?;
+    let written = insert_run_outcome(&tx, run_id, outcome, result, &reason, now)?;
+    tx.commit().map_err(|_| "creator_store_unavailable")?;
+    Ok(written)
 }
 
 pub(crate) fn stop_preview_runs(home: &Path, preview_id: &str) -> Result<u64, &'static str> {
@@ -972,6 +1149,28 @@ mod tests {
         assert_eq!(classify_run_result("success", "degraded: no camera"), Some("unverified"));
         assert_eq!(classify_run_result("failure", "flight_trial_timeout"), Some("timeout"));
         assert_eq!(classify_run_result("failure", "flight_trial_building_crash"), Some("loss"));
+    }
+
+    /// RUN-02 Closeout P0-3：宿主可信结算的最小面（自由 Run）——不存在的 Run 不结算；
+    /// 客户端声明宿主没冻结过的身份 → 拒绝；合法结算只落一次，首个终态为准。
+    #[test]
+    fn settlement_refuses_unknown_runs_and_unfrozen_declared_identity() {
+        let home = home();
+        let now = now_ms();
+        let run = start_run_at(&home, "city-instance", &json!({"cityId":"city:one","gameId":"game.romance"}), now).unwrap();
+        let run_id = run["runId"].as_str().unwrap().to_owned();
+        let no_report = ReportedRunIdentity::default();
+        // 合法结算落一次；重复结算不覆盖首个终态。
+        assert_eq!(settle_run_outcome(&home, "city-instance", &run_id, "success", "flight_trial_complete", &no_report), Ok(true));
+        assert_eq!(settle_run_outcome(&home, "city-instance", &run_id, "success", "flight_trial_complete", &no_report), Ok(false));
+        // 不存在的 Run → 拒绝，不写结局。
+        assert_eq!(settle_run_outcome(&home, "city-instance", "game-run-none", "success", "x", &no_report), Err("game_run_not_found"));
+        // 非法 outcome → 拒绝。
+        assert_eq!(settle_run_outcome(&home, "city-instance", &run_id, "draw", "x", &no_report), Err("game_argument_invalid"));
+        // 自由 Run 没有冻结构建身份：客户端声明一个构建即无从核验 → 拒绝。
+        let forged = ReportedRunIdentity { build_id: Some("forged-build".to_owned()), ..Default::default() };
+        assert_eq!(settle_run_outcome(&home, "city-instance", &run_id, "success", "x", &forged), Err("game_run_mismatch"));
+        std::fs::remove_dir_all(home).ok();
     }
 
     #[test]

@@ -1361,67 +1361,106 @@ var DEFAULT_LIFT_STEP = 12;
 var DEFAULT_MAX_LIFT = 400;
 var isFree = (outcome) => outcome.kind === "clear";
 var terrainClearance = (halfExtents) => halfExtents[1] * 2 + 8;
-function findFreeHeight(overlap, point, halfExtents, fromY, liftStep, maxLift) {
-  for (let lift = 0; lift <= maxLift; lift += liftStep) {
-    const y = fromY + lift;
-    const outcome = overlap([point[0], y, point[2]], halfExtents);
+function readTerrain(terrainHeight, x, z) {
+  if (!terrainHeight) return { kind: "absent" };
+  const sample = terrainHeight(x, z);
+  if (sample === null || sample === void 0 || !Number.isFinite(sample)) return { kind: "unknown" };
+  return { kind: "known", height: sample };
+}
+function resolveHeight(input) {
+  if (input.terrain.kind === "unknown") return { kind: "unresolved" };
+  const floor = input.terrain.kind === "known" ? Math.max(input.baseY, input.terrain.height + input.clearance) : input.baseY;
+  for (let lift = 0; lift <= input.maxLift; lift += input.liftStep) {
+    const y = floor + lift;
+    const outcome = input.overlap([input.x, y, input.z], input.halfExtents);
     if (outcome.kind === "contact") continue;
-    if (!isFree(outcome)) return null;
-    return y;
+    if (!isFree(outcome)) return { kind: "unresolved" };
+    return { kind: "resolved", height: y };
   }
-  return null;
+  return { kind: "blocked" };
+}
+function sweepLeg(sweep, from, to, halfExtents) {
+  if (!sweep) return { kind: "unavailable" };
+  const dx = to[0] - from[0];
+  const dy = to[1] - from[1];
+  const dz = to[2] - from[2];
+  return sweep({
+    from,
+    to,
+    // Heading 0 points +X (the collision index's own convention), so the
+    // body's long axis follows the leg; the pitch is the leg's climb angle.
+    heading: Math.atan2(dz, dx),
+    pitch: Math.atan2(dy, Math.max(1e-3, Math.hypot(dx, dz))),
+    roll: 0,
+    halfLength: halfExtents[0],
+    halfWidth: halfExtents[1],
+    halfHeight: halfExtents[2]
+  });
 }
 function checkCourseSafety(options) {
-  const liftStep = options.liftStep ?? DEFAULT_LIFT_STEP;
+  const liftStep = Math.max(1, options.liftStep ?? DEFAULT_LIFT_STEP);
   const maxLift = options.maxLift ?? DEFAULT_MAX_LIFT;
   const { overlap, halfExtents } = options;
   const clearance = terrainClearance(halfExtents);
   let unresolvedChecks = 0;
   const blockedRings = [];
   const blockedSegments = [];
-  const spawnOutcome = overlap(options.start, halfExtents);
+  const spawnTerrain = readTerrain(options.terrainHeight, options.start[0], options.start[2]);
+  const spawnVerdict = resolveHeight({
+    overlap,
+    terrain: spawnTerrain,
+    x: options.start[0],
+    z: options.start[2],
+    baseY: options.start[1],
+    halfExtents,
+    clearance,
+    liftStep,
+    maxLift
+  });
   let spawn = options.start;
-  if (spawnOutcome.kind === "contact") {
-    const free = findFreeHeight(overlap, options.start, halfExtents, options.start[1], liftStep, maxLift);
-    if (free === null) blockedRings.push(-1);
-    else spawn = [options.start[0], free, options.start[2]];
-  } else if (!isFree(spawnOutcome)) {
+  if (spawnVerdict.kind === "resolved") {
+    spawn = [options.start[0], spawnVerdict.height, options.start[2]];
+  } else if (spawnVerdict.kind === "blocked") {
+    blockedRings.push(-1);
+  } else {
     unresolvedChecks += 1;
   }
   const ringHeights = [];
   options.rings.forEach((ring, index) => {
-    const outcome = overlap([ring.x, ring.y, ring.z], halfExtents);
-    let height = ring.y;
-    if (outcome.kind === "contact") {
-      const free = findFreeHeight(overlap, [ring.x, ring.y, ring.z], halfExtents, ring.y, liftStep, maxLift);
-      if (free === null) {
-        blockedRings.push(index);
-        height = ring.y;
-      } else {
-        height = free;
-      }
-    } else if (!isFree(outcome)) {
-      unresolvedChecks += 1;
+    const terrain = readTerrain(options.terrainHeight, ring.x, ring.z);
+    const verdict = resolveHeight({
+      overlap,
+      terrain,
+      x: ring.x,
+      z: ring.z,
+      baseY: ring.y,
+      halfExtents,
+      clearance,
+      liftStep,
+      maxLift
+    });
+    if (verdict.kind === "resolved") {
+      ringHeights.push(verdict.height);
+      return;
     }
-    const terrain = options.terrainHeight?.(ring.x, ring.z);
-    if (terrain !== null && terrain !== void 0 && Number.isFinite(terrain)) {
-      height = Math.max(height, terrain + clearance);
-    }
-    ringHeights.push(height);
+    if (verdict.kind === "blocked") blockedRings.push(index);
+    else unresolvedChecks += 1;
+    ringHeights.push(ring.y);
   });
-  for (let index = 0; index + 1 < ringHeights.length; index += 1) {
-    const from = options.rings[index];
-    const to = options.rings[index + 1];
-    const midpoint = [
-      (from.x + to.x) / 2,
-      Math.max(ringHeights[index], ringHeights[index + 1]),
-      (from.z + to.z) / 2
-    ];
-    const outcome = overlap(midpoint, halfExtents);
+  const ringPoints = options.rings.map(
+    (ring, index) => [ring.x, ringHeights[index], ring.z]
+  );
+  const legs = [];
+  if (ringPoints.length > 0) legs.push({ from: spawn, to: ringPoints[0] });
+  for (let index = 0; index + 1 < ringPoints.length; index += 1) {
+    legs.push({ from: ringPoints[index], to: ringPoints[index + 1] });
+  }
+  legs.forEach((leg, index) => {
+    const outcome = sweepLeg(options.sweep, leg.from, leg.to, halfExtents);
     if (outcome.kind === "contact") blockedSegments.push(index);
     else if (!isFree(outcome)) unresolvedChecks += 1;
-  }
-  const safe = blockedRings.length === 0 && unresolvedChecks === 0;
+  });
+  const safe = blockedRings.length === 0 && blockedSegments.length === 0 && unresolvedChecks === 0;
   return { safe, spawn, ringHeights, blockedRings, blockedSegments, unresolvedChecks };
 }
 
@@ -1465,6 +1504,7 @@ var flightRun = defineGameV2({
     const terrainProbe = createTerrainProbe(context.world);
     const surface = readPhysicsSurface(context);
     const overlap = createPhysicsOverlapProbe(surface);
+    const collision = createPhysicsProbe(surface);
     const trial = createFlightTrial({
       cityId: header.cityId,
       seed: header.seed,
@@ -1476,7 +1516,7 @@ var flightRun = defineGameV2({
       terrainHeight: terrainProbe,
       // Real buildings: the host's frozen solid set, swept every fixed step.
       // A missing surface stays visible instead of reading as "no obstacles".
-      collision: createPhysicsProbe(surface),
+      collision,
       // The host injects the frozen collision surface on the formal Run path
       // (compileRunPhysics), so a flight that could not be checked for
       // buildings is a failure, not a quietly unverified success.
@@ -1493,6 +1533,9 @@ var flightRun = defineGameV2({
           rings,
           halfExtents: [params.planeRadius, params.planeRadius, params.planeRadius],
           overlap,
+          // The corridor is swept, not sampled: a midpoint check cannot see
+          // the wall standing between two checkpoints.
+          sweep: collision,
           terrainHeight: terrainProbe
         });
         if (!report.safe) {
@@ -1500,7 +1543,9 @@ var flightRun = defineGameV2({
         }
         return {
           rings: rings.map((ring, index) => ({ ...ring, y: report.ringHeights[index] })),
-          start: { ...start, x: report.spawn[0], y: report.ringHeights[0], z: report.spawn[2] }
+          // The spawn keeps its own verified height: the safety pass may have
+          // lifted it away from the first checkpoint's height.
+          start: { ...start, x: report.spawn[0], y: report.spawn[1], z: report.spawn[2] }
         };
       }
     });

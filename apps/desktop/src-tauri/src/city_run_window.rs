@@ -322,29 +322,49 @@ pub(crate) fn handle_run_request(registry: &CityRunRegistry, home: &Path, window
                     let reason: String = state.get("reason").and_then(Value::as_str).unwrap_or_default()
                         .chars().take(120).collect();
                     // P1-11：回执身份（游戏构建 / 城市 revision / 快照摘要 / 交互 revision /
-                    // 碰撞索引 revision）。判定行因此可复算：这条结论对应哪份世界、
-                    // 哪份构建、哪一张碰撞索引。只取有界字符串，不落额外表结构。
-                    let identity: String = [
+                    // 碰撞索引 revision）。这些字段是**客户端上报值**（reported）——只是待
+                    // 核验的声明，不是宿主已验证的事实；核验结论见下面的 settlement 行。
+                    // 只取有界字符串，不落额外表结构。
+                    let reported_identity: String = [
                         "buildId", "contentDigest", "cityId", "cityRevision", "worldRevision",
                         "snapshotDigest", "interactionRevision", "collisionRevision",
                     ]
                     .iter()
                     .filter_map(|key| match state.get(*key) {
                         Some(Value::String(value)) if !value.is_empty() && value.len() <= 128 => {
-                            Some(format!(" {key}={value}"))
+                            Some(format!(" reported_{key}={value}"))
                         }
-                        Some(Value::Number(value)) => Some(format!(" {key}={value}")),
+                        Some(Value::Number(value)) => Some(format!(" reported_{key}={value}")),
                         _ => None,
                     })
                     .collect();
-                    agent_vitals_runtime::logging::log_info("city_run", &format!("state run={run_id} status={status} reason={reason}{identity}"));
-                    // F37：游戏交出的胜负 → app.log 判定行 + city_game_run_outcomes。
+                    agent_vitals_runtime::logging::log_info("city_run", &format!(
+                        "state run={run_id} reported_status={status} reported_reason={reason}{reported_identity}"));
+                    // F37 + RUN-02 Closeout P0-3：游戏交出的胜负 → 宿主核验后才落库。
+                    // 核验面：Run 存在 / 绑定本实例 / 授权仍有效（未撤销未过期）/ 上报
+                    // 身份与冻结记录一致。任一不成立 → 拒绝结算，不写结局。
                     let outcome = state.get("outcome").and_then(Value::as_str).unwrap_or_default();
-                    if let Some(result) = crate::city_runtime::classify_run_result(outcome, &reason) {
-                        let recorded = crate::city_runtime::record_run_outcome(home, &run_id, outcome, &reason);
+                    if let Some(claimed_result) = crate::city_runtime::classify_run_result(outcome, &reason) {
+                        let reported = crate::city_runtime::ReportedRunIdentity {
+                            build_id: state.get("buildId").and_then(Value::as_str).map(str::to_owned),
+                            content_digest: state.get("contentDigest").and_then(Value::as_str).map(str::to_owned),
+                            city_id: state.get("cityId").and_then(Value::as_str).map(str::to_owned),
+                            city_revision: state.get("cityRevision").and_then(Value::as_u64),
+                        };
+                        let settlement = match bound_instance(registry, &run_id) {
+                            Ok(instance) => crate::city_runtime::settle_run_outcome(home, &instance, &run_id, outcome, &reason, &reported),
+                            Err(code) => Err(code),
+                        };
+                        // 判定行：verified=host:passed 表示宿主核验通过（并已落库），
+                        // host:failed 表示核验失败——不写结局。claimed_result 是对**上报**
+                        // 胜负的规则判定，不是宿主复算出的事实。
+                        let (settlement_label, verified_label, code_label) = match &settlement {
+                            Ok(true) => ("recorded".to_owned(), "host:passed".to_owned(), "ok".to_owned()),
+                            Ok(false) => ("duplicate".to_owned(), "host:passed".to_owned(), "ok".to_owned()),
+                            Err(code) => ("rejected".to_owned(), "host:failed".to_owned(), (*code).to_owned()),
+                        };
                         agent_vitals_runtime::logging::log_info("city_run", &format!(
-                            "decision run={run_id} result={result} outcome={outcome} reason={reason} recorded={}",
-                            match recorded { Ok(true) => "yes", Ok(false) => "duplicate", Err(code) => code }));
+                            "decision run={run_id} claimed_result={claimed_result} reported_outcome={outcome} reported_reason={reason} settlement={settlement_label} verified={verified_label} code={code_label}"));
                     }
                     if matches!(status, "finished" | "error") { registry.release(&run_id); }
                     Ok(json!({"ok":true}))
@@ -845,6 +865,124 @@ mod tests {
         assert_eq!(classify("failure", "flight_trial_failed"), Some("loss"));
         assert_eq!(classify("failure", "timeoutish"), Some("loss"));
         assert_eq!(classify("", "flight_trial_timeout"), None);
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    /// 读一条 Run 的终态行（outcome, result, reason）。
+    fn outcome_row(home: &Path, run_id: &str) -> Option<(String, String, String)> {
+        let db = database(home).unwrap();
+        rusqlite::OptionalExtension::optional(db.query_row("SELECT outcome,result,reason FROM city_game_run_outcomes WHERE run_id=?1", [run_id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)))).unwrap()
+    }
+
+    /// RUN-02 Closeout P0-3：宿主可信结算——上报身份必须与冻结记录一致，否则拒绝
+    /// 结算（不写结局）；一致才落库，且首个终态为准。
+    #[test]
+    fn settlement_requires_the_reported_identity_to_match_the_frozen_one() {
+        let home = temp_home("city-run-settle");
+        let build_id = write_build(&home, "community.runner-settle", "1.0.0");
+        let city = create_install_city(&home, "Runner Settle", "city-create");
+        let installation = install(&home, &build_id, &city, "settle");
+        let now = now_ms();
+        let activated = activate_run(&home, &city, &installation, "city-instance", now);
+        let run_id = activated.run()["runId"].as_str().unwrap().to_owned();
+        let frozen_build = activated.run()["buildId"].as_str().unwrap().to_owned();
+        let frozen_digest = activated.run()["contentDigest"].as_str().unwrap().to_owned();
+        let frozen_city = activated.run()["cityId"].as_str().unwrap().to_owned();
+        let frozen_revision = activated.run()["cityRevision"].as_u64().unwrap();
+        let registry = CityRunRegistry::default();
+        registry.insert(run_id.clone(), activated, empty_world(), now);
+        // 冻结的内容摘要确实落在 Run 行里——宿主冻结值，不是客户端上报值。
+        let frozen_in_db: String = database(&home).unwrap().query_row(
+            "SELECT content_digest FROM city_game_runs WHERE run_id=?1", [&run_id], |row| row.get(0)).unwrap();
+        assert_eq!(frozen_in_db, frozen_digest);
+        // 伪造内容摘要 → 拒绝结算，不写结局。
+        let forged_digest = crate::city_runtime::ReportedRunIdentity {
+            content_digest: Some("sha256:forged".to_owned()), ..Default::default()
+        };
+        assert_eq!(crate::city_runtime::settle_run_outcome(&home, "city-instance", &run_id,
+            "success", "flight_trial_complete", &forged_digest), Err("game_run_mismatch"));
+        assert_eq!(outcome_row(&home, &run_id), None);
+        // 伪造构建身份 → 同样拒绝。
+        let forged_build = crate::city_runtime::ReportedRunIdentity {
+            build_id: Some("forged-build".to_owned()), ..Default::default()
+        };
+        assert_eq!(crate::city_runtime::settle_run_outcome(&home, "city-instance", &run_id,
+            "success", "flight_trial_complete", &forged_build), Err("game_run_mismatch"));
+        assert_eq!(outcome_row(&home, &run_id), None);
+        // 别的 City 实例 → 不认这次结算。
+        assert_eq!(crate::city_runtime::settle_run_outcome(&home, "other-instance", &run_id,
+            "success", "flight_trial_complete", &crate::city_runtime::ReportedRunIdentity::default()), Err("game_run_mismatch"));
+        assert_eq!(outcome_row(&home, &run_id), None);
+        // 上报身份与冻结记录一致 → 结算成立。
+        let honest = crate::city_runtime::ReportedRunIdentity {
+            build_id: Some(frozen_build), content_digest: Some(frozen_digest),
+            city_id: Some(frozen_city), city_revision: Some(frozen_revision),
+        };
+        assert_eq!(crate::city_runtime::settle_run_outcome(&home, "city-instance", &run_id,
+            "success", "flight_trial_complete", &honest), Ok(true));
+        assert_eq!(outcome_row(&home, &run_id), Some(("success".into(), "win".into(), "flight_trial_complete".into())));
+        // 重复结算不覆盖首个终态。
+        assert_eq!(crate::city_runtime::settle_run_outcome(&home, "city-instance", &run_id,
+            "failure", "flight_trial_timeout", &honest), Ok(false));
+        assert_eq!(outcome_row(&home, &run_id).unwrap().1, "win");
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    /// 授权撤销（安装停用）→ 不接受胜利；宿主记的终态是 revoked，不是 win/loss。
+    #[test]
+    fn revoked_authorization_is_never_settled_as_a_win() {
+        let home = temp_home("city-run-revoked");
+        let build_id = write_build(&home, "community.runner-revoked", "1.0.0");
+        let city = create_install_city(&home, "Runner Revoked", "city-create");
+        let city_id = city["cityId"].as_str().unwrap().to_owned();
+        let installation = install(&home, &build_id, &city, "revoked");
+        let now = now_ms();
+        let activated = activate_run(&home, &city, &installation, "city-instance", now);
+        let run_id = activated.run()["runId"].as_str().unwrap().to_owned();
+        let frozen_digest = activated.run()["contentDigest"].as_str().unwrap().to_owned();
+        let registry = CityRunRegistry::default();
+        registry.insert(run_id.clone(), activated, empty_world(), now);
+        let label = format!("city-run-{run_id}");
+        let honest = crate::city_runtime::ReportedRunIdentity { content_digest: Some(frozen_digest), ..Default::default() };
+        // 停用安装 = 撤销授权。
+        let deactivation = json!({"installationId":installation["installationId"],"cityId":city_id,"buildId":build_id,
+            "action":"disable","expectedUpdatedAtMs":crate::city_game_install::list(&home, &json!({"cityId":city_id})).unwrap()["installations"][0]["updatedAtMs"],
+            "operationId":"disable-settle"});
+        let disabled = crate::creator_projects::dispatch_as(&home, "local-profile-v1", "studio-test",
+            "creator.code.install.deactivate", &deactivation).unwrap();
+        assert_eq!(disabled["status"], "disabled");
+        // 宿主发现撤销 → 终态记 revoked（不是 win/loss）。
+        let status = handle_run_request(&registry, &home, &label, &status_request(&run_id)).unwrap();
+        assert_eq!(status["result"]["status"], "stopped");
+        assert_eq!(outcome_row(&home, &run_id), Some(("revoked".into(), "revoked".into(), "authorization_revoked".into())));
+        // 撤销之后交出的胜负不被接受：首个终态仍是 revoked。
+        assert_eq!(crate::city_runtime::settle_run_outcome(&home, "city-instance", &run_id,
+            "success", "flight_trial_complete", &honest), Err("game_run_cancelled"));
+        assert_eq!(outcome_row(&home, &run_id).unwrap().1, "revoked");
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    /// 用户取消（宿主终止）→ 终态记 cancelled，不是 win/loss；Runner 随后交出的
+    /// 胜负不被接受，首个终态为准。
+    #[test]
+    fn user_cancelled_run_is_never_settled_as_a_win() {
+        let home = temp_home("city-run-cancel");
+        let build_id = write_build(&home, "community.runner-cancel", "1.0.0");
+        let city = create_install_city(&home, "Runner Cancel", "city-create");
+        let installation = install(&home, &build_id, &city, "cancel");
+        let now = now_ms();
+        let activated = activate_run(&home, &city, &installation, "city-instance", now);
+        let run_id = activated.run()["runId"].as_str().unwrap().to_owned();
+        let frozen_digest = activated.run()["contentDigest"].as_str().unwrap().to_owned();
+        let honest = crate::city_runtime::ReportedRunIdentity { content_digest: Some(frozen_digest), ..Default::default() };
+        // 用户取消 → 宿主落 cancelled 终态。
+        crate::city_runtime::stop_run(&home, "city-instance", &json!({"runId":run_id})).unwrap();
+        assert_eq!(outcome_row(&home, &run_id), Some(("cancelled".into(), "cancelled".into(), "host_stopped".into())));
+        // Runner 随后交出的胜负不被接受（取消不是 win/loss）。
+        assert_eq!(crate::city_runtime::settle_run_outcome(&home, "city-instance", &run_id,
+            "success", "flight_trial_complete", &honest), Err("game_run_cancelled"));
+        assert_eq!(outcome_row(&home, &run_id), Some(("cancelled".into(), "cancelled".into(), "host_stopped".into())));
         std::fs::remove_dir_all(home).ok();
     }
 
