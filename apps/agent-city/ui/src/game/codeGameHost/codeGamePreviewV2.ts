@@ -13,6 +13,7 @@ import { createThreeCodeGameRender } from "./threeRenderPort";
 import { publish } from "../../host";
 import type { CityEngine } from "../../engine/CityEngine";
 import type { CityActivityCoordinator } from "../activity/CityActivityCoordinator";
+import type { SolidInput } from "../../engine/surface/collisionIndex";
 import { cancelCityStory, listCityStory, readCityTime, scheduleCityStory, startCityGameRun, stopCityGameRun } from "./cityRuntimeCalls";
 
 export type CodeGamePreviewStartV2 = Readonly<{
@@ -26,6 +27,11 @@ export type CodeGamePreviewStartV2 = Readonly<{
   cityRevision?: number;
   assetBaseUrl?: string;
   assetBytes?: Readonly<Record<string, Uint8Array>>;
+  /**
+   * Overlay 显式 collider（索引空间）。Preview 与正式 Run 用**同一份**物理编译路径，
+   * 因此 Overlay 实体在预览里同样可撞（RUN-02 Closeout P1-9）。
+   */
+  physicsSolids?: readonly SolidInput[];
   nowMs?: () => number;
   dialogue?: DialogueAPIV1;
   onStop: (event: Readonly<{ reason: string; telemetry: CodeGameTelemetryV2 }>) => void;
@@ -141,6 +147,10 @@ export async function startCodeGamePreviewV2(input: CodeGamePreviewStartV2): Pro
         ...(input.dialogue ? { dialogue: input.dialogue } : {}),
         scenePort: input.engine.gameScenePort,
         coordinator: input.coordinator,
+        // Preview 复用**正式 Run 的物理编译路径**（同一份 `compileRunPhysics`、同一份
+        // 冻结世界），不再自带一套碰撞系统；Preview 的验收标准与正式 Run 不同：
+        // 它的结束结论必须带降级标记，绝不可当成可信通关（RUN-02 Closeout P1-9）。
+        frozenPhysics: { solids: input.physicsSolids ?? [] },
         createRender: (lease) => createThreeCodeGameRender(lease, {
           assets: input.manifest.assets,
           assetBaseUrl: input.assetBaseUrl ?? new URL(".", location.href).href,

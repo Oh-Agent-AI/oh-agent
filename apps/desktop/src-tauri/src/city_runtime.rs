@@ -655,7 +655,14 @@ pub(crate) fn stop_run(home: &Path, city_instance: &str, payload: &Value) -> Res
 pub(crate) fn classify_run_result(outcome: &str, reason: &str) -> Option<&'static str> {
     let normalized = format!("_{}_", reason.to_ascii_lowercase().replace(['.', '-'], "_"));
     let timeout = ["_timeout_", "_timed_out_", "_time_up_", "_out_of_time_"].iter().any(|token| normalized.contains(token));
+    // 降级 / 未验证 / 预览的成功**不是**可信通关：Preview 壳（flight_preview_shell）、
+    // 碰撞面缺失的「未验证」完成（flight_trial_complete_unverified）与显式降级
+    // （degraded）都不得落成 win（RUN-02 Closeout P1-9）。
+    let degraded = ["_unverified_", "_degraded_", "_preview_", "_preview_shell_"]
+        .iter()
+        .any(|token| normalized.contains(token));
     match outcome {
+        "success" if degraded => Some("unverified"),
         "success" => Some("win"),
         "failure" if timeout => Some("timeout"),
         "failure" => Some("loss"),
