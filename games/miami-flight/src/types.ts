@@ -11,3 +11,6 @@ export type FlightInputState = {
 export const EMPTY_INPUT: FlightInputState = {
   throttleUp: false, throttleDown: false, turnLeft: false, turnRight: false, pitchUp: false, pitchDown: false,
 };
+
+/** 三维向量（内核、世界面与实体变换共用的不可变三元组）。 */
+export type FlightVec3 = readonly [number, number, number];

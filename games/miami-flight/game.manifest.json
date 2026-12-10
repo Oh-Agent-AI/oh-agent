@@ -35,7 +35,8 @@
     "world.read",
     "entities.write.owned",
     "input.read",
-    "ui.hud"
+    "ui.hud",
+    "terrain.sample"
   ],
   "entries": [
     {

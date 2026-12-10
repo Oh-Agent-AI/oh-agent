@@ -2,11 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { compileWorldFixtureV1 } from "@oh-agent/city-sdk/testing";
 import { CodeGameHostV2, createSnapshotWorldAPIV2 } from "@oh-agent/city-game-sdk/host";
 import { createGameAccessV1, validateCodeGameManifestV2 } from "@oh-agent/city-game-sdk/protocol";
 import { createFlightTrial } from "../src/trial.ts";
+import { flightAnchorsInKernelUnits } from "../src/units.ts";
 import type { FlightInputState } from "../src/types.ts";
 
 const DT = 1 / 60;
@@ -64,7 +65,9 @@ function keys(input: FlightInputState): Record<string, boolean> {
 
 test("the sealed artifact exposes flightRun and completes a real fixed-step game", async () => {
   const sealed = sealedBuild();
-  const module = await import(pathToFileURL(new URL("game.js", sealed.dir).pathname).href) as {
+  // fileURLToPath first: a Windows URL pathname already carries the drive
+  // letter ("/C:/…"), and pathToFileURL would prepend a second one.
+  const module = await import(pathToFileURL(fileURLToPath(new URL("game.js", sealed.dir))).href) as {
     flightRun?: unknown;
     default?: unknown;
   };
@@ -92,7 +95,9 @@ test("the sealed artifact exposes flightRun and completes a real fixed-step game
   await host.start();
   assert.equal(host.status, "running");
   assert.equal(host.telemetry().counters.spawns, 9);
-  const anchors = world.anchors({ limit: 64 }).items.map(anchor => ({ position: anchor.position }));
+  // The entry converts the world API's metre anchors into kernel units; the
+  // pilot has to fly the very same course.
+  const anchors = flightAnchorsInKernelUnits(world.anchors({ limit: 64 }).items.map(anchor => ({ position: anchor.position })));
   const trial = createFlightTrial({ cityId: world.header().cityId, seed: world.header().seed, anchors });
   let steps = 0;
   while (host.status === "running" && steps < 20_000) {

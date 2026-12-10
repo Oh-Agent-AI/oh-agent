@@ -9,16 +9,22 @@
  * formal-entry slice needs a course that is guaranteed to exist and is cheap to
  * reproduce in tests. A later slice can replace `buildTrialCourse` with the
  * obstacle-aware `generateRaceCourse` without touching the step/HUD contract.
- * Ground hits (y ≤ planeRadius·0.5) fail the run; countdown/timeout use wall time.
+ *
+ * The run itself is no longer blind to the world: the caller injects a terrain
+ * probe (the ground floor follows the sampled terrain instead of a constant)
+ * and a collision probe (the host's frozen solid set, swept once per fixed
+ * step). Ground hits fail the run, a building hit fails it too, and a sweep
+ * that cannot decide fails closed — `unresolved` is never read as "no
+ * obstacle". Countdown/timeout use wall time.
  */
 import type { FlightParams, FlightSimState } from "./FlightSimulation";
 import { flightParamsFor, initialSimState, stepFlight } from "./FlightSimulation";
 import type { CourseRing, RaceCourse } from "./RaceCourse";
 import { RaceMission } from "./RaceMission";
 import type { RaceMissionSnapshot, RaceStatus, RaceStepEvent } from "./RaceMission";
-import type { FlightInputState } from "./types";
-
-export type FlightVec3 = readonly [number, number, number];
+import { flightPitchAngle } from "./attitude";
+import type { FlightCollisionProbe } from "./collision";
+import type { FlightInputState, FlightVec3 } from "./types";
 
 export type FlightTrialAnchor = Readonly<{ position: FlightVec3 }>;
 
@@ -32,6 +38,24 @@ export type FlightTrialOptions = Readonly<{
   timeLimitMs?: number;
   /** Test seam; production derives the params from the City size. */
   params?: FlightParams;
+  /**
+   * Building collision probe, in the kernel's layout units. Absent means the
+   * host injected no collision surface at all — which is reported, never
+   * silently read as "no obstacles".
+   */
+  collision?: FlightCollisionProbe;
+  /**
+   * Terrain height at a kernel position, in the kernel's layout units.
+   * null means the host cannot sample the terrain there.
+   */
+  terrainHeight?: (x: number, z: number) => number | null;
+  /**
+   * Fail the run when the collision surface is missing instead of running it
+   * as an explicitly unverified flight. Off by default: the Runner does not
+   * inject a surface yet, and a run that cannot be verified must not be
+   * reported as a clean success.
+   */
+  requireCollisionSurface?: boolean;
 }>;
 
 export type FlightTrialSnapshot = Readonly<{
@@ -48,6 +72,10 @@ export type FlightTrialSnapshot = Readonly<{
   countdownMs: number;
   position: FlightVec3;
   heading: number;
+  /** "available" once a collision surface answered a sweep. */
+  collisionSurface: "available" | "unavailable";
+  /** "terrain" when the ground floor follows the sampled terrain. */
+  groundSurface: "terrain" | "flat";
 }>;
 
 export type FlightTrialStep = Readonly<{
@@ -66,6 +94,20 @@ export type FlightTrial = Readonly<{
 }>;
 
 const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
+
+/**
+ * The aircraft stops at the certified collision-free prefix of a step: the
+ * position is interpolated along the flown segment, the attitude is kept.
+ */
+const stopAt = (from: FlightSimState, to: FlightSimState, safeFraction: number): FlightSimState => {
+  const t = clamp(safeFraction, 0, 1);
+  return {
+    ...to,
+    x: from.x + (to.x - from.x) * t,
+    y: from.y + (to.y - from.y) * t,
+    z: from.z + (to.z - from.z) * t,
+  };
+};
 
 function centreOf(anchors: readonly FlightTrialAnchor[]): FlightVec3 {
   if (anchors.length === 0) return [0, 0, 0];
@@ -95,12 +137,22 @@ export function buildTrialCourse(options: FlightTrialOptions): { course: RaceCou
   const diagonal = Math.max(200, radius * 2.4);
   const params = options.params ?? flightParamsFor(diagonal);
   const altitude = centre[1] + Math.max(24, radius * 0.35);
+  // The course has to clear the terrain it flies over: a gate below the ground
+  // would start the aircraft inside the hill it is meant to race above.
+  const clearance = params.planeRadius * 2 + 8;
+  const terrainAt = (x: number, z: number): number | null => {
+    if (!options.terrainHeight) return null;
+    const sampled = options.terrainHeight(x, z);
+    return sampled !== null && Number.isFinite(sampled) ? Math.max(0, sampled) : null;
+  };
   const rings: CourseRing[] = [];
   for (let index = 0; index < gateCount; index += 1) {
     const angle = (Math.PI * 2 * index) / gateCount;
     const x = centre[0] + Math.cos(angle) * radius;
     const z = centre[2] + Math.sin(angle) * radius;
-    const y = altitude + Math.sin(angle * 2) * Math.min(12, radius * 0.18);
+    const baseY = altitude + Math.sin(angle * 2) * Math.min(12, radius * 0.18);
+    const terrainY = terrainAt(x, z);
+    const y = terrainY === null ? baseY : Math.max(baseY, terrainY + clearance);
     // Hole normal points along the loop tangent: (-sin, 0, cos).
     rings.push({ x, y, z, nx: -Math.sin(angle), ny: 0, nz: Math.cos(angle), radius: 12 });
   }
@@ -152,6 +204,8 @@ export function createFlightTrial(options: FlightTrialOptions): FlightTrial {
       countdownMs: Math.round(missionState.countdownRemainingMs),
       position: [state.x, state.y, state.z],
       heading: state.heading,
+      collisionSurface,
+      groundSurface: options.terrainHeight ? "terrain" : "flat",
     };
   };
 
@@ -162,9 +216,17 @@ export function createFlightTrial(options: FlightTrialOptions): FlightTrial {
     reason = nextReason;
   };
 
-  // Ground floor for the formal trial slice (no full terrain world). Matches
-  // FlightCollision's water/terrain floor of max(0, terrain) plus planeRadius*0.5.
-  const groundHitY = params.planeRadius * 0.5;
+  // Ground floor: the sampled terrain (kernel units) plus the aircraft's
+  // safety radius. Without a terrain probe it falls back to the flat floor
+  // max(0, 0) + planeRadius*0.5 the first formal slice used.
+  const groundHeightAt = (x: number, z: number): number => {
+    if (!options.terrainHeight) return 0;
+    const sampled = options.terrainHeight(x, z);
+    return sampled !== null && Number.isFinite(sampled) ? Math.max(0, sampled) : 0;
+  };
+  // A collision surface that never answered leaves the run unverified: it must
+  // not be reported as a clean success.
+  let collisionSurface: "available" | "unavailable" = "unavailable";
 
   const step = (input: FlightInputState, dtSeconds: number, wallDtSeconds?: number): FlightTrialStep => {
     if (settled) return { outcome, reason, events: [] };
@@ -184,23 +246,55 @@ export function createFlightTrial(options: FlightTrialOptions): FlightTrial {
       return { outcome: null, reason: "", events };
     }
     if (missionState.status !== "racing") {
-      if (missionState.status === "finished") settle("success", "flight_trial_complete");
-      else if (missionState.status === "failed") settle("failure", "flight_trial_failed");
+      if (missionState.status === "finished") {
+        settle("success", collisionSurface === "unavailable" ? "flight_trial_complete_unverified" : "flight_trial_complete");
+      } else if (missionState.status === "failed") settle("failure", "flight_trial_failed");
       return { outcome, reason, events: [] };
     }
     const previous = state;
     state = stepFlight(state, input, dt, params);
-    if (state.y <= groundHitY) {
+    if (state.y <= groundHeightAt(state.x, state.z) + params.planeRadius * 0.5) {
       const events = mission.failCrash();
       settle("failure", "flight_trial_ground_crash");
       return { outcome, reason, events };
+    }
+    // Building collision: the host's frozen solid set, swept along this step.
+    if (options.collision) {
+      const hit = options.collision({
+        from: [previous.x, previous.y, previous.z],
+        to: [state.x, state.y, state.z],
+        heading: previous.heading,
+        pitch: flightPitchAngle(previous),
+        roll: previous.bank,
+        halfLength: params.planeRadius,
+        halfWidth: params.planeRadius,
+        halfHeight: params.planeRadius,
+      });
+      if (hit.kind === "contact" || hit.kind === "unresolved") {
+        // Stop at the certified collision-free prefix: the aircraft must not
+        // pass through the wall it just touched.
+        state = stopAt(previous, state, hit.safeFraction);
+        settle("failure", hit.kind === "contact" ? "flight_trial_building_crash" : "flight_trial_collision_unresolved");
+        return { outcome, reason, events: mission.failCrash() };
+      }
+      if (hit.kind === "unavailable") {
+        collisionSurface = "unavailable";
+        if (options.requireCollisionSurface) {
+          settle("failure", "flight_trial_collision_surface_unavailable");
+          return { outcome, reason, events: mission.failCrash() };
+        }
+      } else {
+        collisionSurface = "available";
+      }
     }
     const events = mission.step(
       { x: previous.x, y: previous.y, z: previous.z },
       { x: state.x, y: state.y, z: state.z },
       wallDt * 1000,
     );
-    if (events.some(event => event.type === "finished")) settle("success", "flight_trial_complete");
+    if (events.some(event => event.type === "finished")) {
+      settle("success", collisionSurface === "unavailable" ? "flight_trial_complete_unverified" : "flight_trial_complete");
+    }
     else if (events.some(event => event.type === "failed")) {
       const timedOut = mission.snapshot().remainingMs <= 0;
       settle("failure", timedOut ? "flight_trial_timeout" : "flight_trial_failed");
@@ -232,6 +326,8 @@ export function flightHud(trial: FlightTrial): Record<string, unknown> {
     targetGate: snapshot.targetGate + 1,
     remainingSeconds: Math.ceil(snapshot.remainingMs / 1000),
     countdownSeconds: Math.ceil(snapshot.countdownMs / 1000),
+    collisionSurface: snapshot.collisionSurface,
+    groundSurface: snapshot.groundSurface,
     hint: snapshot.status === "countdown"
       ? "countdown"
       : snapshot.status === "finished"

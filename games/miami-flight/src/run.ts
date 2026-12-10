@@ -7,16 +7,22 @@
  * every fixed tick. The host's render port follows the first spawned entity,
  * so the plane is what the player sees; gates are plain `model/glb` entities.
  *
- * The slice is honest about its limits: there is no building-obstacle collision or
- * cinematic camera yet, and the gate art is a placeholder torus. Ground hits fail
- * the run; mission countdown/timeout advance on wall clock. A later slice can swap
- * `buildTrialCourse` for the obstacle-aware course generator without changing this
- * entry's lifecycle contract.
+ * The slice is honest about its limits: the gate art is a placeholder torus and
+ * there is no cinematic camera yet. The world itself is real: the ground floor
+ * follows the sampled terrain and every fixed step is swept against the host's
+ * frozen solid set, so a building hit fails the run and an undecidable sweep
+ * fails closed. Ground hits fail the run too; mission countdown/timeout advance
+ * on wall clock. A later slice can swap `buildTrialCourse` for the
+ * obstacle-aware course generator without changing this entry's lifecycle
+ * contract.
  */
 import { defineGameV2 } from "@oh-agent/city-game-sdk";
 import type { FlightInputState } from "./types";
 import { createFlightTrial, flightHud } from "./trial";
 import { createMissionClock } from "./missionClock";
+import { flightEntityRotation } from "./attitude";
+import { createPhysicsProbe, readPhysicsSurface } from "./collision";
+import { createTerrainProbe, flightAnchorsInKernelUnits } from "./units";
 
 const down = (actions: Readonly<Record<string, number | boolean>>, key: string): boolean => actions[key] === true;
 
@@ -43,14 +49,27 @@ export const flightRun = defineGameV2({
     const trial = createFlightTrial({
       cityId: header.cityId,
       seed: header.seed,
-      anchors: anchors.map(anchor => ({ position: anchor.position })),
+      // The world API speaks metres, the kernel speaks City layout units: the
+      // conversion happens once, at this boundary.
+      anchors: flightAnchorsInKernelUnits(anchors.map(anchor => ({ position: anchor.position }))),
+      // Real terrain: the ground floor follows the sampled height. The probe
+      // answers null when the host cannot sample the terrain.
+      terrainHeight: createTerrainProbe(context.world),
+      // Real buildings: the host's frozen solid set, swept every fixed step.
+      // A missing surface stays visible instead of reading as "no obstacles".
+      collision: createPhysicsProbe(readPhysicsSurface(context)),
+      // The Runner injects no collision surface yet, so a flight that could
+      // not be checked for buildings is reported as unverified rather than as a
+      // clean success. Flip this to true once the host injects the surface:
+      // a missing surface then fails the run outright.
+      requireCollisionSurface: false,
     });
 
     // Spawn the plane first: the render port's chase camera focuses the first
     // owned entity, and focusing gate 0 would leave the plane off-screen.
     const plane = context.entities.spawn("plane", {
       position: [trial.state.x, trial.state.y, trial.state.z],
-      rotation: [0, -trial.state.heading, 0],
+      rotation: flightEntityRotation(trial.state),
       scale: [1.4, 1.4, 1.4],
     });
     const entities: string[] = [plane];
@@ -75,7 +94,7 @@ export const flightRun = defineGameV2({
       const state = trial.state;
       context.entities.update(plane, {
         position: [state.x, state.y, state.z],
-        rotation: [0, -state.heading, 0],
+        rotation: flightEntityRotation(state),
       });
       context.ui.setHud(flightHud(trial));
       if (result.outcome) {

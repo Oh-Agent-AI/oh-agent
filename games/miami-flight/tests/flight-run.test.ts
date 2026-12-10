@@ -6,6 +6,7 @@ import { CodeGameHostV2, createSnapshotWorldAPIV2 } from "@oh-agent/city-game-sd
 import { createGameAccessV1, validateCodeGameManifestV2 } from "@oh-agent/city-game-sdk/protocol";
 import { flightInputFrom, flightRun } from "../src/index.ts";
 import { createFlightTrial } from "../src/trial.ts";
+import { flightAnchorsInKernelUnits } from "../src/units.ts";
 import type { FlightInputState } from "../src/types.ts";
 import { createMissionClock } from "../src/missionClock.ts";
 
@@ -97,7 +98,9 @@ test("the formal flight-run entry spawns the plane and gates on the V2 host and 
   assert.equal(host.telemetry().counters.spawns, 9);
   assert.equal((host.telemetry().hud as Record<string, unknown>).game, "miami.flight");
 
-  const anchors = world.anchors({ limit: 64 }).items.map(anchor => ({ position: anchor.position }));
+  // The entry converts the world API's metre anchors into kernel units; the
+  // pilot has to fly the very same course.
+  const anchors = flightAnchorsInKernelUnits(world.anchors({ limit: 64 }).items.map(anchor => ({ position: anchor.position })));
   const trial = createFlightTrial({ cityId: world.header().cityId, seed: world.header().seed, anchors });
   let steps = 0;
   while (host.status === "running" && steps < 20_000) {

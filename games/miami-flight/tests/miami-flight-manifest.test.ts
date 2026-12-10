@@ -15,10 +15,14 @@ test("manifest V2: flight package declares both the preview shell and the formal
   assert.ok(manifest.entries.some((entry: { id: string; export: string }) => entry.id === "flight-preview"));
   assert.ok(manifest.entries.some((entry: { id: string; export: string }) => entry.id === "flight-run" && entry.export === "flightRun"));
   assert.ok(manifest.permissions.includes("entities.write.owned"), "the run spawns its plane and gates as owned entities");
+  // RUN-02 W-B：Runner 提供以米入、以米出的地形采样器，正式入口据此申请 terrain.sample
+  // （Rust 支持集已放行，世界快照声明 terrain.heightfield 能力，SDK 按该能力判定）。
+  assert.ok(manifest.permissions.includes("terrain.sample"), "the formal entry samples the real terrain");
   // F13（RUN-01 Linux 真机验收）：正式 Runner 尚未注入 storage 端口，两个入口都不
   // 读写档案；声明一个宿主不提供的权限只会让正式启动在确认框前被拒。档案持久化
   // 接线（README 剩余接线项 1）落地时再随实际调用一起加回。
   assert.ok(!manifest.permissions.includes("storage.game"), "do not request storage.game until the host wires it");
+  assert.ok(!manifest.permissions.includes("audio.play.assets"), "do not request audio.play.assets until the host wires an audio port");
   assert.equal(manifest.limits.maxEntities, 16);
 });
 
