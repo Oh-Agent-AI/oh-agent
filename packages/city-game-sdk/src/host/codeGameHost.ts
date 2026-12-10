@@ -1,5 +1,8 @@
 import type {
   AudioAPIV1,
+  CameraAPIV1,
+  CameraFollowOptionsV1,
+  CameraLookAtTargetV1,
   CitySnapshotV1,
   EntityAPIV1,
   EntityPatchV1,
@@ -11,15 +14,18 @@ import type {
   GameEventTypeV1,
   GameOutcomeV1,
   InputAPIV1,
+  PhysicsAPIV1,
   RouteV1,
   UiAPIV1,
   UnsubscribeV1,
+  Vec3V1,
   WorldAnchorV1,
   WorldAPIV1,
   WorldBoundsV1,
   WorldObjectV1,
 } from "../api/types";
 import { isGameDefinitionV1, type GameDefinitionV1 } from "../api/defineGame";
+import { DEFAULT_SEMANTIC_ACTION_MAP_V1 } from "../api/actions";
 import type { GameDiagnosticV1 } from "../protocol/diagnostics";
 import { GameSdkError, asGameSdkError } from "../protocol/errors";
 import type { GamePermissionV1 } from "../protocol/permissions";
@@ -29,13 +35,18 @@ import {
   type CodeGameManifestV1,
 } from "../protocol/manifest";
 import { EntityStoreV1 } from "./entities";
+import { SemanticActionTrackerV1 } from "./inputActions";
 import { cloneJson, isPlainRecord, readBounds } from "./json";
 import { SeededRandomV1, normalizeSeed } from "./random";
+import { createMetersPhysicsApi, createUnavailablePhysicsApi } from "../surface/metersAdapter";
 import type {
+  CameraPortV1,
   CodeGameHostOptionsV1,
   CodeGameHostStatusV1,
   GameTelemetryV1,
+  PhysicsProviderV1,
   RenderPortV1,
+  RunClockV1,
   WorldSourceV1,
 } from "./types";
 
@@ -48,6 +59,18 @@ const isEventType = (value: unknown): value is GameEventTypeV1 =>
 const OBJECT_QUERY_LIMIT = 64;
 const MAX_INPUT_KEYS = 32;
 const MAX_AUDIO_KEYS = 16;
+
+/**
+ * The V1 game context plus the optional metre-space physics surface and the
+ * optional controlled camera surface.
+ * `GameContextV1` itself stays unchanged: both are V2-era surfaces, but the
+ * V1 host already owns the frozen solid set and the camera port, so it can
+ * offer them to the trusted preview path.
+ */
+export type CodeGameHostContextV1 = GameContextV1 & {
+  readonly physics?: PhysicsAPIV1;
+  readonly camera?: CameraAPIV1;
+};
 
 /**
  * One host owns exactly one run. The public game context is a facade over a
@@ -80,7 +103,12 @@ export class CodeGameHostV1 {
   private readonly assets: ReadonlyMap<string, CodeGameAssetV1>;
   private readonly entities: EntityStoreV1;
   private readonly rng: SeededRandomV1;
-  private readonly context: GameContextV1;
+  private readonly physicsApi: PhysicsAPIV1 | undefined;
+  private readonly cameraPort: CameraPortV1 | null;
+  private readonly cameraApi: CameraAPIV1 | undefined;
+  private readonly runClock: RunClockV1 | null;
+  private readonly actionTracker: SemanticActionTrackerV1;
+  private readonly context: CodeGameHostContextV1;
 
   private readonly fixedHandlers: Array<(dtSeconds: number) => void> = [];
   private readonly disposers: Array<() => void> = [];
@@ -103,6 +131,11 @@ export class CodeGameHostV1 {
 
   private statusValue: CodeGameHostStatusV1 = "created";
   private tickCount = 0;
+  /** Wall reading at run start; the run clock is measured against it when the
+   * host injected no dedicated run clock. */
+  private runStartedAtMs: number | null = null;
+  /** Last reported run-clock value; the clock never goes backwards. */
+  private lastActiveRunMs = 0;
   private outcomeValue: GameOutcomeV1 | null = null;
   private reasonValue: string | null = null;
   private hudValue: Readonly<Record<string, unknown>> | null = null;
@@ -128,6 +161,14 @@ export class CodeGameHostV1 {
     this.assets = new Map(this.manifest.assets.map((asset) => [asset.id, asset]));
     this.entities = new EntityStoreV1(this.manifest.limits.maxEntities);
     this.rng = new SeededRandomV1(this.seed);
+    this.physicsApi = options.physics ? this.createPhysicsApi(options.physics) : undefined;
+    this.cameraPort = options.camera ?? null;
+    this.cameraApi = this.cameraPort ? this.createCameraApi(this.cameraPort) : undefined;
+    this.runClock = options.runClock ?? null;
+    this.actionTracker = new SemanticActionTrackerV1(
+      options.actionMap ?? DEFAULT_SEMANTIC_ACTION_MAP_V1,
+      () => this.inputValue,
+    );
     this.context = this.createContext();
   }
 
@@ -139,8 +180,21 @@ export class CodeGameHostV1 {
     return this.tickCount;
   }
 
-  get api(): GameContextV1 {
+  get api(): CodeGameHostContextV1 {
     return this.context;
+  }
+
+  /** Metre-space physics surface over the host's frozen static solid set, or
+   * undefined when the host injected no physics provider at all. */
+  get physics(): PhysicsAPIV1 | undefined {
+    return this.physicsApi;
+  }
+
+  /** Controlled camera surface, or undefined when the host injected no
+   * camera port. The game must feature-detect it: an absent camera is not
+   * the same thing as a camera that does nothing. */
+  get camera(): CameraAPIV1 | undefined {
+    return this.cameraApi;
   }
 
   get entityCount(): number {
@@ -183,6 +237,7 @@ export class CodeGameHostV1 {
   start(): void {
     this.requireStatus("start", ["ready"]);
     this.statusValue = "running";
+    this.runStartedAtMs = this.now();
   }
 
   pause(): void {
@@ -201,6 +256,13 @@ export class CodeGameHostV1 {
     if (this.statusValue !== "running") return;
     this.tickCount += 1;
     this.counters.fixedUpdates += 1;
+    // Action edges first: they describe the interval since the previous fixed
+    // step, so the fixed update that follows already sees the new state.
+    try {
+      this.actionTracker.step();
+    } catch (error) {
+      throw this.fail(error);
+    }
     for (const handler of [...this.fixedHandlers]) {
       if (this.statusValue !== "running") break;
       try {
@@ -308,7 +370,74 @@ export class CodeGameHostV1 {
     }
   }
 
-  private createContext(): GameContextV1 {
+  /**
+   * Builds the public metre-space physics surface over the host's frozen
+   * solid set. The unit conversion lives in the surface adapter; this method
+   * only adds the permission gate, so every query re-checks `world.read`
+   * exactly like the other delegated capabilities (SPEC C-9).
+   */
+  private createPhysicsApi(provider: PhysicsProviderV1): PhysicsAPIV1 {
+    const source =
+      provider.status === "ready"
+        ? createMetersPhysicsApi(provider.index)
+        : createUnavailablePhysicsApi(provider.revision, provider.reason);
+    return Object.freeze({
+      sweep: (query: Parameters<PhysicsAPIV1["sweep"]>[0]) => {
+        this.require("world.read", "physics");
+        return source.sweep(query);
+      },
+      overlap: (query: Parameters<PhysicsAPIV1["overlap"]>[0]) => {
+        this.require("world.read", "physics");
+        return source.overlap(query);
+      },
+    });
+  }
+
+  /**
+   * Builds the public camera surface over the host-owned camera port. The
+   * host keeps the camera — the game only gets control rights — so every
+   * call re-checks the `camera.control` permission exactly like the other
+   * delegated capabilities (SPEC §5.6, D-5).
+   */
+  private createCameraApi(port: CameraPortV1): CameraAPIV1 {
+    return Object.freeze({
+      follow: (entityId: string, options?: CameraFollowOptionsV1) => {
+        this.require("camera.control", "camera");
+        const checked = validateCameraFollow(entityId, options);
+        port.follow(checked.entityId, checked.options);
+      },
+      release: () => {
+        this.require("camera.control", "camera");
+        port.release();
+      },
+      lookAt: (target: CameraLookAtTargetV1) => {
+        this.require("camera.control", "camera");
+        port.lookAt(validateCameraLookAt(target));
+      },
+    });
+  }
+
+  /**
+   * The monotonic run clock (RUN-02 W-F). The host owns it: an injected run
+   * clock is authoritative, otherwise the run clock is derived from the
+   * injected wall clock, run-relative and monotonic. It advances with the
+   * real wall interval — a slow frame advances it once, not once per fixed
+   * step — and it keeps advancing while the run is paused (D-4).
+   */
+  private activeRunMs(): number {
+    const raw = this.runClock !== null ? this.runClock.elapsedMs() : this.wallElapsedMs();
+    const value = typeof raw === "number" && Number.isFinite(raw) ? raw : 0;
+    if (value > this.lastActiveRunMs) this.lastActiveRunMs = value;
+    return this.lastActiveRunMs;
+  }
+
+  private wallElapsedMs(): number {
+    if (this.runStartedAtMs === null) return 0;
+    const elapsed = this.now() - this.runStartedAtMs;
+    return elapsed > 0 ? elapsed : 0;
+  }
+
+  private createContext(): CodeGameHostContextV1 {
     const world: WorldAPIV1 = Object.freeze({
       city: () => this.readCity(),
       listRoutes: () => this.readRoutes(),
@@ -337,6 +466,15 @@ export class CodeGameHostV1 {
         this.require("input.read");
         return this.inputValue;
       },
+      action: (name: string) => {
+        this.require("input.read");
+        return this.actionTracker.action(name);
+      },
+      onAction: (name: string, handler: (pressed: boolean, value: number) => void) => {
+        this.require("input.read");
+        if (this.disposed || this.disposing) return () => {};
+        return this.actionTracker.onAction(name, handler);
+      },
     });
 
     const ui: UiAPIV1 = Object.freeze({
@@ -352,6 +490,7 @@ export class CodeGameHostV1 {
     const clock = Object.freeze({
       fixedDtSeconds: this.fixedDtSeconds,
       nowMs: () => this.now(),
+      activeRunMs: () => this.activeRunMs(),
     });
 
     const random = Object.freeze({
@@ -371,6 +510,8 @@ export class CodeGameHostV1 {
       onFixedUpdate: (fn: (dtSeconds: number) => void) => this.addFixedHandler(fn),
       onDispose: (fn: () => void) => this.addDisposer(fn),
       finish: (outcome: GameOutcomeV1, reason?: string) => this.finish(outcome, reason),
+      ...(this.physicsApi ? { physics: this.physicsApi } : {}),
+      ...(this.cameraApi ? { camera: this.cameraApi } : {}),
     });
   }
 
@@ -421,7 +562,7 @@ export class CodeGameHostV1 {
     };
   }
 
-  private require(permission: GamePermissionV1): void {
+  private require(permission: GamePermissionV1, surface = "capability"): void {
     if (this.disposed) {
       throw new GameSdkError("game_runtime_fault", "The run is already disposed.");
     }
@@ -433,7 +574,7 @@ export class CodeGameHostV1 {
         "Declare the permission in game.manifest.json, rebuild, and re-run.",
       );
     }
-    this.authorizePermission?.(permission);
+    this.authorizePermission?.(permission, surface);
   }
 
   private readCity(): CitySnapshotV1 {
@@ -641,6 +782,19 @@ export class CodeGameHostV1 {
       this.runCleanup(final);
     }
 
+    // The camera goes back to the host before the entities it may follow
+    // are destroyed: a run never leaves the camera attached (SPEC I-5).
+    if (this.cameraPort !== null) {
+      try {
+        this.cameraPort.release();
+      } catch (error) {
+        this.counters.errors += 1;
+        this.diagnosticsList.push(
+          asGameSdkError(error, "game_runtime_fault").toDiagnostic(this.runId),
+        );
+      }
+    }
+
     for (const snapshot of this.entities.drain()) {
       try {
         this.render?.destroy(snapshot.id);
@@ -655,6 +809,7 @@ export class CodeGameHostV1 {
     this.fixedHandlers.length = 0;
     this.listeners.clear();
     this.audioState.clear();
+    this.actionTracker.clear();
     this.inputValue = Object.freeze({});
     this.disposing = false;
     this.disposed = true;
@@ -690,6 +845,90 @@ function validateRunId(value: string | undefined, seed: number): string {
     throw new GameSdkError("game_argument_invalid", "runId must be a non-empty string of at most 64 characters.");
   }
   return value;
+}
+
+const CAMERA_MODES: readonly CameraFollowOptionsV1["mode"][] = ["chase", "orbit", "first-person"];
+
+/** Validates a follow request: a run-owned entity plus a bounded option set.
+ * The host still owns the camera, so an out-of-range option is a game bug,
+ * not something to silently clamp. */
+function validateCameraFollow(
+  entityId: string,
+  options?: CameraFollowOptionsV1,
+): Readonly<{ entityId: string; options: CameraFollowOptionsV1 }> {
+  if (typeof entityId !== "string" || entityId.length === 0 || entityId.length > 64) {
+    throw new GameSdkError("game_argument_invalid", "follow() expects a run-owned entity id.");
+  }
+  if (options === undefined) {
+    return Object.freeze({ entityId, options: Object.freeze({}) });
+  }
+  if (!isPlainRecord(options)) {
+    throw new GameSdkError("game_argument_invalid", "follow() options must be an object.");
+  }
+  const mode = options.mode;
+  if (mode !== undefined && !CAMERA_MODES.includes(mode)) {
+    throw new GameSdkError("game_argument_invalid", 'follow() mode must be "chase", "orbit" or "first-person".');
+  }
+  const distanceMeters = options.distanceMeters;
+  if (distanceMeters !== undefined && !isBoundedNumber(distanceMeters, 0, 1_000)) {
+    throw new GameSdkError("game_argument_invalid", "follow() distanceMeters must be between 0 and 1000.");
+  }
+  const heightMeters = options.heightMeters;
+  if (heightMeters !== undefined && !isBoundedNumber(heightMeters, -1_000, 1_000)) {
+    throw new GameSdkError("game_argument_invalid", "follow() heightMeters must be between -1000 and 1000.");
+  }
+  const damping = options.damping;
+  if (damping !== undefined && !isBoundedNumber(damping, 0, 1)) {
+    throw new GameSdkError("game_argument_invalid", "follow() damping must be between 0 and 1.");
+  }
+  const collisionAvoidance = options.collisionAvoidance;
+  if (collisionAvoidance !== undefined && typeof collisionAvoidance !== "boolean") {
+    throw new GameSdkError("game_argument_invalid", "follow() collisionAvoidance must be a boolean.");
+  }
+  return Object.freeze({
+    entityId,
+    options: Object.freeze({
+      ...(mode !== undefined ? { mode } : {}),
+      ...(distanceMeters !== undefined ? { distanceMeters } : {}),
+      ...(heightMeters !== undefined ? { heightMeters } : {}),
+      ...(damping !== undefined ? { damping } : {}),
+      ...(collisionAvoidance !== undefined ? { collisionAvoidance } : {}),
+    }),
+  });
+}
+
+/** Validates a look-at request: an entity, an offset, or both. A look-at
+ * without any target is a game bug, not a no-op. */
+function validateCameraLookAt(target: CameraLookAtTargetV1): CameraLookAtTargetV1 {
+  if (!isPlainRecord(target)) {
+    throw new GameSdkError("game_argument_invalid", "lookAt() expects an object.");
+  }
+  const entityId = target.entityId;
+  if (entityId !== undefined && (typeof entityId !== "string" || entityId.length === 0 || entityId.length > 64)) {
+    throw new GameSdkError("game_argument_invalid", "lookAt() entityId must be a non-empty string of at most 64 characters.");
+  }
+  const offset = target.offset;
+  if (offset !== undefined) {
+    if (!Array.isArray(offset) || offset.length !== 3) {
+      throw new GameSdkError("game_argument_invalid", "lookAt() offset must be three numbers.");
+    }
+    for (const value of offset) {
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        throw new GameSdkError("game_argument_invalid", "lookAt() offset must be three finite numbers.");
+      }
+    }
+  }
+  if (entityId === undefined && offset === undefined) {
+    throw new GameSdkError("game_argument_invalid", "lookAt() needs an entity or an offset.");
+  }
+  return Object.freeze({
+    ...(entityId !== undefined ? { entityId } : {}),
+    ...(offset !== undefined ? { offset: Object.freeze([offset[0], offset[1], offset[2]] as Vec3V1) } : {}),
+  });
+}
+
+function isBoundedNumber(value: unknown, min: number, max: number): boolean {
+  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
 }
 
 function boundReason(value: string): string {

@@ -13,6 +13,10 @@ export const GAME_PERMISSIONS_V1 = [
   "input.read",
   "ui.hud",
   "audio.play.assets",
+  // RUN-02 W-D: the controlled camera surface. Like `ui.hud` it maps to no
+  // world capability — the host permission gate evaluates it directly,
+  // because it lets the game influence the host's own camera.
+  "camera.control",
 ] as const;
 export type GamePermissionV1 = (typeof GAME_PERMISSIONS_V1)[number];
 
@@ -57,6 +61,9 @@ export const GAME_PERMISSIONS_V2 = [
   "input.read",
   "ui.hud",
   "audio.play.assets",
+  // RUN-02 W-D: 受控相机面。与 ui.hud 同类——不映射世界能力，由宿主权限门
+  // 直接评估；它让游戏影响宿主自己的相机，所以审批清单必须显式列出。
+  "camera.control",
   "ui.dialogue",
   "storage.game",
   "story.schedule",

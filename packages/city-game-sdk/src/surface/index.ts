@@ -7,6 +7,7 @@
  * remaining wiring in the driving game package's README). */
 export * from "./cameraClearance";
 export * from "./collisionIndex";
+export * from "./metersAdapter";
 export * from "./staticSolidContracts";
 export * from "./SurfaceIndex";
 export * from "./surfaceRegions";

@@ -15,7 +15,7 @@ import type {
   WorldCapabilityV2,
   WorldQueryV1,
 } from "@oh-agent/city-sdk/contracts";
-import type { GameContextV1, GameOutcomeV1, UnsubscribeV1 } from "./types";
+import type { CameraAPIV1, GameContextV1, GameOutcomeV1, PhysicsAPIV1, UnsubscribeV1 } from "./types";
 
 export type GameLaunchContextV1 = Readonly<{
   launchId: string;
@@ -141,6 +141,15 @@ export interface GameContextV2 extends Omit<GameContextV1, "world" | "onDispose"
   readonly launch?: GameLaunchContextV1;
   readonly dialogue?: DialogueAPIV1;
   readonly storage?: GameStorageAPIV1;
+  /** Collision surface over the host's frozen static solid set, in metres.
+   * Absent when the host injected no physics provider: a game must
+   * feature-detect it and fail closed, never assume an obstacle-free world. */
+  readonly physics?: PhysicsAPIV1;
+  /** Controlled camera surface (RUN-02 W-D). The host owns the camera; the
+   * game only asks it to follow an entity, release it or look somewhere.
+   * Absent when the host injected no camera port: a game must
+   * feature-detect it, never assume the camera is missing. */
+  readonly camera?: CameraAPIV1;
   readonly cityTime?: CityTimeReadAPIV1;
   readonly story?: StoryEventAPIV1;
   readonly actors?: AgentActorAPIV1;

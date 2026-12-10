@@ -106,6 +106,18 @@ export interface InputAPIV1 {
   /** Latest normalized input. Run-scoped: the host clears it on dispose and
    * never lets a game read another lease's keys. */
   actions(): Readonly<Record<string, number | boolean>>;
+  /** Semantic action value (RUN-02 W-F, SPEC §5.3 / D-8). The host maps
+   * physical keys, gamepad axes and touch controls onto gameplay action
+   * names; the raw key codes stay reachable through `actions()`, so the
+   * existing `flightInputFrom` behaviour is unchanged. Reuses the
+   * `input.read` permission — the semantic layer adds no new one. An action
+   * the host did not map reads as "no input" (0 / false), never as a
+   * fabricated value. */
+  action(name: string): number | boolean;
+  /** Press/release edges relative to the previous fixed step: the handler runs
+   * with `pressed === true` on the rising edge and `pressed === false` on
+   * the falling edge, together with the value at that edge. */
+  onAction(name: string, handler: (pressed: boolean, value: number) => void): UnsubscribeV1;
 }
 
 export interface UiAPIV1 {
@@ -125,11 +137,121 @@ export interface ClockAPIV1 {
   readonly fixedDtSeconds: number;
   /** Diagnostics only. Never use this for win/lose decisions. */
   nowMs(): number;
+  /** Host-owned monotonic run clock (RUN-02 W-F, SPEC §5.3 / I-6). It
+   * advances with the **real wall interval**: a slow frame advances it once by
+   * the elapsed wall time, never once per fixed step, and it keeps advancing
+   * while the run is paused or the window is suspended (D-4). Mission timing
+   * uses this clock; `nowMs()` stays diagnostics-only. */
+  activeRunMs(): number;
 }
 
 export interface RandomAPIV1 {
   next(): number;
   int(minInclusive: number, maxExclusive: number): number;
+}
+
+/**
+ * Query against the host's frozen static solid set. Every length is in
+ * **metres**, like the rest of the public world surface. The collision index
+ * itself keeps the engine's native layout units; exactly one thin adapter
+ * converts between the two spaces (RUN-02 SPEC §6.1.1 C-1…C-4).
+ */
+export interface PhysicsQueryV1 {
+  readonly from: Vec3V1;
+  readonly to: Vec3V1;
+  /** Radians; heading 0 points +X, right-handed, y-up. */
+  readonly heading: number;
+  readonly pitch: number;
+  readonly roll: number;
+  readonly halfLength: number;
+  readonly halfWidth: number;
+  readonly halfHeight: number;
+}
+
+/**
+ * Outcome of a physics query. It mirrors the surface collision result field for
+ * field; only `contact.point` carries a length, so it is the only member that
+ * is converted between the index's layout units and the public metres.
+ */
+export interface CollisionResultV1 {
+  readonly status: "clear" | "contact" | "unresolved";
+  readonly reason: "none" | "solid" | "initial-overlap" | "budget" | "invalid-input" | "precision";
+  /** Revision of the frozen solid set the query ran against. */
+  readonly revision: string;
+  /** Certified collision-free prefix of the swept path (a fraction, not a length). */
+  readonly lastSafeFraction: number;
+  readonly contact: Readonly<{
+    readonly obstacleId: string;
+    /** Time of impact along the sweep (a sweep parameter, not a length). */
+    readonly toi: number;
+    /** Contact normal (a direction, not a length). */
+    readonly normal: Vec3V1;
+    /** Contact point in metres. */
+    readonly point: Vec3V1;
+  }> | null;
+  readonly tests: number;
+}
+
+/** Why the frozen solid set could not be compiled into a collision index. */
+export type PhysicsUnavailableReasonV1 = Extract<
+  CollisionResultV1["reason"],
+  "budget" | "invalid-input"
+>;
+
+/**
+ * Read-only collision surface over the host's frozen static solid set. A game
+ * can neither build an index nor read host-private geometry; it can only ask
+ * whether its own body collides. `unresolved` is never `clear` — a game must
+ * fail closed on it.
+ */
+export interface PhysicsAPIV1 {
+  /** Sweeps the body from `from` to `to`. The result carries the certified
+   * collision-free prefix of the path, so an endpoint-only check can never
+   * masquerade as a safe flight. */
+  sweep(query: PhysicsQueryV1): CollisionResultV1;
+  /** Single-pose overlap test against the same solid set. */
+  overlap(query: PhysicsQueryV1): CollisionResultV1;
+}
+
+/**
+ * Camera follow modes. The host owns the chase camera kernel; a game only
+ * picks how the host should follow the entity it named.
+ */
+export type CameraFollowModeV1 = "chase" | "orbit" | "first-person";
+
+export type CameraFollowOptionsV1 = Readonly<{
+  mode?: CameraFollowModeV1;
+  distanceMeters?: number;
+  heightMeters?: number;
+  damping?: number;
+  collisionAvoidance?: boolean;
+}>;
+
+/** Look-at target: either a run-owned entity or a fixed world offset.
+ * Deliberately limited — a game cannot take the camera over freely. */
+export type CameraLookAtTargetV1 = Readonly<{
+  entityId?: EntityIdV1;
+  offset?: Vec3V1;
+}>;
+
+/**
+ * Controlled camera surface (RUN-02 W-D, SPEC §5.2 / D-5 / I-5).
+ *
+ * The **host owns the camera**: a game receives control rights, never the
+ * camera object. Every call passes the `camera.control` permission gate, and
+ * the host returns the camera when the run ends. The surface is absent when
+ * the host injected no camera port, so a game must feature-detect it.
+ */
+export interface CameraAPIV1 {
+  /** Make the camera follow a run-owned entity. Replaces any previous
+   * follow; the host certifies the first position through a clearance sweep
+   * instead of trusting an unchecked anchor. */
+  follow(entityId: EntityIdV1, options?: CameraFollowOptionsV1): void;
+  /** Give the camera back; the host restores its default view. */
+  release(): void;
+  /** Point the camera at an entity or a fixed offset. Limited on purpose:
+   * this is not a free-camera takeover. */
+  lookAt(target: CameraLookAtTargetV1): void;
 }
 
 /**

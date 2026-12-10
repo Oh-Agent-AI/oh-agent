@@ -9,7 +9,8 @@ import { GameSdkError } from "../protocol/errors";
 import type { GamePermissionV2 } from "../protocol/permissions";
 import { validateCodeGameManifestV2, type CodeGameManifestV2 } from "../protocol/manifestV2";
 import { CodeGameHostV1, createCodeGameHostV1 } from "./codeGameHost";
-import type { CodeGameHostOptionsV1, GameTelemetryV1 } from "./types";
+import type { CameraPortV1, CodeGameHostOptionsV1, GameTelemetryV1, PhysicsProviderV1, RunClockV1 } from "./types";
+import type { SemanticActionMapV1 } from "../api/actions";
 
 export type CodeGameHostStatusV2 =
   | "created" | "preparing" | "ready" | "running" | "paused"
@@ -31,6 +32,17 @@ export type CodeGameHostOptionsV2 = Readonly<{
   story?: StoryEventAPIV1;
   dialogue?: DialogueAPIV1;
   storage?: GameStorageAPIV1;
+  /** Frozen static solid set behind the public `physics` surface. Omit it and
+   * `context.physics` is absent; the game must feature-detect it. */
+  physics?: PhysicsProviderV1;
+  /** Host-owned camera port behind the public `camera` surface. Omit it and
+   * `context.camera` is absent; the game must feature-detect it. */
+  camera?: CameraPortV1;
+  /** Host-owned semantic action map (RUN-02 W-F). Defaults to
+   * `DEFAULT_SEMANTIC_ACTION_MAP_V1`. */
+  actionMap?: SemanticActionMapV1;
+  /** Host-owned monotonic run clock (RUN-02 W-F). */
+  runClock?: RunClockV1;
 }>;
 
 export class CodeGameHostV2 {
@@ -66,7 +78,11 @@ export class CodeGameHostV2 {
       nowMs: options.nowMs,
       render: options.render,
       hudByteLimit: options.hudByteLimit,
-      authorizePermission: (permission) => this.checkPermission(permission),
+      physics: options.physics,
+      camera: options.camera,
+      actionMap: options.actionMap,
+      runClock: options.runClock,
+      authorizePermission: (permission, surface) => this.checkPermission(permission, surface),
     });
   }
 
@@ -246,6 +262,7 @@ export class CodeGameHostV2 {
     } : undefined;
     return Object.freeze({
       ...legacy,
+      ...(this.inner.physics ? { physics: this.inner.physics } : {}),
       world,
       signal: this.controller.signal,
       onStart: (handler: (context: { signal: GameAbortSignalV1 }) => Promise<void>) => {
@@ -381,7 +398,7 @@ function v1Manifest(manifest: CodeGameManifestV2) {
   if (manifest.world.requiredCapabilities.includes("roads.graph")) worldPermissions.add("roads.read");
   if (manifest.world.requiredCapabilities.includes("terrain.heightfield")) worldPermissions.add("terrain.sample");
   for (const permission of manifest.permissions) {
-    if (["world.read", "roads.read", "terrain.sample", "entities.write.owned", "input.read", "ui.hud", "audio.play.assets"].includes(permission)) {
+    if (["world.read", "roads.read", "terrain.sample", "entities.write.owned", "input.read", "ui.hud", "audio.play.assets", "camera.control"].includes(permission)) {
       worldPermissions.add(permission);
     }
   }

@@ -6,6 +6,10 @@ import { CodeGameHostV2 } from "../src/host/codeGameHostV2";
 import { createSnapshotWorldAPIV2 } from "../src/host/snapshotWorld";
 import { createGameAccessV1, type HostGrantV1 } from "../src/protocol/access";
 import { validateCodeGameManifestV2, type CodeGameManifestV2 } from "../src/protocol/manifestV2";
+import { buildVersionedCollisionIndex } from "../src/surface/collisionIndex";
+import type { SolidInput } from "../src/surface/staticSolidContracts";
+import type { PhysicsProviderV1 } from "../src/host/types";
+import type { PhysicsQueryV1 } from "../src/api/types";
 
 function manifest(permissions: readonly string[]): CodeGameManifestV2 {
   const result = validateCodeGameManifestV2({
@@ -341,3 +345,136 @@ test("V2 storage requires a live grant and rechecks it after asynchronous reads"
   await runtime.start();
   assert.equal(calls, 3, "revoked request must not reach the storage adapter");
 });
+/** One frozen building in the index's native layout units: x ∈ [55, 65]. */
+const hostBuilding = (): SolidInput => ({
+  id: "host-building",
+  role: "structure",
+  kind: "box",
+  center: { x: 60, y: 5, z: 0 },
+  halfAxes: [
+    { x: 5, y: 0, z: 0 },
+    { x: 0, y: 5, z: 0 },
+    { x: 0, y: 0, z: 5 },
+  ],
+});
+
+/** A metre-space query that flies straight into the building above. */
+const physicsQuery: PhysicsQueryV1 = {
+  from: [100, 4, 0],
+  to: [140, 4, 0],
+  heading: 0,
+  pitch: 0,
+  roll: 0,
+  halfLength: 2,
+  halfWidth: 2,
+  halfHeight: 1,
+};
+
+function physicsHost(options: {
+  permissions?: readonly string[];
+  grantedPermissions?: readonly string[];
+  physics?: PhysicsProviderV1;
+}): CodeGameHostV2 {
+  const permissions = options.permissions ?? ["world.read"];
+  const game = manifest(permissions);
+  const grant: HostGrantV1 = Object.freeze({
+    installationId: "installation-v2",
+    runId: "run-v2",
+    grantedPermissions: options.grantedPermissions ?? permissions,
+    status: "active",
+  });
+  return new CodeGameHostV2({
+    manifest: game,
+    world: createSnapshotWorldAPIV2(compileWorldFixtureV1()),
+    seed: 42,
+    runId: "run-v2",
+    access: createGameAccessV1(game, ["world.snapshot"], grant),
+    grant,
+    cleanupTimeoutMs: 2,
+    ...(options.physics ? { physics: options.physics } : {}),
+  });
+}
+
+function readyProvider(): PhysicsProviderV1 {
+  const built = buildVersionedCollisionIndex("host-solids-rev-1", [hostBuilding()]);
+  if (built.status !== "ready") throw new Error(`expected a ready index, got ${built.reason}`);
+  return { status: "ready", index: built.index };
+}
+
+test("V2 assembles the physics surface over the host's frozen solid set", async () => {
+  const game = physicsHost({ physics: readyProvider() });
+  await game.prepare({
+    id: "test.host-v2",
+    setup: (ctx) => {
+      assert.notEqual(ctx.physics, undefined);
+      const result = ctx.physics!.sweep(physicsQuery);
+      assert.equal(result.status, "contact");
+      assert.equal(result.contact?.obstacleId, "host-building");
+      assert.equal(result.revision, "host-solids-rev-1");
+    },
+  });
+  await game.start();
+  await game.stop();
+  assert.equal(game.status, "stopped");
+});
+
+test("V2 leaves the physics surface absent when the host injects no solid set", async () => {
+  const game = physicsHost({});
+  await game.prepare({
+    id: "test.host-v2",
+    setup: (ctx) => {
+      assert.equal(ctx.physics, undefined);
+    },
+  });
+  await game.start();
+  await game.stop();
+  assert.equal(game.status, "stopped");
+});
+
+test("V2 denies physics queries without a live world.read grant", async () => {
+  const game = physicsHost({ permissions: ["world.read"], grantedPermissions: [], physics: readyProvider() });
+  await game.prepare({
+    id: "test.host-v2",
+    setup: (ctx) => {
+      assert.throws(() => ctx.physics!.sweep(physicsQuery), { code: "game_permission_denied" });
+      assert.throws(() => ctx.physics!.overlap(physicsQuery), { code: "game_permission_denied" });
+    },
+  });
+  await game.start();
+  await game.stop();
+  assert.equal(game.status, "stopped");
+});
+
+test("V2 denies physics queries when the manifest does not request world.read", async () => {
+  const game = physicsHost({ permissions: ["ui.hud"], grantedPermissions: ["ui.hud"], physics: readyProvider() });
+  await game.prepare({
+    id: "test.host-v2",
+    setup: (ctx) => {
+      assert.throws(() => ctx.physics!.sweep(physicsQuery), { code: "game_permission_denied" });
+    },
+  });
+  await game.start();
+  await game.stop();
+  assert.equal(game.status, "stopped");
+});
+
+test("V2 reports an unavailable solid set as unresolved, never as clear", async () => {
+  const game = physicsHost({
+    physics: { status: "unavailable", revision: "host-solids-rev-broken", reason: "budget" },
+  });
+  await game.prepare({
+    id: "test.host-v2",
+    setup: (ctx) => {
+      const result = ctx.physics!.sweep(physicsQuery);
+      assert.equal(result.status, "unresolved");
+      assert.notEqual(result.status, "clear");
+      assert.equal(result.reason, "budget");
+      assert.equal(result.revision, "host-solids-rev-broken");
+      assert.equal(result.contact, null);
+    },
+  });
+  await game.start();
+  await game.stop();
+  assert.equal(game.status, "stopped");
+});
+

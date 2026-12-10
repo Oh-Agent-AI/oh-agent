@@ -1,16 +1,21 @@
 import type {
+  CameraFollowOptionsV1,
+  CameraLookAtTargetV1,
   CitySnapshotV1,
   EntitySnapshotV1,
   GameOutcomeV1,
+  PhysicsUnavailableReasonV1,
   RouteV1,
   TerrainSampleV1,
   WorldAnchorV1,
   WorldBoundsV1,
   WorldObjectV1,
 } from "../api/types";
+import type { SemanticActionMapV1 } from "../api/actions";
 import type { GamePermissionV1 } from "../protocol/permissions";
 import type { EntityIdV1 } from "../protocol/ids";
 import type { CodeGameManifestV1 } from "../protocol/manifest";
+import type { CollisionIndex } from "../surface/collisionIndex";
 
 /**
  * The host side of the boundary. `WorldSourceV1` is implemented by the City
@@ -47,6 +52,56 @@ export type CodeGameHostStatusV1 =
   | "failed"
   | "disposed";
 
+/**
+ * Host-injected source for the public `physics` surface.
+ *
+ * The host owns the frozen static solid set: it compiles the City with the
+ * engine surface compiler and hands over the built `CollisionIndex`. The index
+ * keeps the engine's native layout units; the SDK's metre adapter is the only
+ * place the index space and the public metre space meet.
+ *
+ * `unavailable` is the fail-closed branch: the solid set could not be
+ * compiled (budget overflow or invalid input). The SDK then answers every
+ * query with `unresolved` — never with an empty obstacle set (SPEC C-7 / I-3).
+ */
+export type PhysicsProviderV1 =
+  | Readonly<{ readonly status: "ready"; readonly index: CollisionIndex }>
+  | Readonly<{
+      readonly status: "unavailable";
+      /** Revision of the solid set that could not be compiled. */
+      readonly revision: string;
+      readonly reason: PhysicsUnavailableReasonV1;
+    }>;
+
+/**
+ * Host-owned camera port (RUN-02 W-D, SPEC §5.2 / D-5).
+ *
+ * The City adapter owns the chase camera kernel; the SDK never links the
+ * camera runtime. The port is the injection point: the SDK forwards control
+ * requests behind the `camera.control` permission gate, the host performs
+ * the work, and the host takes the camera back when the run ends.
+ *
+ * `release()` must be idempotent: the host calls it once more when the run
+ * ends, so a port may be released after the game already gave it back.
+ */
+export type CameraPortV1 = Readonly<{
+  follow(entityId: string, options: Readonly<CameraFollowOptionsV1>): void;
+  release(): void;
+  lookAt(target: Readonly<CameraLookAtTargetV1>): void;
+}>;
+
+/**
+ * Host-owned monotonic run clock (RUN-02 W-F, SPEC §5.3 / D-4).
+ *
+ * `elapsedMs()` returns the milliseconds elapsed since the run started. It
+ * never goes backwards, it advances with the **real wall interval** (a slow
+ * frame advances it once, not once per fixed step) and it keeps advancing
+ * while the run is paused or the window is suspended.
+ */
+export type RunClockV1 = Readonly<{
+  elapsedMs(): number;
+}>;
+
 export type CodeGameHostOptionsV1 = Readonly<{
   manifest: CodeGameManifestV1;
   world: WorldSourceV1;
@@ -58,8 +113,23 @@ export type CodeGameHostOptionsV1 = Readonly<{
   nowMs?: () => number;
   render?: RenderPortV1;
   hudByteLimit?: number;
+  /** Frozen static solid set behind the public `physics` surface. Omit it
+   * when the host has no collision set at all: `context.physics` is then
+   * absent and the game must feature-detect it. */
+  physics?: PhysicsProviderV1;
   /** Additional Host authorization for every invocation on a delegated capability. */
-  authorizePermission?: (permission: GamePermissionV1) => void;
+  authorizePermission?: (permission: GamePermissionV1, surface?: string) => void;
+  /** Host-owned camera port behind the public `camera` surface. Omit it and
+   * `context.camera` is absent: the game must feature-detect it, never read
+   * the absence as "this game has no camera". */
+  camera?: CameraPortV1;
+  /** Host-owned semantic action map (RUN-02 W-F). Defaults to
+   * `DEFAULT_SEMANTIC_ACTION_MAP_V1`; the host may configure its own. */
+  actionMap?: SemanticActionMapV1;
+  /** Host-owned monotonic run clock. When omitted the SDK derives the run
+   * clock from the injected wall clock (`nowMs`), run-relative and monotonic;
+   * with neither injected, headless runs report 0 and stay deterministic. */
+  runClock?: RunClockV1;
 }>;
 
 export type GameTelemetryV1 = Readonly<{

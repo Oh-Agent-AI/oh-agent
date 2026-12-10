@@ -8,7 +8,8 @@ import type {
   WorldObjectV1,
 } from "../api/types";
 import { CodeGameHostV1, createCodeGameHostV1 } from "../host/codeGameHost";
-import type { GameTelemetryV1, WorldSourceV1 } from "../host/types";
+import type { CameraPortV1, GameTelemetryV1, RunClockV1, WorldSourceV1 } from "../host/types";
+import type { SemanticActionMapV1 } from "../api/actions";
 import type { CodeGameAssetV1, CodeGameManifestV1 } from "../protocol/manifest";
 import { validateCodeGameManifestV1 } from "../protocol/manifest";
 import type { GamePermissionV1, WorldCapabilityV1 } from "../protocol/permissions";
@@ -72,6 +73,13 @@ export type GameTestWorldV1 = Readonly<{
        * derived from the definition id and `manifestOverrides`. */
       manifest?: unknown;
       manifestOverrides?: TestManifestOverridesV1;
+      /** Host injection points (RUN-02 W-D / W-F). The headless harness takes
+       * the same ports the City adapter injects, so a test exercises the
+       * production host instead of a second implementation. */
+      camera?: CameraPortV1;
+      actionMap?: SemanticActionMapV1;
+      runClock?: RunClockV1;
+      nowMs?: () => number;
     }>,
   ): Promise<GameTestRunV1>;
 }>;
@@ -151,27 +159,27 @@ export function createGameTestWorld(options: GameTestWorldOptionsV1 = {}): GameT
     source,
     async launch(definition, launchOptions = {}) {
       const seed = launchOptions.seed ?? city.seed;
+      const hostOptions = {
+        world: source,
+        seed,
+        ...(launchOptions.runId !== undefined ? { runId: launchOptions.runId } : {}),
+        ...(launchOptions.fixedDtSeconds !== undefined
+          ? { fixedDtSeconds: launchOptions.fixedDtSeconds }
+          : {}),
+        ...(launchOptions.nowMs !== undefined ? { nowMs: launchOptions.nowMs } : {}),
+        ...(launchOptions.camera !== undefined ? { camera: launchOptions.camera } : {}),
+        ...(launchOptions.actionMap !== undefined ? { actionMap: launchOptions.actionMap } : {}),
+        ...(launchOptions.runClock !== undefined ? { runClock: launchOptions.runClock } : {}),
+      };
       const host =
         launchOptions.manifest !== undefined
-          ? createCodeGameHostV1(launchOptions.manifest, {
-              world: source,
-              seed,
-              ...(launchOptions.runId !== undefined ? { runId: launchOptions.runId } : {}),
-              ...(launchOptions.fixedDtSeconds !== undefined
-                ? { fixedDtSeconds: launchOptions.fixedDtSeconds }
-                : {}),
-            })
+          ? createCodeGameHostV1(launchOptions.manifest, hostOptions)
           : new CodeGameHostV1({
               manifest:
                 launchOptions.manifestOverrides !== undefined
                   ? createTestManifest(definition.id, launchOptions.manifestOverrides)
                   : createTestManifest(definition.id),
-              world: source,
-              seed,
-              ...(launchOptions.runId !== undefined ? { runId: launchOptions.runId } : {}),
-              ...(launchOptions.fixedDtSeconds !== undefined
-                ? { fixedDtSeconds: launchOptions.fixedDtSeconds }
-                : {}),
+              ...hostOptions,
             });
       await host.prepare(definition);
       host.start();
