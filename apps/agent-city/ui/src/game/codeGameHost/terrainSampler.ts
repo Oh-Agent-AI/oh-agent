@@ -6,6 +6,10 @@
  *
  * 比例只取自比例尺单源（`engine/worldScale` → `@oh-agent/city-sdk/scale`），
  * 禁止在此硬编码 2 或 0.5（SPEC C-3）。
+ *
+ * 采样失败是**显式**的：坐标非法、地形面抛错或返回非有限高度，统统抛
+ * `TerrainSampleError`，绝不返回一个 0 高度让调用方把「采不到」当成「真实平地」。
+ * 游戏侧的 terrain probe 把异常读成 null，trial 再据此 fail-closed。
  */
 import { m, toMeters } from "../../engine/worldScale";
 
@@ -22,17 +26,63 @@ export type MetreTerrainSample = Readonly<{
   walkable: boolean;
 }>;
 
+/** 地形采样失败的明确原因。 */
+export type TerrainSampleErrorCode =
+  | "terrain_coordinates_invalid"
+  | "terrain_sample_failed"
+  | "terrain_height_invalid";
+
+/** 地形采样失败：调用方必须把它读成「未知」，不能读成「平地」。 */
+export class TerrainSampleError extends Error {
+  readonly code: TerrainSampleErrorCode;
+
+  constructor(code: TerrainSampleErrorCode, message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "TerrainSampleError";
+    this.code = code;
+  }
+}
+
 /** 构造 `createSnapshotWorldAPIV2` 的 `terrain` 选项：入参米、返回米。 */
 export function createMetreTerrainSampler(
   terrain: LayoutTerrainSurface,
 ): (xMeters: number, zMeters: number) => MetreTerrainSample {
   return (xMeters, zMeters) => {
+    if (!Number.isFinite(xMeters) || !Number.isFinite(zMeters)) {
+      throw new TerrainSampleError(
+        "terrain_coordinates_invalid",
+        `Terrain coordinates must be finite metres, got (${xMeters}, ${zMeters}).`,
+      );
+    }
     const x = m(xMeters);
     const z = m(zMeters);
+    let height: number;
+    try {
+      height = terrain.height(x, z);
+    } catch (error) {
+      throw new TerrainSampleError(
+        "terrain_sample_failed",
+        `The layout terrain surface failed to sample (${x}, ${z}).`,
+        { cause: error },
+      );
+    }
+    if (typeof height !== "number" || !Number.isFinite(height)) {
+      throw new TerrainSampleError(
+        "terrain_height_invalid",
+        `The layout terrain surface returned a non-finite height at (${x}, ${z}).`,
+      );
+    }
+    // 可走性是提示字段：采样失败时保守地读成「不可走」，不冒充分可行。
+    let walkable = false;
+    try {
+      walkable = terrain.buildable(x, z) === true;
+    } catch {
+      walkable = false;
+    }
     return Object.freeze({
-      height: toMeters(terrain.height(x, z)),
+      height: toMeters(height),
       normal: [0, 1, 0] as const,
-      walkable: terrain.buildable(x, z),
+      walkable,
     });
   };
 }
