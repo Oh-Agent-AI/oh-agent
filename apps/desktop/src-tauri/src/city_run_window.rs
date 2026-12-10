@@ -31,7 +31,12 @@ const RUN_CLAIM_TIMEOUT_MS: u64 = 60_000;
 ///（EntityStoreV1，受 manifest `limits.maxEntities` 约束，dispose 时全部销毁），
 /// 渲染进 Runner 自己的场景，不写 City 数据、不落盘。确认框逐条说明该范围。
 /// `storage.game` 仍未接线（Runner 不注入 storage 端口），继续显式拒绝。
-const SUPPORTED_RUN_PERMISSIONS: [&str; 5] = ["world.read", "roads.read", "input.read", "ui.hud", "entities.write.owned"];
+///
+/// RUN-02 W-B（SPEC §5.6 / §6.1 W-B 行）：新增 `terrain.sample`——宿主注入的地形
+/// 采样器以米入、以米出（C-11），SDK 侧按 `terrain.sample → terrain.heightfield`
+/// 判定能力（`city-game-sdk/src/protocol/permissions.ts`）。未接线的权限继续显式
+/// 拒绝：`storage.game`（无 storage 端口）与 `audio.play.assets`（无音频端口）。
+const SUPPORTED_RUN_PERMISSIONS: [&str; 6] = ["world.read", "roads.read", "input.read", "ui.hud", "entities.write.owned", "terrain.sample"];
 
 /// Host 侧正式 Run 的状态：激活后的 Run 句柄（持有冻结字节与一次性 grant）
 /// 加上进行中的启动守卫。条目离开注册表即 stop（Drop 释放 Run 行与活动槽）。
@@ -996,8 +1001,13 @@ mod tests {
         assert!(unsupported_run_permissions(&json!({"permissions":["world.read","roads.read","input.read","ui.hud"]})).is_empty());
         // F13：Flight 的正式入口只需 owned 实体写权限，Runner 已提供；storage.game 仍拒。
         assert!(unsupported_run_permissions(&json!({"permissions":["world.read","entities.write.owned","input.read","ui.hud"]})).is_empty());
+        // RUN-02 W-B：terrain.sample 已由 Runner 提供（米入米出的采样器），随正式入口一起放行。
+        assert!(unsupported_run_permissions(&json!({"permissions":["world.read","entities.write.owned","input.read","ui.hud","terrain.sample"]})).is_empty());
         assert_eq!(unsupported_run_permissions(&json!({"permissions":["world.read","entities.write.owned","storage.game"]})),
             vec!["storage.game".to_owned()]);
+        // 未接线的权限即使与已放行项并列，也必须逐条点名拒绝。
+        assert_eq!(unsupported_run_permissions(&json!({"permissions":["world.read","terrain.sample","storage.game","audio.play.assets"]})),
+            vec!["storage.game".to_owned(), "audio.play.assets".to_owned()]);
         assert_eq!(unsupported_run_permissions(&json!({"permissions":["world.read","storage.game"]})), vec!["storage.game".to_owned()]);
         assert_eq!(unsupported_run_permissions(&json!({"permissions":["world.read","story.write","audio.play.assets"]})),
             vec!["story.write".to_owned(), "audio.play.assets".to_owned()]);
