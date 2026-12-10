@@ -133,6 +133,8 @@ pub(crate) fn permission_line(permission: &str) -> String {
         "input.read" => "read keyboard input while the game window is focused",
         "ui.hud" => "show a HUD inside the game window",
         "entities.write.owned" => "create, move and remove the game's own objects in its run window (not City buildings or saved data)",
+        "camera.control" => "move the game window's camera to follow the game's own objects",
+        "terrain.sample" => "read the terrain height under the flight path",
         _ => return permission.to_owned(),
     };
     format!("{permission} — {label}")

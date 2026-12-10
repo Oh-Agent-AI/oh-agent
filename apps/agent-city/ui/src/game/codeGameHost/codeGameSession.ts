@@ -1,6 +1,7 @@
 import type { GameDefinitionV1 } from "@oh-agent/city-game-sdk";
 import { CodeGameHostV1 } from "@oh-agent/city-game-sdk/host";
 import type {
+  CameraPortV1,
   GameTelemetryV1,
   RenderPortV1,
   WorldSourceV1,
@@ -85,6 +86,13 @@ export type CodeGameActivityCoordinatorV1 = Readonly<{
 
 export type CodeGameRenderV1<Visual> = Readonly<{
   port: RenderPortV1;
+  /**
+   * Optional SDK camera port (RUN-02 W-D). A render backend that can drive the
+   * City camera exposes it here; the session hands it to the SDK host so the
+   * game gets `context.camera`. Absent means the host injects no camera face
+   * and the game must feature-detect it.
+   */
+  camera?: CameraPortV1;
   dispose(): void;
 }>;
 

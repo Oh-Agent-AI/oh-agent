@@ -7,7 +7,7 @@ export const BUILTIN_GAME_REGISTRY_JSON = {
   "kind": "builtin-games-registry",
   "generatedBy": "scripts/build-builtin-games-registry.mjs",
   "digestFormat": "city-sdk canonical sha256 (packages/city-game-sdk/scripts/buildArtifact.ts: canonicalJson + sha256:<hex>)",
-  "registryDigest": "sha256:d9cddd6e01c828e7113e79c7ae3231978306226b9d4355b2b967080d25816dcb",
+  "registryDigest": "sha256:87c9436a3346f969fb2b0ccd76c14736ead24ad0907fa980e8d44f1db1f38a0a",
   "entries": [
     {
       "gameId": "community.hello-city",
@@ -173,12 +173,12 @@ export const BUILTIN_GAME_REGISTRY_JSON = {
           ]
         }
       },
-      "buildId": "a528b001e0d4e463a81566aad252168a2b6d550def22ab9d7abd8aa37e4534e8",
-      "bundlePath": "games/miami-cinema/dist/a528b001e0d4e463a81566aad252168a2b6d550def22ab9d7abd8aa37e4534e8/game.js",
+      "buildId": "499de044f0d3e4575412bcf417c1b2fa444abe8711d4463b01138712e1ee8480",
+      "bundlePath": "games/miami-cinema/dist/499de044f0d3e4575412bcf417c1b2fa444abe8711d4463b01138712e1ee8480/game.js",
       "bundleDigest": "sha256:dcbf4e1d0ca0a249ccced7aede4f6f7d576cf25bb2332e78f49ca1db091cc627",
-      "sourceMapDigest": "sha256:cb32b88814665f2dfd88d6dce601090265b85c263565bf308fe49df63547e7f3",
+      "sourceMapDigest": "sha256:099852459ea5557970e82a2b72de8f98a4915a03fda7a0c9983cb32a25611488",
       "manifestDigest": "sha256:80adf3f5220ebc2bfa94384a09c601b5fce92034e926558088452c4119ca0285",
-      "contentDigest": "sha256:64ac38d9e5e2fe83b15a7f221fe0bb3860b97fddb2359f6eeed93cc80e1ab2c2",
+      "contentDigest": "sha256:67ce7afa73eb9e5d75e48e6e7c90b2b0912acc8f22153a6a107a6ada2fa92634",
       "assetDigests": {},
       "byteLength": 2321,
       "sourceRevision": "sha256:8fd5d4224ffebe74d90343d3a0d904fed008dbbfbe6c9cb93efe6684a858b7ef",
@@ -253,14 +253,14 @@ export const BUILTIN_GAME_REGISTRY_JSON = {
           ]
         }
       },
-      "buildId": "12e415f952111fd83d84560a92f454125a111df7cfbfbb160d1c78491aba918c",
-      "bundlePath": "games/miami-driving/dist/12e415f952111fd83d84560a92f454125a111df7cfbfbb160d1c78491aba918c/game.js",
-      "bundleDigest": "sha256:ed44965c6028480f46f7e355b3ef0a6338ecd2079078a94ec360fabfce44a7f8",
-      "sourceMapDigest": "sha256:6c2320fc99ea7d54f6559300f638e1e12ef693c1b9ff0912d116b18f448da7cf",
+      "buildId": "99bdb130b80e4c3852f6e0d5be09c3643b23b34ef7eab44d3fa0165be4f2b0a7",
+      "bundlePath": "games/miami-driving/dist/99bdb130b80e4c3852f6e0d5be09c3643b23b34ef7eab44d3fa0165be4f2b0a7/game.js",
+      "bundleDigest": "sha256:883ecf7211a15bfe6d0261d1e30b29fc3b5a501fce93735caba8b6fd56db8a80",
+      "sourceMapDigest": "sha256:f2becf44212792bfaf0b0bd818cf7ecee08d204068adf17894261f176ade5759",
       "manifestDigest": "sha256:b5a5cc9c85c1f0c6f03b110458ca1a7f223d4398095d9e95a01d557690cde6b1",
-      "contentDigest": "sha256:22a410344d161c2f2bc76b5e65860fdccaf1fc033df8af90bfa0862157a029b3",
+      "contentDigest": "sha256:8ed4a7ce06e760a9183104d78580ade907cc80b4871abb0d1a0011f0ef0fbccf",
       "assetDigests": {},
-      "byteLength": 1413800,
+      "byteLength": 1416899,
       "sourceRevision": "sha256:33116a0a2f660f4a309688a1a38871d733757a67c29b4728bd0e3695a3d8a3b8",
       "sdkVersion": "0.1.0",
       "toolchainVersion": "esbuild@0.25.12;typescript@7.0.2;target=es2022;format=esm;platform=browser",
@@ -322,7 +322,9 @@ export const BUILTIN_GAME_REGISTRY_JSON = {
           "world.read",
           "entities.write.owned",
           "input.read",
-          "ui.hud"
+          "ui.hud",
+          "terrain.sample",
+          "camera.control"
         ],
         "presentation": {
           "default": "exclusive",
@@ -349,18 +351,18 @@ export const BUILTIN_GAME_REGISTRY_JSON = {
           ]
         }
       },
-      "buildId": "710fd1890999a8534727370be0edd3be3a66b062fc4be357dbdd9853b9550b6a",
-      "bundlePath": "games/miami-flight/dist/710fd1890999a8534727370be0edd3be3a66b062fc4be357dbdd9853b9550b6a/game.js",
-      "bundleDigest": "sha256:922041f10f3840b022e03dbe824e7e4de45eadd9f53f9a774dd116439556a37f",
-      "sourceMapDigest": "sha256:86f4d40248246c429c4dbf092c7f2d2b4f3ee7159f05052eec501342550e5829",
-      "manifestDigest": "sha256:6d93e02603247bd97bf063e7711c10eda70abcd563995e9148abdca69ac9f601",
-      "contentDigest": "sha256:228676c600d82f4099e19c68161030180272bb041d50f3683862b0d79455fcc6",
+      "buildId": "fdd6b4bf6488f9d3a49e34d771b4d8524ba7ad002764360c51ae1c023d0a1059",
+      "bundlePath": "games/miami-flight/dist/fdd6b4bf6488f9d3a49e34d771b4d8524ba7ad002764360c51ae1c023d0a1059/game.js",
+      "bundleDigest": "sha256:14dc461f17bcd2fbeb590932cff15c6b974c2c7583f11afc847a51caea30c553",
+      "sourceMapDigest": "sha256:5fb6701a43c14309393abd3a4c9ec4cd8d1065945788bc5ee275fe91a3e78e05",
+      "manifestDigest": "sha256:44f489ca20f65e8dd41f4e86436c4ddf8eda4d19ab49d49c2ef71c6b28f00b56",
+      "contentDigest": "sha256:01313ad741a73ced9d015f671f3ccebcf3e9daf3c242d4fc70061b5cbcebc45a",
       "assetDigests": {
         "assets/plane.glb": "sha256:fb4ea39210de850e3d0efe607a12363ffe5020ecffd507471a9a87965e5939ab",
         "assets/ring.glb": "sha256:3f42ed49806acd27580b79206e02cbd304b431bed865f00cad80c941a313987e"
       },
-      "byteLength": 48819,
-      "sourceRevision": "sha256:71c112e9632205cf1b59f73afa3153052c5d5c6305ed6a042cf7e2b669409693",
+      "byteLength": 64683,
+      "sourceRevision": "sha256:a82bb9542eacdbda2a006f98c2103c7e213278c0be840e61766a0d0a1f0aa7d9",
       "sdkVersion": "0.1.0",
       "toolchainVersion": "esbuild@0.25.12;typescript@7.0.2;target=es2022;format=esm;platform=browser",
       "sealed": true,
@@ -430,12 +432,12 @@ export const BUILTIN_GAME_REGISTRY_JSON = {
           ]
         }
       },
-      "buildId": "c5dccb2387a250d5813d6c13857cdcaa59fb136f91b032140c81c822d39f2d9e",
-      "bundlePath": "games/miami-mecha/dist/c5dccb2387a250d5813d6c13857cdcaa59fb136f91b032140c81c822d39f2d9e/game.js",
+      "buildId": "3cd30cddfdf6ed0b9904502f6886ca1f90b6207223685e90e42d4ab82590edf7",
+      "bundlePath": "games/miami-mecha/dist/3cd30cddfdf6ed0b9904502f6886ca1f90b6207223685e90e42d4ab82590edf7/game.js",
       "bundleDigest": "sha256:6570c6331c67234f815e4acfcbaf2674e323203e85c56f68a26f0999a34e0514",
-      "sourceMapDigest": "sha256:06366c6c98e94a56fc0b0778e97299aca3841aaa56104ceb5e25d2d5dc9dd2fe",
+      "sourceMapDigest": "sha256:3797f63736b2fd8f868c5bedb38b270c5d572abf53770d8dcf7de36a245b96f5",
       "manifestDigest": "sha256:231e1488baca7fea2fc4dca2e84ff3a4e7cbbad6817699503bb763253009e196",
-      "contentDigest": "sha256:548499f9d01d6a88a3fdcf509265d1c87ce9928f6d26f98a81a1f4b8372517dd",
+      "contentDigest": "sha256:b5670d7953b697553eb292bd908a3b8b671b5b400cbb0b7a63fcda5c2284fa61",
       "assetDigests": {},
       "byteLength": 266435,
       "sourceRevision": "sha256:41160c9a67f77176844568990e34a552a8bb8a30b5ec0c9a17820f9575df9b61",

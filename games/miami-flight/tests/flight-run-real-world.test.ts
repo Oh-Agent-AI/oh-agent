@@ -236,10 +236,16 @@ test("the formal entry sweeps the host's collision surface every fixed step", ()
   const finished: { outcome: string; reason?: string }[] = [];
   const fixed: ((dt: number) => void)[] = [];
   let sweeps = 0;
+  // The course safety pass sweeps the corridor before the first tick, so the
+  // wall only meets the aircraft's own per-step sweeps.
+  let flying = false;
 
   const physics: PhysicsAPIV1 = {
     sweep: (query) => {
       queries.push(query);
+      if (!flying) {
+        return { status: "clear", reason: "none", revision: "rev-1", lastSafeFraction: 1, contact: null, tests: 1 };
+      }
       sweeps += 1;
       if (sweeps < 3) {
         return { status: "clear", reason: "none", revision: "rev-1", lastSafeFraction: 1, contact: null, tests: 1 };
@@ -269,7 +275,8 @@ test("the formal entry sweeps the host's collision surface every fixed step", ()
       },
       destroy: () => true,
     },
-    input: { actions: () => ({}) },
+    input: { actions: () => ({}), action: () => 0 },
+    clock: { fixedDtSeconds: DT, nowMs: () => 0, activeRunMs: () => 0 },
     ui: { setHud: () => {} },
     onFixedUpdate: (fn: (dt: number) => void) => { fixed.push(fn); return () => {}; },
     onDispose: () => () => {},
@@ -278,6 +285,7 @@ test("the formal entry sweeps the host's collision surface every fixed step", ()
   };
 
   flightRun.setup(context as never);
+  flying = true;
   assert.equal(fixed.length, 1);
   for (let step = 0; step < 600 && finished.length === 0; step += 1) fixed[0](DT);
 
@@ -341,3 +349,101 @@ function applyAttitude(attitude: { pitch: number; yaw: number; roll: number }, v
   const pitch = applyEulerXyz([0, 0, attitude.pitch], roll);
   return applyEulerXyz([0, attitude.yaw, 0], pitch);
 }
+
+test("an unknown collision status is never read as clear", () => {
+  // The public surface contract only knows clear / contact / unresolved. A
+  // host that answers with anything else must not turn into a free flight.
+  const probe = createPhysicsProbe({
+    sweep: () => ({
+      status: "blocked" as never,
+      reason: "unknown",
+      revision: "rev-x",
+      lastSafeFraction: 1,
+      contact: null,
+      tests: 1,
+    }),
+    overlap: () => ({
+      status: "clear" as never,
+      reason: "none",
+      revision: "rev-x",
+      lastSafeFraction: 1,
+      contact: null,
+      tests: 1,
+    }),
+  });
+  const outcome = probe({
+    from: [0, 0, 0], to: [1, 0, 0],
+    heading: 0, pitch: 0, roll: 0,
+    halfLength: 1, halfWidth: 1, halfHeight: 1,
+  });
+  assert.equal(outcome.kind, "unresolved");
+  assert.equal(outcome.kind === "unresolved" ? outcome.reason : "", "physics_status_unknown:blocked");
+});
+
+test("a terrain sample that cannot be read fails the run instead of flying over a flat plain", () => {
+  const trial = createFlightTrial({
+    cityId: "city-terrain-fail", seed: 11,
+    anchors: [{ position: [0, 0, 0] as const }],
+    gateCount: 4, radius: 40, timeLimitMs: 120_000,
+    // The host has a terrain face but cannot answer at this position.
+    terrainHeight: () => null,
+  });
+  drainCountdown(trial);
+  const result = trial.step(IDLE, DT);
+  assert.equal(trial.snapshot().outcome, "failure");
+  assert.equal(result.reason, "flight_trial_terrain_unresolved");
+  // The ground is unknown, not flat: the HUD must say so.
+  assert.equal(trial.snapshot().groundSurface, "unknown");
+});
+
+test("requiring the collision surface turns a missing surface into a failed run", () => {
+  const trial = createFlightTrial({
+    cityId: "city-require-surface", seed: 12,
+    anchors: [{ position: [0, 0, 0] as const }],
+    gateCount: 4, radius: 40, timeLimitMs: 120_000,
+    collision: () => ({ kind: "unavailable" }),
+    requireCollisionSurface: true,
+  });
+  drainCountdown(trial);
+  const result = trial.step(IDLE, DT);
+  assert.equal(trial.snapshot().outcome, "failure");
+  assert.equal(result.reason, "flight_trial_collision_surface_unavailable");
+});
+
+test("the formal entry refuses to fly a course the frozen world says is blocked", () => {
+  const finished: { outcome: string; reason?: string }[] = [];
+  const fixed: ((dt: number) => void)[] = [];
+  const context = {
+    world: {
+      header: () => ({ cityId: "city-unsafe", seed: 13 }),
+      anchors: () => ({ items: [{ id: "a1", kind: "route", position: [0, 0, 0] }] }),
+      terrainSample: () => ({ height: 0, normal: [0, 1, 0], walkable: true }),
+    },
+    entities: {
+      spawn: () => "entity-1",
+      update: () => ({ id: "entity-1", prefabId: "plane", transform: { position: [0, 0, 0] }, props: {} }),
+      destroy: () => true,
+    },
+    input: { actions: () => ({}), action: () => 0 },
+    clock: { fixedDtSeconds: DT, nowMs: () => 0, activeRunMs: () => 0 },
+    ui: { setHud: () => {} },
+    onFixedUpdate: (fn: (dt: number) => void) => { fixed.push(fn); return () => {}; },
+    onDispose: () => () => {},
+    finish: (outcome: string, reason?: string) => { finished.push({ outcome, reason }); },
+    physics: {
+      // Every point of the course is inside a solid: no safe spawn, no safe ring.
+      sweep: () => ({ status: "clear", reason: "none", revision: "rev-1", lastSafeFraction: 1, contact: null, tests: 1 }),
+      overlap: () => ({
+        status: "contact", reason: "solid", revision: "rev-1", lastSafeFraction: 0,
+        contact: { obstacleId: "block:wall", toi: 0, normal: [0, 0, -1], point: [0, 0, 0] }, tests: 1,
+      }),
+    },
+  };
+
+  flightRun.setup(context as never);
+  for (let step = 0; step < 30 && finished.length === 0; step += 1) fixed[0]?.(DT);
+
+  assert.equal(finished.length, 1, JSON.stringify(finished));
+  assert.equal(finished[0].outcome, "failure");
+  assert.equal(finished[0].reason, "flight_trial_course_unsafe");
+});

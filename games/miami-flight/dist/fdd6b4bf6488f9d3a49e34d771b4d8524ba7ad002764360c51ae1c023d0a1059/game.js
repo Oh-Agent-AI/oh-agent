@@ -171,21 +171,21 @@ function log(x) {
   if (Number.isNaN(x) || x < 0) return NaN;
   if (x === 0) return -Infinity;
   if (!Number.isFinite(x)) return Infinity;
-  let m = x;
+  let m2 = x;
   let e = 0;
-  while (m >= 2) {
-    m /= 2;
+  while (m2 >= 2) {
+    m2 /= 2;
     e += 1;
   }
-  while (m < 1) {
-    m *= 2;
+  while (m2 < 1) {
+    m2 *= 2;
     e -= 1;
   }
-  if (m > 1.4142135623730951) {
-    m /= 2;
+  if (m2 > 1.4142135623730951) {
+    m2 /= 2;
     e += 1;
   }
-  const s = (m - 1) / (m + 1);
+  const s = (m2 - 1) / (m2 + 1);
   const s2 = s * s;
   let term = s;
   let sum = 0;
@@ -336,6 +336,8 @@ var CREATOR_VEHICLE_CATALOG_V1 = Object.freeze({
 
 // ../../packages/agent-vitals-city-sdk/src/scale.ts
 var METERS_PER_UNIT = 2;
+var m = (meters) => meters / METERS_PER_UNIT;
+var toMeters = (units) => units * METERS_PER_UNIT;
 var METER_MODEL_SCALE = 1 / METERS_PER_UNIT;
 
 // src/FlightSimulation.ts
@@ -956,8 +958,72 @@ function ringCrossing(ring, prev, next, planeSafeRadius) {
   return { t };
 }
 
-// src/trial.ts
+// src/attitude.ts
 var clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+var rotX = (angle) => {
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  return [1, 0, 0, 0, c, -s, 0, s, c];
+};
+var rotY = (angle) => {
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  return [c, 0, s, 0, 1, 0, -s, 0, c];
+};
+var rotZ = (angle) => {
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  return [c, -s, 0, s, c, 0, 0, 0, 1];
+};
+var multiply = (a, b) => [
+  a[0] * b[0] + a[1] * b[3] + a[2] * b[6],
+  a[0] * b[1] + a[1] * b[4] + a[2] * b[7],
+  a[0] * b[2] + a[1] * b[5] + a[2] * b[8],
+  a[3] * b[0] + a[4] * b[3] + a[5] * b[6],
+  a[3] * b[1] + a[4] * b[4] + a[5] * b[7],
+  a[3] * b[2] + a[4] * b[5] + a[5] * b[8],
+  a[6] * b[0] + a[7] * b[3] + a[8] * b[6],
+  a[6] * b[1] + a[7] * b[4] + a[8] * b[7],
+  a[6] * b[2] + a[7] * b[5] + a[8] * b[8]
+];
+function flightAttitudeMatrix(attitude) {
+  return multiply(multiply(rotY(attitude.yaw), rotZ(attitude.pitch)), rotX(attitude.roll));
+}
+function decomposeEulerXyz(matrix) {
+  const m11 = matrix[0];
+  const m12 = matrix[1];
+  const m13 = matrix[2];
+  const m22 = matrix[4];
+  const m23 = matrix[5];
+  const m32 = matrix[7];
+  const m33 = matrix[8];
+  const yaw = Math.asin(clamp(m13, -1, 1));
+  if (Math.abs(m13) < 0.9999999) {
+    return [Math.atan2(-m23, m33), yaw, Math.atan2(-m12, m11)];
+  }
+  return [Math.atan2(m32, m22), yaw, 0];
+}
+function flightPitchAngle(state) {
+  return Math.atan2(state.verticalSpeed, Math.max(1e-3, state.speed));
+}
+function flightAttitude(state) {
+  return { pitch: flightPitchAngle(state), yaw: -state.heading, roll: state.bank };
+}
+function flightEntityRotation(state) {
+  return decomposeEulerXyz(flightAttitudeMatrix(flightAttitude(state)));
+}
+
+// src/trial.ts
+var clamp2 = (value, min, max) => Math.max(min, Math.min(max, value));
+var stopAt = (from, to, safeFraction) => {
+  const t = clamp2(safeFraction, 0, 1);
+  return {
+    ...to,
+    x: from.x + (to.x - from.x) * t,
+    y: from.y + (to.y - from.y) * t,
+    z: from.z + (to.z - from.z) * t
+  };
+};
 function centreOf(anchors) {
   if (anchors.length === 0) return [0, 0, 0];
   let x = 0, y = 0, z = 0;
@@ -978,17 +1044,25 @@ function extentOf(anchors, centre) {
 function buildTrialCourse(options) {
   const centre = centreOf(options.anchors);
   const anchorsExtent = extentOf(options.anchors, centre);
-  const radius = clamp(options.radius ?? Math.max(70, anchorsExtent * 1.1), 24, 320);
-  const gateCount = clamp(Math.round(options.gateCount ?? 8), 2, 24);
+  const radius = clamp2(options.radius ?? Math.max(70, anchorsExtent * 1.1), 24, 320);
+  const gateCount = clamp2(Math.round(options.gateCount ?? 8), 2, 24);
   const diagonal = Math.max(200, radius * 2.4);
   const params = options.params ?? flightParamsFor(diagonal);
   const altitude = centre[1] + Math.max(24, radius * 0.35);
+  const clearance = params.planeRadius * 2 + 8;
+  const terrainAt = (x, z) => {
+    if (!options.terrainHeight) return null;
+    const sampled = options.terrainHeight(x, z);
+    return sampled !== null && Number.isFinite(sampled) ? Math.max(0, sampled) : null;
+  };
   const rings = [];
   for (let index = 0; index < gateCount; index += 1) {
     const angle = Math.PI * 2 * index / gateCount;
     const x = centre[0] + Math.cos(angle) * radius;
     const z = centre[2] + Math.sin(angle) * radius;
-    const y = altitude + Math.sin(angle * 2) * Math.min(12, radius * 0.18);
+    const baseY = altitude + Math.sin(angle * 2) * Math.min(12, radius * 0.18);
+    const terrainY = terrainAt(x, z);
+    const y = terrainY === null ? baseY : Math.max(baseY, terrainY + clearance);
     rings.push({ x, y, z, nx: -Math.sin(angle), ny: 0, nz: Math.cos(angle), radius: 12 });
   }
   const circumference = Math.PI * 2 * radius;
@@ -1012,10 +1086,23 @@ function buildTrialCourse(options) {
     // Model/kernel forward is (cos heading, 0, sin heading): the tangent is +Z at gate 0.
     heading: Math.atan2(first.nz, first.nx)
   }, params);
-  return { course, params, start };
+  let unsafe = null;
+  let safeRings = rings;
+  let safeStart = start;
+  if (options.courseSafety) {
+    const verdict = options.courseSafety({ rings, start, params });
+    if ("unsafe" in verdict) {
+      unsafe = verdict.unsafe;
+    } else {
+      safeRings = [...verdict.rings];
+      safeStart = verdict.start;
+    }
+  }
+  const safeCourse = { ...course, rings: safeRings };
+  return { course: safeCourse, params, start: safeStart, unsafe };
 }
 function createFlightTrial(options) {
-  const { course, params, start } = buildTrialCourse(options);
+  const { course, params, start, unsafe } = buildTrialCourse(options);
   const mission = new RaceMission(course, params);
   let state = start;
   let outcome = null;
@@ -1036,7 +1123,9 @@ function createFlightTrial(options) {
       remainingMs: Math.round(missionState.remainingMs),
       countdownMs: Math.round(missionState.countdownRemainingMs),
       position: [state.x, state.y, state.z],
-      heading: state.heading
+      heading: state.heading,
+      collisionSurface,
+      groundSurface: groundState
     };
   };
   const settle = (nextOutcome, nextReason) => {
@@ -1045,7 +1134,18 @@ function createFlightTrial(options) {
     outcome = nextOutcome;
     reason = nextReason;
   };
-  const groundHitY = params.planeRadius * 0.5;
+  if (unsafe) settle("failure", unsafe);
+  let groundState = options.terrainHeight ? "terrain" : "flat";
+  const groundHeightAt = (x, z) => {
+    if (!options.terrainHeight) return 0;
+    const sampled = options.terrainHeight(x, z);
+    if (sampled === null || !Number.isFinite(sampled)) {
+      groundState = "unknown";
+      return null;
+    }
+    return Math.max(0, sampled);
+  };
+  let collisionSurface = "unavailable";
   const step = (input, dtSeconds, wallDtSeconds) => {
     if (settled) return { outcome, reason, events: [] };
     const dt = Number.isFinite(dtSeconds) && dtSeconds > 0 ? dtSeconds : 1 / 60;
@@ -1058,24 +1158,57 @@ function createFlightTrial(options) {
       return { outcome: null, reason: "", events: events2 };
     }
     if (missionState.status !== "racing") {
-      if (missionState.status === "finished") settle("success", "flight_trial_complete");
-      else if (missionState.status === "failed") settle("failure", "flight_trial_failed");
+      if (missionState.status === "finished") {
+        settle("success", collisionSurface === "unavailable" ? "flight_trial_complete_unverified" : "flight_trial_complete");
+      } else if (missionState.status === "failed") settle("failure", "flight_trial_failed");
       return { outcome, reason, events: [] };
     }
     const previous = state;
     state = stepFlight(state, input, dt, params);
-    if (state.y <= groundHitY) {
+    const ground = groundHeightAt(state.x, state.z);
+    if (ground === null) {
+      settle("failure", "flight_trial_terrain_unresolved");
+      return { outcome, reason, events: mission.failCrash() };
+    }
+    if (state.y <= ground + params.planeRadius * 0.5) {
       const events2 = mission.failCrash();
       settle("failure", "flight_trial_ground_crash");
       return { outcome, reason, events: events2 };
+    }
+    if (options.collision) {
+      const hit = options.collision({
+        from: [previous.x, previous.y, previous.z],
+        to: [state.x, state.y, state.z],
+        heading: previous.heading,
+        pitch: flightPitchAngle(previous),
+        roll: previous.bank,
+        halfLength: params.planeRadius,
+        halfWidth: params.planeRadius,
+        halfHeight: params.planeRadius
+      });
+      if (hit.kind === "contact" || hit.kind === "unresolved") {
+        state = stopAt(previous, state, hit.safeFraction);
+        settle("failure", hit.kind === "contact" ? "flight_trial_building_crash" : "flight_trial_collision_unresolved");
+        return { outcome, reason, events: mission.failCrash() };
+      }
+      if (hit.kind === "unavailable") {
+        collisionSurface = "unavailable";
+        if (options.requireCollisionSurface) {
+          settle("failure", "flight_trial_collision_surface_unavailable");
+          return { outcome, reason, events: mission.failCrash() };
+        }
+      } else {
+        collisionSurface = "available";
+      }
     }
     const events = mission.step(
       { x: previous.x, y: previous.y, z: previous.z },
       { x: state.x, y: state.y, z: state.z },
       wallDt * 1e3
     );
-    if (events.some((event) => event.type === "finished")) settle("success", "flight_trial_complete");
-    else if (events.some((event) => event.type === "failed")) {
+    if (events.some((event) => event.type === "finished")) {
+      settle("success", collisionSurface === "unavailable" ? "flight_trial_complete_unverified" : "flight_trial_complete");
+    } else if (events.some((event) => event.type === "failed")) {
       const timedOut = mission.snapshot().remainingMs <= 0;
       settle("failure", timedOut ? "flight_trial_timeout" : "flight_trial_failed");
     }
@@ -1105,6 +1238,8 @@ function flightHud(trial) {
     targetGate: snapshot.targetGate + 1,
     remainingSeconds: Math.ceil(snapshot.remainingMs / 1e3),
     countdownSeconds: Math.ceil(snapshot.countdownMs / 1e3),
+    collisionSurface: snapshot.collisionSurface,
+    groundSurface: snapshot.groundSurface,
     hint: snapshot.status === "countdown" ? "countdown" : snapshot.status === "finished" ? "flight complete" : snapshot.status === "failed" ? "flight failed" : "W/S throttle, A/D turn, Up/Down climb"
   };
 }
@@ -1129,6 +1264,206 @@ function createMissionClock(nowMs) {
   };
 }
 
+// src/collision.ts
+var clampFraction = (value) => typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
+var toMetreVec = (value) => [toMeters(value[0]), toMeters(value[1]), toMeters(value[2])];
+function readPhysicsSurface(context) {
+  const surface = context?.physics;
+  if (!surface || typeof surface.sweep !== "function") return void 0;
+  return surface;
+}
+function createPhysicsProbe(surface) {
+  if (!surface) return () => ({ kind: "unavailable" });
+  return (query) => {
+    let result;
+    try {
+      const request = {
+        from: toMetreVec(query.from),
+        to: toMetreVec(query.to),
+        heading: query.heading,
+        pitch: query.pitch,
+        roll: query.roll,
+        halfLength: toMeters(query.halfLength),
+        halfWidth: toMeters(query.halfWidth),
+        halfHeight: toMeters(query.halfHeight)
+      };
+      result = surface.sweep(request);
+    } catch {
+      return { kind: "unresolved", safeFraction: 0, reason: "physics_sweep_failed" };
+    }
+    if (!result || typeof result.status !== "string") {
+      return { kind: "unresolved", safeFraction: 0, reason: "physics_result_invalid" };
+    }
+    const safeFraction = clampFraction(result.lastSafeFraction);
+    if (result.status === "clear") return { kind: "clear" };
+    if (result.status === "contact") {
+      return { kind: "contact", safeFraction, obstacleId: result.contact?.obstacleId ?? null };
+    }
+    if (result.status === "unresolved") {
+      return { kind: "unresolved", safeFraction, reason: result.reason };
+    }
+    return { kind: "unresolved", safeFraction: 0, reason: `physics_status_unknown:${result.status}` };
+  };
+}
+function createPhysicsOverlapProbe(surface) {
+  if (!surface) return () => ({ kind: "unavailable" });
+  return (point, halfExtents) => {
+    let result;
+    try {
+      result = surface.overlap({
+        from: toMetreVec(point),
+        to: toMetreVec(point),
+        heading: 0,
+        pitch: 0,
+        roll: 0,
+        halfLength: toMeters(halfExtents[0]),
+        halfWidth: toMeters(halfExtents[1]),
+        halfHeight: toMeters(halfExtents[2])
+      });
+    } catch {
+      return { kind: "unresolved", safeFraction: 0, reason: "physics_overlap_failed" };
+    }
+    if (!result || typeof result.status !== "string") {
+      return { kind: "unresolved", safeFraction: 0, reason: "physics_result_invalid" };
+    }
+    if (result.status === "clear") return { kind: "clear" };
+    if (result.status === "contact") {
+      return { kind: "contact", safeFraction: clampFraction(result.lastSafeFraction), obstacleId: result.contact?.obstacleId ?? null };
+    }
+    if (result.status === "unresolved") {
+      return { kind: "unresolved", safeFraction: clampFraction(result.lastSafeFraction), reason: result.reason };
+    }
+    return { kind: "unresolved", safeFraction: 0, reason: `physics_status_unknown:${result.status}` };
+  };
+}
+
+// src/units.ts
+function flightAnchorsInKernelUnits(anchors) {
+  return anchors.map((anchor) => ({
+    position: [m(anchor.position[0]), m(anchor.position[1]), m(anchor.position[2])]
+  }));
+}
+function createTerrainProbe(world) {
+  return (x, z) => {
+    try {
+      const sample = world.terrainSample(toMeters(x), toMeters(z));
+      const height = sample?.height;
+      if (typeof height !== "number" || !Number.isFinite(height)) return null;
+      return m(height);
+    } catch {
+      return null;
+    }
+  };
+}
+
+// src/courseSafety.ts
+var DEFAULT_LIFT_STEP = 12;
+var DEFAULT_MAX_LIFT = 400;
+var isFree = (outcome) => outcome.kind === "clear";
+var terrainClearance = (halfExtents) => halfExtents[1] * 2 + 8;
+function readTerrain(terrainHeight, x, z) {
+  if (!terrainHeight) return { kind: "absent" };
+  const sample = terrainHeight(x, z);
+  if (sample === null || sample === void 0 || !Number.isFinite(sample)) return { kind: "unknown" };
+  return { kind: "known", height: sample };
+}
+function resolveHeight(input) {
+  if (input.terrain.kind === "unknown") return { kind: "unresolved" };
+  const floor = input.terrain.kind === "known" ? Math.max(input.baseY, input.terrain.height + input.clearance) : input.baseY;
+  for (let lift = 0; lift <= input.maxLift; lift += input.liftStep) {
+    const y = floor + lift;
+    const outcome = input.overlap([input.x, y, input.z], input.halfExtents);
+    if (outcome.kind === "contact") continue;
+    if (!isFree(outcome)) return { kind: "unresolved" };
+    return { kind: "resolved", height: y };
+  }
+  return { kind: "blocked" };
+}
+function sweepLeg(sweep, from, to, halfExtents) {
+  if (!sweep) return { kind: "unavailable" };
+  const dx = to[0] - from[0];
+  const dy = to[1] - from[1];
+  const dz = to[2] - from[2];
+  return sweep({
+    from,
+    to,
+    // Heading 0 points +X (the collision index's own convention), so the
+    // body's long axis follows the leg; the pitch is the leg's climb angle.
+    heading: Math.atan2(dz, dx),
+    pitch: Math.atan2(dy, Math.max(1e-3, Math.hypot(dx, dz))),
+    roll: 0,
+    halfLength: halfExtents[0],
+    halfWidth: halfExtents[1],
+    halfHeight: halfExtents[2]
+  });
+}
+function checkCourseSafety(options) {
+  const liftStep = Math.max(1, options.liftStep ?? DEFAULT_LIFT_STEP);
+  const maxLift = options.maxLift ?? DEFAULT_MAX_LIFT;
+  const { overlap, halfExtents } = options;
+  const clearance = terrainClearance(halfExtents);
+  let unresolvedChecks = 0;
+  const blockedRings = [];
+  const blockedSegments = [];
+  const spawnTerrain = readTerrain(options.terrainHeight, options.start[0], options.start[2]);
+  const spawnVerdict = resolveHeight({
+    overlap,
+    terrain: spawnTerrain,
+    x: options.start[0],
+    z: options.start[2],
+    baseY: options.start[1],
+    halfExtents,
+    clearance,
+    liftStep,
+    maxLift
+  });
+  let spawn = options.start;
+  if (spawnVerdict.kind === "resolved") {
+    spawn = [options.start[0], spawnVerdict.height, options.start[2]];
+  } else if (spawnVerdict.kind === "blocked") {
+    blockedRings.push(-1);
+  } else {
+    unresolvedChecks += 1;
+  }
+  const ringHeights = [];
+  options.rings.forEach((ring, index) => {
+    const terrain = readTerrain(options.terrainHeight, ring.x, ring.z);
+    const verdict = resolveHeight({
+      overlap,
+      terrain,
+      x: ring.x,
+      z: ring.z,
+      baseY: ring.y,
+      halfExtents,
+      clearance,
+      liftStep,
+      maxLift
+    });
+    if (verdict.kind === "resolved") {
+      ringHeights.push(verdict.height);
+      return;
+    }
+    if (verdict.kind === "blocked") blockedRings.push(index);
+    else unresolvedChecks += 1;
+    ringHeights.push(ring.y);
+  });
+  const ringPoints = options.rings.map(
+    (ring, index) => [ring.x, ringHeights[index], ring.z]
+  );
+  const legs = [];
+  if (ringPoints.length > 0) legs.push({ from: spawn, to: ringPoints[0] });
+  for (let index = 0; index + 1 < ringPoints.length; index += 1) {
+    legs.push({ from: ringPoints[index], to: ringPoints[index + 1] });
+  }
+  legs.forEach((leg, index) => {
+    const outcome = sweepLeg(options.sweep, leg.from, leg.to, halfExtents);
+    if (outcome.kind === "contact") blockedSegments.push(index);
+    else if (!isFree(outcome)) unresolvedChecks += 1;
+  });
+  const safe = blockedRings.length === 0 && blockedSegments.length === 0 && unresolvedChecks === 0;
+  return { safe, spawn, ringHeights, blockedRings, blockedSegments, unresolvedChecks };
+}
+
 // src/run.ts
 var down = (actions, key) => actions[key] === true;
 function flightInputFrom(actions) {
@@ -1141,19 +1476,82 @@ function flightInputFrom(actions) {
     pitchDown: down(actions, "ArrowDown")
   };
 }
+var semanticValue = (value) => typeof value === "number" ? value : value ? 1 : 0;
+function flightInputFromActions(input) {
+  const legacy = flightInputFrom(input.actions());
+  const semantic = (name) => {
+    const read = input.action;
+    if (typeof read !== "function") return 0;
+    return semanticValue(read.call(input, name));
+  };
+  const throttle = semantic("throttle");
+  const steer = semantic("steer");
+  const pitch = semantic("pitch");
+  return {
+    throttleUp: throttle > 0 || throttle === 0 && legacy.throttleUp,
+    throttleDown: throttle < 0 || throttle === 0 && legacy.throttleDown,
+    turnLeft: steer < 0 || steer === 0 && legacy.turnLeft,
+    turnRight: steer > 0 || steer === 0 && legacy.turnRight,
+    pitchUp: pitch > 0 || pitch === 0 && legacy.pitchUp,
+    pitchDown: pitch < 0 || pitch === 0 && legacy.pitchDown
+  };
+}
 var flightRun = defineGameV2({
   id: "miami.flight",
   setup(context) {
     const header = context.world.header();
     const anchors = context.world.anchors({ limit: 64 }).items;
+    const terrainProbe = createTerrainProbe(context.world);
+    const surface = readPhysicsSurface(context);
+    const overlap = createPhysicsOverlapProbe(surface);
+    const collision = createPhysicsProbe(surface);
     const trial = createFlightTrial({
       cityId: header.cityId,
       seed: header.seed,
-      anchors: anchors.map((anchor) => ({ position: anchor.position }))
+      // The world API speaks metres, the kernel speaks City layout units: the
+      // conversion happens once, at this boundary.
+      anchors: flightAnchorsInKernelUnits(anchors.map((anchor) => ({ position: anchor.position }))),
+      // Real terrain: the ground floor follows the sampled height. The probe
+      // answers null when the host cannot sample the terrain.
+      terrainHeight: terrainProbe,
+      // Real buildings: the host's frozen solid set, swept every fixed step.
+      // A missing surface stays visible instead of reading as "no obstacles".
+      collision,
+      // The host injects the frozen collision surface on the formal Run path
+      // (compileRunPhysics), so a flight that could not be checked for
+      // buildings is a failure, not a quietly unverified success.
+      requireCollisionSurface: true,
+      // Course safety: the spawn point, every checkpoint and the corridor
+      // between them are checked against the same frozen collision index the
+      // flight itself is swept against. A blocked checkpoint is lifted into
+      // free air; a course that cannot be made safe fails the run before the
+      // first tick.
+      courseSafety: ({ rings, start, params }) => {
+        if (!surface) return { rings, start };
+        const report = checkCourseSafety({
+          start: [start.x, start.y, start.z],
+          rings,
+          halfExtents: [params.planeRadius, params.planeRadius, params.planeRadius],
+          overlap,
+          // The corridor is swept, not sampled: a midpoint check cannot see
+          // the wall standing between two checkpoints.
+          sweep: collision,
+          terrainHeight: terrainProbe
+        });
+        if (!report.safe) {
+          return { unsafe: report.unresolvedChecks > 0 ? "flight_trial_course_unresolved" : "flight_trial_course_unsafe" };
+        }
+        return {
+          rings: rings.map((ring, index) => ({ ...ring, y: report.ringHeights[index] })),
+          // The spawn keeps its own verified height: the safety pass may have
+          // lifted it away from the first checkpoint's height.
+          start: { ...start, x: report.spawn[0], y: report.spawn[1], z: report.spawn[2] }
+        };
+      }
     });
     const plane = context.entities.spawn("plane", {
       position: [trial.state.x, trial.state.y, trial.state.z],
-      rotation: [0, -trial.state.heading, 0],
+      rotation: flightEntityRotation(trial.state),
       scale: [1.4, 1.4, 1.4]
     });
     const entities = [plane];
@@ -1165,16 +1563,20 @@ var flightRun = defineGameV2({
       }));
     }
     context.ui.setHud(flightHud(trial));
+    context.camera?.follow(plane, { mode: "chase" });
     let finished = false;
-    const missionClock = createMissionClock(() => performance.now());
+    const missionClock = createMissionClock(() => {
+      const clock = context.clock;
+      return typeof clock?.activeRunMs === "function" ? clock.activeRunMs() : performance.now();
+    });
     context.onFixedUpdate((dtSeconds) => {
       if (finished) return;
       const wallDt = missionClock.advance(dtSeconds);
-      const result = trial.step(flightInputFrom(context.input.actions()), dtSeconds, wallDt);
+      const result = trial.step(flightInputFromActions(context.input), dtSeconds, wallDt);
       const state = trial.state;
       context.entities.update(plane, {
         position: [state.x, state.y, state.z],
-        rotation: [0, -state.heading, 0]
+        rotation: flightEntityRotation(state)
       });
       context.ui.setHud(flightHud(trial));
       if (result.outcome) {
@@ -1183,6 +1585,7 @@ var flightRun = defineGameV2({
       }
     });
     context.onDispose(() => {
+      context.camera?.release();
       for (const entity of entities) context.entities.destroy(entity);
     });
   }
@@ -1214,16 +1617,27 @@ export {
   courseTurnFeasible,
   createCreatorGateCourse,
   createFlightTrial,
+  createPhysicsOverlapProbe,
+  createPhysicsProbe,
+  createTerrainProbe,
+  decomposeEulerXyz,
   index_default as default,
+  flightAnchorsInKernelUnits,
+  flightAttitude,
+  flightAttitudeMatrix,
+  flightEntityRotation,
   flightHud,
   flightInputFrom,
+  flightInputFromActions,
   flightParamsFor,
+  flightPitchAngle,
   flightRun,
   generateRaceCourse,
   initialSimState,
   lerpSim,
   mergeRecord,
   parseProfile,
+  readPhysicsSurface,
   ringCrossing,
   stepFixedCountdown,
   stepFlight,

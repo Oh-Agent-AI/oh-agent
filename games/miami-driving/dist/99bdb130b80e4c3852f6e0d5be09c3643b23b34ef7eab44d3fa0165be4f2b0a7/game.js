@@ -406,8 +406,8 @@ function generateUUID() {
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
-function euclideanModulo(n, m) {
-  return (n % m + m) % m;
+function euclideanModulo(n, m2) {
+  return (n % m2 + m2) % m2;
 }
 function mapLinear(x, a1, a2, b1, b2) {
   return b1 + (x - a1) * (b2 - b1) / (a2 - a1);
@@ -1054,9 +1054,9 @@ var Vector2 = class _Vector2 {
    * @param {Matrix3} m - The matrix to apply.
    * @return {Vector2} A reference to this vector.
    */
-  applyMatrix3(m) {
+  applyMatrix3(m2) {
     const x = this.x, y = this.y;
-    const e = m.elements;
+    const e = m2.elements;
     this.x = e[0] * x + e[3] * y + e[6];
     this.y = e[1] * x + e[4] * y + e[7];
     return this;
@@ -1671,8 +1671,8 @@ var Quaternion = class {
    * @param {Matrix4} m - A 4x4 matrix of which the upper 3x3 of matrix is a pure rotation matrix (i.e. unscaled).
    * @return {Quaternion} A reference to this quaternion.
    */
-  setFromRotationMatrix(m) {
-    const te = m.elements, m11 = te[0], m12 = te[4], m13 = te[8], m21 = te[1], m22 = te[5], m23 = te[9], m31 = te[2], m32 = te[6], m33 = te[10], trace = m11 + m22 + m33;
+  setFromRotationMatrix(m2) {
+    const te = m2.elements, m11 = te[0], m12 = te[4], m13 = te[8], m21 = te[1], m22 = te[5], m23 = te[9], m31 = te[2], m32 = te[6], m33 = te[10], trace = m11 + m22 + m33;
     if (trace > 0) {
       const s = 0.5 / Math.sqrt(trace + 1);
       this._w = 0.25 / s;
@@ -2301,9 +2301,9 @@ var Vector3 = class _Vector3 {
    * @param {Matrix3} m - The 3x3 matrix.
    * @return {Vector3} A reference to this vector.
    */
-  applyMatrix3(m) {
+  applyMatrix3(m2) {
     const x = this.x, y = this.y, z = this.z;
-    const e = m.elements;
+    const e = m2.elements;
     this.x = e[0] * x + e[3] * y + e[6] * z;
     this.y = e[1] * x + e[4] * y + e[7] * z;
     this.z = e[2] * x + e[5] * y + e[8] * z;
@@ -2316,8 +2316,8 @@ var Vector3 = class _Vector3 {
    * @param {Matrix3} m - The normal matrix.
    * @return {Vector3} A reference to this vector.
    */
-  applyNormalMatrix(m) {
-    return this.applyMatrix3(m).normalize();
+  applyNormalMatrix(m2) {
+    return this.applyMatrix3(m2).normalize();
   }
   /**
    * Multiplies this vector (with an implicit 1 in the 4th dimension) by m, and
@@ -2326,9 +2326,9 @@ var Vector3 = class _Vector3 {
    * @param {Matrix4} m - The matrix to apply.
    * @return {Vector3} A reference to this vector.
    */
-  applyMatrix4(m) {
+  applyMatrix4(m2) {
     const x = this.x, y = this.y, z = this.z;
-    const e = m.elements;
+    const e = m2.elements;
     const w = 1 / (e[3] * x + e[7] * y + e[11] * z + e[15]);
     this.x = (e[0] * x + e[4] * y + e[8] * z + e[12]) * w;
     this.y = (e[1] * x + e[5] * y + e[9] * z + e[13]) * w;
@@ -2379,9 +2379,9 @@ var Vector3 = class _Vector3 {
    * @param {Matrix4} m - The matrix.
    * @return {Vector3} A reference to this vector.
    */
-  transformDirection(m) {
+  transformDirection(m2) {
     const x = this.x, y = this.y, z = this.z;
-    const e = m.elements;
+    const e = m2.elements;
     this.x = e[0] * x + e[4] * y + e[8] * z;
     this.y = e[1] * x + e[5] * y + e[9] * z;
     this.z = e[2] * x + e[6] * y + e[10] * z;
@@ -2774,8 +2774,8 @@ var Vector3 = class _Vector3 {
    * @param {Matrix4} m - The 4x4 matrix.
    * @return {Vector3} A reference to this vector.
    */
-  setFromMatrixPosition(m) {
-    const e = m.elements;
+  setFromMatrixPosition(m2) {
+    const e = m2.elements;
     this.x = e[12];
     this.y = e[13];
     this.z = e[14];
@@ -2788,10 +2788,10 @@ var Vector3 = class _Vector3 {
    * @param {Matrix4} m - The 4x4 matrix.
    * @return {Vector3} A reference to this vector.
    */
-  setFromMatrixScale(m) {
-    const sx = this.setFromMatrixColumn(m, 0).length();
-    const sy = this.setFromMatrixColumn(m, 1).length();
-    const sz = this.setFromMatrixColumn(m, 2).length();
+  setFromMatrixScale(m2) {
+    const sx = this.setFromMatrixColumn(m2, 0).length();
+    const sy = this.setFromMatrixColumn(m2, 1).length();
+    const sz = this.setFromMatrixColumn(m2, 2).length();
     this.x = sx;
     this.y = sy;
     this.z = sz;
@@ -2804,8 +2804,8 @@ var Vector3 = class _Vector3 {
    * @param {number} index - The column index.
    * @return {Vector3} A reference to this vector.
    */
-  setFromMatrixColumn(m, index) {
-    return this.fromArray(m.elements, index * 4);
+  setFromMatrixColumn(m2, index) {
+    return this.fromArray(m2.elements, index * 4);
   }
   /**
    * Sets the vector components from the specified matrix column.
@@ -2814,8 +2814,8 @@ var Vector3 = class _Vector3 {
    * @param {number} index - The column index.
    * @return {Vector3} A reference to this vector.
    */
-  setFromMatrix3Column(m, index) {
-    return this.fromArray(m.elements, index * 3);
+  setFromMatrix3Column(m2, index) {
+    return this.fromArray(m2.elements, index * 3);
   }
   /**
    * Sets the vector components from the given Euler angles.
@@ -3014,9 +3014,9 @@ var Matrix3 = class _Matrix3 {
    * @param {Matrix3} m - The matrix to copy.
    * @return {Matrix3} A reference to this matrix.
    */
-  copy(m) {
+  copy(m2) {
     const te = this.elements;
-    const me = m.elements;
+    const me = m2.elements;
     te[0] = me[0];
     te[1] = me[1];
     te[2] = me[2];
@@ -3048,8 +3048,8 @@ var Matrix3 = class _Matrix3 {
    * @param {Matrix4} m - The 4x4 matrix.
    * @return {Matrix3} A reference to this matrix.
    */
-  setFromMatrix4(m) {
-    const me = m.elements;
+  setFromMatrix4(m2) {
+    const me = m2.elements;
     this.set(
       me[0],
       me[4],
@@ -3069,8 +3069,8 @@ var Matrix3 = class _Matrix3 {
    * @param {Matrix3} m - The matrix to multiply with.
    * @return {Matrix3} A reference to this matrix.
    */
-  multiply(m) {
-    return this.multiplyMatrices(this, m);
+  multiply(m2) {
+    return this.multiplyMatrices(this, m2);
   }
   /**
    * Pre-multiplies this matrix by the given 3x3 matrix.
@@ -3078,8 +3078,8 @@ var Matrix3 = class _Matrix3 {
    * @param {Matrix3} m - The matrix to multiply with.
    * @return {Matrix3} A reference to this matrix.
    */
-  premultiply(m) {
-    return this.multiplyMatrices(m, this);
+  premultiply(m2) {
+    return this.multiplyMatrices(m2, this);
   }
   /**
    * Multiples the given 3x3 matrices and stores the result
@@ -3168,16 +3168,16 @@ var Matrix3 = class _Matrix3 {
    */
   transpose() {
     let tmp3;
-    const m = this.elements;
-    tmp3 = m[1];
-    m[1] = m[3];
-    m[3] = tmp3;
-    tmp3 = m[2];
-    m[2] = m[6];
-    m[6] = tmp3;
-    tmp3 = m[5];
-    m[5] = m[7];
-    m[7] = tmp3;
+    const m2 = this.elements;
+    tmp3 = m2[1];
+    m2[1] = m2[3];
+    m2[3] = tmp3;
+    tmp3 = m2[2];
+    m2[2] = m2[6];
+    m2[6] = tmp3;
+    tmp3 = m2[5];
+    m2[5] = m2[7];
+    m2[7] = tmp3;
     return this;
   }
   /**
@@ -3197,16 +3197,16 @@ var Matrix3 = class _Matrix3 {
    * @return {Matrix3} A reference to this matrix.
    */
   transposeIntoArray(r) {
-    const m = this.elements;
-    r[0] = m[0];
-    r[1] = m[3];
-    r[2] = m[6];
-    r[3] = m[1];
-    r[4] = m[4];
-    r[5] = m[7];
-    r[6] = m[2];
-    r[7] = m[5];
-    r[8] = m[8];
+    const m2 = this.elements;
+    r[0] = m2[0];
+    r[1] = m2[3];
+    r[2] = m2[6];
+    r[3] = m2[1];
+    r[4] = m2[4];
+    r[5] = m2[7];
+    r[6] = m2[2];
+    r[7] = m2[5];
+    r[8] = m2[8];
     return this;
   }
   /**
@@ -4348,9 +4348,9 @@ var Vector4 = class _Vector4 {
    * @param {Matrix4} m - The 4x4 matrix.
    * @return {Vector4} A reference to this vector.
    */
-  applyMatrix4(m) {
+  applyMatrix4(m2) {
     const x = this.x, y = this.y, z = this.z, w = this.w;
-    const e = m.elements;
+    const e = m2.elements;
     this.x = e[0] * x + e[4] * y + e[8] * z + e[12] * w;
     this.y = e[1] * x + e[5] * y + e[9] * z + e[13] * w;
     this.z = e[2] * x + e[6] * y + e[10] * z + e[14] * w;
@@ -4407,9 +4407,9 @@ var Vector4 = class _Vector4 {
    * @param {Matrix4} m - A 4x4 matrix of which the upper left 3x3 matrix is a pure rotation matrix.
    * @return {Vector4} A reference to this vector.
    */
-  setAxisAngleFromRotationMatrix(m) {
+  setAxisAngleFromRotationMatrix(m2) {
     let angle, x, y, z;
-    const epsilon = 0.01, epsilon2 = 0.1, te = m.elements, m11 = te[0], m12 = te[4], m13 = te[8], m21 = te[1], m22 = te[5], m23 = te[9], m31 = te[2], m32 = te[6], m33 = te[10];
+    const epsilon = 0.01, epsilon2 = 0.1, te = m2.elements, m11 = te[0], m12 = te[4], m13 = te[8], m21 = te[1], m22 = te[5], m23 = te[9], m31 = te[2], m32 = te[6], m33 = te[10];
     if (Math.abs(m12 - m21) < epsilon && Math.abs(m13 - m31) < epsilon && Math.abs(m23 - m32) < epsilon) {
       if (Math.abs(m12 + m21) < epsilon2 && Math.abs(m13 + m31) < epsilon2 && Math.abs(m23 + m32) < epsilon2 && Math.abs(m11 + m22 + m33 - 3) < epsilon2) {
         this.set(1, 0, 0, 0);
@@ -4471,8 +4471,8 @@ var Vector4 = class _Vector4 {
    * @param {Matrix4} m - The 4x4 matrix.
    * @return {Vector4} A reference to this vector.
    */
-  setFromMatrixPosition(m) {
-    const e = m.elements;
+  setFromMatrixPosition(m2) {
+    const e = m2.elements;
     this.x = e[12];
     this.y = e[13];
     this.z = e[14];
@@ -4907,9 +4907,9 @@ var Matrix4 = class _Matrix4 {
    * @param {Matrix4} m - The matrix to copy.
    * @return {Matrix4} A reference to this matrix.
    */
-  copy(m) {
+  copy(m2) {
     const te = this.elements;
-    const me = m.elements;
+    const me = m2.elements;
     te[0] = me[0];
     te[1] = me[1];
     te[2] = me[2];
@@ -4935,8 +4935,8 @@ var Matrix4 = class _Matrix4 {
    * @param {Matrix4} m - The matrix to copy the translation component.
    * @return {Matrix4} A reference to this matrix.
    */
-  copyPosition(m) {
-    const te = this.elements, me = m.elements;
+  copyPosition(m2) {
+    const te = this.elements, me = m2.elements;
     te[12] = me[12];
     te[13] = me[13];
     te[14] = me[14];
@@ -4948,8 +4948,8 @@ var Matrix4 = class _Matrix4 {
    * @param {Matrix3} m - The 3x3 matrix.
    * @return {Matrix4} A reference to this matrix.
    */
-  setFromMatrix3(m) {
-    const me = m.elements;
+  setFromMatrix3(m2) {
+    const me = m2.elements;
     this.set(
       me[0],
       me[3],
@@ -5028,15 +5028,15 @@ var Matrix4 = class _Matrix4 {
    * @param {Matrix4} m - The matrix.
    * @return {Matrix4} A reference to this matrix.
    */
-  extractRotation(m) {
-    if (m.determinantAffine() === 0) {
+  extractRotation(m2) {
+    if (m2.determinantAffine() === 0) {
       return this.identity();
     }
     const te = this.elements;
-    const me = m.elements;
-    const scaleX = 1 / _v1$7.setFromMatrixColumn(m, 0).length();
-    const scaleY = 1 / _v1$7.setFromMatrixColumn(m, 1).length();
-    const scaleZ = 1 / _v1$7.setFromMatrixColumn(m, 2).length();
+    const me = m2.elements;
+    const scaleX = 1 / _v1$7.setFromMatrixColumn(m2, 0).length();
+    const scaleY = 1 / _v1$7.setFromMatrixColumn(m2, 1).length();
+    const scaleZ = 1 / _v1$7.setFromMatrixColumn(m2, 2).length();
     te[0] = me[0] * scaleX;
     te[1] = me[1] * scaleX;
     te[2] = me[2] * scaleX;
@@ -5203,8 +5203,8 @@ var Matrix4 = class _Matrix4 {
    * @param {Matrix4} m - The matrix to multiply with.
    * @return {Matrix4} A reference to this matrix.
    */
-  multiply(m) {
-    return this.multiplyMatrices(this, m);
+  multiply(m2) {
+    return this.multiplyMatrices(this, m2);
   }
   /**
    * Pre-multiplies this matrix by the given 4x4 matrix.
@@ -5212,8 +5212,8 @@ var Matrix4 = class _Matrix4 {
    * @param {Matrix4} m - The matrix to multiply with.
    * @return {Matrix4} A reference to this matrix.
    */
-  premultiply(m) {
-    return this.multiplyMatrices(m, this);
+  premultiply(m2) {
+    return this.multiplyMatrices(m2, this);
   }
   /**
    * Multiples the given 4x4 matrices and stores the result
@@ -6031,8 +6031,8 @@ var Euler = class _Euler {
    * @param {boolean} [update=true] - Whether the internal `onChange` callback should be executed or not.
    * @return {Euler} A reference to this Euler instance.
    */
-  setFromRotationMatrix(m, order = this._order, update = true) {
-    const te = m.elements;
+  setFromRotationMatrix(m2, order = this._order, update = true) {
+    const te = m2.elements;
     const m11 = te[0], m12 = te[4], m13 = te[8];
     const m21 = te[1], m22 = te[5], m23 = te[9];
     const m31 = te[2], m32 = te[6], m33 = te[10];
@@ -6486,8 +6486,8 @@ var Object3D = class _Object3D extends EventDispatcher {
    * @param {Matrix4} m - Although a 4x4 matrix is expected, the upper 3x3 portion must be
    * a pure rotation matrix (i.e, unscaled).
    */
-  setRotationFromMatrix(m) {
-    this.quaternion.setFromRotationMatrix(m);
+  setRotationFromMatrix(m2) {
+    this.quaternion.setFromRotationMatrix(m2);
   }
   /**
    * Sets the given rotation represented as a Quaternion to the 3D object.
@@ -7522,11 +7522,11 @@ var Color = class {
         warn("Color: Alpha component of " + style + " will be ignored.");
       }
     }
-    let m;
-    if (m = /^(\w+)\(([^\)]*)\)/.exec(style)) {
+    let m2;
+    if (m2 = /^(\w+)\(([^\)]*)\)/.exec(style)) {
       let color;
-      const name = m[1];
-      const components = m[2];
+      const name = m2[1];
+      const components = m2[2];
       switch (name) {
         case "rgb":
         case "rgba":
@@ -7564,8 +7564,8 @@ var Color = class {
         default:
           warn("Color: Unknown color model " + style);
       }
-    } else if (m = /^\#([A-Fa-f\d]+)$/.exec(style)) {
-      const hex = m[1];
+    } else if (m2 = /^\#([A-Fa-f\d]+)$/.exec(style)) {
+      const hex = m2[1];
       const size = hex.length;
       if (size === 3) {
         return this.setRGB(
@@ -7912,9 +7912,9 @@ var Color = class {
    * @param {Matrix3} m - The matrix.
    * @return {Color} A reference to this color.
    */
-  applyMatrix3(m) {
+  applyMatrix3(m2) {
     const r = this.r, g = this.g, b = this.b;
-    const e = m.elements;
+    const e = m2.elements;
     this.r = e[0] * r + e[3] * g + e[6] * b;
     this.g = e[1] * r + e[4] * g + e[7] * b;
     this.b = e[2] * r + e[5] * g + e[8] * b;
@@ -11324,8 +11324,8 @@ function generateUUID2() {
 function clamp3(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
-function euclideanModulo2(n, m) {
-  return (n % m + m) % m;
+function euclideanModulo2(n, m2) {
+  return (n % m2 + m2) % m2;
 }
 function lerp2(x, y, t) {
   return (1 - t) * x + t * y;
@@ -11635,9 +11635,9 @@ var Vector22 = class _Vector2 {
    * @param {Matrix3} m - The matrix to apply.
    * @return {Vector2} A reference to this vector.
    */
-  applyMatrix3(m) {
+  applyMatrix3(m2) {
     const x = this.x, y = this.y;
-    const e = m.elements;
+    const e = m2.elements;
     this.x = e[0] * x + e[3] * y + e[6];
     this.y = e[1] * x + e[4] * y + e[7];
     return this;
@@ -12252,8 +12252,8 @@ var Quaternion2 = class {
    * @param {Matrix4} m - A 4x4 matrix of which the upper 3x3 of matrix is a pure rotation matrix (i.e. unscaled).
    * @return {Quaternion} A reference to this quaternion.
    */
-  setFromRotationMatrix(m) {
-    const te = m.elements, m11 = te[0], m12 = te[4], m13 = te[8], m21 = te[1], m22 = te[5], m23 = te[9], m31 = te[2], m32 = te[6], m33 = te[10], trace = m11 + m22 + m33;
+  setFromRotationMatrix(m2) {
+    const te = m2.elements, m11 = te[0], m12 = te[4], m13 = te[8], m21 = te[1], m22 = te[5], m23 = te[9], m31 = te[2], m32 = te[6], m33 = te[10], trace = m11 + m22 + m33;
     if (trace > 0) {
       const s = 0.5 / Math.sqrt(trace + 1);
       this._w = 0.25 / s;
@@ -12882,9 +12882,9 @@ var Vector32 = class _Vector3 {
    * @param {Matrix3} m - The 3x3 matrix.
    * @return {Vector3} A reference to this vector.
    */
-  applyMatrix3(m) {
+  applyMatrix3(m2) {
     const x = this.x, y = this.y, z = this.z;
-    const e = m.elements;
+    const e = m2.elements;
     this.x = e[0] * x + e[3] * y + e[6] * z;
     this.y = e[1] * x + e[4] * y + e[7] * z;
     this.z = e[2] * x + e[5] * y + e[8] * z;
@@ -12897,8 +12897,8 @@ var Vector32 = class _Vector3 {
    * @param {Matrix3} m - The normal matrix.
    * @return {Vector3} A reference to this vector.
    */
-  applyNormalMatrix(m) {
-    return this.applyMatrix3(m).normalize();
+  applyNormalMatrix(m2) {
+    return this.applyMatrix3(m2).normalize();
   }
   /**
    * Multiplies this vector (with an implicit 1 in the 4th dimension) by m, and
@@ -12907,9 +12907,9 @@ var Vector32 = class _Vector3 {
    * @param {Matrix4} m - The matrix to apply.
    * @return {Vector3} A reference to this vector.
    */
-  applyMatrix4(m) {
+  applyMatrix4(m2) {
     const x = this.x, y = this.y, z = this.z;
-    const e = m.elements;
+    const e = m2.elements;
     const w = 1 / (e[3] * x + e[7] * y + e[11] * z + e[15]);
     this.x = (e[0] * x + e[4] * y + e[8] * z + e[12]) * w;
     this.y = (e[1] * x + e[5] * y + e[9] * z + e[13]) * w;
@@ -12960,9 +12960,9 @@ var Vector32 = class _Vector3 {
    * @param {Matrix4} m - The matrix.
    * @return {Vector3} A reference to this vector.
    */
-  transformDirection(m) {
+  transformDirection(m2) {
     const x = this.x, y = this.y, z = this.z;
-    const e = m.elements;
+    const e = m2.elements;
     this.x = e[0] * x + e[4] * y + e[8] * z;
     this.y = e[1] * x + e[5] * y + e[9] * z;
     this.z = e[2] * x + e[6] * y + e[10] * z;
@@ -13355,8 +13355,8 @@ var Vector32 = class _Vector3 {
    * @param {Matrix4} m - The 4x4 matrix.
    * @return {Vector3} A reference to this vector.
    */
-  setFromMatrixPosition(m) {
-    const e = m.elements;
+  setFromMatrixPosition(m2) {
+    const e = m2.elements;
     this.x = e[12];
     this.y = e[13];
     this.z = e[14];
@@ -13369,10 +13369,10 @@ var Vector32 = class _Vector3 {
    * @param {Matrix4} m - The 4x4 matrix.
    * @return {Vector3} A reference to this vector.
    */
-  setFromMatrixScale(m) {
-    const sx = this.setFromMatrixColumn(m, 0).length();
-    const sy = this.setFromMatrixColumn(m, 1).length();
-    const sz = this.setFromMatrixColumn(m, 2).length();
+  setFromMatrixScale(m2) {
+    const sx = this.setFromMatrixColumn(m2, 0).length();
+    const sy = this.setFromMatrixColumn(m2, 1).length();
+    const sz = this.setFromMatrixColumn(m2, 2).length();
     this.x = sx;
     this.y = sy;
     this.z = sz;
@@ -13385,8 +13385,8 @@ var Vector32 = class _Vector3 {
    * @param {number} index - The column index.
    * @return {Vector3} A reference to this vector.
    */
-  setFromMatrixColumn(m, index) {
-    return this.fromArray(m.elements, index * 4);
+  setFromMatrixColumn(m2, index) {
+    return this.fromArray(m2.elements, index * 4);
   }
   /**
    * Sets the vector components from the specified matrix column.
@@ -13395,8 +13395,8 @@ var Vector32 = class _Vector3 {
    * @param {number} index - The column index.
    * @return {Vector3} A reference to this vector.
    */
-  setFromMatrix3Column(m, index) {
-    return this.fromArray(m.elements, index * 3);
+  setFromMatrix3Column(m2, index) {
+    return this.fromArray(m2.elements, index * 3);
   }
   /**
    * Sets the vector components from the given Euler angles.
@@ -13595,9 +13595,9 @@ var Matrix32 = class _Matrix3 {
    * @param {Matrix3} m - The matrix to copy.
    * @return {Matrix3} A reference to this matrix.
    */
-  copy(m) {
+  copy(m2) {
     const te = this.elements;
-    const me = m.elements;
+    const me = m2.elements;
     te[0] = me[0];
     te[1] = me[1];
     te[2] = me[2];
@@ -13629,8 +13629,8 @@ var Matrix32 = class _Matrix3 {
    * @param {Matrix4} m - The 4x4 matrix.
    * @return {Matrix3} A reference to this matrix.
    */
-  setFromMatrix4(m) {
-    const me = m.elements;
+  setFromMatrix4(m2) {
+    const me = m2.elements;
     this.set(
       me[0],
       me[4],
@@ -13650,8 +13650,8 @@ var Matrix32 = class _Matrix3 {
    * @param {Matrix3} m - The matrix to multiply with.
    * @return {Matrix3} A reference to this matrix.
    */
-  multiply(m) {
-    return this.multiplyMatrices(this, m);
+  multiply(m2) {
+    return this.multiplyMatrices(this, m2);
   }
   /**
    * Pre-multiplies this matrix by the given 3x3 matrix.
@@ -13659,8 +13659,8 @@ var Matrix32 = class _Matrix3 {
    * @param {Matrix3} m - The matrix to multiply with.
    * @return {Matrix3} A reference to this matrix.
    */
-  premultiply(m) {
-    return this.multiplyMatrices(m, this);
+  premultiply(m2) {
+    return this.multiplyMatrices(m2, this);
   }
   /**
    * Multiples the given 3x3 matrices and stores the result
@@ -13749,16 +13749,16 @@ var Matrix32 = class _Matrix3 {
    */
   transpose() {
     let tmp3;
-    const m = this.elements;
-    tmp3 = m[1];
-    m[1] = m[3];
-    m[3] = tmp3;
-    tmp3 = m[2];
-    m[2] = m[6];
-    m[6] = tmp3;
-    tmp3 = m[5];
-    m[5] = m[7];
-    m[7] = tmp3;
+    const m2 = this.elements;
+    tmp3 = m2[1];
+    m2[1] = m2[3];
+    m2[3] = tmp3;
+    tmp3 = m2[2];
+    m2[2] = m2[6];
+    m2[6] = tmp3;
+    tmp3 = m2[5];
+    m2[5] = m2[7];
+    m2[7] = tmp3;
     return this;
   }
   /**
@@ -13778,16 +13778,16 @@ var Matrix32 = class _Matrix3 {
    * @return {Matrix3} A reference to this matrix.
    */
   transposeIntoArray(r) {
-    const m = this.elements;
-    r[0] = m[0];
-    r[1] = m[3];
-    r[2] = m[6];
-    r[3] = m[1];
-    r[4] = m[4];
-    r[5] = m[7];
-    r[6] = m[2];
-    r[7] = m[5];
-    r[8] = m[8];
+    const m2 = this.elements;
+    r[0] = m2[0];
+    r[1] = m2[3];
+    r[2] = m2[6];
+    r[3] = m2[1];
+    r[4] = m2[4];
+    r[5] = m2[7];
+    r[6] = m2[2];
+    r[7] = m2[5];
+    r[8] = m2[8];
     return this;
   }
   /**
@@ -14929,9 +14929,9 @@ var Vector42 = class _Vector4 {
    * @param {Matrix4} m - The 4x4 matrix.
    * @return {Vector4} A reference to this vector.
    */
-  applyMatrix4(m) {
+  applyMatrix4(m2) {
     const x = this.x, y = this.y, z = this.z, w = this.w;
-    const e = m.elements;
+    const e = m2.elements;
     this.x = e[0] * x + e[4] * y + e[8] * z + e[12] * w;
     this.y = e[1] * x + e[5] * y + e[9] * z + e[13] * w;
     this.z = e[2] * x + e[6] * y + e[10] * z + e[14] * w;
@@ -14988,9 +14988,9 @@ var Vector42 = class _Vector4 {
    * @param {Matrix4} m - A 4x4 matrix of which the upper left 3x3 matrix is a pure rotation matrix.
    * @return {Vector4} A reference to this vector.
    */
-  setAxisAngleFromRotationMatrix(m) {
+  setAxisAngleFromRotationMatrix(m2) {
     let angle, x, y, z;
-    const epsilon = 0.01, epsilon2 = 0.1, te = m.elements, m11 = te[0], m12 = te[4], m13 = te[8], m21 = te[1], m22 = te[5], m23 = te[9], m31 = te[2], m32 = te[6], m33 = te[10];
+    const epsilon = 0.01, epsilon2 = 0.1, te = m2.elements, m11 = te[0], m12 = te[4], m13 = te[8], m21 = te[1], m22 = te[5], m23 = te[9], m31 = te[2], m32 = te[6], m33 = te[10];
     if (Math.abs(m12 - m21) < epsilon && Math.abs(m13 - m31) < epsilon && Math.abs(m23 - m32) < epsilon) {
       if (Math.abs(m12 + m21) < epsilon2 && Math.abs(m13 + m31) < epsilon2 && Math.abs(m23 + m32) < epsilon2 && Math.abs(m11 + m22 + m33 - 3) < epsilon2) {
         this.set(1, 0, 0, 0);
@@ -15052,8 +15052,8 @@ var Vector42 = class _Vector4 {
    * @param {Matrix4} m - The 4x4 matrix.
    * @return {Vector4} A reference to this vector.
    */
-  setFromMatrixPosition(m) {
-    const e = m.elements;
+  setFromMatrixPosition(m2) {
+    const e = m2.elements;
     this.x = e[12];
     this.y = e[13];
     this.z = e[14];
@@ -15488,9 +15488,9 @@ var Matrix42 = class _Matrix4 {
    * @param {Matrix4} m - The matrix to copy.
    * @return {Matrix4} A reference to this matrix.
    */
-  copy(m) {
+  copy(m2) {
     const te = this.elements;
-    const me = m.elements;
+    const me = m2.elements;
     te[0] = me[0];
     te[1] = me[1];
     te[2] = me[2];
@@ -15516,8 +15516,8 @@ var Matrix42 = class _Matrix4 {
    * @param {Matrix4} m - The matrix to copy the translation component.
    * @return {Matrix4} A reference to this matrix.
    */
-  copyPosition(m) {
-    const te = this.elements, me = m.elements;
+  copyPosition(m2) {
+    const te = this.elements, me = m2.elements;
     te[12] = me[12];
     te[13] = me[13];
     te[14] = me[14];
@@ -15529,8 +15529,8 @@ var Matrix42 = class _Matrix4 {
    * @param {Matrix3} m - The 3x3 matrix.
    * @return {Matrix4} A reference to this matrix.
    */
-  setFromMatrix3(m) {
-    const me = m.elements;
+  setFromMatrix3(m2) {
+    const me = m2.elements;
     this.set(
       me[0],
       me[3],
@@ -15609,15 +15609,15 @@ var Matrix42 = class _Matrix4 {
    * @param {Matrix4} m - The matrix.
    * @return {Matrix4} A reference to this matrix.
    */
-  extractRotation(m) {
-    if (m.determinantAffine() === 0) {
+  extractRotation(m2) {
+    if (m2.determinantAffine() === 0) {
       return this.identity();
     }
     const te = this.elements;
-    const me = m.elements;
-    const scaleX = 1 / _v1$72.setFromMatrixColumn(m, 0).length();
-    const scaleY = 1 / _v1$72.setFromMatrixColumn(m, 1).length();
-    const scaleZ = 1 / _v1$72.setFromMatrixColumn(m, 2).length();
+    const me = m2.elements;
+    const scaleX = 1 / _v1$72.setFromMatrixColumn(m2, 0).length();
+    const scaleY = 1 / _v1$72.setFromMatrixColumn(m2, 1).length();
+    const scaleZ = 1 / _v1$72.setFromMatrixColumn(m2, 2).length();
     te[0] = me[0] * scaleX;
     te[1] = me[1] * scaleX;
     te[2] = me[2] * scaleX;
@@ -15784,8 +15784,8 @@ var Matrix42 = class _Matrix4 {
    * @param {Matrix4} m - The matrix to multiply with.
    * @return {Matrix4} A reference to this matrix.
    */
-  multiply(m) {
-    return this.multiplyMatrices(this, m);
+  multiply(m2) {
+    return this.multiplyMatrices(this, m2);
   }
   /**
    * Pre-multiplies this matrix by the given 4x4 matrix.
@@ -15793,8 +15793,8 @@ var Matrix42 = class _Matrix4 {
    * @param {Matrix4} m - The matrix to multiply with.
    * @return {Matrix4} A reference to this matrix.
    */
-  premultiply(m) {
-    return this.multiplyMatrices(m, this);
+  premultiply(m2) {
+    return this.multiplyMatrices(m2, this);
   }
   /**
    * Multiples the given 4x4 matrices and stores the result
@@ -16612,8 +16612,8 @@ var Euler2 = class _Euler {
    * @param {boolean} [update=true] - Whether the internal `onChange` callback should be executed or not.
    * @return {Euler} A reference to this Euler instance.
    */
-  setFromRotationMatrix(m, order = this._order, update = true) {
-    const te = m.elements;
+  setFromRotationMatrix(m2, order = this._order, update = true) {
+    const te = m2.elements;
     const m11 = te[0], m12 = te[4], m13 = te[8];
     const m21 = te[1], m22 = te[5], m23 = te[9];
     const m31 = te[2], m32 = te[6], m33 = te[10];
@@ -17067,8 +17067,8 @@ var Object3D2 = class _Object3D extends EventDispatcher2 {
    * @param {Matrix4} m - Although a 4x4 matrix is expected, the upper 3x3 portion must be
    * a pure rotation matrix (i.e, unscaled).
    */
-  setRotationFromMatrix(m) {
-    this.quaternion.setFromRotationMatrix(m);
+  setRotationFromMatrix(m2) {
+    this.quaternion.setFromRotationMatrix(m2);
   }
   /**
    * Sets the given rotation represented as a Quaternion to the 3D object.
@@ -18110,11 +18110,11 @@ var Color2 = class {
         warn2("Color: Alpha component of " + style + " will be ignored.");
       }
     }
-    let m;
-    if (m = /^(\w+)\(([^\)]*)\)/.exec(style)) {
+    let m2;
+    if (m2 = /^(\w+)\(([^\)]*)\)/.exec(style)) {
       let color;
-      const name = m[1];
-      const components = m[2];
+      const name = m2[1];
+      const components = m2[2];
       switch (name) {
         case "rgb":
         case "rgba":
@@ -18152,8 +18152,8 @@ var Color2 = class {
         default:
           warn2("Color: Unknown color model " + style);
       }
-    } else if (m = /^\#([A-Fa-f\d]+)$/.exec(style)) {
-      const hex = m[1];
+    } else if (m2 = /^\#([A-Fa-f\d]+)$/.exec(style)) {
+      const hex = m2[1];
       const size = hex.length;
       if (size === 3) {
         return this.setRGB(
@@ -18500,9 +18500,9 @@ var Color2 = class {
    * @param {Matrix3} m - The matrix.
    * @return {Color} A reference to this color.
    */
-  applyMatrix3(m) {
+  applyMatrix3(m2) {
     const r = this.r, g = this.g, b = this.b;
-    const e = m.elements;
+    const e = m2.elements;
     this.r = e[0] * r + e[3] * g + e[6] * b;
     this.g = e[1] * r + e[4] * g + e[7] * b;
     this.b = e[2] * r + e[5] * g + e[8] * b;
@@ -19614,17 +19614,17 @@ var BufferAttribute2 = class extends EventDispatcher2 {
    * @param {Matrix3} m - The matrix to apply.
    * @return {BufferAttribute} A reference to this instance.
    */
-  applyMatrix3(m) {
+  applyMatrix3(m2) {
     if (this.itemSize === 2) {
       for (let i = 0, l = this.count; i < l; i++) {
         _vector2$1.fromBufferAttribute(this, i);
-        _vector2$1.applyMatrix3(m);
+        _vector2$1.applyMatrix3(m2);
         this.setXY(i, _vector2$1.x, _vector2$1.y);
       }
     } else if (this.itemSize === 3) {
       for (let i = 0, l = this.count; i < l; i++) {
         _vector$a.fromBufferAttribute(this, i);
-        _vector$a.applyMatrix3(m);
+        _vector$a.applyMatrix3(m2);
         this.setXYZ(i, _vector$a.x, _vector$a.y, _vector$a.z);
       }
     }
@@ -19637,10 +19637,10 @@ var BufferAttribute2 = class extends EventDispatcher2 {
    * @param {Matrix4} m - The matrix to apply.
    * @return {BufferAttribute} A reference to this instance.
    */
-  applyMatrix4(m) {
+  applyMatrix4(m2) {
     for (let i = 0, l = this.count; i < l; i++) {
       _vector$a.fromBufferAttribute(this, i);
-      _vector$a.applyMatrix4(m);
+      _vector$a.applyMatrix4(m2);
       this.setXYZ(i, _vector$a.x, _vector$a.y, _vector$a.z);
     }
     return this;
@@ -19652,10 +19652,10 @@ var BufferAttribute2 = class extends EventDispatcher2 {
    * @param {Matrix3} m - The normal matrix to apply.
    * @return {BufferAttribute} A reference to this instance.
    */
-  applyNormalMatrix(m) {
+  applyNormalMatrix(m2) {
     for (let i = 0, l = this.count; i < l; i++) {
       _vector$a.fromBufferAttribute(this, i);
-      _vector$a.applyNormalMatrix(m);
+      _vector$a.applyNormalMatrix(m2);
       this.setXYZ(i, _vector$a.x, _vector$a.y, _vector$a.z);
     }
     return this;
@@ -19667,10 +19667,10 @@ var BufferAttribute2 = class extends EventDispatcher2 {
    * @param {Matrix4} m - The matrix to apply.
    * @return {BufferAttribute} A reference to this instance.
    */
-  transformDirection(m) {
+  transformDirection(m2) {
     for (let i = 0, l = this.count; i < l; i++) {
       _vector$a.fromBufferAttribute(this, i);
-      _vector$a.transformDirection(m);
+      _vector$a.transformDirection(m2);
       this.setXYZ(i, _vector$a.x, _vector$a.y, _vector$a.z);
     }
     return this;
@@ -22396,10 +22396,10 @@ var Mesh2 = class extends Object3D2 {
       if (morphAttribute !== void 0) {
         this.morphTargetInfluences = [];
         this.morphTargetDictionary = {};
-        for (let m = 0, ml = morphAttribute.length; m < ml; m++) {
-          const name = morphAttribute[m].name || String(m);
+        for (let m2 = 0, ml = morphAttribute.length; m2 < ml; m2++) {
+          const name = morphAttribute[m2].name || String(m2);
           this.morphTargetInfluences.push(0);
-          this.morphTargetDictionary[name] = m;
+          this.morphTargetDictionary[name] = m2;
         }
       }
     }
@@ -22661,9 +22661,9 @@ var Frustum2 = class {
    * @param {boolean} [reversedDepth=false] - Whether to use a reversed depth.
    * @return {Frustum} A reference to this frustum.
    */
-  setFromProjectionMatrix(m, coordinateSystem = WebGLCoordinateSystem2, reversedDepth = false) {
+  setFromProjectionMatrix(m2, coordinateSystem = WebGLCoordinateSystem2, reversedDepth = false) {
     const planes = this.planes;
-    const me = m.elements;
+    const me = m2.elements;
     const me0 = me[0], me1 = me[1], me2 = me[2], me3 = me[3];
     const me4 = me[4], me5 = me[5], me6 = me[6], me7 = me[7];
     const me8 = me[8], me9 = me[9], me10 = me[10], me11 = me[11];
@@ -24721,7 +24721,7 @@ function findHoleBridge(hole, outerNode) {
   const hx = hole.x;
   const hy = hole.y;
   let qx = -Infinity;
-  let m;
+  let m2;
   if (equals(hole, p)) return p;
   do {
     if (equals(hole, p.next)) return p.next;
@@ -24729,32 +24729,32 @@ function findHoleBridge(hole, outerNode) {
       const x = p.x + (hy - p.y) * (p.next.x - p.x) / (p.next.y - p.y);
       if (x <= hx && x > qx) {
         qx = x;
-        m = p.x < p.next.x ? p : p.next;
-        if (x === hx) return m;
+        m2 = p.x < p.next.x ? p : p.next;
+        if (x === hx) return m2;
       }
     }
     p = p.next;
   } while (p !== outerNode);
-  if (!m) return null;
-  const stop = m;
-  const mx = m.x;
-  const my = m.y;
+  if (!m2) return null;
+  const stop = m2;
+  const mx = m2.x;
+  const my = m2.y;
   let tanMin = Infinity;
-  p = m;
+  p = m2;
   do {
     if (hx >= p.x && p.x >= mx && hx !== p.x && pointInTriangle(hy < my ? hx : qx, hy, mx, my, hy < my ? qx : hx, hy, p.x, p.y)) {
       const tan = Math.abs(hy - p.y) / (hx - p.x);
-      if (locallyInside(p, hole) && (tan < tanMin || tan === tanMin && (p.x > m.x || p.x === m.x && sectorContainsSector(m, p)))) {
-        m = p;
+      if (locallyInside(p, hole) && (tan < tanMin || tan === tanMin && (p.x > m2.x || p.x === m2.x && sectorContainsSector(m2, p)))) {
+        m2 = p;
         tanMin = tan;
       }
     }
     p = p.next;
   } while (p !== stop);
-  return m;
+  return m2;
 }
-function sectorContainsSector(m, p) {
-  return area(m.prev, m, p.prev) < 0 && area(p.next, m, m.next) < 0;
+function sectorContainsSector(m2, p) {
+  return area(m2.prev, m2, p.prev) < 0 && area(p.next, m2, m2.next) < 0;
 }
 function indexCurve(start, minX, minY, invSize) {
   let p = start;
@@ -30279,6 +30279,100 @@ function buildVersionedCollisionIndex(revision, solids, params) {
   }
 }
 
+// ../../packages/agent-vitals-city-sdk/src/scale.ts
+var METERS_PER_UNIT = 2;
+var m = (meters) => meters / METERS_PER_UNIT;
+var toMeters = (units) => units * METERS_PER_UNIT;
+var METER_MODEL_SCALE = 1 / METERS_PER_UNIT;
+
+// ../../packages/city-game-sdk/src/surface/metersAdapter.ts
+var isFiniteNumber = (value) => typeof value === "number" && Number.isFinite(value);
+var isFiniteVec3 = (value) => Array.isArray(value) && value.length === 3 && value.every(isFiniteNumber);
+var isValidQuery = (value) => {
+  if (typeof value !== "object" || value === null) return false;
+  const query = value;
+  return isFiniteVec3(query.from) && isFiniteVec3(query.to) && isFiniteNumber(query.heading) && isFiniteNumber(query.pitch) && isFiniteNumber(query.roll) && isFiniteNumber(query.halfLength) && isFiniteNumber(query.halfWidth) && isFiniteNumber(query.halfHeight);
+};
+var toIndexVec3 = (value) => ({
+  x: m(value[0]),
+  y: m(value[1]),
+  z: m(value[2])
+});
+var toMetersVec3 = (value) => [
+  toMeters(value.x),
+  toMeters(value.y),
+  toMeters(value.z)
+];
+var toIndexPose = (query, position) => ({
+  ...toIndexVec3(position),
+  heading: query.heading,
+  pitch: query.pitch,
+  roll: query.roll
+});
+var toIndexDimensions = (query) => ({
+  halfLength: m(query.halfLength),
+  halfWidth: m(query.halfWidth),
+  halfHeight: m(query.halfHeight)
+});
+var toPublicResult = (result) => ({
+  status: result.status,
+  reason: result.reason,
+  revision: result.revision,
+  lastSafeFraction: result.lastSafeFraction,
+  contact: result.contact === null ? null : {
+    obstacleId: result.contact.obstacleId,
+    toi: result.contact.toi,
+    normal: [
+      result.contact.normal.x,
+      result.contact.normal.y,
+      result.contact.normal.z
+    ],
+    point: toMetersVec3(result.contact.point)
+  },
+  tests: result.tests
+});
+function createMetersPhysicsApi(index) {
+  const invalidInput = () => ({
+    status: "unresolved",
+    reason: "invalid-input",
+    revision: index.revision,
+    lastSafeFraction: 0,
+    contact: null,
+    tests: 0
+  });
+  const sweep = (query) => {
+    if (!isValidQuery(query)) return invalidInput();
+    return toPublicResult(
+      index.sweep(
+        toIndexPose(query, query.from),
+        toIndexPose(query, query.to),
+        toIndexDimensions(query)
+      )
+    );
+  };
+  const overlap = (query) => {
+    if (!isValidQuery(query)) return invalidInput();
+    return toPublicResult(
+      index.overlap(toIndexPose(query, query.from), toIndexDimensions(query))
+    );
+  };
+  return Object.freeze({ sweep, overlap });
+}
+function createUnavailablePhysicsApi(revision, reason) {
+  const unavailable = () => ({
+    status: "unresolved",
+    reason,
+    revision,
+    lastSafeFraction: 0,
+    contact: null,
+    tests: 0
+  });
+  return Object.freeze({
+    sweep: () => unavailable(),
+    overlap: () => unavailable()
+  });
+}
+
 // ../../packages/city-game-sdk/src/surface/SurfaceIndex.ts
 var DEFAULT_SURFACE_INDEX_BUDGET = Object.freeze({
   cellSize: 8,
@@ -32595,8 +32689,10 @@ export {
   conservativeVehicleVerticalRadius,
   createCameraCollisionQuery,
   createContinuousDrivingKernel,
+  createMetersPhysicsApi,
   createMiamiStreetLights,
   createStructureCollisionBinding,
+  createUnavailablePhysicsApi,
   index_default as default,
   findSafePose,
   footprintSupport,

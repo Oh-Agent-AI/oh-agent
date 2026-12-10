@@ -44,6 +44,17 @@ export type FlightCollisionOutcome =
 
 export type FlightCollisionProbe = (query: FlightCollisionQuery) => FlightCollisionOutcome;
 
+/**
+ * Point overlap probe, in the kernel's layout units. It answers the same
+ * question the sweep answers — "is this body inside a solid?" — through the
+ * **same** host collision index, so the course safety check never needs a
+ * second copy of the world geometry.
+ */
+export type FlightOverlapProbe = (
+  point: FlightVec3,
+  halfExtents: FlightVec3,
+) => FlightCollisionOutcome;
+
 const clampFraction = (value: number): number =>
   typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
 
@@ -90,12 +101,55 @@ export function createPhysicsProbe(surface: PhysicsAPIV1 | undefined): FlightCol
       return { kind: "unresolved", safeFraction: 0, reason: "physics_result_invalid" };
     }
     const safeFraction = clampFraction(result.lastSafeFraction);
+    if (result.status === "clear") return { kind: "clear" };
     if (result.status === "contact") {
       return { kind: "contact", safeFraction, obstacleId: result.contact?.obstacleId ?? null };
     }
     if (result.status === "unresolved") {
       return { kind: "unresolved", safeFraction, reason: result.reason };
     }
-    return { kind: "clear" };
+    // An unknown status is never "clear": the surface contract only knows
+    // clear / contact / unresolved, and anything else means the host spoke a
+    // dialect this build does not understand. Reading it as clear would turn
+    // an unknown answer into a trusted success, so it fails closed instead.
+    return { kind: "unresolved", safeFraction: 0, reason: `physics_status_unknown:${result.status}` };
+  };
+}
+
+/**
+ * Adapter: a kernel-unit point becomes a metre-space overlap query.
+ *
+ * The same fail-closed rules as the sweep apply: an unknown status, a
+ * malformed result or a throwing surface is `unresolved`, never "free".
+ */
+export function createPhysicsOverlapProbe(surface: PhysicsAPIV1 | undefined): FlightOverlapProbe {
+  if (!surface) return () => ({ kind: "unavailable" });
+  return (point, halfExtents) => {
+    let result: ReturnType<PhysicsAPIV1["overlap"]>;
+    try {
+      result = surface.overlap({
+        from: toMetreVec(point),
+        to: toMetreVec(point),
+        heading: 0,
+        pitch: 0,
+        roll: 0,
+        halfLength: toMeters(halfExtents[0]),
+        halfWidth: toMeters(halfExtents[1]),
+        halfHeight: toMeters(halfExtents[2]),
+      });
+    } catch {
+      return { kind: "unresolved", safeFraction: 0, reason: "physics_overlap_failed" };
+    }
+    if (!result || typeof result.status !== "string") {
+      return { kind: "unresolved", safeFraction: 0, reason: "physics_result_invalid" };
+    }
+    if (result.status === "clear") return { kind: "clear" };
+    if (result.status === "contact") {
+      return { kind: "contact", safeFraction: clampFraction(result.lastSafeFraction), obstacleId: result.contact?.obstacleId ?? null };
+    }
+    if (result.status === "unresolved") {
+      return { kind: "unresolved", safeFraction: clampFraction(result.lastSafeFraction), reason: result.reason };
+    }
+    return { kind: "unresolved", safeFraction: 0, reason: `physics_status_unknown:${result.status}` };
   };
 }

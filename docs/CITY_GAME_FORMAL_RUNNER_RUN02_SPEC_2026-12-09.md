@@ -1,9 +1,9 @@
 # City Game 正式玩法第二阶段（RUN-02）实施 SPEC
 
-> 版本：v0.3（草案）· 2026-12-09（v0.2 同日；补 D-15 裁定与 F-45…F-48 四条实施期事实）
-> 状态：**实施规格草案。W-A 已由 RUN-02A（PR #80）落地；D-13、D-15 已裁定；W-B / W-C / W-E 实施中。**
-> 基线：`dev@7ee25948`（Merge PR #80 `feat/run02a-runner-world-snapshot`）。本文"已核事实"是对该 commit 的静态代码核查；本文未执行任何构建、真机或测试。
-> 关联：[RUN-01 实施 SPEC](CITY_GAME_FORMAL_RUNNER_RUN01_SPEC_2026-12-06.md)、[RUN-01 验收记录](RUN01_ACCEPTANCE_RECORD_2026-12-09.md)、[解耦执行 SPEC](CITY_GAME_DECOUPLING_EXECUTION_SPEC_2026-12-05.md)、[预置桥 RUN-01b SPEC](CITY_GAME_PRESET_BRIDGE_RUN01B_SPEC_2026-12-06.md)。
+> 版本：v0.5（草案）· 2026-12-11（相对 v0.4 新增 §16 并回填状态；F-xx / D-x 裁定与口径未改）
+> 状态：**实施规格草案。W-A 已由 RUN-02A（PR #80）落地；D-13、D-15 已裁定；W-B / W-C / W-D / W-E / W-F 已实现（W-G / W-H 未开始）；实现记录见 §15（第一轮收口）与 §16（第二轮收口：宿主原子结算 + 结构化回执 + 前端按回执展示），真机验收待做（§9）。**
+> 基线：`dev@7ee25948`（Merge PR #80 `feat/run02a-runner-world-snapshot`）。本文"已核事实"是对该 commit 的静态代码核查；本轮（分支 `feat/run02-closeout`）的代码改动与已执行测试记录在 §15 与 §16，**真机验收未做**。
+> 关联：[RUN-01 实施 SPEC](CITY_GAME_FORMAL_RUNNER_RUN01_SPEC_2026-12-06.md)、[RUN-01 验收记录](RUN01_ACCEPTANCE_RECORD_2026-12-09.md)、[解耦执行 SPEC](CITY_GAME_DECOUPLING_EXECUTION_SPEC_2026-12-05.md)、[预置桥 RUN-01b SPEC](CITY_GAME_PRESET_BRIDGE_RUN01B_SPEC_2026-12-06.md)、[RUN-03 实施 SPEC](CITY_GAME_FORMAL_RUNNER_RUN03_SPEC_2026-12-10.md)。
 > 范围：RUN-01 交付的是"玩家入口 → 原生确认 → 冻结字节 → 隔离 Runner → 释放"的授权链。RUN-02 交付的是**Flight 在该 Runner 里真的可玩**：真实世界、真实碰撞、真实通关、可信成绩，并把过程中被证明通用的能力沉淀进 SDK。
 
 ---
@@ -106,18 +106,18 @@ RUN-02 完成需同时满足：
 
 | 缺口 | 结论 |
 |---|---|
-| G-01 ~~世界来源不含 Scene Overlay~~ | **已由 RUN-02A 落地**（PR #80）：Runner 按 Run 绑定的 revision 冻结已提交 Scene Overlay 与资产包，经只读窄面下发，TS 侧校验后投影成 W05 候选并挂进场景；损坏 fail-closed。复用 W05 Scene Runtime，未新建平行世界状态协议（F-37…F-40）。**剩余**：Overlay 实体不可撞、不可经 SDK 查询（F-41、G-02）。 |
-| G-02 **快照的碰撞几何不是可用于飞行的几何** | `world.objects` 是地块级 AABB、高度写死 8 m、不含桥/地标/山体/背景楼/会话楼（F-22/F-23）。直接拿它做建筑碰撞，飞机可以穿过 50 m 的塔楼。**权威实体集是引擎的冻结静态固体编译器输出（F-25）**，SDK 应暴露它，而不是让游戏从 `world.objects` 反推。**RUN-02A 没有触及这一项**，且 Overlay 实体也不在其中（F-41）——用户创作的物体目前**看得见但撞不到**。 |
-| G-03 **游戏包与宿主之间没有碰撞面** | `GameContextV2` 无 `physics`（F-09）。游戏侧拿不到 `CollisionIndex`，只能自己写几何——这正是 SDK-02 要消除的重复。 |
-| G-04 **没有受控相机面** | 正式入口的相机由"首个生成实体"隐式决定（F-04）。`VehicleChaseCamera` 内核是载具无关的（F-27），但没有面向游戏的受控 API；游戏也不应直接拿到 THREE.Camera 或 CityEngine。 |
-| G-05 **姿态只写偏航** | SDK 侧 `rotation` 已能表达俯仰滚转（F-10），正式入口只写 yaw（F-05）。这是**游戏侧一行**，不是 SDK 工作项。 |
-| G-06 **任务计时用游戏自己的墙钟** | `performance.now()`（F-06）+ `ClockAPIV1.nowMs` 明确标注"不可用于胜负判定"（F-12）。慢帧、后台挂起、Runner 窗口被系统挂起时，任务倒计时会与 Host 视图漂移。 |
-| G-07 **输入没有语义层** | `actions()` 已给数值（F-11），但正式入口基本读原始键码（`KeyW` / `ArrowUp` 等，见 `games/miami-flight/src/run.ts` 的 `flightInputFrom`）。**已有一个 `thrust` 归一化别名**（宿主只转发归一化动作时的 W/Up 兜底，且有测试钉住），但没有语义动作名体系、没有按下/释放边沿事件，换一套键位或手柄仍无玩法。 |
-| G-08 **`terrain.sample` 在 Runner 不可用** | 支持集 5 项不含它（F-28），而 Preview 路径允许（F-29）。Flight 正式玩法要读真实地形高度，会在确认框之前被 `game_permission_unsupported` 挡掉。**这是硬阻塞。** |
-| G-09 **音效与存档在正式路径不可用** | `audio.play.assets` 与 `storage.game` 均不在 Runner 支持集（F-15/F-16/F-28）。成绩档案与音效是"完整飞行玩法"的一部分，需要连同权限面一起开通。 |
-| G-10 **空间触发有类型无发射点** | `zone.entered` 在类型表里（F-13），但 V2 路径没有发射端。仓库自己的 `docs/AGENT_CITY_SDK_API_2026_11_10.md:249` 已写过这条纪律："不能仅凭 schema 可校验就视为运行时已支持"。 |
-| G-11 **结束结论缺可复算证据** | 现有回执记录 Host 收到的结局（F-31），但没有规则证据。Host 记录"成功"不证明玩家真的通关——穿环顺序、漏环惩罚、通关条件仍需可复算的判定（§5.5）。 |
-| G-12 **载具只到内核，没到正式入口** | 内核已消费 `VehicleProfileV1`（F-32），但正式入口不接受 profile、没有 VTOL preset（F-33），`creator` 侧的自定义载具无法进入正式玩法。 |
+| G-01 ~~世界来源不含 Scene Overlay~~ | **已由 RUN-02A 落地**（PR #80）：Runner 按 Run 绑定的 revision 冻结已提交 Scene Overlay 与资产包，经只读窄面下发，TS 侧校验后投影成 W05 候选并挂进场景；损坏 fail-closed。复用 W05 Scene Runtime，未新建平行世界状态协议（F-37…F-40）。**剩余**：Overlay 实体不可撞、不可经 SDK 查询（F-41、G-02）。  **本轮状态：✅ 已落地（RUN-02A）**——本轮未改变这一边界：Overlay 实体仍不可撞、不可经 SDK 查询；可撞的部分见 §15 的 W-C 段（只认显式 collider，见 D-15）。 |
+| G-02 **快照的碰撞几何不是可用于飞行的几何** | `world.objects` 是地块级 AABB、高度写死 8 m、不含桥/地标/山体/背景楼/会话楼（F-22/F-23）。直接拿它做建筑碰撞，飞机可以穿过 50 m 的塔楼。**权威实体集是引擎的冻结静态固体编译器输出（F-25）**，SDK 应暴露它，而不是让游戏从 `world.objects` 反推。**RUN-02A 没有触及这一项**，且 Overlay 实体也不在其中（F-41）——用户创作的物体目前**看得见但撞不到**。  **本轮状态：⛔ 仍未开始**——`world.objects` 仍是地块级 AABB、高度写死 8 m（F-22/F-23），公开世界面的几何保真度本轮未动；飞行改走宿主冻结编译器的碰撞面（`apps/agent-city/ui/src/game/codeGameHost/runPhysics.ts` 的 `compileRunPhysics`），但公开面仍未暴露可用于飞行的几何。 |
+| G-03 **游戏包与宿主之间没有碰撞面** | `GameContextV2` 无 `physics`（F-09）。游戏侧拿不到 `CollisionIndex`，只能自己写几何——这正是 SDK-02 要消除的重复。  **本轮状态：✅ 已落地**——宿主经 `compileRunPhysics`（`apps/agent-city/ui/src/game/codeGameHost/runPhysics.ts`）把冻结静态实体集编译成 `CollisionIndex` 并注入 `context.physics`；游戏侧由 `games/miami-flight/src/collision.ts` 的 `createPhysicsProbe` / `createPhysicsOverlapProbe` 消费。证据：`games/miami-flight/tests/flight-run.test.ts`（宿主未注入碰撞面 → `flight_trial_collision_surface_unavailable`）、`games/miami-flight/tests/flight-run-real-world.test.ts`。 |
+| G-04 **没有受控相机面** | 正式入口的相机由"首个生成实体"隐式决定（F-04）。`VehicleChaseCamera` 内核是载具无关的（F-27），但没有面向游戏的受控 API；游戏也不应直接拿到 THREE.Camera 或 CityEngine。  **本轮状态：✅ 已落地**——SDK 的 `CameraAPIV1`（`packages/city-game-sdk/src/api/types.ts`）此前宿主侧零实现；本轮新增宿主实现 `apps/agent-city/ui/src/game/codeGameHost/threeRenderPort.ts`（`follow` / `release` / `lookAt`，米制选项经 `m()` 换算成布局单位，显式请求优先于旧的隐式跟随），经 `apps/agent-city/ui/src/game/codeGameHost/codeGameSession.ts` 的 `CodeGameRenderV1.camera` 注入 `CodeGameHostV2`；Rust 支持集放行 `camera.control`（`apps/desktop/src-tauri/src/city_run_window.rs:42`）。正式入口显式跟随并在结束时归还（`games/miami-flight/src/run.ts`：`context.camera?.follow(plane, { mode: "chase" })` 与 `onDispose` 里的 `release()`）。 |
+| G-05 **姿态只写偏航** | SDK 侧 `rotation` 已能表达俯仰滚转（F-10），正式入口只写 yaw（F-05）。这是**游戏侧一行**，不是 SDK 工作项。  **本轮状态：✅ 已落地**——正式入口每 tick 写完整姿态（`games/miami-flight/src/run.ts` 的 `flightEntityRotation`，定义在 `games/miami-flight/src/attitude.ts`）。证据：`games/miami-flight/tests/flight-run-real-world.test.ts` 的「the entity rotation carries pitch and roll in the host's Euler order」。 |
+| G-06 **任务计时用游戏自己的墙钟** | `performance.now()`（F-06）+ `ClockAPIV1.nowMs` 明确标注"不可用于胜负判定"（F-12）。慢帧、后台挂起、Runner 窗口被系统挂起时，任务倒计时会与 Host 视图漂移。  **本轮状态：✅ 已落地**——`games/miami-flight/src/run.ts` 改读宿主运行钟 `context.clock.activeRunMs()`（宿主无 clock 面时才回退本地墙钟）；`games/miami-flight/src/missionClock.ts` 保留记账逻辑但不再读 `performance.now()`。 |
+| G-07 **输入没有语义层** | `actions()` 已给数值（F-11），但正式入口基本读原始键码（`KeyW` / `ArrowUp` 等，见 `games/miami-flight/src/run.ts` 的 `flightInputFrom`）。**已有一个 `thrust` 归一化别名**（宿主只转发归一化动作时的 W/Up 兜底，且有测试钉住），但没有语义动作名体系、没有按下/释放边沿事件，换一套键位或手柄仍无玩法。  **本轮状态：✅ 已落地（语义动作名这一半）**——宿主新增语义动作表 `apps/agent-city/ui/src/game/input/semanticActionMap.ts`（`RUN_SEMANTIC_ACTION_MAP_V1`，含方向键转向），由 `apps/agent-city/ui/src/game/codeGameHost/codeGameSessionV2.ts` 注入宿主；游戏侧 `games/miami-flight/src/run.ts` 新增 `flightInputFromActions` 读 `context.input.action("throttle" / "steer" / "pitch")`，语义层沉默时回退 legacy `flightInputFrom`。既有 `flightInputFrom` 的导出与行为未变（I-8 / R-9 保持）。证据：`games/miami-flight/tests/flight-run.test.ts` 的「input mapping keeps ArrowUp as pitch and only lets the thrust alias fall back to throttle」。**边沿事件（`onAction`）与手柄映射本轮未接线。** |
+| G-08 **`terrain.sample` 在 Runner 不可用** | 支持集 5 项不含它（F-28），而 Preview 路径允许（F-29）。Flight 正式玩法要读真实地形高度，会在确认框之前被 `game_permission_unsupported` 挡掉。**这是硬阻塞。**  **本轮状态：✅ 已落地**——Runner 权限支持集扩到 7 项（`apps/desktop/src-tauri/src/city_run_window.rs:42`，含 `terrain.sample` 与 `camera.control`）；确认框补了 `terrain.sample` / `camera.control` 的人话说明（`apps/desktop/src-tauri/src/run_confirm_dialog.rs:136-137`）；采样器以米入米出、失败显式抛错（`apps/agent-city/ui/src/game/codeGameHost/terrainSampler.ts` 的 `TerrainSampleError`）。未实现权限仍在确认框之前被拒（`city_run_window.rs:185`）。证据：`apps/agent-city/ui/tests/terrain-sampler.test.ts`（7 个用例）。 |
+| G-09 **音效与存档在正式路径不可用** | `audio.play.assets` 与 `storage.game` 均不在 Runner 支持集（F-15/F-16/F-28）。成绩档案与音效是"完整飞行玩法"的一部分，需要连同权限面一起开通。  **本轮状态：⛔ 仍未开始**——`storage.game` 与 `audio.play.assets` 仍不在 Runner 支持集；存档与成绩档案接线、宿主 storage 端口注入本轮均未做。 |
+| G-10 **空间触发有类型无发射点** | `zone.entered` 在类型表里（F-13），但 V2 路径没有发射端。仓库自己的 `docs/AGENT_CITY_SDK_API_2026_11_10.md:249` 已写过这条纪律："不能仅凭 schema 可校验就视为运行时已支持"。  **本轮状态：⛔ 仍未开始**——`zone.entered` 仍只有类型，V2 路径没有生产发射点。 |
+| G-11 **结束结论缺可复算证据** | 现有回执记录 Host 收到的结局（F-31），但没有规则证据。Host 记录"成功"不证明玩家真的通关——穿环顺序、漏环惩罚、通关条件仍需可复算的判定（§5.5）。  **本轮状态：🟡 部分落地**——身份面已进回执窄面与判定行：`code-game.state` 带 runId / buildId / contentDigest / cityId / cityRevision / worldRevision / snapshotDigest / interactionRevision / collisionRevision（`apps/agent-city/ui/src/game/codeGameHost/codeGameRunV2.ts`；碰撞索引 revision 由 `codeGameSessionV2.ts` 从 `compileRunPhysics` 报告透出），Rust 侧把这些有界身份写进 app.log 判定行（`apps/desktop/src-tauri/src/city_run_window.rs:328-329`）。**规则证据（穿环序列可复算）仍未做**，`city_game_run_outcomes` 表也尚未新增身份列。 |
+| G-12 **载具只到内核，没到正式入口** | 内核已消费 `VehicleProfileV1`（F-32），但正式入口不接受 profile、没有 VTOL preset（F-33），`creator` 侧的自定义载具无法进入正式玩法。  **本轮状态：⛔ 仍未开始**——`VehicleProfileV1` 仍只在内核侧（`games/miami-flight/src/FlightSimulation.ts` 的 `vehicleFlightParams`），正式入口不消费；VTOL preset 仍缺。 |
 
 ### 2.3 外部评审意见与本 SPEC 的差异（如实记录）
 
@@ -346,14 +346,14 @@ Runner 支持集当前 5 项（F-28）。本轮需要的扩展：
 
 | 工作包 | 内容 | 前置 | 验收目标 | 建议 issue 标题 |
 |---|---|---|---|---|
-| **W-A** | Scene Overlay + 已提交世界快照消费（RUN-01 P0-4） | W05 Scene Runtime | 玩家在 City 里创建的实体在正式 Run 里**可见**；**"可撞"仍未达成**（F-41） | ✅ **已落地**：RUN-02A / PR #80（`7ee25948`） |
-| **W-B** | Runner 权限面扩展 + **地形采样单位自洽**（`terrain.sample`） | — | `terrain.sample` 在 Runner 真正可用：Rust 支持集放行 + 快照声明 `terrain.heightfield` 能力 + 采样器**以米入、以米出**（F-44、C-11）；未实现项仍然拒绝 | `feat(runner): extend supported run permissions and fix terrain unit contract` |
-| **W-C** | 碰撞面 `physics`（实体集来自冻结编译器 **+ Overlay 实体**） | W-B；**单位已由 D-13 裁定，实现约束见 §6.1.1** | 飞机撞楼判定正确；Overlay 实体可撞；`unresolved` 不得当 `clear`；米制查询与索引空间命中同一 obstacleId | `feat(city-game-sdk): add physics surface backed by the frozen solid compiler` |
-| **W-D** | 受控相机面 `camera` | W-C | 跟随指定实体、避障、退出归还；不再依赖"首个实体" | `feat(city-game-sdk): add controlled camera surface` |
-| **W-E** | Flight 正式入口接真实世界 | W-A/W-C/W-D | 障碍感知赛道、建筑碰撞、真实地形触地、俯仰滚转表现、完整穿环通关 | `feat(flight): run the formal entry against the real City` |
-| **W-F** | 输入语义层 + 运行时钟契约 | W-B | 慢帧/挂起/暂停下任务计时一致；键位与手柄走同一套语义动作 | `feat(city-game-sdk): add semantic input actions and an active run clock` |
-| **W-G** | 存档与成绩档案接线 + 可信回执 | W-B | 成绩落盘可读回；结局绑定世界指纹；规则证据可复算 | `feat(runner): persist run outcomes with replayable rule evidence` |
-| **W-H** | 声明式载具进入正式入口 | W-E | `VehicleProfileV1` 实例可驱动正式玩法；VTOL preset 补齐 | `feat(flight): drive the formal entry from a declared vehicle profile` |
+| **W-A** | Scene Overlay + 已提交世界快照消费（RUN-01 P0-4） | W05 Scene Runtime | 玩家在 City 里创建的实体在正式 Run 里**可见**；**"可撞"仍未达成**（F-41） **本轮状态：✅ 已落地（RUN-02A）**——本轮未改变这一边界：Overlay 实体仍「看得见但撞不到」。 | ✅ **已落地**：RUN-02A / PR #80（`7ee25948`） |
+| **W-B** | Runner 权限面扩展 + **地形采样单位自洽**（`terrain.sample`） | — | `terrain.sample` 在 Runner 真正可用：Rust 支持集放行 + 快照声明 `terrain.heightfield` 能力 + 采样器**以米入、以米出**（F-44、C-11）；未实现项仍然拒绝 **本轮状态：✅ 已落地**——Rust 支持集扩到 7 项（`apps/desktop/src-tauri/src/city_run_window.rs:42`）；采样器以米入米出、失败显式抛错（`apps/agent-city/ui/src/game/codeGameHost/terrainSampler.ts`）；未实现权限仍在确认框之前被拒（`city_run_window.rs:185`）。证据：`apps/agent-city/ui/tests/terrain-sampler.test.ts`。 | `feat(runner): extend supported run permissions and fix terrain unit contract` |
+| **W-C** | 碰撞面 `physics`（实体集来自冻结编译器 **+ Overlay 实体**） | W-B；**单位已由 D-13 裁定，实现约束见 §6.1.1** | 飞机撞楼判定正确；Overlay 实体可撞；`unresolved` 不得当 `clear`；米制查询与索引空间命中同一 obstacleId **本轮状态：✅ 已落地**——宿主经 `compileRunPhysics`（`apps/agent-city/ui/src/game/codeGameHost/runPhysics.ts`）把冻结静态实体集编译成 `CollisionIndex` 注入 `context.physics`；游戏侧 `games/miami-flight/src/collision.ts` 的 `createPhysicsProbe` / `createPhysicsOverlapProbe` 只在明确 `clear` 时放行，未知 status → `unresolved`（`physics_status_unknown:<status>`）。Overlay 侧只认显式 collider（D-15）。证据：`games/miami-flight/tests/flight-run.test.ts`、`games/miami-flight/tests/flight-run-real-world.test.ts`（「an unknown collision status is never read as clear」）。 | `feat(city-game-sdk): add physics surface backed by the frozen solid compiler` |
+| **W-D** | 受控相机面 `camera` | W-C | 跟随指定实体、避障、退出归还；不再依赖"首个实体" **本轮状态：✅ 已落地**——宿主实现 `apps/agent-city/ui/src/game/codeGameHost/threeRenderPort.ts`（`follow` / `release` / `lookAt`），经 `codeGameSession.ts` 的 `CodeGameRenderV1.camera` 注入；Rust 支持集放行 `camera.control`（`apps/desktop/src-tauri/src/city_run_window.rs:42`），确认框文案见 `apps/desktop/src-tauri/src/run_confirm_dialog.rs:136`；Flight manifest 声明 `camera.control`（`games/miami-flight/game.manifest.json`）。正式入口显式跟随并归还（`games/miami-flight/src/run.ts`）。 | `feat(city-game-sdk): add controlled camera surface` |
+| **W-E** | Flight 正式入口接真实世界 | W-A/W-C/W-D | 障碍感知赛道、建筑碰撞、真实地形触地、俯仰滚转表现、完整穿环通关 **本轮状态：✅ 已落地（代码与契约测试层面）**——碰撞面强制、地形采样显式失败、碰撞状态 fail-closed、赛道安全校验（`games/miami-flight/src/run.ts` / `trial.ts` / `collision.ts` / `courseSafety.ts`）；证据：`games/miami-flight/tests/flight-run.test.ts`、`games/miami-flight/tests/flight-run-real-world.test.ts`。**未达成项**：障碍感知赛道生成器 `generateRaceCourse`（`games/miami-flight/src/RaceCourse.ts`）仍未接入正式入口，正式入口继续用确定性环形赛道 + 碰撞面安全校验（抬升检查点）；**完整穿环通关的真机验收仍未做**（§9 A1–A13 未执行）。 | `feat(flight): run the formal entry against the real City` |
+| **W-F** | 输入语义层 + 运行时钟契约 | W-B | 慢帧/挂起/暂停下任务计时一致；键位与手柄走同一套语义动作 **本轮状态：✅ 已落地（语义动作名 + 运行钟）**——语义动作表 `apps/agent-city/ui/src/game/input/semanticActionMap.ts`（`RUN_SEMANTIC_ACTION_MAP_V1`，含方向键转向）由 `codeGameSessionV2.ts` 注入，游戏侧 `games/miami-flight/src/run.ts` 新增 `flightInputFromActions`；任务计时改读宿主 `context.clock.activeRunMs()`（`games/miami-flight/src/missionClock.ts` 保留记账但不再读 `performance.now()`）。既有 `flightInputFrom` 行为未变（I-8）。**未达成项**：边沿事件 `onAction` 与手柄映射本轮未接线，真机 A7 / A8 待做。 | `feat(city-game-sdk): add semantic input actions and an active run clock` |
+| **W-G** | 存档与成绩档案接线 + 可信回执 | W-B | 成绩落盘可读回；结局绑定世界指纹；规则证据可复算 **本轮状态：⛔ 未开始（仅身份面部分落地）**——回执身份面已进 `code-game.state` 窄面与 Rust app.log 判定行（`apps/agent-city/ui/src/game/codeGameHost/codeGameRunV2.ts`、`apps/desktop/src-tauri/src/city_run_window.rs:328-329`）；但**存档与成绩档案接线未做、规则证据（穿环序列可复算）未做**，`city_game_run_outcomes` 表也尚未新增身份列（未做表结构迁移）。 | `feat(runner): persist run outcomes with replayable rule evidence` |
+| **W-H** | 声明式载具进入正式入口 | W-E | `VehicleProfileV1` 实例可驱动正式玩法；VTOL preset 补齐 **本轮状态：⛔ 未开始**——`VehicleProfileV1` 仍只在内核侧（`games/miami-flight/src/FlightSimulation.ts` 的 `vehicleFlightParams`），正式入口不消费；VTOL preset 仍缺（D-14 的等价性基线也未补）。 | `feat(flight): drive the formal entry from a declared vehicle profile` |
 
 ### 6.1.1 W-C 实施约束（D-13 裁定后）
 
@@ -524,14 +524,14 @@ Runner 支持集当前 5 项（F-28）。本轮需要的扩展：
 | # | 提交 | 内容 |
 |---|---|---|
 | D-0 | 本 SPEC | 草案，评审后修订为 v1.0 |
-| A-1 | W-B | Runner 权限面扩展（先实现后放开） |
-| A-2 | W-C | `physics` 面 + 冻结实体集注入 + 单位契约测试 |
-| A-3 | W-E（第一段） | 正式入口接真实地形与建筑碰撞 |
-| A-4 | W-D | 受控相机面 |
-| A-5 | W-F | 输入语义层 + 运行钟 |
-| A-6 | W-G | 存档与可信回执 |
+| A-1 | W-B | Runner 权限面扩展（先实现后放开） | ✅ **已提交**（分支 `feat/run02-closeout` 的基线提交）
+| A-2 | W-C | `physics` 面 + 冻结实体集注入 + 单位契约测试 | ✅ **已提交**（分支 `feat/run02-closeout`，待评审）
+| A-3 | W-E（第一段） | 正式入口接真实地形与建筑碰撞 | ✅ **本分支已实现（未提交/待评审）**——分支 `feat/run02-closeout`
+| A-4 | W-D | 受控相机面 | ✅ **本分支已实现（未提交/待评审）**——分支 `feat/run02-closeout`
+| A-5 | W-F | 输入语义层 + 运行钟 | ✅ **本分支已实现（未提交/待评审）**——分支 `feat/run02-closeout`
+| A-6 | W-G | 存档与可信回执 | 🟡 **部分落地，已提交**（分支 `feat/run02-closeout`，待评审）——身份面已进回执窄面与判定行；存档接线与规则证据未做。
 | A-7 | W-A | ✅ **已落地**：RUN-02A / PR #80（`7ee25948`，提交 `1d1b8b7d` / `892a3b63` / `55e43d79`） |
-| A-8 | W-H | 声明式载具进入正式入口 |
+| A-8 | W-H | 声明式载具进入正式入口 | ⛔ **未开始**
 
 ### 10.2 检查
 
@@ -607,9 +607,183 @@ Runner 支持集当前 5 项（F-28）。本轮需要的扩展：
 
 ## 14. 验收状态
 
-> **本文是草案。RUN-02 未开始实现。**
+> **本文不再声称 RUN-02 全部完成。** 截至 2026-12-11（分支 `feat/run02-closeout`）：P0 全部落地，P1 的 6 / 7 / 8 / 9 / 11 已落地，**第二轮收口（宿主原子结算 + 结构化回执 + 前端按回执展示）已落地**（§16），W-G 与 W-H 未开始，**真机验收未做**。
 
-- 已完成：对 `dev@7ee25948` 的静态事实核验（§2.1，**42 条**带位置的事实）、缺口推导（§2.2，12 条）、与外部评审意见的差异记录（§2.3）。**W-A 已由 RUN-02A 落地**（F-37…F-42）。
-- 已裁定：**D-13**（`physics` 公开面用米、索引内部保持布局单位、转换只有一层薄适配——见 §6.1.1 C-1…C-14）；**D-15**（Overlay 只认显式 collider，模型不派生碰撞体——见 §6.1.1 C-5 与 §11 D-15）；**D-6** 已由 RUN-02A 落地。
-- 未完成：其余评审裁定（§11）、issue 拆分（§6.4）、**W-B…W-H 的实现**、真机验收。
-- 下一阶段顺序（沿用 RUN-01 验收记录 §5）：**RUN-02 规格审查 → W00 → W06 / COMM-02 → Alpha**。W-A…W-H 与 W00 的先后需在评审时一并裁定。
+- ✅ **已完成**：静态事实核验（§2.1，**48 条**带位置的事实）、缺口推导（§2.2，12 条）、外部评审差异记录（§2.3）；W-A（RUN-02A / PR #80）；W-B、W-C、W-D、W-F（语义动作名 + 运行钟）；W-E 的**代码与契约测试**层面。
+- 🟡 **部分完成**：W-E 的**障碍感知赛道生成器未接入正式入口**（正式入口继续用确定性环形赛道 + 碰撞面安全校验），**完整穿环通关未做真机验收**；W-F 的**边沿事件 `onAction` 与手柄映射未接线**；W-G 的**身份面已落地**（回执窄面 + Rust app.log 判定行 + `city_game_run_outcomes` 的 `terminal` 互斥终态列 + 宿主原子结算与结构化回执，见 §16），但**存档与成绩档案接线、规则证据复算**仍未做。
+- ⛔ **未开始**：G-02（公开世界面的碰撞几何保真度）、G-09（音效与存档权限面）、G-10（`zone.entered` 发射端）、G-12 与 W-H（声明式载具进入正式入口 / VTOL preset）。
+- ⏳ **待验收**：§9 真机验收 A1–A13 **一项未做**——本轮没有在可交互桌面完成一次完整穿环通关，也没有保留运行回执与截图证据。**本文不声称任何真机项已通过。**
+- ⚠️ **已知未修的同类问题**：场景 solids 采集仍不认 `userData.cityDrivingNonSolid` 标记（机场跑道 / 滑行道等贴面薄层仍可能被采集成极薄实体）；全面尊重该标记会改变既有驾驶碰撞实体集，属既有碰撞基线面，需单独评审，本轮只在 §15 点名、未改。
+- 📌 **裁定状态未变**：D-13、D-15 已裁定并已按实现落地；D-6 已由 RUN-02A 落地；§11 其余裁定与 §6.4 的 issue 拆分仍未做。
+- 下一阶段顺序（沿用 RUN-01 验收记录 §5）：**RUN-02 规格审查 → W00 → W06 / COMM-02 → Alpha**。W-G / W-H 与 W00 的先后需在评审时一并裁定。
+
+---
+
+## 15. RUN-02 Closeout 实现记录（2026-12-10）
+
+> 本节记录本轮（分支 `feat/run02-closeout`）落地的代码改动与对应测试，作为 §2.2 / §6.1 / §10.1 / §14 状态标注的证据来源。本轮的代码改动**已提交在该分支**（提交序列见 `git log`；本文不固化提交哈希）。**本轮未做真机验收**——§9 的 A1–A13 一项未执行；本节不声称任何真机项已通过。
+
+### 15.1 P0：正式入口必须先能失败
+
+| # | 改动 | 文件 | 证据（测试名） |
+|---|---|---|---|
+| P0-2 | 正式入口**强制**要求碰撞面：宿主没注入 → 运行失败（`flight_trial_collision_surface_unavailable`），不再出现「未验证成功」 | `games/miami-flight/src/run.ts`（`requireCollisionSurface: true`）、`games/miami-flight/src/trial.ts`；宿主注入点 `apps/agent-city/ui/src/game/codeGameHost/codeGameSessionV2.ts`（`compileRunPhysics`） | `games/miami-flight/tests/flight-run.test.ts`：「the formal flight-run entry spawns the plane and gates on the V2 host and finishes by input」（成功断言收紧为 reason 严格等于 `flight_trial_complete` 且 HUD `collisionSurface === "available"`）、「the formal entry fails the run when the host injects no collision surface」 |
+| P0-3 | 地形采样失败显式处理：采样失败不再静默返回 0 高度；「地形未知」与「平地」分开 | `apps/agent-city/ui/src/game/codeGameHost/terrainSampler.ts`（新增 `TerrainSampleError`：`terrain_coordinates_invalid` / `terrain_sample_failed` / `terrain_height_invalid`）、`games/miami-flight/src/trial.ts`（`groundSurface: "terrain" \| "flat" \| "unknown"`；采样失败 → `flight_trial_terrain_unresolved`） | `apps/agent-city/ui/tests/terrain-sampler.test.ts`（7 个用例：米入米出 / 往返无损 / 有效高度 / 非法坐标 / 采样失败 / 非有限高度 / 可走性）；`games/miami-flight/tests/flight-run-real-world.test.ts`：「a terrain sample that cannot be read fails the run instead of flying over a flat plain」 |
+| P0-4 | 碰撞结果校验：只在明确 `clear` 时放行，未知 status → `unresolved`（`physics_status_unknown:<status>`） | `games/miami-flight/src/collision.ts`（`createPhysicsProbe` / 新增 `createPhysicsOverlapProbe`） | `games/miami-flight/tests/flight-run-real-world.test.ts`：「an unknown collision status is never read as clear」 |
+| P0-5 | 赛道安全性：用**同一张**宿主碰撞索引的 overlap 查询校验出生点、各检查点与走廊；被挡的检查点向上抬进净空，抬不上去 → `flight_trial_course_unsafe`，无法判定 → `flight_trial_course_unresolved` | 新增 `games/miami-flight/src/courseSafety.ts`（`checkCourseSafety`）；接线 `games/miami-flight/src/run.ts` 的 `courseSafety` 钩子；`games/miami-flight/src/trial.ts` 新增 `FlightCourseSafety` 钩子类型 | `games/miami-flight/tests/flight-run-real-world.test.ts`：「the formal entry refuses to fly a course the frozen world says is blocked」 |
+
+### 15.2 P1：把通用能力沉淀进 SDK / 宿主
+
+| # | 改动 | 文件 | 证据 |
+|---|---|---|---|
+| P1-6 | **Camera 接线**：SDK 的 `CameraAPIV1` 此前**宿主侧零实现**；本轮补宿主实现与权限放行 | `apps/agent-city/ui/src/game/codeGameHost/threeRenderPort.ts`（`follow` / `release` / `lookAt`，米制选项经 `m()` 换算成布局单位；显式请求优先于旧的「跟随第一个生成实体」隐式跟随）、`codeGameSession.ts`（`CodeGameRenderV1.camera`）、`codeGameSessionV2.ts`（注入 `CodeGameHostV2`）、`apps/desktop/src-tauri/src/city_run_window.rs`（`SUPPORTED_RUN_PERMISSIONS` 6 → 7 项，放行 `camera.control`）、`apps/desktop/src-tauri/src/run_confirm_dialog.rs`（补 `camera.control` / `terrain.sample` 的人话说明）、`games/miami-flight/game.manifest.json`（声明 `camera.control`）、`games/miami-flight/src/run.ts`（`context.camera?.follow(plane, { mode: "chase" })`，`onDispose` 里 `release()`） | `apps/agent-city/ui/tests/code-game-camera-port.test.ts`（3 个用例：跟随指定实体而非首个生成实体、跟随保持与 `release()` 后停止、`lookAt` 不夺走跟随目标）；Rust 权限单测 `unsupported_run_permissions_are_rejected_before_confirmation` **只断言了 `terrain.sample`，没有断言 `camera.control`**（见 §15.4） |
+| P1-7 | **语义输入**：宿主语义动作表 + 游戏侧语义读取，原始键码仍可读 | `apps/agent-city/ui/src/game/input/semanticActionMap.ts`（`RUN_SEMANTIC_ACTION_MAP_V1`，含方向键转向）、`codeGameSessionV2.ts`（注入）、`games/miami-flight/src/run.ts`（新增 `flightInputFromActions`，读 `context.input.action("throttle" / "steer" / "pitch")`，语义层沉默时回退 legacy `flightInputFrom`） | `games/miami-flight/tests/flight-run.test.ts`：「the entry reads semantic actions and falls back to the legacy key mapping」（语义层生效、语义层沉默时回退 legacy 键码、legacy 映射本身未变）、「input mapping keeps ArrowUp as pitch and only lets the thrust alias fall back to throttle」；`flightInputFrom` 的导出与行为未变（I-8 / R-9 保持） |
+| P1-8 | **运行钟**：任务计时改读宿主运行钟 | `games/miami-flight/src/run.ts`（`context.clock.activeRunMs()`，宿主无 clock 面时才回退本地墙钟）、`games/miami-flight/src/missionClock.ts`（保留记账逻辑，不再读 `performance.now()`） | `games/miami-flight/tests/flight-run.test.ts`：「mission clock credits a slow frame's wall gap once, not once per fixed step (F23)」 |
+| P1-9 | **Preview 能力对齐**：Preview 与正式 Run **共用同一份** `compileRunPhysics` 编译链路与同一份冻结世界（不建第二套碰撞系统）；Preview 的结束结论带降级标记，Rust 侧把带 `unverified` / `degraded` / `preview` 标记的 success 判为 `unverified` 而不是 `win` | `apps/agent-city/ui/src/game/codeGameHost/codeGamePreviewV2.ts`（`frozenPhysics`）、`apps/desktop/src-tauri/src/city_runtime.rs`（`classify_run_result`）、`games/miami-flight/src/index.ts`（`flight_preview_shell:` 前缀） | `games/miami-flight/tests/flight-run.test.ts` 的 preview 壳用例；Rust 侧 `classify_run_result` 的既有单测只覆盖 win / timeout / loss，**降级 → `unverified` 的新分支没有专项断言**（见 §15.4） |
+| P1-10 | **SPEC 回填**：即本文件 §2.2 / §6.1 / §10.1 / §14 / §15 | 本文件 | — |
+| P1-11 | **可信运行回执**：`code-game.state` 窄面带**身份**；碰撞索引 revision 由宿主透出；Rust 侧把身份写进 app.log 判定行 | `apps/agent-city/ui/src/game/codeGameHost/codeGameRunV2.ts`（runId / buildId / contentDigest / cityId / cityRevision / worldRevision / snapshotDigest / interactionRevision / collisionRevision）、`codeGameSessionV2.ts`（`CodeGameRunV2.physicsRevision` 来自 `compileRunPhysics` 报告）、`apps/desktop/src-tauri/src/city_run_window.rs:328-329` | `apps/desktop/src-tauri/src/city_run_window.rs` 的回执落库单测（`record_run_outcome`）只覆盖落库语义；**身份行进 app.log 判定行没有专项断言**（见 §15.4） |
+
+### 15.3 缺陷修复：纯视觉光束不得成为碰撞实体
+
+- **根因**：城市静态世界的 solids 采集层 `apps/agent-city/ui/src/engine/surface/sceneSolids.ts` 的 `collectSceneSolids` 按**祖先家族名白名单**采集；灯塔组（`city-landmark-` 家族）里的 `role:"beam"` 光柱（两束 160 m 长的加色锥）被当成实体写进冻结实体集。
+- **修复**：`apps/agent-city/ui/src/engine/render/buildingCompiler.ts` 给 `role:"beam"` 的网格打 `userData.cityVisualBeam = true`；`apps/agent-city/ui/src/engine/cityParts.ts` 给「全城之最」的探照光柱打同一标记；`sceneSolids.ts` 采集时跳过被标记的网格。沿用既有冻结世界编译链路，**未新建第二套碰撞系统**。
+- **测试**：新增 `apps/agent-city/ui/tests/visual-beam-not-solid.test.ts`（3 个用例：「the lighthouse light beam is compiled as a visual-only mesh」「the frozen solid set contains the lighthouse body but never the light beam」「an unmarked mesh in a whitelisted family is still collected」）。
+- **同类问题本轮未修（如实点名）**：场景 solids 采集目前仍不认 `userData.cityDrivingNonSolid` 标记——机场跑道 / 滑行道等贴面薄层仍可能被采集成极薄实体。全面尊重该标记会改变既有驾驶碰撞实体集，属既有碰撞基线面，需单独评审，故本轮只报告、未改。
+
+### 15.4 本轮明确未做（不得当作已完成）
+
+- **真机验收未做**：没有在可交互桌面完成一次完整穿环通关，也没有保留运行回执与截图证据；§9 的 A1–A13 一律「待验收」。
+- **声明式载具**（`VehicleProfileV1` 进入正式入口、VTOL preset）未开始：`games/miami-flight/src/FlightSimulation.ts` 的 `vehicleFlightParams` 仍只在内核侧，正式入口不消费（G-12 / W-H）。
+- **存档与成绩档案接线**（`storage.game` 权限、宿主注入 storage 端口）未开始（G-09 / W-G）。
+- **`zone.entered` 发射端**未开始，仍只有类型（G-10）。
+- **避障赛道生成器 `generateRaceCourse`**（`games/miami-flight/src/RaceCourse.ts`）未接入正式入口：它需要世界障碍盒列表（`FlightWorldPortV1`），而 SDK 的公开 `physics` 面只暴露查询、不暴露几何，本轮不为此新增第二个世界碰撞系统；正式入口继续用确定性环形赛道 + 碰撞面安全校验（抬升检查点）。
+- **回执身份只进 app.log 判定行与 `code-game.state` 窄面**：`city_game_run_outcomes` 表尚未新增身份列（未做表结构迁移）。
+- **公开世界面的几何保真度**（G-02）未做：`world.objects` 仍是地块级 AABB。
+- **输入边沿事件 `onAction` 与手柄映射**未接线（G-07 的剩余部分）。
+- **规则证据复算**（§5.5 / I-10）未做：通关结论仍不能由事件序列独立复算（G-11 的剩余部分）。
+- **三处本轮新行为尚无专项测试**：`camera.control` 的权限放行（Rust 权限单测只断言了 `terrain.sample`）、降级运行判为 `unverified`（`classify_run_result` 既有单测只覆盖 win / timeout / loss）、回执身份行进 app.log 判定行。本轮只改了实现、未补断言，记为待补。
+
+### 15.5 已执行的命令与结果
+
+| 命令 | 结果 |
+|---|---|
+| `npm test --prefix games/miami-flight` | 27 passed / 0 failed（含 GR-04 digest 基线） |
+| `node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/terrain-sampler.test.ts apps/agent-city/ui/tests/visual-beam-not-solid.test.ts apps/agent-city/ui/tests/code-game-camera-port.test.ts` | 13 passed / 0 failed |
+| 宿主回归（§8.3 列出的 7 个文件：`code-game-session-v2` / `preview-launch-poller` / `game-storage-migration` / `runner-frozen-world` / `runner-frozen-overlay-mount` / `acceptance-overlay-view` / `code-run-boot`） | 与上一行合跑共 41 passed / 0 failed |
+| `npm test --prefix packages/city-game-sdk` | 123 tests / 115 passed / **8 failed**——既有 Windows 基线失败（见 §15.6） |
+| `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib` | **未取得结果**：编译成功（7 m 47 s），但测试二进制**启动即失败**——`agent_vitals_menubar_lib-*.exe` 退出码 `0xc0000139`（STATUS_ENTRYPOINT_NOT_FOUND，无任何用例输出，输出 `error: test failed, to rerun pass --lib`）。**Rust 侧本轮改动（权限支持集 / `classify_run_result` / 确认框文案 / 回执身份）本轮未在本地验证。** |
+| `apps/agent-city/ui` 全量（`node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/*.test.ts`） | 本轮复核时在时间盒（280 s）内**未跑完**（命令超时），因此 §15.6 的 UI 失败数字沿用本轮记录，未逐项复核 |
+
+### 15.6 已知基线失败（与本轮无关，本轮未新增）
+
+- `packages/city-game-sdk` **8 项**：Windows 绝对路径的 ESM scheme（`ERR_UNSUPPORTED_ESM_URL_SCHEME`）与符号链接权限（`EPERM`），集中在 build-artifact 与 previewGame 用例。
+- `apps/agent-city/ui` **13 项**：mecha 相关与合成城市布局相关（数字沿用本轮记录；本次复核时全量套件未在时间盒内跑完）。
+
+---
+
+## 16. 第二轮收口：宿主原子结算与结构化回执（2026-12-11）
+
+> 本节记录分支 `feat/run02-closeout` 上的第二轮收口：把「正式 Run 的结束」从「前端先 stop、再异步上报胜负」改成「宿主在一个事务里裁定终态并落库、前端按宿主回执展示」。本节只写**已落地的代码**与**已执行的测试**；真机验收仍未做（§9 A1–A13 一项未执行）。
+
+### 16.1 旧实现到底坏在哪（如实，含一处更正）
+
+旧收尾顺序（`apps/agent-city/ui/src/game/codeGameHost/codeGameRunV2.ts` 的 `onStop`）：
+
+```
+stopRunnerRun() → 宿主 city.game.run.stop（Run 落 stopped）
+      ↓（异步）
+publish("code-game.state", { outcome, reason, … }) → 宿主核验并落 city_game_run_outcomes
+```
+
+**更正一处外部审查的描述**：外部审查称该顺序会让宿主把正常通关记成 `cancelled` 并拒收结算。**在 65b5a05a 上这条具体机制不成立**——65b5a05a 已区分 `RunStopReason::RunnerStop`（Runner 自停：**不**落终态）与 `HostStop`（宿主终止：落 cancelled / revoked），而前端走的 `city.game.run.stop` 属于 Runner 自停。Rust 用例 `runner_self_stop_does_not_preempt_the_finalize` 把这条语义钉死。
+
+真正成立、且本轮修掉的是这三条：
+
+| # | 旧实现的真实缺陷 | 本轮怎么修 |
+|---|---|---|
+| D-1 | **UI 不等宿主结论**：结局面板按客户端自己的 `telemetry.outcome` 立即展示「挑战成功」。宿主随后拒收结算（身份不吻合 / 城市 revision 漂移 / 结算失败）时，玩家看到的仍是胜利，而 DB 里没有这一局 | 收尾改为先 `finalize` 取回执，面板只按回执展示；拿不到回执一律按「结算未完成」，绝不显示成功 |
+| D-2 | **结算与 Run 终止不同事务**：终态行落库与 Run 的 `status` / `active_slot` 释放是两笔写入，中途失败会留下「Run 已停但无终态行」或「终态已写但 Run 仍活跃」 | 终态裁定、终态落库、Run 终止、活动槽释放在**同一个 Immediate 事务**里完成，任一步失败整笔不落库 |
+| D-3 | **终态没有互斥分类**：终态只能从 outcome 列反推，取消 / 撤销 / 过期 / 完成混在一张表里没有可判定的分类 | `city_game_run_outcomes` 增 `terminal` 列；四个互斥终态 `completed` / `cancelled` / `revoked` / `expired`，首个终态为准 |
+
+### 16.2 新结算契约：宿主方法 `city.game.run.finalize`
+
+- **唯一结算入口**：Runner 命令面白名单新增 `city.game.run.finalize`（`apps/desktop/src-tauri/src/city_run_window.rs` 的 `run_plugin_request`）。`code-game.state` **降级为纯遥测**——只写 app.log 的 `reported_*` 行，不再写 `city_game_run_outcomes`。
+- **payload 键集（白名单，多一个键即 `game_argument_invalid`）**：`outcome`（`success` / `failure` / null）、`reason`、`buildId`、`contentDigest`、`cityId`、`cityRevision`；`runId` 可选（给了必须与窗口 label 匹配）。
+- **回执形状（固定）**：`{ runId, terminal, result, outcome, reason, recorded, verified, code }`，经 `plugin_request` 信封回 `ok:true` + `result`。
+- **事务内顺序**：① 身份核验 → ② 首个终态判定 → ③ 授权仍然有效 → ④ TTL 未过期 → ⑤ 是否可结算 → ⑥ 落终态行 + 终止 Run（`status` / `finished_at_ms` / `active_slot=NULL` / `stop_reason`）。
+
+| terminal | 触发 | result | outcome | recorded | verified | code |
+|---|---|---|---|---|---|---|
+| `completed` | 声明被接受（`success`/`failure` → 规则判定 `win`/`loss`/`timeout`/`unverified`） | win / loss / timeout / unverified | success / failure | 首次 `true` | `true` | `ok` |
+| `completed`（重复结算） | 已有 completed 终态 | 同首个终态 | 同首个终态 | `false` | `true` | `ok` |
+| `cancelled` | 宿主终止（用户取消 / 窗口回收 / 清扫） | null | null | `true` | `false` | `game_run_cancelled` |
+| `revoked` | 授权撤销（安装停用 / 卸载 / 绑定不吻合） | null | null | `true` | `false` | `game_run_cancelled` |
+| `expired` | TTL 过期 | null | null | `true` | `false` | `game_run_cancelled` |
+| 拒收（无终态） | 身份不吻合 / 城市 revision 漂移 | null | null | `false` | `false` | `game_run_mismatch` / `creator_city_revision_conflict` |
+
+> **结算失败（DB 不可用）不出回执**：宿主在事务开始前就失败，`plugin_request` 信封回 `ok:false` + `error.code=creator_store_unavailable`，**没有回执**。前端把它按「未结算」处理（`settleRunWithHost` 捕获错误 → 回执留 `null` → 面板显示「结算未完成（creator_store_unavailable）」），终态行与 Run 行都不动（无半截数据）。
+
+- `recorded` = 本次调用**新写入**了终态行（重复结算为 `false`）。
+- `verified` = **这次结算声明**是否被宿主接受为结论（只有 `completed` 为 `true`）。宿主裁定的 cancelled / revoked / expired 是**宿主自己**的终态，不是对声明的接受，故 `verified=false`、`result=null`。
+- `code` = `ok` / `game_run_cancelled` / 具体拒收错误码。前端只展示「既非 `ok` 也非 `game_run_cancelled`」的错误码（那才是玩家该看见的拒收诊断）。
+- **诚实边界一**：`win/loss/timeout/unverified` 全部由 `classify_run_result(客户端的 outcome, 客户端的 reason)` 得出。宿主核验的是「这份声明来自被冻结的那份构建 / 城市 / revision」，**不独立复算玩家是否真的赢了**（规则证据复算仍未做，§16.6）。
+- **诚实边界二**：`outcome=null`（本局无胜负）宿主只能记 `cancelled`，分不清「本局确实没有胜负」与「客户端没报」。
+- **诚实边界三**：宿主虽把 `sceneDigest` 冻结在 `city_game_runs.scene_digest`，但 finalize payload 不带它 → **结算时不比对**；`snapshotDigest` / `interactionRevision` / `collisionRevision` / `worldRevision` 同理不参与核验（见 §16.3）。
+
+### 16.3 字段分级：宿主验证 vs 客户端上报
+
+| 字段 | 分级 | 说明 |
+|---|---|---|
+| `buildId` / `contentDigest` / `cityId` / `cityRevision` | **宿主验证** | 与 Run 行里激活时冻结的记录逐项比对：声明了就必须吻合；**声明缺项不算冲突**（Runner 可以不回显）；宿主没冻结过的身份被声明即拒绝（`game_run_mismatch`） |
+| `content_digest` / `city_revision` | **宿主冻结值** | 激活时在同一个事务里落库，结算拿它当基准 |
+| `worldRevision` / `snapshotDigest` / `interactionRevision` / `collisionRevision` | **仅客户端上报** | 只进宿主 app.log 的 `reported_*` 行，**不参与结算核验**，不得冒充可信证据 |
+
+### 16.4 真实 IPC 链路测试（走 `handle_run_request` → `run_plugin_request` → `finalize_run_outcome`）
+
+| 场景 | 用例名 |
+|---|---|
+| 正常通关 | `finalize_records_a_completed_win_and_terminates_the_run` |
+| 重复结算 | `duplicate_finalize_reports_the_first_terminal` |
+| 取消与结算竞争 | `finalize_before_cancel_keeps_the_completed_terminal`、`user_cancelled_run_is_never_settled_as_a_win` |
+| 撤销后上报 | `revoked_authorization_is_never_settled_as_a_win` |
+| 身份缺失或伪造 | `settlement_requires_the_reported_identity_to_match_the_frozen_one` |
+| 数据库失败 | `finalize_reports_store_unavailable_without_writing` |
+| Runner 自停不抢占终态 | `runner_self_stop_does_not_preempt_the_finalize` |
+
+> **CI 实测修正（2026-12-11）**：`runner_state_is_telemetry_only_and_releases_the_run` 在 Linux CI 上**首次失败**（本机跑不了 Rust 测试，只能靠 CI 发现）。根因**不是**宿主逻辑有洞，而是**旧断言的前提变了**：旧版由 `code-game.state` 自己写结局行，释放 Run 时的 Drop 写的 `cancelled` 被「首个终态为准」忽略掉；新版状态消息不写结局，于是释放 Run 的 Drop 落的那条 `cancelled` 终态成了这一局的**唯一**终态行。修正后按真实语义断言：状态消息**不写胜负**（客户端交出的 crash 不变成 loss），但释放 Run 会替「没结算的 Run」落一条 `cancelled` 终态。同时补一条断言钉住真实收尾序列——**finalize 之后释放 Run 不得覆盖已落库的 `completed` 终态**（Run 已终止 → stop 是 no-op）。
+>
+> 这条修正也说明：**收尾顺序（finalize 必须早于释放）是契约的一部分**，不是可有可无的惯例。
+
+### 16.5 前端按回执展示
+
+- `apps/agent-city/ui/src/game/codeGameHost/cityRuntimeCalls.ts`：`finalizeCityGameRun()` + `readSettlementReceipt()`——回执形状复核（`terminal` / `result` / `outcome` 取值越界、或 `runId` 为空，一律按**无回执**处理，不乐观解读未知形状）。
+- `apps/agent-city/ui/src/game/codeGameHost/codeGameRunV2.ts`：`settleRunWithHost()`——**先 finalize、再 teardown** 的可测接缝；finalize 抛错也照常收尾，回执留 `null` 并记下宿主错误码。
+- `apps/agent-city/ui/src/run/runOutcome.ts`：`describeSettlementReceipt()` / `describeUnsettledOutcome()` / `describeSettlementOutcome()`；`RunResultKind` 增 `cancelled` / `revoked` / `expired`。
+- `apps/agent-city/ui/src/run/useCodeGameRun.ts`：结局面板改调 `describeSettlementOutcome(receipt, …)`，不再按客户端 `telemetry.outcome` 展示。
+- `apps/agent-city/ui/src/run/run.css`：新增 `.is-outcome-cancelled` / `-revoked` / `-expired`，**不复用 win 的绿色**。
+- 既有 `describeRunOutcome` / `classifyRunResult` 已无生产调用方，按需保留：它们仍钉住与 Rust 同源的词边界规则（`runner-outcome.test.ts`）。
+
+### 16.6 本轮明确未做（不得当作已完成）
+
+- **真机验收仍未做**：§9 的 A1–A13 一项未执行，本轮没有在可交互桌面完成一次完整穿环通关。
+- **规则证据复算仍未做**（§5.5 / I-10）：回执的 `result` 仍是**宿主对客户端声明的规则判定**（`classify_run_result`），不是宿主复算出的通关事实。因此前端文案写「宿主已结算本局结果」，**不写**「已验证通关」。
+- `snapshotDigest` / `interactionRevision` / `collisionRevision` 仍未升级为宿主核验字段——本轮只把它们的「仅客户端上报」属性写进文档，未改变数据面。
+- 存档与成绩档案接线（`storage.game`）、声明式载具 / VTOL、音效仍未做（按指令本轮不新增存档、音效、VTOL、声明式载具或新引擎能力）。
+
+### 16.7 已执行的命令与结果
+
+| 命令 | 结果 |
+|---|---|
+| `cargo check --lib --tests`（`apps/desktop/src-tauri`） | 退出码 0（3 m 14 s）；仅既有无关 dead-code 警告 |
+| `npm run typecheck --prefix apps/agent-city/ui` | 退出码 0 |
+| `node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/runner-settlement.test.ts apps/agent-city/ui/tests/runner-outcome.test.ts` | 17 passed / 0 failed（新 11 + 既有 6） |
+| `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib` | **本机仍无法运行**：测试二进制启动即 `0xc0000139`（同 §15.5）。**本轮新增的 7 条 Rust 用例本机未执行**，只能由 CI 的 Linux `cargo test --lib` 验证 |
+| `apps/agent-city/ui` 全量（`node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/*.test.ts`） | 1306 tests / 1292 passed / **13 failed** / 1 skipped——失败项与本轮改动前的基线（1295 / 1281 / 13 / 1）**完全同一批**（mecha 相关 + 合成城市布局相关，见 §15.6），本轮新增的 11 条用例全过，**未新增失败** |
+
+### 16.8 本轮验证的边界（如实）
+
+- ✅ **已在本机验证**：`cargo check --lib --tests`（退出码 0，含新增 Rust 测试代码的编译）、`npm run typecheck --prefix apps/agent-city/ui`（退出码 0）、`apps/agent-city/ui` 全量套件（1306 / 1292 / 13 / 1，失败项与基线同批）。
+- ⛔ **本机未能验证**：Rust 侧新增 IPC 链路用例（`cargo test --lib` 的测试二进制在本机启动即 `0xc0000139`，同 §15.5）；桌面端真机联调与 §9 的 A1–A13。**这两项只能由 CI 的 Linux `cargo test --lib` 与后续真机验收覆盖**。
+- ⚠️ **CI 首轮跑出的失败已修、待复跑**：CI 的 `Test desktop lib suite`（Linux）首轮结果为 **721 passed / 1 failed / 2 ignored**——失败的是 `runner_state_is_telemetry_only_and_releases_the_run`（断言前提已变，见 §16.4 的修正说明）。修正后本机 `cargo check --lib --tests` 退出码 0，**但修正版的运行时结果要等 CI 复跑确认**，本节不声称它已通过。
+- ⚠️ **一处对外部审查描述的更正**：审查称旧顺序会让宿主把正常通关记成 `cancelled` 并拒收结算；该具体机制在 65b5a05a 上不成立（Runner 自停不落终态，见 §16.1）。旧实现真正的问题是「UI 不等宿主结论」与「结算与 Run 终止不同事务」，这两条本轮已修。
+- ⚠️ **一处未变的诚实边界**：回执的 `result` 仍是宿主对**客户端声明**的规则判定，不是宿主复算出的通关事实（规则证据复算仍未做，§16.6）。因此「宿主已结算」≠「已验证通关」。

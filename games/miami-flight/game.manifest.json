@@ -36,7 +36,8 @@
     "entities.write.owned",
     "input.read",
     "ui.hud",
-    "terrain.sample"
+    "terrain.sample",
+    "camera.control"
   ],
   "entries": [
     {

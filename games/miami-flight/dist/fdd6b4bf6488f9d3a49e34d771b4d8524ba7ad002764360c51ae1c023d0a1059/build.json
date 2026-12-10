@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "kind": "code-game-build",
-  "buildId": "710fd1890999a8534727370be0edd3be3a66b062fc4be357dbdd9853b9550b6a",
+  "buildId": "fdd6b4bf6488f9d3a49e34d771b4d8524ba7ad002764360c51ae1c023d0a1059",
   "gameId": "miami.flight",
   "gameVersion": "0.1.0",
   "manifestSchemaVersion": 2,
@@ -11,16 +11,16 @@
   },
   "entry": "src/index.ts",
   "bundle": "game.js",
-  "byteLength": 48819,
-  "bundleDigest": "sha256:922041f10f3840b022e03dbe824e7e4de45eadd9f53f9a774dd116439556a37f",
-  "sourceMapDigest": "sha256:86f4d40248246c429c4dbf092c7f2d2b4f3ee7159f05052eec501342550e5829",
-  "manifestDigest": "sha256:6d93e02603247bd97bf063e7711c10eda70abcd563995e9148abdca69ac9f601",
+  "byteLength": 64683,
+  "bundleDigest": "sha256:14dc461f17bcd2fbeb590932cff15c6b974c2c7583f11afc847a51caea30c553",
+  "sourceMapDigest": "sha256:5fb6701a43c14309393abd3a4c9ec4cd8d1065945788bc5ee275fe91a3e78e05",
+  "manifestDigest": "sha256:44f489ca20f65e8dd41f4e86436c4ddf8eda4d19ab49d49c2ef71c6b28f00b56",
   "assetDigests": {
     "assets/plane.glb": "sha256:fb4ea39210de850e3d0efe607a12363ffe5020ecffd507471a9a87965e5939ab",
     "assets/ring.glb": "sha256:3f42ed49806acd27580b79206e02cbd304b431bed865f00cad80c941a313987e"
   },
-  "contentDigest": "sha256:228676c600d82f4099e19c68161030180272bb041d50f3683862b0d79455fcc6",
-  "sourceRevision": "sha256:71c112e9632205cf1b59f73afa3153052c5d5c6305ed6a042cf7e2b669409693",
+  "contentDigest": "sha256:01313ad741a73ced9d015f671f3ccebcf3e9daf3c242d4fc70061b5cbcebc45a",
+  "sourceRevision": "sha256:a82bb9542eacdbda2a006f98c2103c7e213278c0be840e61766a0d0a1f0aa7d9",
   "sdkVersion": "0.1.0",
   "toolchainVersion": "esbuild@0.25.12;typescript@7.0.2;target=es2022;format=esm;platform=browser",
   "bundler": "esbuild@0.25.12"

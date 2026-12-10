@@ -3,14 +3,19 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { compileWorldFixtureV1 } from "@oh-agent/city-sdk/testing";
 import { CodeGameHostV2, createSnapshotWorldAPIV2 } from "@oh-agent/city-game-sdk/host";
+import { buildCollisionIndex } from "@oh-agent/city-game-sdk/surface";
 import { createGameAccessV1, validateCodeGameManifestV2 } from "@oh-agent/city-game-sdk/protocol";
-import { flightInputFrom, flightRun } from "../src/index.ts";
+import { flightInputFrom, flightInputFromActions, flightRun } from "../src/index.ts";
 import { createFlightTrial } from "../src/trial.ts";
 import { flightAnchorsInKernelUnits } from "../src/units.ts";
 import type { FlightInputState } from "../src/types.ts";
 import { createMissionClock } from "../src/missionClock.ts";
 
 const DT = 1 / 60;
+
+const IDLE_INPUT: FlightInputState = {
+  throttleUp: false, throttleDown: false, turnLeft: false, turnRight: false, pitchUp: false, pitchDown: false,
+};
 
 /** A deterministic test pilot: steer toward the next gate and hold cruise. */
 function pilot(trial: ReturnType<typeof createFlightTrial>): FlightInputState {
@@ -80,16 +85,26 @@ test("the formal flight-run entry spawns the plane and gates on the V2 host and 
     grantedPermissions: [...parsed.permissions],
     status: "active" as const,
   };
-  const world = createSnapshotWorldAPIV2(compileWorldFixtureV1());
+  // The formal Run host injects three things the entry depends on: a real
+  // snapshot world with a metre terrain face, the frozen collision surface
+  // (here: an empty solid set — "no buildings") and a monotonic wall clock.
+  const world = createSnapshotWorldAPIV2(compileWorldFixtureV1(), {
+    terrain: () => ({ height: 0, normal: [0, 1, 0] as const, walkable: true }),
+  });
+  let clockMs = 0;
   const host = new CodeGameHostV2({
     manifest: parsed,
     world,
     seed: 42,
     runId: grant.runId,
-    access: createGameAccessV1(parsed, [...parsed.world.requiredCapabilities], grant),
+    // `terrain.sample` is only granted when the snapshot declares the
+    // `terrain.heightfield` capability — the same rule the formal Run uses.
+    access: createGameAccessV1(parsed, ["world.snapshot", "terrain.heightfield"], grant),
     grant,
     fixedDtSeconds: DT,
     cleanupTimeoutMs: 50,
+    physics: { status: "ready", index: buildCollisionIndex([]) },
+    nowMs: () => (clockMs += 1000 / 60),
   });
   await host.prepare(flightRun);
   await host.start();
@@ -112,9 +127,76 @@ test("the formal flight-run entry spawns the plane and gates on the V2 host and 
   }
   assert.equal(host.status, "finished", `steps=${steps} hud=${JSON.stringify(host.telemetry().hud)}`);
   assert.equal(host.telemetry().outcome, "success");
-  assert.match(host.telemetry().reason ?? "", /flight_trial_complete/);
+  // A trusted success: the collision surface answered, so the run is not the
+  // explicitly unverified variant.
+  assert.equal(host.telemetry().reason, "flight_trial_complete");
+  assert.equal((host.telemetry().hud as Record<string, unknown>).collisionSurface, "available");
 });
 
+test("the formal entry fails the run when the host injects no collision surface", async () => {
+  const parsed = manifest();
+  const grant = {
+    installationId: "installation-flight-no-surface",
+    runId: "run-flight-no-surface",
+    grantedPermissions: [...parsed.permissions],
+    status: "active" as const,
+  };
+  const world = createSnapshotWorldAPIV2(compileWorldFixtureV1(), {
+    terrain: () => ({ height: 0, normal: [0, 1, 0] as const, walkable: true }),
+  });
+  let clockMs = 0;
+  // No `physics` option: the host injected no frozen solid set at all.
+  const host = new CodeGameHostV2({
+    manifest: parsed,
+    world,
+    seed: 42,
+    runId: grant.runId,
+    access: createGameAccessV1(parsed, ["world.snapshot", "terrain.heightfield"], grant),
+    grant,
+    fixedDtSeconds: DT,
+    cleanupTimeoutMs: 50,
+    nowMs: () => (clockMs += 1000 / 60),
+  });
+  await host.prepare(flightRun);
+  await host.start();
+  for (let step = 0; step < 600 && host.status === "running"; step += 1) {
+    host.setInput(keys(IDLE_INPUT));
+    host.step();
+  }
+  assert.equal(host.status, "finished", `hud=${JSON.stringify(host.telemetry().hud)}`);
+  // A flight that could not be checked for buildings must not be a success.
+  assert.equal(host.telemetry().outcome, "failure");
+  assert.equal(host.telemetry().reason, "flight_trial_collision_surface_unavailable");
+});
+
+test("the entry reads semantic actions and falls back to the legacy key mapping", () => {
+  // The host maps keys, gamepad axes and touch controls onto gameplay action
+  // names; the game asks for the action, not the key code.
+  const semantic = flightInputFromActions({
+    actions: () => ({}),
+    action: (name: string) => (name === "throttle" ? 1 : name === "steer" ? -1 : name === "pitch" ? 1 : 0),
+  });
+  assert.deepEqual(semantic, {
+    throttleUp: true, throttleDown: false,
+    turnLeft: true, turnRight: false,
+    pitchUp: true, pitchDown: false,
+  });
+
+  // A host that exposes no semantic layer at all: the legacy mapping is the
+  // fallback, and an unmapped action reads as "no input", never as a guess.
+  const legacyOnly = flightInputFromActions({
+    actions: () => ({ KeyW: true, ArrowLeft: true, ArrowUp: true }),
+  });
+  assert.equal(legacyOnly.throttleUp, true);
+  assert.equal(legacyOnly.turnLeft, true);
+  assert.equal(legacyOnly.pitchUp, true);
+
+  // The legacy mapping itself is unchanged: ArrowUp is pitch, and the thrust
+  // alias only falls back to throttle while ArrowUp is not held.
+  const legacy = flightInputFrom({ ArrowUp: true, thrust: true });
+  assert.equal(legacy.throttleUp, false);
+  assert.equal(legacy.pitchUp, true);
+});
 test("input mapping keeps ArrowUp as pitch and only lets the thrust alias fall back to throttle", () => {
   assert.deepEqual(flightInputFrom({ ArrowUp: true, thrust: true }), {
     throttleUp: false, throttleDown: false, turnLeft: false, turnRight: false, pitchUp: true, pitchDown: false,
