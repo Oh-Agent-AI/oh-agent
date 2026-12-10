@@ -1033,6 +1033,15 @@ mod tests {
         assert_eq!(unsupported_run_permissions(&json!({"permissions":"bad"})), Vec::<String>::new());
     }
 
+    /// RUN-02 W-D：camera.control 已由 Runner 提供（宿主相机端口），随正式入口一起放行。
+    #[test]
+    fn camera_control_is_supported_for_formal_runs() {
+        assert!(unsupported_run_permissions(&json!({"permissions":["world.read","camera.control"]})).is_empty());
+        // 未接线的权限即使与已放行项并列，也必须逐条点名拒绝。
+        assert_eq!(unsupported_run_permissions(&json!({"permissions":["camera.control","storage.game"]})),
+            vec!["storage.game".to_owned()]);
+    }
+
     /// v1.1 P0-2：Host 清扫——未 claim 超时释放；claimed 且 Run 失效释放；
     /// claimed 且仍 active 保留；read 失败不误杀。
     #[test]

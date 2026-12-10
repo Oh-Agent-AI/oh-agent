@@ -956,6 +956,18 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    /// RUN-02 Closeout：降级的成功不是可信通关——预览壳、未验证完成与显式降级
+    /// 一律判为 unverified，只有真正的完成才是 win。
+    #[test]
+    fn degraded_success_is_never_classified_as_a_win() {
+        assert_eq!(classify_run_result("success", "flight_trial_complete"), Some("win"));
+        assert_eq!(classify_run_result("success", "flight_preview_shell: kernel shipped"), Some("unverified"));
+        assert_eq!(classify_run_result("success", "flight_trial_complete_unverified"), Some("unverified"));
+        assert_eq!(classify_run_result("success", "degraded: no camera"), Some("unverified"));
+        assert_eq!(classify_run_result("failure", "flight_trial_timeout"), Some("timeout"));
+        assert_eq!(classify_run_result("failure", "flight_trial_building_crash"), Some("loss"));
+    }
+
     #[test]
     fn official_preview_entries_and_aliases_cannot_be_prepared_as_installed_runs() {
         for manifest in [
