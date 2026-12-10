@@ -3,7 +3,7 @@
 > 版本：v0.4（草案）· 2026-12-10（相对 v0.3 只回填状态描述并新增 §15；F-xx / D-x 裁定与口径未改）
 > 状态：**实施规格草案。W-A 已由 RUN-02A（PR #80）落地；D-13、D-15 已裁定；W-B / W-C / W-D / W-E / W-F 已实现（W-G / W-H 未开始）；实现记录见 §15，真机验收待做（§9）。**
 > 基线：`dev@7ee25948`（Merge PR #80 `feat/run02a-runner-world-snapshot`）。本文"已核事实"是对该 commit 的静态代码核查；本轮（分支 `feat/run02-closeout`）的代码改动与已执行测试记录在 §15，**真机验收未做**。
-> 关联：[RUN-01 实施 SPEC](CITY_GAME_FORMAL_RUNNER_RUN01_SPEC_2026-12-06.md)、[RUN-01 验收记录](RUN01_ACCEPTANCE_RECORD_2026-12-09.md)、[解耦执行 SPEC](CITY_GAME_DECOUPLING_EXECUTION_SPEC_2026-12-05.md)、[预置桥 RUN-01b SPEC](CITY_GAME_PRESET_BRIDGE_RUN01B_SPEC_2026-12-06.md)。
+> 关联：[RUN-01 实施 SPEC](CITY_GAME_FORMAL_RUNNER_RUN01_SPEC_2026-12-06.md)、[RUN-01 验收记录](RUN01_ACCEPTANCE_RECORD_2026-12-09.md)、[解耦执行 SPEC](CITY_GAME_DECOUPLING_EXECUTION_SPEC_2026-12-05.md)、[预置桥 RUN-01b SPEC](CITY_GAME_PRESET_BRIDGE_RUN01B_SPEC_2026-12-06.md)、[RUN-03 实施 SPEC](CITY_GAME_FORMAL_RUNNER_RUN03_SPEC_2026-12-10.md)。
 > 范围：RUN-01 交付的是"玩家入口 → 原生确认 → 冻结字节 → 隔离 Runner → 释放"的授权链。RUN-02 交付的是**Flight 在该 Runner 里真的可玩**：真实世界、真实碰撞、真实通关、可信成绩，并把过程中被证明通用的能力沉淀进 SDK。
 
 ---
