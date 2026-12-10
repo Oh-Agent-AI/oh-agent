@@ -36,7 +36,10 @@ const RUN_CLAIM_TIMEOUT_MS: u64 = 60_000;
 /// 采样器以米入、以米出（C-11），SDK 侧按 `terrain.sample → terrain.heightfield`
 /// 判定能力（`city-game-sdk/src/protocol/permissions.ts`）。未接线的权限继续显式
 /// 拒绝：`storage.game`（无 storage 端口）与 `audio.play.assets`（无音频端口）。
-const SUPPORTED_RUN_PERMISSIONS: [&str; 6] = ["world.read", "roads.read", "input.read", "ui.hud", "entities.write.owned", "terrain.sample"];
+///
+/// RUN-02 W-D（SPEC §5.2）：新增 `camera.control`——宿主拥有相机内核，游戏只请求跟随
+/// 指定实体与受限注视点，Run 结束时宿主强制归还相机（I-5）。
+const SUPPORTED_RUN_PERMISSIONS: [&str; 7] = ["world.read", "roads.read", "input.read", "ui.hud", "entities.write.owned", "terrain.sample", "camera.control"];
 
 /// Host 侧正式 Run 的状态：激活后的 Run 句柄（持有冻结字节与一次性 grant）
 /// 加上进行中的启动守卫。条目离开注册表即 stop（Drop 释放 Run 行与活动槽）。
@@ -318,7 +321,23 @@ pub(crate) fn handle_run_request(registry: &CityRunRegistry, home: &Path, window
                     let status = state.get("status").and_then(Value::as_str).unwrap_or_default();
                     let reason: String = state.get("reason").and_then(Value::as_str).unwrap_or_default()
                         .chars().take(120).collect();
-                    agent_vitals_runtime::logging::log_info("city_run", &format!("state run={run_id} status={status} reason={reason}"));
+                    // P1-11：回执身份（游戏构建 / 城市 revision / 快照摘要 / 交互 revision /
+                    // 碰撞索引 revision）。判定行因此可复算：这条结论对应哪份世界、
+                    // 哪份构建、哪一张碰撞索引。只取有界字符串，不落额外表结构。
+                    let identity: String = [
+                        "buildId", "contentDigest", "cityId", "cityRevision", "worldRevision",
+                        "snapshotDigest", "interactionRevision", "collisionRevision",
+                    ]
+                    .iter()
+                    .filter_map(|key| match state.get(*key) {
+                        Some(Value::String(value)) if !value.is_empty() && value.len() <= 128 => {
+                            Some(format!(" {key}={value}"))
+                        }
+                        Some(Value::Number(value)) => Some(format!(" {key}={value}")),
+                        _ => None,
+                    })
+                    .collect();
+                    agent_vitals_runtime::logging::log_info("city_run", &format!("state run={run_id} status={status} reason={reason}{identity}"));
                     // F37：游戏交出的胜负 → app.log 判定行 + city_game_run_outcomes。
                     let outcome = state.get("outcome").and_then(Value::as_str).unwrap_or_default();
                     if let Some(result) = crate::city_runtime::classify_run_result(outcome, &reason) {

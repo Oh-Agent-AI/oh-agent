@@ -1,4 +1,4 @@
-import type { GameDefinitionV2 } from "@oh-agent/city-game-sdk";
+import type { GameDefinitionV2, SemanticActionMapV1 } from "@oh-agent/city-game-sdk";
 import type { PlayerScopeV1 } from "@oh-agent/city-sdk/contracts";
 import { CodeGameHostV2 } from "@oh-agent/city-game-sdk/host";
 import type { CodeGameHostOptionsV2, CodeGameHostStatusV2, PhysicsProviderV1 } from "@oh-agent/city-game-sdk/host";
@@ -6,8 +6,9 @@ import type { GameTelemetryV1 } from "@oh-agent/city-game-sdk/host";
 import { GameSdkError, asGameSdkError, validGameInvocationIdentity } from "@oh-agent/city-game-sdk/protocol";
 import type { SolidInput } from "../../engine/surface/collisionIndex";
 import { FixedStepClock } from "../runtime/FixedStepClock";
-import type { CodeGameActivityCoordinatorV1, CodeGameActivityLeaseV1, CodeGameRenderFactoryV1, CodeGameSceneLeaseV1, CodeGameScenePortV1 } from "./codeGameSession";
-import { compileRunPhysics, readFrozenStaticWorld } from "./runPhysics";
+import { RUN_SEMANTIC_ACTION_MAP_V1 } from "../input/semanticActionMap";
+import type { CodeGameActivityCoordinatorV1, CodeGameActivityLeaseV1, CodeGameRenderFactoryV1, CodeGameRenderV1, CodeGameSceneLeaseV1, CodeGameScenePortV1 } from "./codeGameSession";
+import { compileRunPhysics, readFrozenStaticWorld, type RunPhysicsReport } from "./runPhysics";
 
 export type CodeGameTelemetryV2 = Omit<GameTelemetryV1, "status"> & { status: CodeGameHostStatusV2 };
 
@@ -42,6 +43,11 @@ export type CodeGameRunOptionsV2<Visual> = Readonly<{
   fixedDtSeconds?: number;
   preparationTimeoutMs?: number;
   nowMs?: () => number;
+  /**
+   * W-F：宿主拥有的语义动作表。省略 → 用宿主默认表
+   * （`game/input/semanticActionMap.ts`），游戏只读动作名，不读物理键码。
+   */
+  actionMap?: SemanticActionMapV1;
   onStop?: (event: Readonly<{ reason: string; telemetry: CodeGameTelemetryV2 }>) => void;
   /** F23 诊断：每 ~2 s 一份墙钟 vs 游戏时钟汇总。 */
   onTiming?: (sample: CodeGameTimingSampleV2) => void;
@@ -82,6 +88,8 @@ export class CodeGameRunV2<Visual> {
     private readonly onStop: CodeGameRunOptionsV2<Visual>["onStop"],
     private readonly onTiming: CodeGameRunOptionsV2<Visual>["onTiming"] = undefined,
     private readonly wallNowMs: () => number = () => performance.now(),
+    /** 碰撞索引 revision（实体集身份）；未编译碰撞面时为 null。 */
+    readonly physicsRevision: string | null = null,
   ) {}
 
   get isDisposed(): boolean { return this.disposed; }
@@ -213,8 +221,10 @@ export class CodeGameRunV2<Visual> {
     const activity = admission.lease;
     const controller = new AbortController();
     let lease: CodeGameSceneLeaseV1<Visual> | null = null;
-    let render: { port: unknown; dispose(): void } | null = null;
+    let render: CodeGameRenderV1<Visual> | null = null;
     let host: CodeGameHostV2 | null = null;
+    // 碰撞面编译报告：revision 是实体集身份，回执据此可复算（P1-11）。
+    let physicsReport: RunPhysicsReport | null = null;
     let deadline: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
       deadline = setTimeout(() => {
@@ -242,9 +252,12 @@ export class CodeGameRunV2<Visual> {
       });
       render = await Promise.race([creatingRender, timeout]);
       // 冻结实体集：与本次场景捕获同一个租约，绝不二次 acquire（C-13）。
-      const physics = options.physics ?? (options.frozenPhysics
-        ? compileRunPhysics({ world: readFrozenStaticWorld(lease), solids: options.frozenPhysics.solids }).provider
-        : undefined);
+      // 编译报告里的 revision 是**实体集身份**：它绑定被冻结的静态世界内容摘要
+      // （Overlay 额外 solids 以摘要后缀体现），运行回执据此可复算（P1-11）。
+      physicsReport = options.physics ? null : (options.frozenPhysics
+        ? compileRunPhysics({ world: readFrozenStaticWorld(lease), solids: options.frozenPhysics.solids })
+        : null);
+      const physics = options.physics ?? physicsReport?.provider;
       host = new CodeGameHostV2({
         manifest: options.manifest,
         world: options.world,
@@ -257,6 +270,10 @@ export class CodeGameRunV2<Visual> {
         ...(options.dialogue ? { dialogue: options.dialogue } : {}),
         ...(options.storage ? { storage: options.storage } : {}),
         ...(physics ? { physics } : {}),
+        // W-D：渲染后端能驱动 City 相机时，把 SDK 相机面交给游戏；
+        // 没有相机端口的游戏必须 feature-detect `context.camera`。
+        ...(render.camera ? { camera: render.camera } : {}),
+        actionMap: options.actionMap ?? RUN_SEMANTIC_ACTION_MAP_V1,
         render: render.port as CodeGameHostOptionsV2["render"],
         ...(options.fixedDtSeconds !== undefined ? { fixedDtSeconds: options.fixedDtSeconds } : {}),
         ...(options.nowMs !== undefined ? { nowMs: options.nowMs } : {}),
@@ -295,6 +312,7 @@ export class CodeGameRunV2<Visual> {
       options.onStop,
       options.onTiming,
       options.nowMs ?? (() => performance.now()),
+      physicsReport?.revision ?? null,
     );
     try {
       lease.setFrameHook((frameSeconds) => run.onFrame(frameSeconds));

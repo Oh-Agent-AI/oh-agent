@@ -172,10 +172,27 @@ export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<Cod
         onStop: (event) => {
           // F37：先停 Host Run，再经窄面 code-game.state 交出胜负判定（Host 写
           // app.log 判定行并落库 city_game_run_outcomes）。
+          //
+          // P1-11：回执同时带上**身份**——游戏构建、城市 revision、快照摘要、
+          // 交互 revision 与碰撞索引 revision。判定行因此可复算：同一条结论
+          // 对应哪一份世界、哪一份构建、哪一张碰撞索引。
           const outcome = event.telemetry.outcome ?? null;
           void stopRunnerRun().finally(() => {
             void publish("code-game.state", {
-              state: { status: outcome ? "finished" : "stopped", outcome, reason: event.reason.slice(0, 120) },
+              state: {
+                status: outcome ? "finished" : "stopped",
+                outcome,
+                reason: event.reason.slice(0, 120),
+                runId: grant.runId,
+                buildId: input.claim.run.buildId,
+                contentDigest: input.claim.contentDigest,
+                cityId: snapshot.header.cityId,
+                cityRevision: snapshot.header.cityRevision,
+                worldRevision: snapshot.header.revisions.worldRevision,
+                snapshotDigest: snapshot.header.snapshotDigest,
+                interactionRevision: snapshot.header.revisions.interactionRevision,
+                collisionRevision: launched?.physicsRevision ?? null,
+              },
             }).catch(() => undefined);
           });
           input.onStop(event);

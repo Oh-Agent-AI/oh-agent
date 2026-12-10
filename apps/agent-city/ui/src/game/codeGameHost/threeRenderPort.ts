@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { EntitySnapshotV1 } from "@oh-agent/city-game-sdk";
-import type { RenderPortV1 } from "@oh-agent/city-game-sdk/host";
+import type { CameraPortV1, RenderPortV1 } from "@oh-agent/city-game-sdk/host";
+import { m } from "@oh-agent/city-sdk/scale";
 import type { CodeGameAssetV1 } from "@oh-agent/city-game-sdk/protocol";
 import { GameSdkError } from "@oh-agent/city-game-sdk/protocol";
 import type {
@@ -69,6 +70,7 @@ export async function createThreeCodeGameRender(
     metalness: 0.08,
   });
   const meshes = new Map<string, THREE.Object3D>();
+  const snapshots = new Map<string, EntitySnapshotV1>();
   let focus: string | null = null;
   let disposed = false;
 
@@ -77,6 +79,10 @@ export async function createThreeCodeGameRender(
   // A code game does not own the City's orbit camera. Put the camera behind
   // the first run-owned entity and keep it there while that entity moves, so a
   // preview actually shows the game instead of a distant skyline.
+  //
+  // This implicit follow is the **fallback**: as soon as the game takes the
+  // SDK camera face (`camera.follow`), the explicit request wins and the
+  // fallback stands down (RUN-02 W-D: one camera, owned by the host).
   const follow = (entity: EntitySnapshotV1): void => {
     if (!lease.setCamera) return;
     const [x, y, z] = entity.transform.position;
@@ -87,6 +93,62 @@ export async function createThreeCodeGameRender(
       fov: 55,
     });
   };
+
+  // --- SDK camera face (RUN-02 W-D) ---------------------------------------
+  // The game asks the camera to follow a **named** entity; the host owns the
+  // chase kernel. `release()` is idempotent: the SDK calls it once more when
+  // the run ends, and the City restores its own view when the scene lease is
+  // released.
+  type CameraControl = Readonly<{ entityId: string; distanceMeters: number; heightMeters: number }>;
+  let cameraControl: CameraControl | null = null;
+  let cameraReleased = false;
+  let lastPose: { position: readonly [number, number, number]; fov: number } | null = null;
+
+  const snapshotOf = (entityId: string): EntitySnapshotV1 | undefined => snapshots.get(entityId);
+
+  const applyCamera = (entity: EntitySnapshotV1): void => {
+    if (!lease.setCamera || !cameraControl) return;
+    const [x, y, z] = entity.transform.position;
+    // The SDK camera options are metres; the City scene is layout units.
+    const distance = m(cameraControl.distanceMeters);
+    const height = m(cameraControl.heightMeters);
+    const position: [number, number, number] = [x + distance, y + height, z + distance];
+    lastPose = { position, fov: 55 };
+    lease.setCamera({ position, target: [x, y, z], up: [0, 1, 0], fov: 55 });
+  };
+
+  const camera: CameraPortV1 = Object.freeze({
+    follow(entityId: string, options: Readonly<{ mode?: string; distanceMeters?: number; heightMeters?: number; damping?: number; collisionAvoidance?: boolean }>) {
+      if (cameraReleased || disposed) return;
+      cameraControl = {
+        entityId,
+        distanceMeters: options.distanceMeters ?? 20,
+        heightMeters: options.heightMeters ?? 14,
+      };
+      const entity = snapshotOf(entityId);
+      if (entity) applyCamera(entity);
+    },
+    release() {
+      if (cameraReleased) return;
+      cameraReleased = true;
+      cameraControl = null;
+    },
+    lookAt(target: Readonly<{ entityId?: string; offset?: readonly [number, number, number] }>) {
+      if (cameraReleased || disposed || !lease.setCamera) return;
+      const entity = target.entityId ? snapshotOf(target.entityId) : undefined;
+      if (!entity && !target.offset) return;
+      const base = entity?.transform.position;
+      const point: [number, number, number] = base
+        ? [
+          base[0] + (target.offset?.[0] ?? 0),
+          base[1] + (target.offset?.[1] ?? 0),
+          base[2] + (target.offset?.[2] ?? 0),
+        ]
+        : [0, 0, 0];
+      const position = lastPose?.position ?? point;
+      lease.setCamera({ position, target: point, up: [0, 1, 0], fov: lastPose?.fov ?? 55 });
+    },
+  });
 
   const apply = (object: THREE.Object3D, entity: EntitySnapshotV1): void => {
     const { position, rotation, scale } = entity.transform;
@@ -104,15 +166,21 @@ export async function createThreeCodeGameRender(
       apply(object, entity);
       group.add(object);
       meshes.set(entity.id, object);
+      snapshots.set(entity.id, entity);
       if (focus === null) {
         focus = entity.id;
-        follow(entity);
+        if (!cameraControl) follow(entity);
       }
     },
     update(entity) {
       const object = meshes.get(entity.id);
       if (!object) return;
       apply(object, entity);
+      snapshots.set(entity.id, entity);
+      if (cameraControl) {
+        if (entity.id === cameraControl.entityId) applyCamera(entity);
+        return;
+      }
       if (entity.id === focus) follow(entity);
     },
     destroy(entityId) {
@@ -120,12 +188,14 @@ export async function createThreeCodeGameRender(
       if (!object) return;
       group.remove(object);
       meshes.delete(entityId);
+      snapshots.delete(entityId);
       if (focus === entityId) focus = null;
     },
   };
 
   return Object.freeze({
     port,
+    camera,
     dispose() {
       if (disposed) return;
       disposed = true;
