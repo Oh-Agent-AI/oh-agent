@@ -38,6 +38,9 @@ export function collectSceneSolids(root: THREE.Object3D): SolidInput[] {
     const o = object as THREE.Mesh & Partial<THREE.InstancedMesh>;
     if (!(o as THREE.Mesh).isMesh || !o.geometry) return;
     const family = familyOf(o); if (!family || !visible(o)) return;
+    // 纯视觉光束（灯塔光柱、探照光柱等）不是实体：它们没有实体体积，只是加色半透明锥。
+    // 采集在**同一张冻结实体集**上跳过它们（不新建第二套碰撞系统）。
+    if (o.userData.cityVisualBeam === true) return;
     if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
     const box = o.geometry.boundingBox!; if (box.isEmpty()) return;
     const id = mesh++;

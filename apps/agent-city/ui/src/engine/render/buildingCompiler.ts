@@ -145,6 +145,11 @@ export function compileBuilding(plan: BuildingPlan, target: CompileTarget, input
     applyPartPlacement(mesh, part);
     mesh.castShadow = part.role !== "beam";
     mesh.receiveShadow = part.role !== "beam";
+    // role:"beam" 是**纯视觉光束**（灯塔光柱等）：加色半透明锥，没有实体体积。
+    // 物理层（models/physical.ts）与平面投影（models/planProjection.ts）早已把 beam
+    // 显式排除；场景 solids 采集也必须认这条标记，否则光柱会变成飞行/行车的
+    // 障碍（2026-12-10 用户实测：飞行撞上灯塔光柱）。
+    if (part.role === "beam") mesh.userData.cityVisualBeam = true;
     parentOf(part).add(mesh);
     target.disposables.push(geometry);
     if (part.id) byId.set(part.id, mesh);

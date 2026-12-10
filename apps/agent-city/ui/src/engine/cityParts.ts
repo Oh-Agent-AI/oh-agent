@@ -498,6 +498,9 @@ export class CityParts {
     }
     // The hero light beam is a transparent lighting effect, not architectural geometry.
     this.drivingRoots = this.drivingRoots.filter((root) => root.object !== this.heroParts?.beam);
+    // 同理标记为纯视觉光束：场景 solids 采集（正式 Run 的冻结实体集）据此跳过它，
+    // 否则探照光柱会挡住飞行与行车。
+    if (this.heroParts?.beam) this.heroParts.beam.userData.cityVisualBeam = true;
     const lightEffects = [this.nightLights?.neon, this.nightLights?.pools, this.nightLights?.strips,
       this.lifeguardGlowMaterial, this.signageNeonMaterial].filter(Boolean);
     for (const root of this.drivingRoots) root.object.traverse((object) => {
