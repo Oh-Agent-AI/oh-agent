@@ -7,7 +7,7 @@ export * from "./FlightSimulation";
 export * from "./FlightCollision";
 export * from "./RaceCourse";
 export * from "./RaceMission";
-export { flightRun, flightInputFrom } from "./run";
+export { flightRun, flightInputFrom, flightInputFromActions } from "./run";
 export * from "./trial";
 export * from "./attitude";
 export * from "./collision";

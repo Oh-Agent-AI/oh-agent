@@ -130,6 +130,9 @@ export async function createThreeCodeGameRender(
     },
     release() {
       if (cameraReleased) return;
+      // The game gave the camera back: the host stops driving it (the implicit
+      // follow stands down as well) and restores its own view when the scene
+      // lease is released.
       cameraReleased = true;
       cameraControl = null;
     },
@@ -169,7 +172,7 @@ export async function createThreeCodeGameRender(
       snapshots.set(entity.id, entity);
       if (focus === null) {
         focus = entity.id;
-        if (!cameraControl) follow(entity);
+        if (!cameraControl && !cameraReleased) follow(entity);
       }
     },
     update(entity) {
@@ -177,6 +180,7 @@ export async function createThreeCodeGameRender(
       if (!object) return;
       apply(object, entity);
       snapshots.set(entity.id, entity);
+      if (cameraReleased) return;
       if (cameraControl) {
         if (entity.id === cameraControl.entityId) applyCamera(entity);
         return;

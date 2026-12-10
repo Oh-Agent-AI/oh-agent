@@ -5,7 +5,7 @@ import { compileWorldFixtureV1 } from "@oh-agent/city-sdk/testing";
 import { CodeGameHostV2, createSnapshotWorldAPIV2 } from "@oh-agent/city-game-sdk/host";
 import { buildCollisionIndex } from "@oh-agent/city-game-sdk/surface";
 import { createGameAccessV1, validateCodeGameManifestV2 } from "@oh-agent/city-game-sdk/protocol";
-import { flightInputFrom, flightRun } from "../src/index.ts";
+import { flightInputFrom, flightInputFromActions, flightRun } from "../src/index.ts";
 import { createFlightTrial } from "../src/trial.ts";
 import { flightAnchorsInKernelUnits } from "../src/units.ts";
 import type { FlightInputState } from "../src/types.ts";
@@ -169,6 +169,34 @@ test("the formal entry fails the run when the host injects no collision surface"
   assert.equal(host.telemetry().reason, "flight_trial_collision_surface_unavailable");
 });
 
+test("the entry reads semantic actions and falls back to the legacy key mapping", () => {
+  // The host maps keys, gamepad axes and touch controls onto gameplay action
+  // names; the game asks for the action, not the key code.
+  const semantic = flightInputFromActions({
+    actions: () => ({}),
+    action: (name: string) => (name === "throttle" ? 1 : name === "steer" ? -1 : name === "pitch" ? 1 : 0),
+  });
+  assert.deepEqual(semantic, {
+    throttleUp: true, throttleDown: false,
+    turnLeft: true, turnRight: false,
+    pitchUp: true, pitchDown: false,
+  });
+
+  // A host that exposes no semantic layer at all: the legacy mapping is the
+  // fallback, and an unmapped action reads as "no input", never as a guess.
+  const legacyOnly = flightInputFromActions({
+    actions: () => ({ KeyW: true, ArrowLeft: true, ArrowUp: true }),
+  });
+  assert.equal(legacyOnly.throttleUp, true);
+  assert.equal(legacyOnly.turnLeft, true);
+  assert.equal(legacyOnly.pitchUp, true);
+
+  // The legacy mapping itself is unchanged: ArrowUp is pitch, and the thrust
+  // alias only falls back to throttle while ArrowUp is not held.
+  const legacy = flightInputFrom({ ArrowUp: true, thrust: true });
+  assert.equal(legacy.throttleUp, false);
+  assert.equal(legacy.pitchUp, true);
+});
 test("input mapping keeps ArrowUp as pitch and only lets the thrust alias fall back to throttle", () => {
   assert.deepEqual(flightInputFrom({ ArrowUp: true, thrust: true }), {
     throttleUp: false, throttleDown: false, turnLeft: false, turnRight: false, pitchUp: true, pitchDown: false,
