@@ -7,6 +7,7 @@ import type { CodeGameTelemetryV2 } from "./codeGameSessionV2";
 import { CodeGameRunV2 } from "./codeGameSessionV2";
 import { InstalledGameRegistryV1, InteractionRouter, type GameLaunchRequestV1 } from "@agent-vitals/city-game-runtime";
 import { createCitySnapshotV4 } from "./citySnapshot";
+import { createMetreTerrainSampler } from "./terrainSampler";
 import { citySnapshotExportPayload, shouldExportCitySnapshot, type SnapshotBootV1 } from "./citySnapshotExport";
 import { createThreeCodeGameRender } from "./threeRenderPort";
 import { publish } from "../../host";
@@ -52,11 +53,7 @@ export async function startCodeGamePreviewV2(input: CodeGamePreviewStartV2): Pro
   // 类型，宿主无法做 preview 配对。
   exportCitySnapshotOnce(snapshot);
   const world = createSnapshotWorldAPIV2(snapshot, {
-    terrain: (x, z) => ({
-      height: layout.terrain.height(x, z),
-      normal: [0, 1, 0],
-      walkable: layout.terrain.buildable(x, z),
-    }),
+    terrain: createMetreTerrainSampler(layout.terrain),
   });
   const hostRun = await startCityGameRun({
     cityId: snapshot.header.cityId,

@@ -15,6 +15,8 @@ import { CodeGameRunV2 } from "./codeGameSessionV2";
 import { InstalledGameRegistryV1, InteractionRouter, type GameLaunchRequestV1 } from "@agent-vitals/city-game-runtime";
 import { createCitySnapshotV4 } from "./citySnapshot";
 import { createThreeCodeGameRender } from "./threeRenderPort";
+import { createMetreTerrainSampler } from "./terrainSampler";
+import type { SolidInput } from "../../engine/surface/collisionIndex";
 import type { CityEngine } from "../../engine/CityEngine";
 import type { CityActivityCoordinator } from "../activity/CityActivityCoordinator";
 import { publish } from "../../host";
@@ -31,6 +33,11 @@ export type CodeGameRunStartV2 = Readonly<{
   cityRevision: number;
   assetBytes: Readonly<Record<string, Uint8Array>>;
   dialogue?: DialogueAPIV1;
+  /**
+   * W-C：额外冻结 solids（Overlay 显式 collider），并入 sceneSolids 代理通道。
+   * 本包不实现 Overlay 编译本身——这里只留接缝（索引空间 = 布局单位）。
+   */
+  physicsSolids?: readonly SolidInput[];
   onStop: (event: Readonly<{ reason: string; telemetry: CodeGameTelemetryV2 }>) => void;
 }>;
 
@@ -88,13 +95,9 @@ export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<Cod
   const layout = input.engine.currentLayout;
   if (!view || !layout) throw new Error("City layout is not ready.");
   const snapshot = createCitySnapshotV4({ cityId: input.cityId, cityRevision: input.cityRevision, layout, view });
-  const world = createSnapshotWorldAPIV2(snapshot, {
-    terrain: (x, z) => ({
-      height: layout.terrain.height(x, z),
-      normal: [0, 1, 0],
-      walkable: layout.terrain.buildable(x, z),
-    }),
-  });
+  // 公开世界面一律米：地形采样器入参米、返回米（RUN-02 SPEC F-44 / C-11）。
+  // 换算只在 terrainSampler 这一个共用件里发生，正式 Run 与其它调用方共用它。
+  const world = createSnapshotWorldAPIV2(snapshot, { terrain: createMetreTerrainSampler(layout.terrain) });
   const grant = { ...input.claim.grant, status: "active" as const } as HostGrantV1<PlayerScopeV1>;
   const playerScope = grant.playerScope as PlayerScopeV1;
   const registry = new InstalledGameRegistryV1();
@@ -155,6 +158,8 @@ export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<Cod
         playerScope,
         ...(input.dialogue ? { dialogue: input.dialogue } : {}),
         scenePort: input.engine.gameScenePort,
+        // 冻结实体集：用本次场景捕获里的冻结静态世界编译（同一租约，绝不二次 acquire）。
+        frozenPhysics: { solids: input.physicsSolids ?? [] },
         coordinator: input.coordinator,
         createRender: (lease) => createThreeCodeGameRender(lease, {
           assets: input.manifest.assets,

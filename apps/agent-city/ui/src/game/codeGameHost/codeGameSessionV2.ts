@@ -1,11 +1,13 @@
 import type { GameDefinitionV2 } from "@oh-agent/city-game-sdk";
 import type { PlayerScopeV1 } from "@oh-agent/city-sdk/contracts";
 import { CodeGameHostV2 } from "@oh-agent/city-game-sdk/host";
-import type { CodeGameHostOptionsV2, CodeGameHostStatusV2 } from "@oh-agent/city-game-sdk/host";
+import type { CodeGameHostOptionsV2, CodeGameHostStatusV2, PhysicsProviderV1 } from "@oh-agent/city-game-sdk/host";
 import type { GameTelemetryV1 } from "@oh-agent/city-game-sdk/host";
 import { GameSdkError, asGameSdkError, validGameInvocationIdentity } from "@oh-agent/city-game-sdk/protocol";
+import type { SolidInput } from "../../engine/surface/collisionIndex";
 import { FixedStepClock } from "../runtime/FixedStepClock";
 import type { CodeGameActivityCoordinatorV1, CodeGameActivityLeaseV1, CodeGameRenderFactoryV1, CodeGameSceneLeaseV1, CodeGameScenePortV1 } from "./codeGameSession";
+import { compileRunPhysics, readFrozenStaticWorld } from "./runPhysics";
 
 export type CodeGameTelemetryV2 = Omit<GameTelemetryV1, "status"> & { status: CodeGameHostStatusV2 };
 
@@ -21,6 +23,19 @@ export type CodeGameRunOptionsV2<Visual> = Readonly<{
   story?: CodeGameHostOptionsV2["story"];
   dialogue?: CodeGameHostOptionsV2["dialogue"];
   storage?: CodeGameHostOptionsV2["storage"];
+  /**
+   * W-C（RUN-02 §6.1.1）：宿主已备好的碰撞面。优先于 `frozenPhysics`。
+   * 省略 → `context.physics` 缺席，游戏必须 feature-detect。
+   */
+  physics?: PhysicsProviderV1;
+  /**
+   * W-C：用**本次场景捕获里的冻结静态世界**编译碰撞索引（正式 Run 打开）。
+   *
+   * 冻结源只取一次：复用 prepare 阶段 `scenePort.acquireResult` 拿到的同一个租约里的
+   * `staticWorld`，绝不二次 acquire（C-13 / F-48）。`solids` 是额外 solids
+   * （Overlay 显式 collider），并入 sceneSolids 代理通道（C-12）。
+   */
+  frozenPhysics?: Readonly<{ solids?: readonly SolidInput[] }>;
   scenePort: CodeGameScenePortV1<Visual>;
   coordinator: CodeGameActivityCoordinatorV1;
   createRender: CodeGameRenderFactoryV1<Visual>;
@@ -226,6 +241,10 @@ export class CodeGameRunV2<Visual> {
         return result;
       });
       render = await Promise.race([creatingRender, timeout]);
+      // 冻结实体集：与本次场景捕获同一个租约，绝不二次 acquire（C-13）。
+      const physics = options.physics ?? (options.frozenPhysics
+        ? compileRunPhysics({ world: readFrozenStaticWorld(lease), solids: options.frozenPhysics.solids }).provider
+        : undefined);
       host = new CodeGameHostV2({
         manifest: options.manifest,
         world: options.world,
@@ -237,6 +256,7 @@ export class CodeGameRunV2<Visual> {
         ...(options.story ? { story: options.story } : {}),
         ...(options.dialogue ? { dialogue: options.dialogue } : {}),
         ...(options.storage ? { storage: options.storage } : {}),
+        ...(physics ? { physics } : {}),
         render: render.port as CodeGameHostOptionsV2["render"],
         ...(options.fixedDtSeconds !== undefined ? { fixedDtSeconds: options.fixedDtSeconds } : {}),
         ...(options.nowMs !== undefined ? { nowMs: options.nowMs } : {}),

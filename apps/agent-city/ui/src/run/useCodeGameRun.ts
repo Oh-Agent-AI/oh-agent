@@ -15,6 +15,9 @@ import {
   claimCityGameRun, readCityGameRunBytes, readCityGameRunStatus, stopRunnerRun, type CityGameRunClaimV1,
 } from "../game/codeGameHost/cityRuntimeCalls";
 import { resolveEntryExport, startCodeGameRunV2, validateRunBootPairing } from "../game/codeGameHost/codeGameRunV2";
+import {
+  compileOverlaySceneSolids, overlayEntitySetIsCurrent, overlayPhysicsSolids,
+} from "../game/codeGameHost/compileOverlaySceneSolids";
 import type { CodeRunBoot } from "./boot";
 import { loadRunnerFrozenWorld } from "./runnerFrozenWorld";
 import { createRunStatusPoller } from "./runStatusPoller";
@@ -50,6 +53,12 @@ export function useCodeGameRun(options: Readonly<{
   const [outcome, setOutcome] = useState<RunOutcomeView | null>(null);
   const runRef = useRef<import("../game/codeGameHost/codeGameSessionV2").CodeGameRunV2<Object3D> | null>(null);
   const stoppedRef = useRef(false);
+  /**
+   * C-14：运行期 overlay 变更（非空即已 fail-closed）。冻结实体集与屏幕上的 overlay
+   * 是同一份冻结定义的两个投影；内容摘要一变，实体集就过期，必须显式不可用——
+   * 绝不静默使用过期实体集。
+   */
+  const overlayFailClosedRef = useRef<string | null>(null);
 
   const stop = useCallback((reason: string): void => {
     stoppedRef.current = true;
@@ -89,12 +98,39 @@ export function useCodeGameRun(options: Readonly<{
         // 损坏 / 身份不一致 fail-closed（不降级到空世界冒充成功）。
         const frozen = await loadRunnerFrozenWorld(options.boot);
         if (!active) return;
+        // C-14：碰撞实体集绑定的 candidate 内容身份——实体集编译自这一份 definition。
+        const overlayIdentity = frozen.candidate ? { sceneDigest: frozen.candidate.sceneDigest } : null;
+        // C-14：运行期 overlay 一变（内容摘要不同），冻结实体集即过期 → fail-closed：
+        // 停 Run 并把 physics 判为不可用，绝不静默使用过期实体集。
+        const failClosedOverlay = (reason: string): void => {
+          if (overlayFailClosedRef.current) return;
+          overlayFailClosedRef.current = reason;
+          stop("overlay_changed");
+          finish("error", reason);
+        };
+        // C-14：发布 candidate 的唯一接缝——内容身份必须与实体集编译时一致。
+        const publishCandidate = (candidate: WorldSceneCandidateProps | undefined): void => {
+          const identity = candidate ? { sceneDigest: candidate.sceneDigest } : null;
+          if (!overlayEntitySetIsCurrent(overlayIdentity, identity)) {
+            failClosedOverlay("run_overlay_changed");
+            return;
+          }
+          options.setWorldSceneCandidate?.(candidate);
+        };
         if (frozen.candidate) {
+          const candidate = frozen.candidate;
           const overlay = { status: "pending" as "pending" | "rendered" | "failed" };
-          options.setWorldSceneCandidate?.({
-            ...frozen.candidate,
+          publishCandidate({
+            ...candidate,
             onStatus: (status) => {
               if (status === "rendered" || status === "failed") overlay.status = status;
+            },
+            // C-14：W05 层渲染出的内容身份必须还是编译实体集时的那一份。
+            onReceipt: (receipt) => {
+              if (!overlayEntitySetIsCurrent(overlayIdentity, { sceneDigest: receipt.sceneDigest })) {
+                failClosedOverlay("run_overlay_changed");
+              }
+              candidate.onReceipt?.(receipt);
             },
           });
           for (let attempt = 0; attempt < 240; attempt += 1) {
@@ -104,8 +140,16 @@ export function useCodeGameRun(options: Readonly<{
           if (!active) return;
           if (overlay.status !== "rendered") throw new Error("run_city_scene_invalid");
         } else {
-          options.setWorldSceneCandidate?.(undefined);
+          publishCandidate(undefined);
         }
+        // C-14：挂载期间就已 fail-closed（overlay 身份对不上）→ 不再启动 Run。
+        if (overlayFailClosedRef.current) throw new Error(overlayFailClosedRef.current);
+        // W-C（C-5 / C-6 / D-15）：Overlay 里作者**显式声明**的 collider 进冻结实体集。
+        // 编译时机**晚于** overlay 挂载与 rendered——早于挂载编译的实体集不含用户造物（C-6）。
+        // 模型对象绝不派生碰撞体（D-15）；没有 collider 时是空数组，不制造任何额外实体。
+        const overlaySolids = frozen.candidate
+          ? overlayPhysicsSolids(compileOverlaySceneSolids(frozen.candidate.definition))
+          : [];
         const parsed = validateCodeGameManifest(claim.manifest);
         if (!parsed.ok) throw new Error(parsed.diagnostics[0]?.code ?? "game_manifest_invalid");
         const manifest: CodeGameManifest = parsed.value;
@@ -120,8 +164,14 @@ export function useCodeGameRun(options: Readonly<{
         const run = await startCodeGameRunV2({
           definition, manifest, claim, engine: engineRef.current!, coordinator,
           seed: options.seed, cityId: claim.run.cityId, cityRevision: claim.run.cityRevision, assetBytes,
+          // W-C：Overlay 显式 collider（索引空间 = 布局单位）并入 sceneSolids 代理通道。
+          physicsSolids: overlaySolids,
           onStop: ({ reason, telemetry }) => {
             if (!active) return;
+            // C-14：overlay 变更导致的 fail-closed 优先于结局展示——实体集已过期，
+            // 这不是「挑战失败」，不能被结局面板盖掉。
+            const failClosed = overlayFailClosedRef.current;
+            if (failClosed) { finish("error", failClosed); return; }
             // F37：区分胜利 / 失败（坠毁）/ 超时；原始 reason 只作次要细节。
             const view = describeRunOutcome({ outcome: telemetry.outcome ?? null, reason });
             setOutcome(view);

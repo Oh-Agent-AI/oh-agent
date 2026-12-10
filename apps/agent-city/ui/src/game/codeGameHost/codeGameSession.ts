@@ -7,6 +7,7 @@ import type {
 } from "@oh-agent/city-game-sdk/host";
 import type { CodeGameManifestV1 } from "@oh-agent/city-game-sdk/protocol";
 import { GameSdkError, asGameSdkError } from "@oh-agent/city-game-sdk/protocol";
+import type { GameSceneSnapshot } from "../../engine/gamePort";
 import { FixedStepClock } from "../runtime/FixedStepClock";
 
 /**
@@ -37,6 +38,16 @@ export type CodeGameCameraPoseV1 = Readonly<{
 
 export type CodeGameSceneLeaseV1<Visual> = Readonly<{
   token: symbol;
+  /**
+   * 本次场景捕获的产物（引擎侧 `GameSceneSnapshot`）。City 的 `gameScenePort` 租约带它
+   * （`engine/gamePort.ts:237` 的 `snapshot: capture.snapshot`）；无头 fake 可省。
+   *
+   * 正式 Run 的碰撞面从 `snapshot.staticWorld.readWorld()` 读**同一次捕获**的冻结世界
+   * （`engine/surface/cityStaticWorldPort.ts:30`），绝不二次 acquire 冻结源（RUN-02 C-13）。
+   * 在类型上声明它，是为了让引擎改租约形状时编译期就报错，而不是静默降级成
+   * `physics` 不可用。
+   */
+  snapshot?: GameSceneSnapshot;
   isCurrent(): boolean;
   setFrameHook(hook: ((frameSeconds: number) => void) | null): void;
   attach(objects: readonly Visual[]): void;

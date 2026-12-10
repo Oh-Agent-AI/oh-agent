@@ -43,7 +43,9 @@ test("live City layout compiles to a validated Snapshot V4 with real generator i
   assert.equal(snapshot.roads[0]?.fromAnchorId, "anchor:n0");
   assert.equal(snapshot.roads[0]?.toAnchorId, "anchor:n1");
   assert.equal(snapshot.objects[0]?.id, "object:block-1");
-  assert.equal(snapshot.header.capabilities.includes("terrain.heightfield"), false);
+  // RUN-02 W-B：正式 Run 与 Preview 都注入米制地形采样器（terrainSampler.ts），
+  // 快照因此如实声明 terrain.heightfield —— 权限 terrain.sample 的能力映射才有落点。
+  assert.equal(snapshot.header.capabilities.includes("terrain.heightfield"), true);
   assert.deepEqual(snapshot.volumes, []);
   assert.deepEqual(snapshot.places, []);
   assert.deepEqual(snapshot.residents, []);

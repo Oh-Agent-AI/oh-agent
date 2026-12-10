@@ -93,7 +93,7 @@ export function createCitySnapshotV4(options: CitySnapshotOptionsV1): CityWorldS
       codeDigest: CITY_GENERATOR_CODE_DIGEST,
     },
     assetsDigest: canonicalDigest({ roadRevision: view.worldRevision, objects: objects.map((object) => object.id), terrain: "live-field" }),
-    capabilities: ["world.snapshot", "roads.graph", "objects.indexed", "volumes.indexed", "places.registry", "residents.registry"],
+    capabilities: ["world.snapshot", "roads.graph", "objects.indexed", "volumes.indexed", "places.registry", "residents.registry", "terrain.heightfield"],
   });
   return Object.freeze({
     ...snapshot,
