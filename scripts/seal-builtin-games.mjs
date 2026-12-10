@@ -12,7 +12,7 @@
 // 用法：node scripts/seal-builtin-games.mjs [--skip-build]
 //   --skip-build  不重新构建，只复核既有 sealed 目录并写注册表。
 
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import {
   SDK_BUILD_GAME,
@@ -38,10 +38,17 @@ for (const pkg of packages) {
     process.stdout.write(`seal: building ${label}\n`);
     // 与各包 package.json 的 build 脚本同一命令：--experimental-transform-types
     // + 仓库 resolve 钩子（SDK 源内扩展名 import 需要它），stdout 只有结果 JSON。
+    // Windows: Node 的 ESM 入口不接受裸绝对路径（ERR_UNSUPPORTED_ESM_URL_SCHEME，
+    // 绝对路径被当成 'c:' 协议），也不接受 file:// URL（会被当成相对路径拼成
+    // C:\...\file:\...）。cwd 固定是仓库根，所以入口与 resolve 钩子都用相对 POSIX 路径。
+    // "./" 前缀不能省：Node 把不带 "./" 的 specifier 当**包名**解析
+    // （ERR_MODULE_NOT_FOUND: Cannot find package 'scripts'）。
+    const buildGameEntry = `./${relative(ROOT, SDK_BUILD_GAME).split(sep).join("/")}`;
+    const resolveHook = `./${relative(ROOT, TS_RESOLVE_REGISTER).split(sep).join("/")}`;
     const spawned = spawnSync(process.execPath, [
       "--experimental-transform-types",
-      "--import", TS_RESOLVE_REGISTER,
-      SDK_BUILD_GAME,
+      "--import", resolveHook,
+      buildGameEntry,
       "--workspace", pkg.dir,
       "--out", pkg.distDir,
     ], { cwd: ROOT, encoding: "utf8" });
