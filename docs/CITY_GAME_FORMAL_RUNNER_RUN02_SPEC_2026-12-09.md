@@ -750,6 +750,10 @@ publish("code-game.state", { outcome, reason, … }) → 宿主核验并落 city
 | 数据库失败 | `finalize_reports_store_unavailable_without_writing` |
 | Runner 自停不抢占终态 | `runner_self_stop_does_not_preempt_the_finalize` |
 
+> **CI 实测修正（2026-12-11）**：`runner_state_is_telemetry_only_and_releases_the_run` 在 Linux CI 上**首次失败**（本机跑不了 Rust 测试，只能靠 CI 发现）。根因**不是**宿主逻辑有洞，而是**旧断言的前提变了**：旧版由 `code-game.state` 自己写结局行，释放 Run 时的 Drop 写的 `cancelled` 被「首个终态为准」忽略掉；新版状态消息不写结局，于是释放 Run 的 Drop 落的那条 `cancelled` 终态成了这一局的**唯一**终态行。修正后按真实语义断言：状态消息**不写胜负**（客户端交出的 crash 不变成 loss），但释放 Run 会替「没结算的 Run」落一条 `cancelled` 终态。同时补一条断言钉住真实收尾序列——**finalize 之后释放 Run 不得覆盖已落库的 `completed` 终态**（Run 已终止 → stop 是 no-op）。
+>
+> 这条修正也说明：**收尾顺序（finalize 必须早于释放）是契约的一部分**，不是可有可无的惯例。
+
 ### 16.5 前端按回执展示
 
 - `apps/agent-city/ui/src/game/codeGameHost/cityRuntimeCalls.ts`：`finalizeCityGameRun()` + `readSettlementReceipt()`——回执形状复核（`terminal` / `result` / `outcome` 取值越界、或 `runId` 为空，一律按**无回执**处理，不乐观解读未知形状）。
@@ -779,6 +783,7 @@ publish("code-game.state", { outcome, reason, … }) → 宿主核验并落 city
 ### 16.8 本轮验证的边界（如实）
 
 - ✅ **已在本机验证**：`cargo check --lib --tests`（退出码 0，含新增 Rust 测试代码的编译）、`npm run typecheck --prefix apps/agent-city/ui`（退出码 0）、`apps/agent-city/ui` 全量套件（1306 / 1292 / 13 / 1，失败项与基线同批）。
-- ⛔ **本机未能验证**：Rust 侧 7 条新增 IPC 链路用例（`cargo test --lib` 的测试二进制在本机启动即 `0xc0000139`，同 §15.5）；桌面端真机联调与 §9 的 A1–A13。**这两项只能由 CI 的 Linux `cargo test --lib` 与后续真机验收覆盖**，本节不声称它们已通过。
+- ⛔ **本机未能验证**：Rust 侧新增 IPC 链路用例（`cargo test --lib` 的测试二进制在本机启动即 `0xc0000139`，同 §15.5）；桌面端真机联调与 §9 的 A1–A13。**这两项只能由 CI 的 Linux `cargo test --lib` 与后续真机验收覆盖**。
+- ⚠️ **CI 首轮跑出的失败已修、待复跑**：CI 的 `Test desktop lib suite`（Linux）首轮结果为 **721 passed / 1 failed / 2 ignored**——失败的是 `runner_state_is_telemetry_only_and_releases_the_run`（断言前提已变，见 §16.4 的修正说明）。修正后本机 `cargo check --lib --tests` 退出码 0，**但修正版的运行时结果要等 CI 复跑确认**，本节不声称它已通过。
 - ⚠️ **一处对外部审查描述的更正**：审查称旧顺序会让宿主把正常通关记成 `cancelled` 并拒收结算；该具体机制在 65b5a05a 上不成立（Runner 自停不落终态，见 §16.1）。旧实现真正的问题是「UI 不等宿主结论」与「结算与 Run 终止不同事务」，这两条本轮已修。
 - ⚠️ **一处未变的诚实边界**：回执的 `result` 仍是宿主对**客户端声明**的规则判定，不是宿主复算出的通关事实（规则证据复算仍未做，§16.6）。因此「宿主已结算」≠「已验证通关」。

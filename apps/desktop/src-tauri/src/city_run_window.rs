@@ -886,27 +886,34 @@ mod tests {
         registry.insert(run_id.clone(), activated, empty_world(), now);
         let label = format!("city-run-{run_id}");
         let state = |state: Value| run_request(&run_id, "plugin_message", json!({"message":{"type":"code-game.state","state":state}}));
-        let read = || {
+        let read = |run_id: &str| {
             let db = crate::creator_store::database(&home).unwrap();
-            rusqlite::OptionalExtension::optional(db.query_row("SELECT outcome,result,reason FROM city_game_run_outcomes WHERE run_id=?1", [&run_id],
+            rusqlite::OptionalExtension::optional(db.query_row("SELECT outcome,result,reason FROM city_game_run_outcomes WHERE run_id=?1", [run_id],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)))).unwrap()
         };
         // 无胜负的停止：只写 state 日志，不落库、不释放。
         handle_run_request(&registry, &home, &label, &state(json!({"status":"stopped","outcome":null,"reason":"page_hidden"}))).unwrap();
-        assert_eq!(read(), None);
+        assert_eq!(read(&run_id), None);
         assert!(registry.runs.lock().unwrap().contains_key(&run_id));
-        // 带胜负的结束：仍是遥测——不落库（结算只认 finalize），但 Run 被释放。
+        // 带胜负的结束：状态消息本身**不写胜负**（结算的唯一入口是 finalize）——所以
+        // 客户端交出的 crash 不会变成一条 loss 终态行。它照样释放 Run：释放即把 Run
+        // 句柄 drop 掉，宿主终止路径因此替这一局落一条 cancelled 终态（没结算的 Run
+        // 由宿主收尾，既不是 win/loss 也不是崩溃）。
         handle_run_request(&registry, &home, &label, &state(json!({"status":"finished","outcome":"failure","reason":"flight_trial_ground_crash"}))).unwrap();
-        assert_eq!(read(), None);
+        assert_eq!(read(&run_id), Some(("cancelled".into(), "cancelled".into(), "host_stopped".into())));
         assert!(!registry.runs.lock().unwrap().contains_key(&run_id));
         // 未核验的写入入口只留给测试：写进去的是客户端交出的胜负，重复写不覆盖首个结局。
-        assert_eq!(crate::city_runtime::record_run_outcome(&home, &run_id, "success", "flight_trial_complete"), Ok(true));
-        assert_eq!(read(), Some(("success".into(), "win".into(), "flight_trial_complete".into())));
-        assert_eq!(crate::city_runtime::record_run_outcome(&home, &run_id, "success", "flight_trial_complete"), Ok(false));
-        assert_eq!(read().unwrap().1, "win");
+        // 用另一条 Run——上一条已经有终态（首个终态为准），演示不了「首次写入」。
+        let settled = activate_run(&home, &city, &installation, "city-instance-2", now);
+        let settled_id = settled.run()["runId"].as_str().unwrap().to_owned();
+        registry.insert(settled_id.clone(), settled, empty_world(), now);
+        assert_eq!(crate::city_runtime::record_run_outcome(&home, &settled_id, "success", "flight_trial_complete"), Ok(true));
+        assert_eq!(read(&settled_id), Some(("success".into(), "win".into(), "flight_trial_complete".into())));
+        assert_eq!(crate::city_runtime::record_run_outcome(&home, &settled_id, "success", "flight_trial_complete"), Ok(false));
+        assert_eq!(read(&settled_id).unwrap().1, "win");
         // 不存在的 Run / 非法 outcome 不落库。
         assert_eq!(crate::city_runtime::record_run_outcome(&home, "game-run-none", "success", "x"), Ok(false));
-        assert_eq!(crate::city_runtime::record_run_outcome(&home, &run_id, "draw", "x"), Err("game_argument_invalid"));
+        assert_eq!(crate::city_runtime::record_run_outcome(&home, &settled_id, "draw", "x"), Err("game_argument_invalid"));
         use crate::city_runtime::classify_run_result as classify;
         assert_eq!(classify("success", "flight_trial_complete"), Some("win"));
         assert_eq!(classify("failure", "flight_trial_timeout"), Some("timeout"));
@@ -1075,6 +1082,12 @@ mod tests {
         // 落库行带 terminal=completed。
         assert_eq!(terminal_row(&home, &run_id),
             Some(("success".into(), "win".into(), "flight_trial_complete".into(), Some("completed".into()))));
+        // 前端收尾序列：finalize → stop → 释放 Run。释放会把 Run 句柄 drop 掉，宿主
+        // 终止路径不得因此覆盖已落库的 completed 终态（Run 已终止 → stop 是 no-op）。
+        registry.release(&run_id);
+        assert_eq!(terminal_row(&home, &run_id),
+            Some(("success".into(), "win".into(), "flight_trial_complete".into(), Some("completed".into()))));
+        assert_eq!(run_row(&home, &run_id).0, "finished");
         std::fs::remove_dir_all(home).ok();
     }
 
