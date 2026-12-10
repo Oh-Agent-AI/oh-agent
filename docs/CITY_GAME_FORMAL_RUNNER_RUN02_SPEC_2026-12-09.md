@@ -779,11 +779,14 @@ publish("code-game.state", { outcome, reason, … }) → 宿主核验并落 city
 | `node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/runner-settlement.test.ts apps/agent-city/ui/tests/runner-outcome.test.ts` | 17 passed / 0 failed（新 11 + 既有 6） |
 | `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib` | **本机仍无法运行**：测试二进制启动即 `0xc0000139`（同 §15.5）。**本轮新增的 7 条 Rust 用例本机未执行**，只能由 CI 的 Linux `cargo test --lib` 验证 |
 | `apps/agent-city/ui` 全量（`node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/*.test.ts`） | 1306 tests / 1292 passed / **13 failed** / 1 skipped——失败项与本轮改动前的基线（1295 / 1281 / 13 / 1）**完全同一批**（mecha 相关 + 合成城市布局相关，见 §15.6），本轮新增的 11 条用例全过，**未新增失败** |
+| CI `Verify`（run 48665367321，提交 `20fa982f`） | **16 success / 1 skipped**（City heavy guard 按例跳过），**0 失败** |
+| CI `Windows and Linux desktop packages`（run 48665367243，提交 `20fa982f`） | **Linux deb/AppImage + Windows NSIS 全绿**；Linux 的 `Test desktop lib suite` = **722 passed / 0 failed / 2 ignored**——本轮新增/重写的 **10 条 Rust IPC 用例在 CI 上真实执行并通过** |
 
 ### 16.8 本轮验证的边界（如实）
 
 - ✅ **已在本机验证**：`cargo check --lib --tests`（退出码 0，含新增 Rust 测试代码的编译）、`npm run typecheck --prefix apps/agent-city/ui`（退出码 0）、`apps/agent-city/ui` 全量套件（1306 / 1292 / 13 / 1，失败项与基线同批）。
 - ⛔ **本机未能验证**：Rust 侧新增 IPC 链路用例（`cargo test --lib` 的测试二进制在本机启动即 `0xc0000139`，同 §15.5）；桌面端真机联调与 §9 的 A1–A13。**这两项只能由 CI 的 Linux `cargo test --lib` 与后续真机验收覆盖**。
-- ⚠️ **CI 首轮跑出的失败已修、待复跑**：CI 的 `Test desktop lib suite`（Linux）首轮结果为 **721 passed / 1 failed / 2 ignored**——失败的是 `runner_state_is_telemetry_only_and_releases_the_run`（断言前提已变，见 §16.4 的修正说明）。修正后本机 `cargo check --lib --tests` 退出码 0，**但修正版的运行时结果要等 CI 复跑确认**，本节不声称它已通过。
+- ✅ **CI 复跑已通过**：`Test desktop lib suite`（Linux）首轮为 **721 passed / 1 failed / 2 ignored**（失败的是 `runner_state_is_telemetry_only_and_releases_the_run`，断言前提已变，见 §16.4 的修正说明）；修正提交 `20fa982f` 复跑为 **722 passed / 0 failed / 2 ignored**，10 条新增/重写的 Rust IPC 用例**全部在 CI 上真实执行并通过**。
+- 📌 **合入状态**：PR #81 已于 2026-12-11 转 Ready for Review，CI 全绿后以 merge commit `1420bf6c` **合入 dev**（仓库惯例是 merge commit，非 squash）；分支 `feat/run02-closeout` 保留未删。
 - ⚠️ **一处对外部审查描述的更正**：审查称旧顺序会让宿主把正常通关记成 `cancelled` 并拒收结算；该具体机制在 65b5a05a 上不成立（Runner 自停不落终态，见 §16.1）。旧实现真正的问题是「UI 不等宿主结论」与「结算与 Run 终止不同事务」，这两条本轮已修。
 - ⚠️ **一处未变的诚实边界**：回执的 `result` 仍是宿主对**客户端声明**的规则判定，不是宿主复算出的通关事实（规则证据复算仍未做，§16.6）。因此「宿主已结算」≠「已验证通关」。
