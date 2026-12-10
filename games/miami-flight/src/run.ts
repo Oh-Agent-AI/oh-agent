@@ -21,8 +21,9 @@ import type { FlightInputState } from "./types";
 import { createFlightTrial, flightHud } from "./trial";
 import { createMissionClock } from "./missionClock";
 import { flightEntityRotation } from "./attitude";
-import { createPhysicsProbe, readPhysicsSurface } from "./collision";
+import { createPhysicsOverlapProbe, createPhysicsProbe, readPhysicsSurface } from "./collision";
 import { createTerrainProbe, flightAnchorsInKernelUnits } from "./units";
+import { checkCourseSafety } from "./courseSafety";
 
 const down = (actions: Readonly<Record<string, number | boolean>>, key: string): boolean => actions[key] === true;
 
@@ -41,11 +42,57 @@ export function flightInputFrom(actions: Readonly<Record<string, number | boolea
   };
 }
 
+/** Semantic action value as a signed number (0 = no input). */
+const semanticValue = (value: number | boolean): number =>
+  typeof value === "number" ? value : value ? 1 : 0;
+
+/**
+ * Flight input from the host's **semantic** action map (RUN-02 W-F).
+ *
+ * The host maps physical keys, gamepad axes and touch controls onto gameplay
+ * action names; the game asks for "throttle" / "steer" / "pitch" instead of
+ * reading key codes. The raw key codes stay reachable through `actions()`, so
+ * the legacy mapping keeps working as a fallback for hosts that did not map
+ * the action yet — an action the host did not map reads as 0, never as a
+ * fabricated value.
+ *
+ * `flightInputFrom` stays exported and unchanged (SPEC I-8 / R-9): the legacy
+ * key semantics (ArrowUp is pitch, `thrust` is the W/Up alias) are still the
+ * fallback whenever the semantic layer is silent.
+ */
+export function flightInputFromActions(input: {
+  actions(): Readonly<Record<string, number | boolean>>;
+  action?(name: string): number | boolean;
+}): FlightInputState {
+  const legacy = flightInputFrom(input.actions());
+  // A host that exposes no semantic layer reads as "no input", never as a
+  // fabricated value: the legacy key mapping stays the fallback.
+  const semantic = (name: string): number => {
+    const read = input.action;
+    if (typeof read !== "function") return 0;
+    return semanticValue(read.call(input, name));
+  };
+  const throttle = semantic("throttle");
+  const steer = semantic("steer");
+  const pitch = semantic("pitch");
+  return {
+    throttleUp: throttle > 0 || (throttle === 0 && legacy.throttleUp),
+    throttleDown: throttle < 0 || (throttle === 0 && legacy.throttleDown),
+    turnLeft: steer < 0 || (steer === 0 && legacy.turnLeft),
+    turnRight: steer > 0 || (steer === 0 && legacy.turnRight),
+    pitchUp: pitch > 0 || (pitch === 0 && legacy.pitchUp),
+    pitchDown: pitch < 0 || (pitch === 0 && legacy.pitchDown),
+  };
+}
+
 export const flightRun = defineGameV2({
   id: "miami.flight",
   setup(context) {
     const header = context.world.header();
     const anchors = context.world.anchors({ limit: 64 }).items;
+    const terrainProbe = createTerrainProbe(context.world);
+    const surface = readPhysicsSurface(context);
+    const overlap = createPhysicsOverlapProbe(surface);
     const trial = createFlightTrial({
       cityId: header.cityId,
       seed: header.seed,
@@ -54,15 +101,36 @@ export const flightRun = defineGameV2({
       anchors: flightAnchorsInKernelUnits(anchors.map(anchor => ({ position: anchor.position }))),
       // Real terrain: the ground floor follows the sampled height. The probe
       // answers null when the host cannot sample the terrain.
-      terrainHeight: createTerrainProbe(context.world),
+      terrainHeight: terrainProbe,
       // Real buildings: the host's frozen solid set, swept every fixed step.
       // A missing surface stays visible instead of reading as "no obstacles".
-      collision: createPhysicsProbe(readPhysicsSurface(context)),
-      // The Runner injects no collision surface yet, so a flight that could
-      // not be checked for buildings is reported as unverified rather than as a
-      // clean success. Flip this to true once the host injects the surface:
-      // a missing surface then fails the run outright.
-      requireCollisionSurface: false,
+      collision: createPhysicsProbe(surface),
+      // The host injects the frozen collision surface on the formal Run path
+      // (compileRunPhysics), so a flight that could not be checked for
+      // buildings is a failure, not a quietly unverified success.
+      requireCollisionSurface: true,
+      // Course safety: the spawn point, every checkpoint and the corridor
+      // between them are checked against the same frozen collision index the
+      // flight itself is swept against. A blocked checkpoint is lifted into
+      // free air; a course that cannot be made safe fails the run before the
+      // first tick.
+      courseSafety: ({ rings, start, params }) => {
+        if (!surface) return { rings, start };
+        const report = checkCourseSafety({
+          start: [start.x, start.y, start.z],
+          rings,
+          halfExtents: [params.planeRadius, params.planeRadius, params.planeRadius],
+          overlap,
+          terrainHeight: terrainProbe,
+        });
+        if (!report.safe) {
+          return { unsafe: report.unresolvedChecks > 0 ? "flight_trial_course_unresolved" : "flight_trial_course_unsafe" };
+        }
+        return {
+          rings: rings.map((ring, index) => ({ ...ring, y: report.ringHeights[index] })),
+          start: { ...start, x: report.spawn[0], y: report.ringHeights[0], z: report.spawn[2] },
+        };
+      },
     });
 
     // Spawn the plane first: the render port's chase camera focuses the first
@@ -83,14 +151,27 @@ export const flightRun = defineGameV2({
     }
 
     context.ui.setHud(flightHud(trial));
+    // The SDK camera owns the chase view (RUN-02 W-D): the game asks it to
+    // follow the aircraft by id instead of relying on "the first spawned
+    // entity gets the camera". A host without a camera port leaves the face
+    // absent — the game feature-detects it and never assumes it is missing.
+    context.camera?.follow(plane, { mode: "chase" });
     let finished = false;
-    const missionClock = createMissionClock(() => performance.now());
+    // The mission clock reads the host's active run clock: the game no longer
+    // keeps its own wall-clock semantics (RUN-02 W-F / I-6).
+    const missionClock = createMissionClock(() => {
+      const clock = context.clock as { activeRunMs?: () => number } | undefined;
+      // The host run clock is the authority. A host without a clock face is a
+      // legacy path only: it falls back to the local wall clock, never to a
+      // second time semantics of the game's own.
+      return typeof clock?.activeRunMs === "function" ? clock.activeRunMs() : performance.now();
+    });
     context.onFixedUpdate((dtSeconds) => {
       if (finished) return;
       // Slow frames run several fixed steps back-to-back; the mission clock
       // credits each frame's wall gap once (F23) and never lags the fixed step.
       const wallDt = missionClock.advance(dtSeconds);
-      const result = trial.step(flightInputFrom(context.input.actions()), dtSeconds, wallDt);
+      const result = trial.step(flightInputFromActions(context.input), dtSeconds, wallDt);
       const state = trial.state;
       context.entities.update(plane, {
         position: [state.x, state.y, state.z],
@@ -103,6 +184,8 @@ export const flightRun = defineGameV2({
       }
     });
     context.onDispose(() => {
+      // Give the camera back before the entities it may follow are destroyed.
+      context.camera?.release();
       for (const entity of entities) context.entities.destroy(entity);
     });
   },

@@ -28,6 +28,23 @@ import type { FlightInputState, FlightVec3 } from "./types";
 
 export type FlightTrialAnchor = Readonly<{ position: FlightVec3 }>;
 
+/**
+ * Course safety hook: the caller validates the generated course against the
+ * host's frozen world (spawn point, checkpoints, corridor) and returns either
+ * an adjusted course or an explicit "unsafe" verdict.
+ *
+ * The trial applies the verdict — it never decides on its own what "safe"
+ * means, because only the caller knows which world the course is checked
+ * against.
+ */
+export type FlightCourseSafety = (input: Readonly<{
+  rings: readonly CourseRing[];
+  start: FlightSimState;
+  params: FlightParams;
+}>) =>
+  | Readonly<{ rings: readonly CourseRing[]; start: FlightSimState }>
+  | Readonly<{ unsafe: string }>;
+
 export type FlightTrialOptions = Readonly<{
   cityId: string;
   seed: number;
@@ -56,6 +73,8 @@ export type FlightTrialOptions = Readonly<{
    * reported as a clean success.
    */
   requireCollisionSurface?: boolean;
+  /** Optional course safety check against the host's frozen world. */
+  courseSafety?: FlightCourseSafety;
 }>;
 
 export type FlightTrialSnapshot = Readonly<{
@@ -74,8 +93,13 @@ export type FlightTrialSnapshot = Readonly<{
   heading: number;
   /** "available" once a collision surface answered a sweep. */
   collisionSurface: "available" | "unavailable";
-  /** "terrain" when the ground floor follows the sampled terrain. */
-  groundSurface: "terrain" | "flat";
+  /**
+   * "terrain" when the ground floor follows the sampled terrain, "flat" when
+   * the host offers no terrain face at all, and "unknown" when a terrain face
+   * exists but could not answer — a failed sample is never reported as flat
+   * ground.
+   */
+  groundSurface: "terrain" | "flat" | "unknown";
 }>;
 
 export type FlightTrialStep = Readonly<{
@@ -129,7 +153,7 @@ function extentOf(anchors: readonly FlightTrialAnchor[], centre: FlightVec3): nu
 }
 
 /** Deterministic ring loop; gate normal is the horizontal tangent of the loop. */
-export function buildTrialCourse(options: FlightTrialOptions): { course: RaceCourse; params: FlightParams; start: FlightSimState } {
+export function buildTrialCourse(options: FlightTrialOptions): { course: RaceCourse; params: FlightParams; start: FlightSimState; unsafe: string | null } {
   const centre = centreOf(options.anchors);
   const anchorsExtent = extentOf(options.anchors, centre);
   const radius = clamp(options.radius ?? Math.max(70, anchorsExtent * 1.1), 24, 320);
@@ -177,11 +201,24 @@ export function buildTrialCourse(options: FlightTrialOptions): { course: RaceCou
     // Model/kernel forward is (cos heading, 0, sin heading): the tangent is +Z at gate 0.
     heading: Math.atan2(first.nz, first.nx),
   }, params);
-  return { course, params, start };
+  let unsafe: string | null = null;
+  let safeRings = rings;
+  let safeStart = start;
+  if (options.courseSafety) {
+    const verdict = options.courseSafety({ rings, start, params });
+    if ("unsafe" in verdict) {
+      unsafe = verdict.unsafe;
+    } else {
+      safeRings = [...verdict.rings];
+      safeStart = verdict.start;
+    }
+  }
+  const safeCourse: RaceCourse = { ...course, rings: safeRings };
+  return { course: safeCourse, params, start: safeStart, unsafe };
 }
 
 export function createFlightTrial(options: FlightTrialOptions): FlightTrial {
-  const { course, params, start } = buildTrialCourse(options);
+  const { course, params, start, unsafe } = buildTrialCourse(options);
   const mission = new RaceMission(course, params);
   let state = start;
   let outcome: "success" | "failure" | null = null;
@@ -205,7 +242,7 @@ export function createFlightTrial(options: FlightTrialOptions): FlightTrial {
       position: [state.x, state.y, state.z],
       heading: state.heading,
       collisionSurface,
-      groundSurface: options.terrainHeight ? "terrain" : "flat",
+      groundSurface: groundState,
     };
   };
 
@@ -216,13 +253,24 @@ export function createFlightTrial(options: FlightTrialOptions): FlightTrial {
     reason = nextReason;
   };
 
+  // An unsafe course is decided before the first tick: the run fails closed
+  // instead of spawning an aircraft inside a building.
+  if (unsafe) settle("failure", unsafe);
+
   // Ground floor: the sampled terrain (kernel units) plus the aircraft's
   // safety radius. Without a terrain probe it falls back to the flat floor
   // max(0, 0) + planeRadius*0.5 the first formal slice used.
-  const groundHeightAt = (x: number, z: number): number => {
+  // A failed terrain sample is "unknown", not "height 0": the caller fails
+  // closed on it instead of flying over an imaginary flat plain.
+  let groundState: "terrain" | "flat" | "unknown" = options.terrainHeight ? "terrain" : "flat";
+  const groundHeightAt = (x: number, z: number): number | null => {
     if (!options.terrainHeight) return 0;
     const sampled = options.terrainHeight(x, z);
-    return sampled !== null && Number.isFinite(sampled) ? Math.max(0, sampled) : 0;
+    if (sampled === null || !Number.isFinite(sampled)) {
+      groundState = "unknown";
+      return null;
+    }
+    return Math.max(0, sampled);
   };
   // A collision surface that never answered leaves the run unverified: it must
   // not be reported as a clean success.
@@ -253,7 +301,15 @@ export function createFlightTrial(options: FlightTrialOptions): FlightTrial {
     }
     const previous = state;
     state = stepFlight(state, input, dt, params);
-    if (state.y <= groundHeightAt(state.x, state.z) + params.planeRadius * 0.5) {
+    const ground = groundHeightAt(state.x, state.z);
+    if (ground === null) {
+      // The ground could not be sampled: the run must not continue on an
+      // invented flat floor, and it must not be reported as a ground crash
+      // either — the ground is unknown, so the run fails closed.
+      settle("failure", "flight_trial_terrain_unresolved");
+      return { outcome, reason, events: mission.failCrash() };
+    }
+    if (state.y <= ground + params.planeRadius * 0.5) {
       const events = mission.failCrash();
       settle("failure", "flight_trial_ground_crash");
       return { outcome, reason, events };

@@ -5,6 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { compileWorldFixtureV1 } from "@oh-agent/city-sdk/testing";
 import { CodeGameHostV2, createSnapshotWorldAPIV2 } from "@oh-agent/city-game-sdk/host";
+import { buildCollisionIndex } from "@oh-agent/city-game-sdk/surface";
 import { createGameAccessV1, validateCodeGameManifestV2 } from "@oh-agent/city-game-sdk/protocol";
 import { createFlightTrial } from "../src/trial.ts";
 import { flightAnchorsInKernelUnits } from "../src/units.ts";
@@ -80,16 +81,23 @@ test("the sealed artifact exposes flightRun and completes a real fixed-step game
     grantedPermissions: [...parsed.permissions],
     status: "active" as const,
   };
-  const world = createSnapshotWorldAPIV2(compileWorldFixtureV1());
+  // The sealed bundle is judged under the same conditions as the formal Run:
+  // a metre terrain face, the frozen collision surface and a monotonic clock.
+  const world = createSnapshotWorldAPIV2(compileWorldFixtureV1(), {
+    terrain: () => ({ height: 0, normal: [0, 1, 0] as const, walkable: true }),
+  });
+  let clockMs = 0;
   const host = new CodeGameHostV2({
     manifest: parsed,
     world,
     seed: 42,
     runId: grant.runId,
-    access: createGameAccessV1(parsed, [...parsed.world.requiredCapabilities], grant),
+    access: createGameAccessV1(parsed, ["world.snapshot", "terrain.heightfield"], grant),
     grant,
     fixedDtSeconds: DT,
     cleanupTimeoutMs: 50,
+    physics: { status: "ready", index: buildCollisionIndex([]) },
+    nowMs: () => (clockMs += 1000 / 60),
   });
   await host.prepare(module.flightRun as never);
   await host.start();
@@ -109,5 +117,7 @@ test("the sealed artifact exposes flightRun and completes a real fixed-step game
   }
   assert.equal(host.status, "finished", `steps=${steps}`);
   assert.equal(host.telemetry().outcome, "success");
-  assert.match(host.telemetry().reason ?? "", /flight_trial_complete/);
+  // A trusted success, not the "unverified" variant: the collision surface
+  // answered every sweep.
+  assert.equal(host.telemetry().reason, "flight_trial_complete");
 });
