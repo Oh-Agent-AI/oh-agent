@@ -1583,6 +1583,7 @@ export {
   flightEntityRotation,
   flightHud,
   flightInputFrom,
+  flightInputFromActions,
   flightParamsFor,
   flightPitchAngle,
   flightRun,
