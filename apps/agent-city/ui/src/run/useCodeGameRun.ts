@@ -22,7 +22,7 @@ import type { CodeRunBoot } from "./boot";
 import { loadRunnerFrozenWorld } from "./runnerFrozenWorld";
 import { createRunStatusPoller } from "./runStatusPoller";
 import { createRunnerKeyboard } from "./runnerKeyboard";
-import { describeRunOutcome, type RunOutcomeView } from "./runOutcome";
+import { describeSettlementOutcome, type RunOutcomeView } from "./runOutcome";
 import type { WorldSceneCandidateProps } from "@oh-agent/city-sdk/scene-runtime";
 
 export type CodeGameRunPhase = "claiming" | "preparing" | "starting" | "running" | "finished" | "revoked" | "error";
@@ -166,14 +166,16 @@ export function useCodeGameRun(options: Readonly<{
           seed: options.seed, cityId: claim.run.cityId, cityRevision: claim.run.cityRevision, assetBytes,
           // W-C：Overlay 显式 collider（索引空间 = 布局单位）并入 sceneSolids 代理通道。
           physicsSolids: overlaySolids,
-          onStop: ({ reason, telemetry }) => {
+          onStop: ({ reason, receipt, finalizeError }) => {
             if (!active) return;
             // C-14：overlay 变更导致的 fail-closed 优先于结局展示——实体集已过期，
             // 这不是「挑战失败」，不能被结局面板盖掉。
             const failClosed = overlayFailClosedRef.current;
             if (failClosed) { finish("error", failClosed); return; }
-            // F37：区分胜利 / 失败（坠毁）/ 超时；原始 reason 只作次要细节。
-            const view = describeRunOutcome({ outcome: telemetry.outcome ?? null, reason });
+            // RUN-02 Closeout：结局按**宿主结算回执**展示——不再按客户端自己的
+            // success 展示；回执缺失 / 宿主不可达 / 方法未上线按未结算（中性文案）
+            // 处理，原始 reason 只作次要细节。
+            const view = describeSettlementOutcome(receipt, { reason, error: finalizeError });
             setOutcome(view);
             finish("finished", view.detail);
           },

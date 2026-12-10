@@ -1,8 +1,8 @@
 # City Game 正式玩法第二阶段（RUN-02）实施 SPEC
 
-> 版本：v0.4（草案）· 2026-12-10（相对 v0.3 只回填状态描述并新增 §15；F-xx / D-x 裁定与口径未改）
-> 状态：**实施规格草案。W-A 已由 RUN-02A（PR #80）落地；D-13、D-15 已裁定；W-B / W-C / W-D / W-E / W-F 已实现（W-G / W-H 未开始）；实现记录见 §15，真机验收待做（§9）。**
-> 基线：`dev@7ee25948`（Merge PR #80 `feat/run02a-runner-world-snapshot`）。本文"已核事实"是对该 commit 的静态代码核查；本轮（分支 `feat/run02-closeout`）的代码改动与已执行测试记录在 §15，**真机验收未做**。
+> 版本：v0.5（草案）· 2026-12-11（相对 v0.4 新增 §16 并回填状态；F-xx / D-x 裁定与口径未改）
+> 状态：**实施规格草案。W-A 已由 RUN-02A（PR #80）落地；D-13、D-15 已裁定；W-B / W-C / W-D / W-E / W-F 已实现（W-G / W-H 未开始）；实现记录见 §15（第一轮收口）与 §16（第二轮收口：宿主原子结算 + 结构化回执 + 前端按回执展示），真机验收待做（§9）。**
+> 基线：`dev@7ee25948`（Merge PR #80 `feat/run02a-runner-world-snapshot`）。本文"已核事实"是对该 commit 的静态代码核查；本轮（分支 `feat/run02-closeout`）的代码改动与已执行测试记录在 §15 与 §16，**真机验收未做**。
 > 关联：[RUN-01 实施 SPEC](CITY_GAME_FORMAL_RUNNER_RUN01_SPEC_2026-12-06.md)、[RUN-01 验收记录](RUN01_ACCEPTANCE_RECORD_2026-12-09.md)、[解耦执行 SPEC](CITY_GAME_DECOUPLING_EXECUTION_SPEC_2026-12-05.md)、[预置桥 RUN-01b SPEC](CITY_GAME_PRESET_BRIDGE_RUN01B_SPEC_2026-12-06.md)、[RUN-03 实施 SPEC](CITY_GAME_FORMAL_RUNNER_RUN03_SPEC_2026-12-10.md)。
 > 范围：RUN-01 交付的是"玩家入口 → 原生确认 → 冻结字节 → 隔离 Runner → 释放"的授权链。RUN-02 交付的是**Flight 在该 Runner 里真的可玩**：真实世界、真实碰撞、真实通关、可信成绩，并把过程中被证明通用的能力沉淀进 SDK。
 
@@ -607,10 +607,10 @@ Runner 支持集当前 5 项（F-28）。本轮需要的扩展：
 
 ## 14. 验收状态
 
-> **本文不再声称 RUN-02 全部完成。** 截至 2026-12-10（分支 `feat/run02-closeout`）：P0 全部落地，P1 的 6 / 7 / 8 / 9 / 11 已落地，W-G 与 W-H 未开始，**真机验收未做**。
+> **本文不再声称 RUN-02 全部完成。** 截至 2026-12-11（分支 `feat/run02-closeout`）：P0 全部落地，P1 的 6 / 7 / 8 / 9 / 11 已落地，**第二轮收口（宿主原子结算 + 结构化回执 + 前端按回执展示）已落地**（§16），W-G 与 W-H 未开始，**真机验收未做**。
 
 - ✅ **已完成**：静态事实核验（§2.1，**48 条**带位置的事实）、缺口推导（§2.2，12 条）、外部评审差异记录（§2.3）；W-A（RUN-02A / PR #80）；W-B、W-C、W-D、W-F（语义动作名 + 运行钟）；W-E 的**代码与契约测试**层面。
-- 🟡 **部分完成**：W-E 的**障碍感知赛道生成器未接入正式入口**（正式入口继续用确定性环形赛道 + 碰撞面安全校验），**完整穿环通关未做真机验收**；W-F 的**边沿事件 `onAction` 与手柄映射未接线**；W-G 的**身份面已落地**（回执窄面 + Rust app.log 判定行），但**存档与成绩档案接线、规则证据复算、`city_game_run_outcomes` 身份列**均未做。
+- 🟡 **部分完成**：W-E 的**障碍感知赛道生成器未接入正式入口**（正式入口继续用确定性环形赛道 + 碰撞面安全校验），**完整穿环通关未做真机验收**；W-F 的**边沿事件 `onAction` 与手柄映射未接线**；W-G 的**身份面已落地**（回执窄面 + Rust app.log 判定行 + `city_game_run_outcomes` 的 `terminal` 互斥终态列 + 宿主原子结算与结构化回执，见 §16），但**存档与成绩档案接线、规则证据复算**仍未做。
 - ⛔ **未开始**：G-02（公开世界面的碰撞几何保真度）、G-09（音效与存档权限面）、G-10（`zone.entered` 发射端）、G-12 与 W-H（声明式载具进入正式入口 / VTOL preset）。
 - ⏳ **待验收**：§9 真机验收 A1–A13 **一项未做**——本轮没有在可交互桌面完成一次完整穿环通关，也没有保留运行回执与截图证据。**本文不声称任何真机项已通过。**
 - ⚠️ **已知未修的同类问题**：场景 solids 采集仍不认 `userData.cityDrivingNonSolid` 标记（机场跑道 / 滑行道等贴面薄层仍可能被采集成极薄实体）；全面尊重该标记会改变既有驾驶碰撞实体集，属既有碰撞基线面，需单独评审，本轮只在 §15 点名、未改。
@@ -678,3 +678,107 @@ Runner 支持集当前 5 项（F-28）。本轮需要的扩展：
 
 - `packages/city-game-sdk` **8 项**：Windows 绝对路径的 ESM scheme（`ERR_UNSUPPORTED_ESM_URL_SCHEME`）与符号链接权限（`EPERM`），集中在 build-artifact 与 previewGame 用例。
 - `apps/agent-city/ui` **13 项**：mecha 相关与合成城市布局相关（数字沿用本轮记录；本次复核时全量套件未在时间盒内跑完）。
+
+---
+
+## 16. 第二轮收口：宿主原子结算与结构化回执（2026-12-11）
+
+> 本节记录分支 `feat/run02-closeout` 上的第二轮收口：把「正式 Run 的结束」从「前端先 stop、再异步上报胜负」改成「宿主在一个事务里裁定终态并落库、前端按宿主回执展示」。本节只写**已落地的代码**与**已执行的测试**；真机验收仍未做（§9 A1–A13 一项未执行）。
+
+### 16.1 旧实现到底坏在哪（如实，含一处更正）
+
+旧收尾顺序（`apps/agent-city/ui/src/game/codeGameHost/codeGameRunV2.ts` 的 `onStop`）：
+
+```
+stopRunnerRun() → 宿主 city.game.run.stop（Run 落 stopped）
+      ↓（异步）
+publish("code-game.state", { outcome, reason, … }) → 宿主核验并落 city_game_run_outcomes
+```
+
+**更正一处外部审查的描述**：外部审查称该顺序会让宿主把正常通关记成 `cancelled` 并拒收结算。**在 65b5a05a 上这条具体机制不成立**——65b5a05a 已区分 `RunStopReason::RunnerStop`（Runner 自停：**不**落终态）与 `HostStop`（宿主终止：落 cancelled / revoked），而前端走的 `city.game.run.stop` 属于 Runner 自停。Rust 用例 `runner_self_stop_does_not_preempt_the_finalize` 把这条语义钉死。
+
+真正成立、且本轮修掉的是这三条：
+
+| # | 旧实现的真实缺陷 | 本轮怎么修 |
+|---|---|---|
+| D-1 | **UI 不等宿主结论**：结局面板按客户端自己的 `telemetry.outcome` 立即展示「挑战成功」。宿主随后拒收结算（身份不吻合 / 城市 revision 漂移 / 结算失败）时，玩家看到的仍是胜利，而 DB 里没有这一局 | 收尾改为先 `finalize` 取回执，面板只按回执展示；拿不到回执一律按「结算未完成」，绝不显示成功 |
+| D-2 | **结算与 Run 终止不同事务**：终态行落库与 Run 的 `status` / `active_slot` 释放是两笔写入，中途失败会留下「Run 已停但无终态行」或「终态已写但 Run 仍活跃」 | 终态裁定、终态落库、Run 终止、活动槽释放在**同一个 Immediate 事务**里完成，任一步失败整笔不落库 |
+| D-3 | **终态没有互斥分类**：终态只能从 outcome 列反推，取消 / 撤销 / 过期 / 完成混在一张表里没有可判定的分类 | `city_game_run_outcomes` 增 `terminal` 列；四个互斥终态 `completed` / `cancelled` / `revoked` / `expired`，首个终态为准 |
+
+### 16.2 新结算契约：宿主方法 `city.game.run.finalize`
+
+- **唯一结算入口**：Runner 命令面白名单新增 `city.game.run.finalize`（`apps/desktop/src-tauri/src/city_run_window.rs` 的 `run_plugin_request`）。`code-game.state` **降级为纯遥测**——只写 app.log 的 `reported_*` 行，不再写 `city_game_run_outcomes`。
+- **payload 键集（白名单，多一个键即 `game_argument_invalid`）**：`outcome`（`success` / `failure` / null）、`reason`、`buildId`、`contentDigest`、`cityId`、`cityRevision`；`runId` 可选（给了必须与窗口 label 匹配）。
+- **回执形状（固定）**：`{ runId, terminal, result, outcome, reason, recorded, verified, code }`，经 `plugin_request` 信封回 `ok:true` + `result`。
+- **事务内顺序**：① 身份核验 → ② 首个终态判定 → ③ 授权仍然有效 → ④ TTL 未过期 → ⑤ 是否可结算 → ⑥ 落终态行 + 终止 Run（`status` / `finished_at_ms` / `active_slot=NULL` / `stop_reason`）。
+
+| terminal | 触发 | result | outcome | recorded | verified | code |
+|---|---|---|---|---|---|---|
+| `completed` | 声明被接受（`success`/`failure` → 规则判定 `win`/`loss`/`timeout`/`unverified`） | win / loss / timeout / unverified | success / failure | 首次 `true` | `true` | `ok` |
+| `completed`（重复结算） | 已有 completed 终态 | 同首个终态 | 同首个终态 | `false` | `true` | `ok` |
+| `cancelled` | 宿主终止（用户取消 / 窗口回收 / 清扫） | null | null | `true` | `false` | `game_run_cancelled` |
+| `revoked` | 授权撤销（安装停用 / 卸载 / 绑定不吻合） | null | null | `true` | `false` | `game_run_cancelled` |
+| `expired` | TTL 过期 | null | null | `true` | `false` | `game_run_cancelled` |
+| 拒收（无终态） | 身份不吻合 / 城市 revision 漂移 | null | null | `false` | `false` | `game_run_mismatch` / `creator_city_revision_conflict` |
+
+> **结算失败（DB 不可用）不出回执**：宿主在事务开始前就失败，`plugin_request` 信封回 `ok:false` + `error.code=creator_store_unavailable`，**没有回执**。前端把它按「未结算」处理（`settleRunWithHost` 捕获错误 → 回执留 `null` → 面板显示「结算未完成（creator_store_unavailable）」），终态行与 Run 行都不动（无半截数据）。
+
+- `recorded` = 本次调用**新写入**了终态行（重复结算为 `false`）。
+- `verified` = **这次结算声明**是否被宿主接受为结论（只有 `completed` 为 `true`）。宿主裁定的 cancelled / revoked / expired 是**宿主自己**的终态，不是对声明的接受，故 `verified=false`、`result=null`。
+- `code` = `ok` / `game_run_cancelled` / 具体拒收错误码。前端只展示「既非 `ok` 也非 `game_run_cancelled`」的错误码（那才是玩家该看见的拒收诊断）。
+- **诚实边界一**：`win/loss/timeout/unverified` 全部由 `classify_run_result(客户端的 outcome, 客户端的 reason)` 得出。宿主核验的是「这份声明来自被冻结的那份构建 / 城市 / revision」，**不独立复算玩家是否真的赢了**（规则证据复算仍未做，§16.6）。
+- **诚实边界二**：`outcome=null`（本局无胜负）宿主只能记 `cancelled`，分不清「本局确实没有胜负」与「客户端没报」。
+- **诚实边界三**：宿主虽把 `sceneDigest` 冻结在 `city_game_runs.scene_digest`，但 finalize payload 不带它 → **结算时不比对**；`snapshotDigest` / `interactionRevision` / `collisionRevision` / `worldRevision` 同理不参与核验（见 §16.3）。
+
+### 16.3 字段分级：宿主验证 vs 客户端上报
+
+| 字段 | 分级 | 说明 |
+|---|---|---|
+| `buildId` / `contentDigest` / `cityId` / `cityRevision` | **宿主验证** | 与 Run 行里激活时冻结的记录逐项比对：声明了就必须吻合；**声明缺项不算冲突**（Runner 可以不回显）；宿主没冻结过的身份被声明即拒绝（`game_run_mismatch`） |
+| `content_digest` / `city_revision` | **宿主冻结值** | 激活时在同一个事务里落库，结算拿它当基准 |
+| `worldRevision` / `snapshotDigest` / `interactionRevision` / `collisionRevision` | **仅客户端上报** | 只进宿主 app.log 的 `reported_*` 行，**不参与结算核验**，不得冒充可信证据 |
+
+### 16.4 真实 IPC 链路测试（走 `handle_run_request` → `run_plugin_request` → `finalize_run_outcome`）
+
+| 场景 | 用例名 |
+|---|---|
+| 正常通关 | `finalize_records_a_completed_win_and_terminates_the_run` |
+| 重复结算 | `duplicate_finalize_reports_the_first_terminal` |
+| 取消与结算竞争 | `finalize_before_cancel_keeps_the_completed_terminal`、`user_cancelled_run_is_never_settled_as_a_win` |
+| 撤销后上报 | `revoked_authorization_is_never_settled_as_a_win` |
+| 身份缺失或伪造 | `settlement_requires_the_reported_identity_to_match_the_frozen_one` |
+| 数据库失败 | `finalize_reports_store_unavailable_without_writing` |
+| Runner 自停不抢占终态 | `runner_self_stop_does_not_preempt_the_finalize` |
+
+### 16.5 前端按回执展示
+
+- `apps/agent-city/ui/src/game/codeGameHost/cityRuntimeCalls.ts`：`finalizeCityGameRun()` + `readSettlementReceipt()`——回执形状复核（`terminal` / `result` / `outcome` 取值越界、或 `runId` 为空，一律按**无回执**处理，不乐观解读未知形状）。
+- `apps/agent-city/ui/src/game/codeGameHost/codeGameRunV2.ts`：`settleRunWithHost()`——**先 finalize、再 teardown** 的可测接缝；finalize 抛错也照常收尾，回执留 `null` 并记下宿主错误码。
+- `apps/agent-city/ui/src/run/runOutcome.ts`：`describeSettlementReceipt()` / `describeUnsettledOutcome()` / `describeSettlementOutcome()`；`RunResultKind` 增 `cancelled` / `revoked` / `expired`。
+- `apps/agent-city/ui/src/run/useCodeGameRun.ts`：结局面板改调 `describeSettlementOutcome(receipt, …)`，不再按客户端 `telemetry.outcome` 展示。
+- `apps/agent-city/ui/src/run/run.css`：新增 `.is-outcome-cancelled` / `-revoked` / `-expired`，**不复用 win 的绿色**。
+- 既有 `describeRunOutcome` / `classifyRunResult` 已无生产调用方，按需保留：它们仍钉住与 Rust 同源的词边界规则（`runner-outcome.test.ts`）。
+
+### 16.6 本轮明确未做（不得当作已完成）
+
+- **真机验收仍未做**：§9 的 A1–A13 一项未执行，本轮没有在可交互桌面完成一次完整穿环通关。
+- **规则证据复算仍未做**（§5.5 / I-10）：回执的 `result` 仍是**宿主对客户端声明的规则判定**（`classify_run_result`），不是宿主复算出的通关事实。因此前端文案写「宿主已结算本局结果」，**不写**「已验证通关」。
+- `snapshotDigest` / `interactionRevision` / `collisionRevision` 仍未升级为宿主核验字段——本轮只把它们的「仅客户端上报」属性写进文档，未改变数据面。
+- 存档与成绩档案接线（`storage.game`）、声明式载具 / VTOL、音效仍未做（按指令本轮不新增存档、音效、VTOL、声明式载具或新引擎能力）。
+
+### 16.7 已执行的命令与结果
+
+| 命令 | 结果 |
+|---|---|
+| `cargo check --lib --tests`（`apps/desktop/src-tauri`） | 退出码 0（3 m 14 s）；仅既有无关 dead-code 警告 |
+| `npm run typecheck --prefix apps/agent-city/ui` | 退出码 0 |
+| `node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/runner-settlement.test.ts apps/agent-city/ui/tests/runner-outcome.test.ts` | 17 passed / 0 failed（新 11 + 既有 6） |
+| `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib` | **本机仍无法运行**：测试二进制启动即 `0xc0000139`（同 §15.5）。**本轮新增的 7 条 Rust 用例本机未执行**，只能由 CI 的 Linux `cargo test --lib` 验证 |
+| `apps/agent-city/ui` 全量（`node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/*.test.ts`） | 1306 tests / 1292 passed / **13 failed** / 1 skipped——失败项与本轮改动前的基线（1295 / 1281 / 13 / 1）**完全同一批**（mecha 相关 + 合成城市布局相关，见 §15.6），本轮新增的 11 条用例全过，**未新增失败** |
+
+### 16.8 本轮验证的边界（如实）
+
+- ✅ **已在本机验证**：`cargo check --lib --tests`（退出码 0，含新增 Rust 测试代码的编译）、`npm run typecheck --prefix apps/agent-city/ui`（退出码 0）、`apps/agent-city/ui` 全量套件（1306 / 1292 / 13 / 1，失败项与基线同批）。
+- ⛔ **本机未能验证**：Rust 侧 7 条新增 IPC 链路用例（`cargo test --lib` 的测试二进制在本机启动即 `0xc0000139`，同 §15.5）；桌面端真机联调与 §9 的 A1–A13。**这两项只能由 CI 的 Linux `cargo test --lib` 与后续真机验收覆盖**，本节不声称它们已通过。
+- ⚠️ **一处对外部审查描述的更正**：审查称旧顺序会让宿主把正常通关记成 `cancelled` 并拒收结算；该具体机制在 65b5a05a 上不成立（Runner 自停不落终态，见 §16.1）。旧实现真正的问题是「UI 不等宿主结论」与「结算与 Run 终止不同事务」，这两条本轮已修。
+- ⚠️ **一处未变的诚实边界**：回执的 `result` 仍是宿主对**客户端声明**的规则判定，不是宿主复算出的通关事实（规则证据复算仍未做，§16.6）。因此「宿主已结算」≠「已验证通关」。

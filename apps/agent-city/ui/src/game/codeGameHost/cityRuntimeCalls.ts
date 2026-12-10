@@ -126,6 +126,67 @@ export async function stopRunnerRun(): Promise<void> {
   if (desktopAvailable()) await hostCall("city.game.run.stop", {}).catch(() => undefined);
 }
 
+// ── 结算回执（RUN-02 Closeout）────────────────────────────────────
+// 终态由宿主裁定：客户端只提交声明，宿主回一份结构化回执。回执缺失（宿主不可达 /
+// 方法未上线 / 形状异常）一律按「未结算」处理——绝不回退到客户端自己的胜负判定。
+
+/** 宿主结算回执（字段固定）。 */
+export type CityGameRunSettlementReceiptV1 = Readonly<{
+  runId: string;
+  terminal: "completed" | "cancelled" | "revoked" | "expired";
+  result: "win" | "loss" | "timeout" | "unverified" | null;
+  outcome: "success" | "failure" | null;
+  reason: string;
+  recorded: boolean;
+  verified: boolean;
+  code: string;
+}>;
+
+/** 结算声明：客户端只交声明，终态与结论由宿主裁定。 */
+export type CityGameRunFinalizePayloadV1 = Readonly<{
+  outcome: "success" | "failure" | null;
+  reason: string;
+  buildId: string | null;
+  contentDigest: string | null;
+  cityId: string | null;
+  cityRevision: number | null;
+}>;
+
+const SETTLEMENT_TERMINALS: readonly string[] = ["completed", "cancelled", "revoked", "expired"];
+const SETTLEMENT_RESULTS: readonly string[] = ["win", "loss", "timeout", "unverified"];
+
+/** 回执形状复核：关键字段缺失或取值越界一律按无回执处理（不乐观解读未知形状）。 */
+export function readSettlementReceipt(value: unknown): CityGameRunSettlementReceiptV1 | null {
+  if (!value || typeof value !== "object") return null;
+  const receipt = value as Record<string, unknown>;
+  if (typeof receipt.runId !== "string" || !receipt.runId) return null;
+  const terminal = typeof receipt.terminal === "string" ? receipt.terminal : "";
+  if (!SETTLEMENT_TERMINALS.includes(terminal)) return null;
+  const result = receipt.result === null || receipt.result === undefined ? null : String(receipt.result);
+  if (result !== null && !SETTLEMENT_RESULTS.includes(result)) return null;
+  const outcome = receipt.outcome === null || receipt.outcome === undefined ? null : String(receipt.outcome);
+  if (outcome !== null && outcome !== "success" && outcome !== "failure") return null;
+  return {
+    runId: receipt.runId,
+    terminal: terminal as CityGameRunSettlementReceiptV1["terminal"],
+    result: result as CityGameRunSettlementReceiptV1["result"],
+    outcome: outcome as CityGameRunSettlementReceiptV1["outcome"],
+    reason: typeof receipt.reason === "string" ? receipt.reason.slice(0, 120) : "",
+    recorded: receipt.recorded === true,
+    verified: receipt.verified === true,
+    code: typeof receipt.code === "string" ? receipt.code.slice(0, 64) : "",
+  };
+}
+
+/**
+ * 结算收尾：把声明交给宿主裁定终态并取回回执。
+ * 宿主不可达 → 返回 null（未结算）；宿主回错 / 方法未上线 → 抛错（错误码由调用方展示）。
+ */
+export async function finalizeCityGameRun(payload: CityGameRunFinalizePayloadV1): Promise<CityGameRunSettlementReceiptV1 | null> {
+  if (!desktopAvailable()) return null;
+  return readSettlementReceipt(await hostCall<unknown>("city.game.run.finalize", { ...payload }));
+}
+
 export type CityGameInstallRowV1 = Readonly<{
   installationId: string; cityId: string; cityName: string; gameId: string; displayName: string; buildId: string;
   installedCityRevision: number; currentCityRevision: number | null; status: "installed";

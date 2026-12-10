@@ -20,7 +20,10 @@ import type { SolidInput } from "../../engine/surface/collisionIndex";
 import type { CityEngine } from "../../engine/CityEngine";
 import type { CityActivityCoordinator } from "../activity/CityActivityCoordinator";
 import { publish } from "../../host";
-import { stopRunnerRun, type CityGameRunClaimV1 } from "./cityRuntimeCalls";
+import {
+  finalizeCityGameRun, stopRunnerRun, type CityGameRunClaimV1, type CityGameRunFinalizePayloadV1,
+  type CityGameRunSettlementReceiptV1,
+} from "./cityRuntimeCalls";
 
 export type CodeGameRunStartV2 = Readonly<{
   definition: unknown;
@@ -38,7 +41,14 @@ export type CodeGameRunStartV2 = Readonly<{
    * 本包不实现 Overlay 编译本身——这里只留接缝（索引空间 = 布局单位）。
    */
   physicsSolids?: readonly SolidInput[];
-  onStop: (event: Readonly<{ reason: string; telemetry: CodeGameTelemetryV2 }>) => void;
+  onStop: (event: Readonly<{
+    reason: string;
+    telemetry: CodeGameTelemetryV2;
+    /** 宿主结算回执；宿主不可达 / 方法未上线 / 回执形状异常 → null（= 未结算）。 */
+    receipt: CityGameRunSettlementReceiptV1 | null;
+    /** 未结算的原因（宿主错误码，或"回执缺失"）。 */
+    finalizeError: string | null;
+  }>) => void;
 }>;
 
 /** claim 结果的 run 与 grant 必须互相同意（RUN-01 T-U4）：正式通道绝不接受
@@ -82,6 +92,41 @@ export function selectAuthorizedEntry(manifest: CodeGameManifestV2, run: CityGam
   return manifest.entries.find((candidate) => candidate.id === run.entry
     && candidate.export === run.entryExport
     && candidate.presentation.includes(run.presentation as "exclusive" | "overlay"));
+}
+
+/**
+ * RUN-02 Closeout 收尾序列：**先 finalize（宿主裁定终态并给回执），再收尾**。
+ *
+ * 顺序是契约的一部分：旧顺序（先 stop 再上报结果）让宿主按「宿主终止」把 Run
+ * 记成 cancelled，随后到达的结算声明被宿主结算校验拒收——玩家看到胜利，宿主
+ * 却记成取消。finalize 失败（宿主不可达 / 方法未上线）也照常收尾，但回执为
+ * null：UI 只能按未结算展示，绝不按客户端自己的判定展示成功。
+ */
+export async function settleRunWithHost(input: Readonly<{
+  outcome: "success" | "failure" | null;
+  reason: string;
+  identity: Readonly<{ buildId: string | null; contentDigest: string | null; cityId: string | null; cityRevision: number | null }>;
+  finalize: (payload: CityGameRunFinalizePayloadV1) => Promise<CityGameRunSettlementReceiptV1 | null>;
+  teardown: () => Promise<void>;
+}>): Promise<Readonly<{ receipt: CityGameRunSettlementReceiptV1 | null; finalizeError: string | null }>> {
+  let receipt: CityGameRunSettlementReceiptV1 | null = null;
+  let finalizeError: string | null = null;
+  try {
+    receipt = await input.finalize({
+      outcome: input.outcome,
+      reason: input.reason,
+      buildId: input.identity.buildId,
+      contentDigest: input.identity.contentDigest,
+      cityId: input.identity.cityId,
+      cityRevision: input.identity.cityRevision,
+    });
+    if (!receipt) finalizeError = "settlement_receipt_missing";
+  } catch (error) {
+    finalizeError = error instanceof Error ? error.message : String(error);
+  }
+  // 收尾照旧执行：宿主对已终止 Run 是幂等 no-op，不会覆盖终态。
+  await input.teardown();
+  return { receipt, finalizeError };
 }
 
 export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<CodeGameRunV2<Object3D>> {
@@ -170,32 +215,47 @@ export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<Cod
         // F23：Runner 帧率/时钟比经窄面 plugin_message 进宿主 app.log（city_run timing）。
         onTiming: (sample) => { void publish("code-game.timing", { timing: sample }).catch(() => undefined); },
         onStop: (event) => {
-          // F37：先停 Host Run，再经窄面 code-game.state 交出胜负判定（Host 写
-          // app.log 判定行并落库 city_game_run_outcomes）。
+          // RUN-02 Closeout：收尾顺序改为**先 finalize、再收尾**。终态由宿主裁定，
+          // 客户端只提交声明并取回回执；回执缺失时 UI 按未结算展示。
           //
-          // P1-11：回执同时带上**身份**——游戏构建、城市 revision、快照摘要、
-          // 交互 revision 与碰撞索引 revision。判定行因此可复算：同一条结论
-          // 对应哪一份世界、哪一份构建、哪一张碰撞索引。
+          // P1-11：收尾仍经窄面 code-game.state 交出**回执身份**——游戏构建、
+          // 城市 revision、快照摘要、交互 revision 与碰撞索引 revision。判定行
+          // 因此可复算：同一条结论对应哪一份世界、哪一份构建、哪一张碰撞索引。
           const outcome = event.telemetry.outcome ?? null;
-          void stopRunnerRun().finally(() => {
-            void publish("code-game.state", {
-              state: {
-                status: outcome ? "finished" : "stopped",
-                outcome,
-                reason: event.reason.slice(0, 120),
-                runId: grant.runId,
+          const reason = event.reason.slice(0, 120);
+          void (async () => {
+            const { receipt, finalizeError } = await settleRunWithHost({
+              outcome,
+              reason,
+              identity: {
                 buildId: input.claim.run.buildId,
                 contentDigest: input.claim.contentDigest,
                 cityId: snapshot.header.cityId,
                 cityRevision: snapshot.header.cityRevision,
-                worldRevision: snapshot.header.revisions.worldRevision,
-                snapshotDigest: snapshot.header.snapshotDigest,
-                interactionRevision: snapshot.header.revisions.interactionRevision,
-                collisionRevision: launched?.physicsRevision ?? null,
               },
-            }).catch(() => undefined);
-          });
-          input.onStop(event);
+              finalize: finalizeCityGameRun,
+              teardown: async () => {
+                await stopRunnerRun();
+                await publish("code-game.state", {
+                  state: {
+                    status: outcome ? "finished" : "stopped",
+                    outcome,
+                    reason,
+                    runId: grant.runId,
+                    buildId: input.claim.run.buildId,
+                    contentDigest: input.claim.contentDigest,
+                    cityId: snapshot.header.cityId,
+                    cityRevision: snapshot.header.cityRevision,
+                    worldRevision: snapshot.header.revisions.worldRevision,
+                    snapshotDigest: snapshot.header.snapshotDigest,
+                    interactionRevision: snapshot.header.revisions.interactionRevision,
+                    collisionRevision: launched?.physicsRevision ?? null,
+                  },
+                }).catch(() => undefined);
+              },
+            });
+            input.onStop({ reason: event.reason, telemetry: event.telemetry, receipt, finalizeError });
+          })();
         },
       });
       return {
