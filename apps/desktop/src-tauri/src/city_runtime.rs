@@ -653,14 +653,20 @@ pub(crate) fn stop_run(home: &Path, city_instance: &str, payload: &Value) -> Res
 /// （run/runOutcome.ts）同一规则：success → win；failure 且 reason 带 timeout
 /// 词元 → timeout；其余 failure → loss。
 pub(crate) fn classify_run_result(outcome: &str, reason: &str) -> Option<&'static str> {
-    let normalized = format!("_{}_", reason.to_ascii_lowercase().replace(['.', '-'], "_"));
-    let timeout = ["_timeout_", "_timed_out_", "_time_up_", "_out_of_time_"].iter().any(|token| normalized.contains(token));
+    // 按非字母数字边界切词：reason 里的关键词可能用下划线、点、连字符、冒号或空格
+    // 分隔（`flight_trial_timeout`、`degraded: no camera`、`timeout: exceeded`）。
+    // 只认下划线包裹的旧写法会漏判——降级成功会落成 win、超时会落成 loss。
+    let lowered = reason.to_ascii_lowercase();
+    let words: Vec<&str> = lowered
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let has = |phrase: &[&str]| words.windows(phrase.len()).any(|window| window == phrase);
+    let timeout = has(&["timeout"]) || has(&["timed", "out"]) || has(&["time", "up"]) || has(&["out", "of", "time"]);
     // 降级 / 未验证 / 预览的成功**不是**可信通关：Preview 壳（flight_preview_shell）、
     // 碰撞面缺失的「未验证」完成（flight_trial_complete_unverified）与显式降级
     // （degraded）都不得落成 win（RUN-02 Closeout P1-9）。
-    let degraded = ["_unverified_", "_degraded_", "_preview_", "_preview_shell_"]
-        .iter()
-        .any(|token| normalized.contains(token));
+    let degraded = has(&["unverified"]) || has(&["degraded"]) || has(&["preview"]);
     match outcome {
         "success" if degraded => Some("unverified"),
         "success" => Some("win"),
