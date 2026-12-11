@@ -1,7 +1,7 @@
 # City Game 正式玩法第三阶段（RUN-03）实施 SPEC
 
-> 版本：v1.2（裁定落版与开工记录）· 2026-12-11（v1.1 按代码现状复核 · 2026-12-11；v1.0 架构评审定稿 · 2026-12-11；v0.1 草案 · 2026-12-10）
-> 状态：**v1.0 架构评审通过，裁决 keep-narrow。v1.2 记录用户裁定（D3-12 → 路线 B，D3-16 → 飞车纳入本轮）并按用户指令在 `feat/run03-driving` 开工**；D3-11 / D3-13 / D3-14 / D3-15 按 §11.2 的起草建议执行、待评审确认（§0.3、§15）。评审指令第 8 条（“本轮只提交规格修订”）由用户开工指令替代。
+> 版本：v1.5（正式入口落地）· 2026-12-12（v1.4 能力绑定收口 · 2026-12-12；v1.3 支撑面 SDK 面 · 2026-12-12；v1.2 裁定落版与开工记录 · 2026-12-11；v1.1 按代码现状复核 · 2026-12-11；v1.0 架构评审定稿 · 2026-12-11；v0.1 草案 · 2026-12-10）
+> 状态：**v1.0 架构评审通过，裁决 keep-narrow。v1.2 记录用户裁定（D3-12 → 路线 B，D3-16 → 飞车纳入本轮）并按用户指令在 `feat/run03-driving` 开工；v1.5 记录 W3-G 正式入口落地**；D3-11 / D3-13 / D3-14 / D3-15 按 §11.2 的起草建议执行、待评审确认（§0.3、§15）。评审指令第 8 条（“本轮只提交规格修订”）由用户开工指令替代。
 > 评审：2026-12-11 架构评审——方向 95 / 公共能力复用 95 / 模块职责划分 90 / 接口合同完整性 75 / 实施范围控制 70 / 验收标准 80 / 综合 84（主观评分，非代码完成率）。**评分针对 v1.0；v1.1 未经复审。**
 > 基线：**已合入部分以 `dev@1420bf6c` 为准**（PR #81 merge commit，2026-12-10 合入；本文 v1.0 已随 #81 进入 `dev`）。v1.1 的事实核验在 `feat/run02-closeout@7291eb1b` 上逐条重做——它等于 `dev@1420bf6c` 加两个尚未进入 dev 的提交：`2b1128ad`（文档）与 `7291eb1b`（RUN-02 第三轮修复）。§2.1 provenance 列：`dev` = `dev@1420bf6c` 上成立；`包` = 游戏包内成立，且 dev 与 `7291eb1b` 一致；`第三轮` = 只在 `7291eb1b` 上成立、与 dev 不同。**所有行号均为 `7291eb1b` 的行号。**（v1.0 在 `452be88e` 上核验，其基线描述“远端 `dev` 为 `78a90cbf`、#81 未合入”已过时。）**RUN-03 baseline commit 仍待锁**：第三轮修复进入 dev 之后锁定（§1.1 GATE-4）。
 > **修订记录**：v1.1 按“重新锁定 baseline 时逐条复核”的要求完成复核并回改 §1.1 与 §2.1 / §2.2（v1.0 曾约定 provenance 列“不回改”；本版即是那次复核）。修订明细见 §0.1。**文档边界**：本文与 RUN-04 SPEC 已随 #81 进入 `dev`，但**不属于 RUN-02 的评审与验收范围**，应作为独立评审范围处理。
@@ -368,6 +368,8 @@ export type SupportSampleV1 =
 - 接缝容差 = 区域编译器的 `aliasTolerance`（0.1 布局单位 = 0.2 m），换算只走 `@oh-agent/city-sdk/scale` 单源（C3-01 / C3-12）。
 - 通行模式只实现 `vehicle`；其余模式**显式** `unsupported`（`unsupported-mode`），不按 vehicle 放行（C3-02）。
 
+**v1.5 增补（受信任内核支撑面，W3-G）**：公共面之外新增一条**受信任内核面** `KernelSupportPortV1`（`packages/city-game-sdk/src/api/support.ts`）：布局单位的**同一份已编译区域集**（宿主一次编译、两个视图——与 §5.3 的内核碰撞面同一纪律，I3-02 / I3-04）+ **全部面种**的表面索引（飞车悬停地板要的形状，F3-40）。存在理由：驾驶内核的支撑 / 越界判定是**区域范围**的（`surfaceFootprint.ts` 问的是「车所在区域里哪些边界段碰上车体」），而公共面是**有界**的：它把 island / sidewalk 压成同一个 `not-drivable`，也从不交出整份区域集——让内核改吃公共面会**静默降级**既有驾驶行为（规则 4 / I3-17）。因此判定规则仍留在内核（C3-06），内核面只提供**数据**（D3-13 的偏离见 §11.2）。内核面每次读取重查 `navigation.query`（surface 导航模式），与公共面同门；provider 不可用时**面缺席**，游戏必须 feature-detect 并 fail-closed（I3-05）。
+
 ### 5.2 能力声明与编译结果绑定
 
 **能力不得因为“代码支持”而自动声明**。正确链路：
@@ -449,6 +451,8 @@ export type SupportSampleV1 =
 | **W3-G** | **Driving 正式入口**：`driving-run` 具名导出 + manifest 条目 + 权限对齐 + `maxEntities` 最小授权 + sealed 重生成；**车模 GLB 进 manifest `assets[]`**（仓库现无，`spawn()` 只收 `model/glb`，F3-34）；玩法专属输入的映射（含 Space 归属，D3-15）。**v1.1 补记：是否含飞行待 D3-16**；纳入则另需 G3-19 / G3-20 的各项前置，并重估工期 | W3-C / W3-E / W3-F1 | `pickLaunchEntry` 选得到；启动 → 驾驶 → 抵达目标 → 结算 → 退出闭环 |
 | **W3-H** | **归属固化**：**只上收通用入场凭据合同**；道路审计链、开放图发布、出生点派生算法留 City 产品层；`@oh-agent/city-sdk` 依赖补齐 | W3-G | SDK 里没有城市产品规则；第二个游戏可复用“入场授权凭据”契约 |
 
+**W3-G 已闭合（v1.5，2026-12-12）**：`driving-run`（地面车）与 `driving-run-vtol`（推进器车，D3-16 纳入本轮）两个具名入口落地；manifest 对齐（`navigation.surface` 能力、`navigation.query` 权限、移除未实现的 `audio.play.assets`、`maxEntities` 最小授权 1、声明车模资产）；占位车模 `assets/car.glb` 随包生成（照 Flight 的 `make-placeholder-assets.py` 先例）；sealed 产物与内置游戏注册表重生成。宿主侧新增受信任内核支撑面并**顺带修复 V2 宿主未转发 `kernelCollision` 的缺口**（W3-A 的内核碰撞面此前从未到达 V2 游戏——正式入口要用它）。**已知限制**：货架启动只选第一个正式入口（`pickLaunchEntry`），`driving-run-vtol` 目前只能由宿主按入口 id 指定；真机验收（A3-19）未做。
+
 ### 6.2 阶段路线与工期（收窄范围后的工程估算）
 
 | 阶段 | 内容 | 估算 |
@@ -526,6 +530,7 @@ export type SupportSampleV1 =
 | `packages/city-game-sdk/src/surface/slidingContact.ts`（新） | 纯几何滑动求解上收（**不改 `PhysicsAPIV1`**；v1.1：是否成立待 D3-12） | W3-D | ✅ |
 | `packages/city-game-sdk/src/host/codeGameHostV2.ts` | 加 `support?: SupportProviderV1` 端口；权限门复用 `navigation.query` | W3-B | ✅ |
 | `packages/city-game-sdk/src/host/codeGameHost.ts` | 装配 `createSupportApi`（每次查询重查权限） | W3-B | ✅ |
+| `packages/city-game-sdk/src/api/support.ts` + `host/types.ts` + `host/codeGameHost.ts` + `host/codeGameHostV2.ts` | **受信任内核支撑面** `KernelSupportPortV1`（布局单位的**同一份**已编译区域集 + 全部面种的表面索引）与宿主装配（每次读取重查 `navigation.query`）；**修复 V2 宿主未转发 `kernelCollision` 的缺口**（W3-A 的内核碰撞面此前从未到达 V2 游戏） | W3-G | ✅ |
 | `apps/agent-city/ui/src/game/codeGameHost/runSupport.ts`（新） | 正式 Run 的支撑面装配：同一次捕获 → 编译 → 校验 → 生成 `surfaceRevision` → 成功才声明能力 → 注入；失败即显式不可用（纪律照 `runPhysics.ts`） | W3-C | ✅ |
 | `apps/agent-city/ui/src/game/codeGameHost/codeGameSessionV2.ts` | 注入 `support` / `runClock`；code-game 捕获申请携带路面（`:238`）；**接管已备好的场景**（不二次 acquire，v1.4） | W3-C / W3-F1 | ✅ |
 | `apps/agent-city/ui/src/engine/CityEngine.ts` / `gamePort.ts` | code-game 的场景捕获携带路面：`capture` 里路面的捕获条件不再只看 `vehicle === "car"`（`CityEngine.ts:382`）。带路面后 `capture.revision` 取 `drivingWorld.worldRevision`（`:402`，经 `gamePort.ts:237` 成为租约 revision；code-game 会话目前不读它） | W3-C | ✅ |
@@ -536,16 +541,18 @@ export type SupportSampleV1 =
 | `games/miami-driving/src/driving/DrivingCollisionSolver.ts` | 滑动求解改为消费 SDK surface 实现，保留薄封装（入参形态待 D3-12） | W3-D | ✅ |
 | `games/miami-driving/src/driving/surfaceFootprint.ts` | 改为消费公共支撑面数据；**判定规则与既有行为保留**（今天吃整份 `SurfaceRegionsBuild`，接缝待 D3-13） | W3-B / W3-C | ✅ |
 | `games/miami-driving/src/units.ts`（新） | 米↔布局单位边界换算（与 Flight 同形，唯一入口） | W3-E | ✅ |
-| `games/miami-driving/src/run.ts`（新） | `driving-run` 具名导出：读支撑面与碰撞面、显式跟随相机、`activeRunMs()` 计时、HUD、`finish` | W3-G | ✅ |
+| `games/miami-driving/src/run.ts`（新） | **两个具名导出**：`drivingRun`（地面车）/ `drivingVtolRun`（推进器车，D3-16）：读**受信任内核支撑面**与内核碰撞面、显式跟随相机、`activeRunMs()` 计时、HUD、`finish`；缺面即 fail-closed | W3-G | ✅ |
 | `games/miami-driving/src/index.ts` | 保留 preview 壳（诚实收束），新增正式入口导出 | W3-G | ✅ |
 | `games/miami-driving/game.manifest.json` | 加 `driving-run`；`requiredCapabilities` 加 `navigation.surface`；**移除 `audio.play.assets`**（未实现）；`maxEntities` 最小授权；`assets` 加车模；按需加 `terrain.sample` | W3-G | ✅ |
-| `games/miami-driving/assets/car.glb`（新） | 车模资产：`spawn()` 只接受 `model/glb`，相机 `follow()` 需要实体。按 Flight 先例（`plane.glb` 1.4 KB）走 manifest 资产；图元 prefab 属新增公共能力，不在本轮范围 | W3-G | ✅ |
+| `games/miami-driving/assets/car.glb`（新） | 车模资产：`spawn()` 只接受 `model/glb`，相机 `follow()` 需要实体。按 Flight 先例（`plane.glb` 1.4 KB）走 manifest 资产；图元 prefab 属新增公共能力，不在本轮范围。生成脚本 `games/miami-driving/scripts/make-placeholder-assets.py`（照 Flight 同款先例，字节确定） | W3-G | ✅ |
 | `games/miami-driving/package.json` | 补 `@oh-agent/city-sdk` 依赖（F3-27） | W3-H | ✅ |
 | 宿主 storage 端口 / 音频端口 / 成绩档案 | — | W3-F2 / W3-F3 | ❌ 本轮不做 |
 
 **v1.3 实施状态（W3-B）**：W3-B 的四行已落地——公共合同落在**新建的** `packages/city-game-sdk/src/api/support.ts`（不在 `api/types.ts` 里塞），米制薄适配落在**新建的** `packages/city-game-sdk/src/surface/supportSurface.ts`（文件名与 v0.0 草案里的 `metersSupportAdapter.ts` 不同，职责相同：薄层、不重建几何、不硬编码比例），宿主注入端口 `SupportProviderV1` 落在 `host/types.ts`，两个宿主的接线按上表落在 `codeGameHost.ts` / `codeGameHostV2.ts`。
 | `games/miami-driving/src/driving/vtolDriving.ts` / `VtolDrivingEnvironment.ts` | 没有独立工作包；W3-A / W3-D 与 D3-13 的改动会波及它——它直接调用碰撞求解与 `footprintSupport`，是第二个调用方（G3-19、G3-21）。是否进入正式入口待 D3-16 | W3-G | ⏸ 待 D3-16 |
 | `VehicleProfileV1` → 正式入口、VTOL preset | — | RUN-02 W-H | ❌ 延后（v1.1：这里的 VTOL preset 是 Flight 的载具预设，不是驾驶包的飞车，见 F3-42） |
+
+**v1.5 实施偏离（W3-G，2026-12-12）**：D3-13 的起草口径是「`SurfaceRegionsBuild` 与 `SupportSurfaceV1` 各做一个适配器」。本轮**没有**走公共面那条路：正式入口改为读**受信任内核支撑面**（§5.1 的 v1.5 增补），公共米制面保持原样。理由：公共面把 island / sidewalk 压成同一个 `not-drivable`，也不交出整份区域集；驾驶内核的路缘可越规则与区域范围判定依赖这两者的区别，改吃公共面会**静默降级**既有驾驶行为（规则 4 / I3-17）。D3-13 接缝本身仍在包内（`surfaceFootprint.ts` 的 `SupportDataSource`），zcode 那一提交只落了「整份构建」这一个适配器；本轮新增的是**宿主侧**的第二条通道，不改内核判定（GR-04 基线未动）。
 
 ### 8.2 Rust
 
@@ -656,6 +663,11 @@ export type SupportSampleV1 =
 | D3-15 | 玩法专属输入的映射（D3-04 复议） | 包内没有 `handbrake`；VTOL 的 `thruster` 在宿主表里没有对应动作，且 Space 已绑给 `brake`；`thruster` 是否进入正式入口取决于 D3-16 | 由评审在“宿主为驾驶会话提供含 `thruster` 的动作表”与“`thruster` 改绑其它键”之间选定，两种都要满足 I3-10 | F3-33、§5.4、I3-10 |
 | D3-16 | 飞车（VTOL 推进器）是否纳入 `driving-run`（v1.1 补记） | 飞车是内置「驾车」面板里与普通汽车并列的正式模式，但本文的完成定义、非目标与工作包都没有提到它（G3-18）。纳入则 W3-G 另需 `thruster` 动作、空中碰撞通道、天花板、跨层落地查询与全种类面片高度的悬停地板（G3-19 / G3-20），§5.1 规则 3 / 规则 5 要为它开口；飞车空中段与 Flight 内核是同类模型但各写一份（F3-42），纳入时要不要统一属于 D3-08 的范围 | **本轮不实现**：§1.3 写明为非目标；但 W3-B / D3-12 / D3-13 设计时把飞车列为待来的消费者，合同不留障碍（§5.1 的 ⑤ 即为此）；飞车进 §12 后续队列并附上述前置。理由：评审已裁 keep-narrow，GATE-3 / GATE-5 未清，G3-11…G3-13 自身未解。评审若要纳入，需重估 W3-C / W3-G 并补验收项 | F3-38…F3-42、G3-18…G3-21、§1.2、§1.3、§5.1、§5.4 |
 
+**v1.5 执行口径（D3-13 / D3-15，2026-12-12）**：
+
+- **D3-13**：起草口径是「整份 `SurfaceRegionsBuild` 与公共 `SupportSurfaceV1` 各做一个适配器」。本轮走**第三条路**——正式入口读**受信任内核支撑面**（宿主一次编译、两个视图），公共米制面不动。理由与代价见 §8.1 的 v1.5 偏离注：内核的区域范围判定与路缘可越规则依赖 island / sidewalk 的区别，公共面给不出，强行适配会静默降级既有驾驶行为（规则 4 / I3-17）。接缝仍在包内（`SupportDataSource`），内核判定与 GR-04 基线未动。
+- **D3-15**：选「`thruster` 改绑其它键」这条路——**Space 归推进器**。宿主默认动作表把 Space 绑给 `brake`，而驾驶内核**没有刹车输入**（制动由反向输入产生，F3-33），所以两个正式入口**不读** `brake`，推进器直接读**原始键** Space（原始键码保持可达，I3-10）。宿主动作表本身不动（改它会波及 Flight）。地面车与推进器车共用同一份键位表：W / S 前进后退、A / D 转向、Space 推进器（仅飞车）。
+
 ---
 
 ## 12. 已知缺口与后续队列
@@ -711,14 +723,14 @@ export type SupportSampleV1 =
 - 已完成：对 `feat/run02-closeout@7291eb1b` 与 `dev@1420bf6c` 的**静态**事实核验（§2.1，42 条带位置的事实 + provenance 标注；v1.0 在 `452be88e` / `78a90cbf` 上核验的 29 条已逐条复核）、缺口推导（§2.2，21 条）、目标架构与分层（§3）、复用裁决（§4）、合同（§5）、工作包与路线（§6）、不变量（§7）、实现清单（§8）、验收（§9）、决策裁定（§11）、风险（§13）。
 - 已裁定：D3-01…D3-10（2026-12-11 架构评审）。其中 D3-03 与 D3-04 的前提被 v1.1 的代码复核动摇，分别转入 D3-12、D3-15 复议。
 - v1.1 补记（飞车）：F3-38…F3-42 / G3-18…G3-21 记录驾驶包飞车的现状——物理在包内、入口是 City 会话入参、空中段依赖整世界、专项检查未登记；范围已由 D3-16 裁定**纳入本轮**。
-- **v1.2 已实施**（用户指令开工，`feat/run03-driving`）：飞车守卫登记（`80a0153e`）、W3-D（`09617355`）、W3-A（`f8278d93`）、W3-E（`6713ef12`）；证据与偏离记录见 §15。**v1.3 已实施**：W3-B（支撑面 SDK 面，§15 记录 5）。**v1.4 已实施**：W3-C 宿主接线（§15 记录 6）与**能力声明绑定编译结果的收口**（§15 记录 8）——§5.2 的偏差登记已闭合。
-- **未完成**：门禁 GATE-2…GATE-4（GATE-3 真机验收、`7291eb1b`/`4f1d422a` 经 PR #82 进 dev）；D3-11 / D3-13 / D3-14 / D3-15 的评审确认；**W3-F1 / W3-G / W3-H** 的实现；真机验收。
-- **下一步**：① W3-F1（宿主 Run Clock）/ W3-G（正式入口 + 飞车与 `thruster` 映射，D3-11 起草口径）→ ② W3-H → ③ RUN-03.4 真机验收（含 A3-21）→ ④ baseline 锁定回填。
+- **v1.2 已实施**（用户指令开工，`feat/run03-driving`）：飞车守卫登记（`80a0153e`）、W3-D（`09617355`）、W3-A（`f8278d93`）、W3-E（`6713ef12`）；证据与偏离记录见 §15。**v1.3 已实施**：W3-B（支撑面 SDK 面，§15 记录 5）。**v1.4 已实施**：W3-C 宿主接线（§15 记录 6）与**能力声明绑定编译结果的收口**（§15 记录 8）——§5.2 的偏差登记已闭合。**v1.5 已实施**：W3-F1（宿主 Run Clock，§15 记录 9）与 **W3-G（Driving 正式入口 + 飞车 + `thruster` 映射，§15 记录 10）**。
+- **未完成**：门禁 GATE-2…GATE-4（GATE-3 真机验收、`7291eb1b`/`4f1d422a` 经 PR #82 进 dev）；D3-11 / D3-13 / D3-14 / D3-15 的评审确认；**W3-H** 的实现；真机验收。
+- **下一步**：① W3-H（归属固化：只上收通用入场凭据合同）→ ② RUN-03.4 真机验收（含 A3-19 驾驶闭环与 A3-21）→ ③ baseline 锁定回填。
 - **发布定位**：RUN-03 **不阻塞首次 Alpha 发布**。产品发布主线仍是 RUN-02 → W00 → W06 / COMM-02 → Alpha；RUN-03 属平台演进主线，可在独立分支并行推进。
 
 ---
 
-## 15. v1.2–v1.4 实施记录（2026-12-11 用户指令开工；2026-12-12 支撑面 SDK 面与能力绑定收口）
+## 15. v1.2–v1.5 实施记录（2026-12-11 用户指令开工；2026-12-12 支撑面 SDK 面、能力绑定收口与正式入口）
 
 > 分支 `feat/run03-driving`（基点 `4f1d422a` = `7291eb1b` + RUN-02 SPEC 文档提交；代码与 SPEC v1.1 核验基线完全一致）。worktree 在 `.worktrees/run03`。**以下为静态与脚本验证结果，真机验收（GATE-3、RUN-03.4）未做。**
 
@@ -732,6 +744,8 @@ export type SupportSampleV1 =
 | 6 | `1efab5bb` + `6a625372` | **W3-C（宿主支撑面注入）**：code-game 捕获按 manifest 声明携带路面（**同一次 acquire**，C3-11 / R3-15）；`runSupport.ts` 走 SDK 的 `compileSupportSurface`（编译单源 C3-03），失败即显式 `unavailable`（C3-07 / I3-05）；会话注入 provider；快照能力集按声明追加 `navigation.surface`；新增 `verify-city-driving-support` 守卫并登记（计数锁 119→120、game 组 33→34、CI 步骤） | 支撑面守卫过；app typecheck 0 错；SDK 套件与主树基线同组失败；driving 15/15 |
 | 7 | `bf310300` | **W3-B 独立审查修复**（2 major + 6 minor/nit）：region 查询的大半径误答（预算前置检查 + 扫描工作量预算 + 半径不静默截断）；上一支撑面 ID 不再回落到别的层（解析出的层即候选层，外来 ID 不断言连续性）；`heightDeltaMeters` 无参考高度时为 `null`；缺 mode 记 `invalid-input`；带查询边界校验；无头测试默认 manifest 不再授予 `navigation.query`；**Preview 与正式 Run 同一条能力推导**（否则声明 `navigation.surface` 的包在 Preview 启动前被拒） | SDK typecheck 0 错；SDK 套件 139 项 / 131 过 / 8 失败（同一组基线失败）；W3-B 单测 16 项全过（新增 6 项钉住被修行为）；driving 15/15；app typecheck 0 错；支撑面守卫过 |
 | 8 | `b3abe0f7` | **W3-C 收口（能力声明绑定编译结果，§5.2 v1.4）**：新增 `runPreparation.ts`（活动准入 → 场景租约 → 碰撞面编译 → 支撑面编译，**同一次捕获**）；`supportSurfaceCapabilities` 改吃**编译报告**（编译成功才声明；失败**不声明** + 启动前可读原因，A3-16）；正式 Run / V2 Preview 改为「备场景 → 编译 → 建能力集与授权 → 过门禁 → 会话接管」；会话接管已备好的场景（不二次 acquire）+ 幂等重入（`activeRun` + 不含编译结果的身份指纹）；准备时限与渲染 / prepare **共享同一份预算**；Rust `SUPPORTED_RUN_PERMISSIONS` 7→8 项（放行 `navigation.query`，先实现后放开）+ 确认框补人话说明（`terrain.sample` 改通用表述）；新测试 `code-game-capability-binding.test.ts`（6 项，登记进 CI）+ 支撑面守卫加能力声明断言 | app typecheck 0 错；新测试 6/6；app 既有 code-game 测试 52/52；SDK 套件 139 项 / 131 过 / 8 失败（**与主树基线同一组**：19,20,22,23,109,117,118,119）；driving 15/15；支撑面 / verification / driving-entry / vtol / scene-lease / game-world / preparation / shared-ux / camera 九个守卫全过 |
+| 9 | `4efd51d2` | **W3-F1（宿主 Run Clock）**：`CodeGameRunOptionsV2.runClock` 注入 `CodeGameHostV2`；宿主运行钟以调用时刻为锚推进真实墙间隔（保持 D-4：暂停 / 挂起期间继续走），`activeRunMs()` 不再回落 SDK 墙钟推导 | app typecheck 0 错；既有 code-game 测试全过（并行会话交付，本人复核） |
+| 10 | W3-G（本次） | **Driving 正式入口**：`games/miami-driving/src/run.ts` 新增 `drivingRun`（地面车）/ `drivingVtolRun`（推进器车，D3-16）；宿主侧新增**受信任内核支撑面** `KernelSupportPortV1`（布局单位的同一份已编译区域集 + 全部面种表面索引，读取重查 `navigation.query`）并**修复 V2 宿主未转发 `kernelCollision` 的缺口**（W3-A 的内核面此前从未到达 V2 游戏）；支撑面 provider 带租约 `isCurrent`；manifest 对齐（`navigation.surface` 能力、8 项权限、移除 `audio.play.assets`、`maxEntities` 1、声明车模）；占位车模 `assets/car.glb`（生成脚本照 Flight 先例）；sealed 产物与内置游戏注册表重生成（6 包全重建） | 驾驶包 21/21（新增正式入口 6 项：入口声明 / 抵达目标闭环 / 缺支撑面 fail-closed / 缺实体集 fail-closed / 推进器离地 / 输入映射）；SDK typecheck 0 错；SDK 套件 139 项 / 131 过 / 8 失败（**与主树基线同一组**：19,20,22,23,109,117,118,119）；app typecheck 0 错；app code-game + runner + 注册表测试 145 项全过；driving-entry / driving-support / driving-vtol / verification / scene-lease / game-world / preparation / shared-ux / camera 九个守卫全过 |
 
 **环境备注（非本分支缺陷）**：`verify-city-collision` / `verify-city-road-obstructions` / `verify-city-road-terrain` 在本机（含主树、含未改动基线）因 `parkedVehicles` 加载崩溃——Windows 本机环境既有问题，CI（Linux）为准；`verify-city-game-session` / `verify-city-game-controller` / `verify-city-driving-surface` 在本机因 esbuild 的 `/C:/...` 路径解析失败（**主树基线逐条同错**，非本分支引入）；SDK 套件的 8 个失败与 `build-artifact` 文件内的 3 个失败同样在主树复现。**GATE-2…GATE-4 未清即开工系用户指令**；`7291eb1b`/`4f1d422a` 仍待经 PR #82 进入 `dev` 后锁定 baseline（GATE-4）。
 
