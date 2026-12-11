@@ -9,7 +9,7 @@ import { GameSdkError } from "../protocol/errors";
 import type { GamePermissionV2 } from "../protocol/permissions";
 import { validateCodeGameManifestV2, type CodeGameManifestV2 } from "../protocol/manifestV2";
 import { CodeGameHostV1, createCodeGameHostV1 } from "./codeGameHost";
-import type { CameraPortV1, CodeGameHostOptionsV1, GameTelemetryV1, PhysicsProviderV1, RunClockV1 } from "./types";
+import type { CameraPortV1, CodeGameHostOptionsV1, GameTelemetryV1, PhysicsProviderV1, RunClockV1, SupportProviderV1 } from "./types";
 import type { SemanticActionMapV1 } from "../api/actions";
 
 export type CodeGameHostStatusV2 =
@@ -38,6 +38,10 @@ export type CodeGameHostOptionsV2 = Readonly<{
   /** Host-owned camera port behind the public `camera` surface. Omit it and
    * `context.camera` is absent; the game must feature-detect it. */
   camera?: CameraPortV1;
+  /** Frozen support surface behind the public `support` face (RUN-03
+   * W3-B). Omit it and `context.support` is absent; the game must
+   * feature-detect it and fail closed. */
+  support?: SupportProviderV1;
   /** Host-owned semantic action map (RUN-02 W-F). Defaults to
    * `DEFAULT_SEMANTIC_ACTION_MAP_V1`. */
   actionMap?: SemanticActionMapV1;
@@ -80,9 +84,11 @@ export class CodeGameHostV2 {
       hudByteLimit: options.hudByteLimit,
       physics: options.physics,
       camera: options.camera,
+      support: options.support,
       actionMap: options.actionMap,
       runClock: options.runClock,
-      authorizePermission: (permission, surface) => this.checkPermission(permission, surface),
+      authorizePermission: (permission, surface, navigationMode) =>
+        this.checkPermission(permission, surface, navigationMode),
     });
   }
 
@@ -172,7 +178,11 @@ export class CodeGameHostV2 {
     this.inner.setInput(next);
   }
 
-  private checkPermission(permission: GamePermissionV2, surface = "capability"): void {
+  private checkPermission(
+    permission: GamePermissionV2,
+    surface = "capability",
+    navigationMode?: "surface" | "volume",
+  ): void {
     if (this.controller.signal.aborted) throw new GameSdkError("game_run_cancelled", "The V2 run is cancelled.", "runtime");
     if (!this.manifest.permissions.includes(permission)) {
       throw new GameSdkError("game_permission_denied", `V2 ${surface} access denied: permission-not-requested.`, "runtime");
@@ -180,6 +190,7 @@ export class CodeGameHostV2 {
     const decision = evaluateGameInvocation(permission, {
       runId: this.runId,
       ...(this.options.playerScope ? { playerScope: this.options.playerScope } : {}),
+      ...(navigationMode ? { navigationMode } : {}),
     }, this.options.access, this.options.grant);
     if (!decision.ok) throw new GameSdkError("game_permission_denied", `V2 ${surface} access denied: ${decision.reason}.`, "runtime");
   }
@@ -398,7 +409,7 @@ function v1Manifest(manifest: CodeGameManifestV2) {
   if (manifest.world.requiredCapabilities.includes("roads.graph")) worldPermissions.add("roads.read");
   if (manifest.world.requiredCapabilities.includes("terrain.heightfield")) worldPermissions.add("terrain.sample");
   for (const permission of manifest.permissions) {
-    if (["world.read", "roads.read", "terrain.sample", "entities.write.owned", "input.read", "ui.hud", "audio.play.assets", "camera.control"].includes(permission)) {
+    if (["world.read", "roads.read", "terrain.sample", "entities.write.owned", "input.read", "ui.hud", "audio.play.assets", "camera.control", "navigation.query"].includes(permission)) {
       worldPermissions.add(permission);
     }
   }

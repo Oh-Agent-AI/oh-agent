@@ -1,6 +1,7 @@
 export { defineGame, isGameDefinitionV1 } from "./defineGame";
 export { defineGameV2 } from "./v2";
 export type * from "./v2";
+export type * from "./support";
 export type { GameDefinitionV1, GameSetupResultV1 } from "./defineGame";
 export { DEFAULT_SEMANTIC_ACTION_MAP_V1, DEFAULT_SEMANTIC_ACTION_NAMES_V1 } from "./actions";
 export type {

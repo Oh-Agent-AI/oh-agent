@@ -16,6 +16,7 @@ import type {
   WorldQueryV1,
 } from "@oh-agent/city-sdk/contracts";
 import type { CameraAPIV1, GameContextV1, GameOutcomeV1, KernelCollisionPortV1, PhysicsAPIV1, UnsubscribeV1 } from "./types";
+import type { SupportSurfaceV1 } from "./support";
 
 export type GameLaunchContextV1 = Readonly<{
   launchId: string;
@@ -155,6 +156,10 @@ export interface GameContextV2 extends Omit<GameContextV1, "world" | "onDispose"
    * Absent when the host injected no camera port: a game must
    * feature-detect it, never assume the camera is missing. */
   readonly camera?: CameraAPIV1;
+  /** Support surface over the host's frozen world, in metres. Absent when the
+   * host injected no support provider: a game must feature-detect it and fail
+   * closed, never assume an obstacle-free world (RUN-03 W3-B). */
+  readonly support?: SupportSurfaceV1;
   readonly cityTime?: CityTimeReadAPIV1;
   readonly story?: StoryEventAPIV1;
   readonly actors?: AgentActorAPIV1;

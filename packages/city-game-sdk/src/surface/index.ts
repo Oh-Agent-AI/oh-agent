@@ -11,6 +11,7 @@ export * from "./DrivingCollision";
 export * from "./DrivingCollisionSolver";
 export * from "./metersAdapter";
 export * from "./staticSolidContracts";
+export * from "./supportSurface";
 export * from "./SurfaceIndex";
 export * from "./surfaceRegions";
 export * from "./surfaceTypes";

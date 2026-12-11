@@ -346,6 +346,25 @@ export type SupportSampleV1 =
 
 **v1.1 合同完整性待补（不改变裁定，交合同评审）**：① `FootprintQueryV1` / `SupportRegionV1` / `SupportSegmentV1` 在本节没有给出定义，能否支撑 `boundaryHit`（凸包内的边界段）无从判断；② `continuous` 在未传 `previousSupportId` 时的取值未定义；③ `reason` 是自由字符串，是否需要稳定原因码未定；④ 今天的 code-game 场景捕获**不带路面**（F3-30），规则 7 的“同一次捕获”需要先把路面纳入该次捕获（G3-12）；⑤ 三个查询里没有“某点下方、给定高度带内、全部层的可行驶支撑”，而飞车的落地搜索要的正是这个（F3-40）；飞车的落地又是靠连续垂直位移完成的跨层，不走 portal，规则 3 没有覆盖。D3-16 裁定不纳入时，本节只需不与其相碍；裁定纳入时这两处都要改。
 
+**v1.3 合同补全（W3-B 实施，2026-12-12）**：v1.1 列出的 5 处合同缺口在本轮**逐条裁定**，合同形状以 `packages/city-game-sdk/src/api/support.ts` 为准（SPEC 与代码不一致时以代码为准并回填本节）：
+
+| # | v1.1 缺口 | v1.3 裁定 |
+|---|---|---|
+| ① | `FootprintQueryV1` / `SupportRegionV1` / `SupportSegmentV1` 未定义 | **已定义**。`FootprintQueryV1` = 中心 + 朝向（弧度）+ 半长半宽（米）+ 通行模式 + 可选参考高度 / 上一支撑面 / 层；`SupportSegmentV1` = 区域 / 层 + 两端点（米，`y` 取**可行驶侧**在该端的高度）+ 边界标签（curb / closed / step）+ 稳定原因码。`boundaryHit` 因此可判：公共面只给**数据**，支撑与越界的判定规则仍在驾驶内核（C3-06 / I3-17） |
+| ② | 未传 `previousSupportId` 时 `continuous` 未定义 | **无上一支撑面即 `continuous = false`**：连续性无法断言就不断言。支撑面 ID 形如 `<regionId>#<layerId>`，可解析回层；`continuous = 同层 且 高差在接缝容差内` |
+| ③ | `reason` 是自由字符串 | 改为**稳定原因码** `SupportReasonV1`：`unsupported-mode` / `no-surface` / `not-drivable` / `unresolved-patch` / `ambiguous-region` / `ambiguous-layer` / `height-conflict` / `height-discontinuity` / `budget` / `invalid-input` / `revision-mismatch`。列表型查询另用 `SupportListResultV1<T>`（`ok` + `items` / `unsupported` / `unresolved`）——**空列表不再等于「面不可用」**（规则 6 / I3-05） |
+| ④ | code-game 场景捕获不带路面（F3-30） | **仍属 W3-C**：SDK 侧已能消费 `CompiledCitySurface`，但把路面纳入同一次捕获是宿主侧的改动面（G3-12 / R3-15）。本轮**不动捕获链路** |
+| ⑤ | 缺「某点下方给定高度带内全部层的可行驶支撑」 | **已补** `SupportSurfaceV1.supports(SurfaceBandQueryV1)`：返回该点**所有层**上落在高度带内的可行驶支撑（D3-16 已裁定纳入本轮，这是飞车落地搜索要的形状，F3-40）。带查询是搜索不是位姿，`continuous` 恒为 `false` |
+
+**v1.3 形状增补（收敛而非放宽）**：
+
+- `TraversalMode` 在 SDK 侧落地为 **`TraversalModeV1`**（与 SDK 其余公共类型同款版本后缀）；
+- `SupportSurfaceV1` 带 `revision`（编译产物的版本身份——§5.2 的 `surfaceRevision` 绑定需要游戏侧读得到它）；
+- **多层候选层判定顺序**（实现口径）：① 给了 `layerId` → 只查该层；② 给了可解析的 `previousSupportId` → 候选层 = 上一支撑面所在层，**不回落**到别的层；③ 否则候选层 = 全部层，再用 `referenceHeightMeters` 在接缝容差内筛选（0 个 → `height-discontinuity`，多个 → `ambiguous-layer`，1 个 → 采用）。**禁止就近选层**（C3-05）。
+- `referenceHeightMeters` 缺省 = 本面**上次**为该支撑面报告的高度（通常即上一帧高度）；缺省参考高度 + 无上一支撑面时不做高差判定。
+- 接缝容差 = 区域编译器的 `aliasTolerance`（0.1 布局单位 = 0.2 m），换算只走 `@oh-agent/city-sdk/scale` 单源（C3-01 / C3-12）。
+- 通行模式只实现 `vehicle`；其余模式**显式** `unsupported`（`unsupported-mode`），不按 vehicle 放行（C3-02）。
+
 ### 5.2 能力声明与编译结果绑定
 
 **能力不得因为“代码支持”而自动声明**。正确链路：
@@ -515,6 +534,8 @@ export type SupportSampleV1 =
 | `games/miami-driving/assets/car.glb`（新） | 车模资产：`spawn()` 只接受 `model/glb`，相机 `follow()` 需要实体。按 Flight 先例（`plane.glb` 1.4 KB）走 manifest 资产；图元 prefab 属新增公共能力，不在本轮范围 | W3-G | ✅ |
 | `games/miami-driving/package.json` | 补 `@oh-agent/city-sdk` 依赖（F3-27） | W3-H | ✅ |
 | 宿主 storage 端口 / 音频端口 / 成绩档案 | — | W3-F2 / W3-F3 | ❌ 本轮不做 |
+
+**v1.3 实施状态（W3-B）**：W3-B 的四行已落地——公共合同落在**新建的** `packages/city-game-sdk/src/api/support.ts`（不在 `api/types.ts` 里塞），米制薄适配落在**新建的** `packages/city-game-sdk/src/surface/supportSurface.ts`（文件名与 v0.0 草案里的 `metersSupportAdapter.ts` 不同，职责相同：薄层、不重建几何、不硬编码比例），宿主注入端口 `SupportProviderV1` 落在 `host/types.ts`，两个宿主的接线按上表落在 `codeGameHost.ts` / `codeGameHostV2.ts`。
 | `games/miami-driving/src/driving/vtolDriving.ts` / `VtolDrivingEnvironment.ts` | 没有独立工作包；W3-A / W3-D 与 D3-13 的改动会波及它——它直接调用碰撞求解与 `footprintSupport`，是第二个调用方（G3-19、G3-21）。是否进入正式入口待 D3-16 | W3-G | ⏸ 待 D3-16 |
 | `VehicleProfileV1` → 正式入口、VTOL preset | — | RUN-02 W-H | ❌ 延后（v1.1：这里的 VTOL preset 是 Flight 的载具预设，不是驾驶包的飞车，见 F3-42） |
 
@@ -681,8 +702,8 @@ export type SupportSampleV1 =
 - 已完成：对 `feat/run02-closeout@7291eb1b` 与 `dev@1420bf6c` 的**静态**事实核验（§2.1，42 条带位置的事实 + provenance 标注；v1.0 在 `452be88e` / `78a90cbf` 上核验的 29 条已逐条复核）、缺口推导（§2.2，21 条）、目标架构与分层（§3）、复用裁决（§4）、合同（§5）、工作包与路线（§6）、不变量（§7）、实现清单（§8）、验收（§9）、决策裁定（§11）、风险（§13）。
 - 已裁定：D3-01…D3-10（2026-12-11 架构评审）。其中 D3-03 与 D3-04 的前提被 v1.1 的代码复核动摇，分别转入 D3-12、D3-15 复议。
 - v1.1 补记（飞车）：F3-38…F3-42 / G3-18…G3-21 记录驾驶包飞车的现状——物理在包内、入口是 City 会话入参、空中段依赖整世界、专项检查未登记；范围已由 D3-16 裁定**纳入本轮**。
-- **v1.2 已实施**（用户指令开工，`feat/run03-driving`）：飞车守卫登记（`80a0153e`）、W3-D（`09617355`）、W3-A（`f8278d93`）、W3-E（`6713ef12`）；证据与偏离记录见 §15。
-- **未完成**：门禁 GATE-2…GATE-4（GATE-3 真机验收、`7291eb1b`/`4f1d422a` 经 PR #82 进 dev）；D3-11 / D3-13 / D3-14 / D3-15 的评审确认；W3-B…W3-H 的实现；真机验收。
+- **v1.2 已实施**（用户指令开工，`feat/run03-driving`）：飞车守卫登记（`80a0153e`）、W3-D（`09617355`）、W3-A（`f8278d93`）、W3-E（`6713ef12`）；证据与偏离记录见 §15。**v1.3 已实施**：W3-B（支撑面 SDK 面，§15 记录 5）。
+- **未完成**：门禁 GATE-2…GATE-4（GATE-3 真机验收、`7291eb1b`/`4f1d422a` 经 PR #82 进 dev）；D3-11 / D3-13 / D3-14 / D3-15 的评审确认；**W3-C…W3-H** 的实现；真机验收。
 - **下一步**：① W3-B / W3-C（支撑面合同与宿主注入，D3-11 起草口径）→ ② W3-F1 / W3-G（时钟、入口、飞车与 `thruster` 映射）→ ③ W3-H → ④ RUN-03.4 真机验收（含 A3-21）→ ⑤ baseline 锁定回填。
 - **发布定位**：RUN-03 **不阻塞首次 Alpha 发布**。产品发布主线仍是 RUN-02 → W00 → W06 / COMM-02 → Alpha；RUN-03 属平台演进主线，可在独立分支并行推进。
 

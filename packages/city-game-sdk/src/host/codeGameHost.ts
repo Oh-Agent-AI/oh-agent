@@ -39,6 +39,7 @@ import { SemanticActionTrackerV1 } from "./inputActions";
 import { cloneJson, isPlainRecord, readBounds } from "./json";
 import { SeededRandomV1, normalizeSeed } from "./random";
 import { createMetersPhysicsApi, createUnavailablePhysicsApi } from "../surface/metersAdapter";
+import { createSupportSurfaceApi, createUnavailableSupportSurfaceApi } from "../surface/supportSurface";
 import type { Solid } from "../surface/collisionIndex";
 import type {
   CameraPortV1,
@@ -49,9 +50,11 @@ import type {
   PhysicsProviderV1,
   RenderPortV1,
   RunClockV1,
+  SupportProviderV1,
   WorldSourceV1,
 } from "./types";
 import type { KernelCollisionPortV1 } from "../api/types";
+import type { SupportSurfaceV1 } from "../api/support";
 
 type EventHandlerV1 = (payload: unknown) => void;
 
@@ -73,6 +76,7 @@ const MAX_AUDIO_KEYS = 16;
 export type CodeGameHostContextV1 = GameContextV1 & {
   readonly physics?: PhysicsAPIV1;
   readonly camera?: CameraAPIV1;
+  readonly support?: SupportSurfaceV1;
 };
 
 /**
@@ -108,6 +112,7 @@ export class CodeGameHostV1 {
   private readonly rng: SeededRandomV1;
   private readonly physicsApi: PhysicsAPIV1 | undefined;
   private readonly kernelCollisionApi: KernelCollisionPortV1 | undefined;
+  private readonly supportApi: SupportSurfaceV1 | undefined;
   private readonly cameraPort: CameraPortV1 | null;
   private readonly cameraApi: CameraAPIV1 | undefined;
   private readonly runClock: RunClockV1 | null;
@@ -167,6 +172,7 @@ export class CodeGameHostV1 {
     this.rng = new SeededRandomV1(this.seed);
     this.physicsApi = options.physics ? this.createPhysicsApi(options.physics) : undefined;
     this.kernelCollisionApi = options.kernelCollision ? this.createKernelCollisionApi(options.kernelCollision) : undefined;
+    this.supportApi = options.support ? this.createSupportApi(options.support) : undefined;
     this.cameraPort = options.camera ?? null;
     this.cameraApi = this.cameraPort ? this.createCameraApi(this.cameraPort) : undefined;
     this.runClock = options.runClock ?? null;
@@ -200,6 +206,14 @@ export class CodeGameHostV1 {
    * the same thing as a camera that does nothing. */
   get camera(): CameraAPIV1 | undefined {
     return this.cameraApi;
+  }
+
+  /** Metre-space support surface over the host's frozen support regions, or
+   * undefined when the host injected no support provider. The game must
+   * feature-detect it: an absent support surface is not the same thing as a
+   * world without support. */
+  get support(): SupportSurfaceV1 | undefined {
+    return this.supportApi;
   }
 
   get entityCount(): number {
@@ -418,6 +432,40 @@ export class CodeGameHostV1 {
   }
 
   /**
+   * Builds the public metre-space support surface over the host's frozen
+   * support region set (RUN-03 W3-B, SPEC §5.6). The unit conversion lives in
+   * the surface adapter; this method only adds the permission gate, so every
+   * query re-checks `navigation.query` exactly like the other delegated
+   * capabilities. The gate runs in the `surface` navigation mode: the
+   * support surface is the surface-navigator of the navigation capability.
+   */
+  private createSupportApi(provider: SupportProviderV1): SupportSurfaceV1 {
+    const source =
+      provider.status === "ready"
+        ? createSupportSurfaceApi(provider.compiled)
+        : createUnavailableSupportSurfaceApi(provider.revision, provider.reason);
+    return Object.freeze({
+      revision: source.revision,
+      resolve: (query: Parameters<SupportSurfaceV1["resolve"]>[0]) => {
+        this.require("navigation.query", "navigation", "surface");
+        return source.resolve(query);
+      },
+      regions: (query: Parameters<SupportSurfaceV1["regions"]>[0]) => {
+        this.require("navigation.query", "navigation", "surface");
+        return source.regions(query);
+      },
+      footprint: (query: Parameters<SupportSurfaceV1["footprint"]>[0]) => {
+        this.require("navigation.query", "navigation", "surface");
+        return source.footprint(query);
+      },
+      supports: (query: Parameters<SupportSurfaceV1["supports"]>[0]) => {
+        this.require("navigation.query", "navigation", "surface");
+        return source.supports(query);
+      },
+    });
+  }
+
+  /**
    * Builds the public camera surface over the host-owned camera port. The
    * host keeps the camera — the game only gets control rights — so every
    * call re-checks the `camera.control` permission exactly like the other
@@ -541,6 +589,7 @@ export class CodeGameHostV1 {
       ...(this.physicsApi ? { physics: this.physicsApi } : {}),
       ...(this.kernelCollisionApi ? { kernelCollision: this.kernelCollisionApi } : {}),
       ...(this.cameraApi ? { camera: this.cameraApi } : {}),
+      ...(this.supportApi ? { support: this.supportApi } : {}),
     });
   }
 
@@ -591,7 +640,11 @@ export class CodeGameHostV1 {
     };
   }
 
-  private require(permission: GamePermissionV1, surface = "capability"): void {
+  private require(
+    permission: GamePermissionV1,
+    surface = "capability",
+    navigationMode?: "surface" | "volume",
+  ): void {
     if (this.disposed) {
       throw new GameSdkError("game_runtime_fault", "The run is already disposed.");
     }
@@ -603,7 +656,7 @@ export class CodeGameHostV1 {
         "Declare the permission in game.manifest.json, rebuild, and re-run.",
       );
     }
-    this.authorizePermission?.(permission, surface);
+    this.authorizePermission?.(permission, surface, navigationMode);
   }
 
   private readCity(): CitySnapshotV1 {

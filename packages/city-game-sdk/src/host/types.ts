@@ -16,6 +16,7 @@ import type { GamePermissionV1 } from "../protocol/permissions";
 import type { EntityIdV1 } from "../protocol/ids";
 import type { CodeGameManifestV1 } from "../protocol/manifest";
 import type { CollisionIndex } from "../surface/collisionIndex";
+import type { SupportCompileReasonV1, SupportSurfaceCompileV1 } from "../surface/supportSurface";
 
 /**
  * The host side of the boundary. `WorldSourceV1` is implemented by the City
@@ -97,6 +98,33 @@ export type KernelCollisionProviderV1 =
     }>;
 
 /**
+ * Host-injected source for the public `support` surface (RUN-03 W3-B).
+ *
+ * The host owns the frozen world: it hands over the compiled support region
+ * set (the SDK's own region compiler over the frozen snapshot) or an explicit
+ * failure. The metre conversion lives in the SDK's surface adapter, so the
+ * host never re-implements geometry.
+ *
+ * `unavailable` is the fail-closed branch: the frozen world could not be
+ * compiled (budget overflow, invalid input, or a revision that does not
+ * belong to the frozen world). The SDK then answers every query with
+ * `unresolved` — never with an empty region list (SPEC §5.1 rule 6,
+ * I3-05).
+ */
+export type SupportProviderV1 =
+  | Readonly<{
+      readonly status: "ready";
+      readonly compiled: SupportSurfaceCompileV1;
+      /** Revision of the compiled support surface. */
+      readonly revision: string;
+    }>
+  | Readonly<{
+      readonly status: "unavailable";
+      readonly revision: string;
+      readonly reason: SupportCompileReasonV1;
+    }>;
+
+/**
  * Host-owned camera port (RUN-02 W-D, SPEC §5.2 / D-5).
  *
  * The City adapter owns the chase camera kernel; the SDK never links the
@@ -145,8 +173,16 @@ export type CodeGameHostOptionsV1 = Readonly<{
    * `context.kernelCollision` is then absent and the game must
    * feature-detect it. */
   kernelCollision?: KernelCollisionProviderV1;
+  /** Frozen support surface behind the public `support` face. Omit it and
+   * `context.support` is absent: the game must feature-detect it and fail
+   * closed (RUN-03 W3-B). */
+  support?: SupportProviderV1;
   /** Additional Host authorization for every invocation on a delegated capability. */
-  authorizePermission?: (permission: GamePermissionV1, surface?: string) => void;
+  authorizePermission?: (
+    permission: GamePermissionV1,
+    surface?: string,
+    navigationMode?: "surface" | "volume",
+  ) => void;
   /** Host-owned camera port behind the public `camera` surface. Omit it and
    * `context.camera` is absent: the game must feature-detect it, never read
    * the absence as "this game has no camera". */
