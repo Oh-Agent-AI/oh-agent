@@ -93,7 +93,9 @@ export async function startCodeGamePreviewV2(input: CodeGamePreviewStartV2): Pro
   });
   // RUN-03 W3-C 收口（§5.2 / C3-07）：Preview 与正式 Run 同一条推导——能力按
   // **编译结果**声明，编译在快照与授权发布之前。
-  const identity = launchIdentityV2({ manifest: input.manifest, seed: input.seed ?? 0, grant });
+  // 身份指纹的种子必须与会话实际用的那个一致（会话用 `input.seed ?? 快照种子`，
+  // 快照种子取自 layout.seed）——否则幂等重入永远对不上。
+  const identity = launchIdentityV2({ manifest: input.manifest, seed: input.seed ?? layout.seed, grant });
   const resumed = await CodeGameRunV2.activeRun(launchId, identity);
   if (resumed) {
     if (hostRun) await stopCityGameRun(hostRun.runId).catch(() => undefined);
