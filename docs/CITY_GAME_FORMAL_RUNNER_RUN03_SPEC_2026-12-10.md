@@ -726,7 +726,24 @@ export type SupportSampleV1 =
 | 3 | `f8278d93` | W3-A（路线 B）：`KernelCollisionPortV1` / `KernelCollisionProviderV1` 合同 + 宿主装配（同一次捕获同一索引，`world.read` 逐调用重查，`isCurrent` 暴露租约失效）；`citySolids` 单轨化（versioned 编译器 + 必填 revision）+ `mountableHeight` 透传（I3-03）；7 个守卫调用点带真实 revision | typecheck 0；driving 15/15；bridge-roll / expressway-piers / structure-surface / continuous-driving / audit-evidence / audit-planner / driving-mountable 全过；vtol + entry 过 |
 | 4 | `6713ef12` | W3-E（C3-12）：`src/units.ts` 唯一换算入口（`city-sdk/scale` 单源）+ `@oh-agent/city-sdk` 依赖与 lockfile（F3-27） | units 冒烟（比例 / 换算 / 往返）+ driving 15/15 |
 | 5 | `11ce4ef6` | **W3-B（支撑面 SDK 面）**：公共合同 `api/support.ts`（`SupportSurfaceV1` / `SurfaceQueryV1` / `SupportSampleV1` / `SupportRegionV1` / `SupportSegmentV1` / `FootprintQueryV1` / `SurfaceBandQueryV1` / `TraversalModeV1` / 稳定原因码）+ 米制薄适配 `surface/supportSurface.ts`（复用 `buildSurfaceIndex` + `buildSurfaceRegions`；有界 region 查询 / 足迹段采样 / 高度带查询 / 显式不可用）+ 宿主注入端口 `SupportProviderV1` + `navigation.query` 权限门（V1 宿主逐查询重查；V2 宿主按 `navigation.surface` 能力判定） | SDK typecheck 0 错；SDK 套件 133 项 / 125 过 / 8 失败（**与主树基线同一组**：19,20,22,23,109,117,118,119）；新增 10 项 W3-B 单测全过；driving 包 15/15；app typecheck 0 错；SDK 构建通过 |
+| 6 | `1efab5bb` + `6a625372` | **W3-C（宿主支撑面注入）**：code-game 捕获按 manifest 声明携带路面（**同一次 acquire**，C3-11 / R3-15）；`runSupport.ts` 走 SDK 的 `compileSupportSurface`（编译单源 C3-03），失败即显式 `unavailable`（C3-07 / I3-05）；会话注入 provider；快照能力集按声明追加 `navigation.surface`；新增 `verify-city-driving-support` 守卫并登记（计数锁 119→120、game 组 33→34、CI 步骤） | 支撑面守卫过；app typecheck 0 错；SDK 套件与主树基线同组失败；driving 15/15 |
+| 7 | `bf310300` | **W3-B 独立审查修复**（2 major + 6 minor/nit）：region 查询的大半径误答（预算前置检查 + 扫描工作量预算 + 半径不静默截断）；上一支撑面 ID 不再回落到别的层（解析出的层即候选层，外来 ID 不断言连续性）；`heightDeltaMeters` 无参考高度时为 `null`；缺 mode 记 `invalid-input`；带查询边界校验；无头测试默认 manifest 不再授予 `navigation.query`；**Preview 与正式 Run 同一条能力推导**（否则声明 `navigation.surface` 的包在 Preview 启动前被拒） | SDK typecheck 0 错；SDK 套件 139 项 / 131 过 / 8 失败（同一组基线失败）；W3-B 单测 16 项全过（新增 6 项钉住被修行为）；driving 15/15；app typecheck 0 错；支撑面守卫过 |
 
 **环境备注（非本分支缺陷）**：`verify-city-collision` / `verify-city-road-obstructions` / `verify-city-road-terrain` 在本机（含主树、含未改动基线）因 `parkedVehicles` 加载崩溃——Windows 本机环境既有问题，CI（Linux）为准；`verify-city-game-session` / `verify-city-game-controller` / `verify-city-driving-surface` 在本机因 esbuild 的 `/C:/...` 路径解析失败（**主树基线逐条同错**，非本分支引入）；SDK 套件的 8 个失败与 `build-artifact` 文件内的 3 个失败同样在主树复现。**GATE-2…GATE-4 未清即开工系用户指令**；`7291eb1b`/`4f1d422a` 仍待经 PR #82 进入 `dev` 后锁定 baseline（GATE-4）。
 
 **W3-B 本轮边界（明确未做，留给后续工作包）**：① **宿主侧正式 Run 的支撑面编译与注入**属 W3-C（`runSupport.ts`：同一次捕获 → 编译 → 校验 → 生成 `surfaceRevision` → 成功才声明能力）；本轮 SDK 已能消费 `CompiledCitySurface`，但**捕获链路不动**（F3-30 / G3-12 / R3-15）。② Rust `SUPPORTED_RUN_PERMISSIONS` **未加** `navigation.query`，driving manifest **未改**——权限先实现后放开（§5.6 / I3-09 / R3-08）。③ 驾驶内核的支撑 / 越界判定**未动**：`surfaceFootprint.ts` 仍吃整份 `SurfaceRegionsBuild`，公共面的接缝（D3-13）随 W3-C / W3-G 在宿主真正注入后落地；GR-04 基线与内核因此保持原样（C3-15 / I3-17）。④ `surfaceRevision` 与冻结世界身份的构成仍按 D3-11 起草口径（待评审确认）。
+
+**W3-B 独立审查记录（2026-12-12）**：W3-B 落地后做了一轮独立代码审查（范围＝W3-B 两个提交 ＋ W3-C 宿主接线），结论与处置：
+
+| 结论 | 处置 |
+|---|---|
+| major：region 查询在大半径下返回全城区域（边界网格的预算溢出被读成「该区域与圆盘相交」，且状态仍是 `ok`） | 已修（`bf310300`）：预算前置检查 + 扫描工作量预算 + 半径不静默截断 |
+| major：上一支撑面 ID 不可解析时回落到「任意层」（跨层吸附，C3-05） | 已修（`bf310300`）：ID 解析出的层即候选层；外来 ID 不断言连续性 |
+| minor：`heightDeltaMeters` 在无参考高度时编造 0 | 已修：改为 `null`（未知） |
+| minor：缺 mode 的查询被记成 `unsupported-mode` | 已修：记 `invalid-input` |
+| minor：带查询的边界不校验（非数字被静默忽略） | 已修：`invalid-input` |
+| minor：region 扫描上限名不副实（是全城计数而非扫描计数） | 已修：换成扫描工作量预算（区域数 × 网格格数） |
+| nit：无头测试默认 manifest 授予了真实 Runner 并不接受的 `navigation.query` | 已修：默认不再授予（测试夹具不得比生产更宽松） |
+| nit：`parseSupportId` 按最后一个 `#` 拆分 | 保留（现行 region id 不含 `#`，潜伏项） |
+| W3-C：Preview 与正式 Run 的能力推导不一致 → 声明 `navigation.surface` 的包在 Preview 启动前被 `capability-unavailable` 拒掉 | 已修（`bf310300`）：统一为 `supportSurfaceCapabilities` |
+| W3-C：能力声明绑 manifest 而非编译结果（§5.2 / C3-07） | **未闭合**（结构性时序约束：快照与 access 在场景租约之前冻结，编译在租约之后）→ §5.2 偏差登记 ＋ §12 缺口队列；**W3-G 之前必须闭合** |
