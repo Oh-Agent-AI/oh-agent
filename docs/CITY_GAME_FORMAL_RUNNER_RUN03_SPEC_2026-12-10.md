@@ -386,7 +386,7 @@ export type SupportSampleV1 =
 - **v1.1 复核**：这个三元组里没有一项是路面内容本身的摘要，而路面捕获自带 `revision` / `worldRevision`（F3-36）；构成方式待 D3-11。另，C3-11 的“同一次捕获”使身份不一致在构造上不会自然发生，A3-17 需要故障注入。
 - 快照能力集当前 7 项（F3-20），`navigation.surface` 只在编译成功时出现。
 
-**v1.3 偏差登记（能力声明与编译结果的绑定尚未闭合）**：§5.2 要求「编译失败 → **不声明** `navigation.surface`」。现行实现（`1efab5bb`）把能力声明绑在 **manifest 声明**上而不是绑在编译结果上——**结构性原因**：快照与授权 access 在场景租约**之前**冻结，而编译必须发生在租约**之后**（C3-11 同一次捕获），两者不在同一时刻。**数据层仍然 fail-closed**：编译失败 → provider 显式 `unavailable` → 面逐查询以 `unresolved` 应答（I3-05 / I3-06 成立），游戏拿不到错的支撑面；但**能力广告**尚未绑定编译结果。闭合路径见 §12 缺口队列，**W3-G 让 driving manifest 声明 `navigation.surface` 之前必须闭合**。
+**v1.4 闭合记录（能力声明已绑定编译结果）**：偏差已消除。根因是**结构性时序**：快照与授权 access 在场景租约**之前**冻结，而编译必须发生在租约**之后**（C3-11 同一次捕获），两者不在同一时刻。闭合办法＝**把编译提到快照 / 授权发布之前**（§12 两条路径取这一条）：新增宿主 `runPreparation.ts`（活动准入 → 场景租约 → 碰撞面编译 → 支撑面编译，**同一次捕获**），正式 Run 与 V2 Preview 路径改为「备场景 → 编译 → 按结果建能力集与授权 → 过启动门禁 → 会话接管已备好的场景」。`supportSurfaceCapabilities` 现在吃**编译报告**而不是 manifest：编译成功才进快照能力集，编译失败**不声明**并在启动前给出可读原因（A3-16）。同一次捕获未破：租约只取一次，会话接管不再二次 acquire（C3-11 / C-13）。
 
 ### 5.3 碰撞面复用与滑动求解
 
@@ -419,7 +419,7 @@ export type SupportSampleV1 =
 
 | 权限 | 用途 | 现状 | 本轮处置 |
 |---|---|---|---|
-| `navigation.query` | 读支撑面 | 词表已有（F3-19），Runner 支持集无 | **先实现后放开**：面落地 → Rust 支持集放行 → 确认框补人话说明 |
+| `navigation.query` | 读支撑面 | 词表已有（F3-19）；**v1.4：Runner 支持集已放行**（`city_run_window.rs` 8 项）+ 确认框补人话说明（"read which road surfaces in this City a vehicle may drive on"） | **已放开**（先实现后放开：W3-B / W3-C 面落地 → Rust 支持集放行 → 文案补齐，见 §8.2） |
 | `surface.read` | 备选名 | 词表已有，未接线 | **不接线、暂不废弃**（D3-05） |
 | `audio.play.assets` | 音效 | 词表有，Runner 支持集无；宿主无音频端口 | **本轮不做**：W3-F3 延后（P2）；**driving 正式 manifest 移除该权限**（D3-06） |
 | `storage.game` | 成绩档案 | 词表有，Runner 支持集无；**driving manifest 并未声明它**（F3-01） | **本轮不做**：W3-F2 独立任务（P1）；driving manifest **无需改动**（v1.0 写“manifest 移除该权限”有误） |
@@ -440,7 +440,7 @@ export type SupportSampleV1 =
 | **W3-B** | **支撑面 SDK 面**：`SupportSurfaceV1` 合同 + 米制薄适配 + 有界查询 + 足迹采样 + 显式不可用；权限门复用 `navigation.query` | W3-A | 合同只给米制 / 弧度 / 无量纲法线；`unresolved` 不被当 `supported`；不暴露全城拓扑 |
 | **W3-C** | **宿主支撑面注入**：正式 Run 路径编译支撑面（复用 SDK 编译器 + 引擎输入）；**让 code-game 的场景捕获携带路面**（今天只在 `vehicle === "car"` 时捕获，F3-30）；**能力声明绑定编译结果** + `surfaceRevision` 关联冻结世界身份（构成待 D3-11）；冻结时机晚于 Overlay 挂载 | W3-B | Runner 里的驾驶能开；编译失败**不声明能力**；世界身份不一致时显式拒绝 |
 
-**W3-C 的未闭合项（v1.3，2026-12-12）**：宿主接线已落地（`1efab5bb`），但验收目标里的「编译失败**不声明能力**」尚未成立——能力声明绑在 manifest 上（§5.2 偏差登记、§12 缺口队列）。收口需要把**编译提到快照与授权发布之前**（场景租约目前在会话里才获取，编译在租约之后），属启动时序改动（R3-15 的代价：路面捕获的时机、`capture.revision` 的取值、启动耗时）。**W3-G 之前必须闭合**。
+**W3-C 已闭合（v1.4，2026-12-12）**：宿主接线（`1efab5bb`）与能力绑定收口（§5.2 v1.4 闭合记录）都已落地——编译提到快照与授权发布之前，能力声明绑定编译结果，编译失败不声明且启动前给出可读原因（A3-16）。R3-15 的代价按草稿口径承担：路面捕获的时机前移到启动期（仍在**同一次 acquire** 内）、`capture.revision` 取值不变（路面捕获自带 revision）、准备阶段与渲染 / prepare **共享同一份时限预算**（`preparationTimeoutMs`）。**W3-G 的前置条件已清**。
 | **W3-D** | **滑动求解上收**：纯几何滑动求解入 SDK surface；**不扩大 Physics API**；包内不保留第二套。**v1.1：与 W3-A 是同一个问题（G3-11），D3-12 裁定前不开工** | W3-A | 同一碰撞序列在 SDK 与游戏包命中同一结果；GR-04 基线不破 |
 | **W3-E** | **单位边界**：driving 新增唯一边界换算文件；公开面调用前折算一次 | W3-B | 包内除该文件外零比例常量；米制查询与索引空间命中同一 id |
 | **W3-F1** | **Host Run Clock**（P0，本轮强制）：把宿主 `runClock` 端口接进 `CodeGameRunV2`（今天只传 `nowMs`，F3-18）；**是否保持 D-4 待 D3-14 写明（G3-16）** | W3-B | `activeRunMs()` 由宿主策略决定；暂停 / 挂起语义与 Flight 一致 |
@@ -527,9 +527,10 @@ export type SupportSampleV1 =
 | `packages/city-game-sdk/src/host/codeGameHostV2.ts` | 加 `support?: SupportProviderV1` 端口；权限门复用 `navigation.query` | W3-B | ✅ |
 | `packages/city-game-sdk/src/host/codeGameHost.ts` | 装配 `createSupportApi`（每次查询重查权限） | W3-B | ✅ |
 | `apps/agent-city/ui/src/game/codeGameHost/runSupport.ts`（新） | 正式 Run 的支撑面装配：同一次捕获 → 编译 → 校验 → 生成 `surfaceRevision` → 成功才声明能力 → 注入；失败即显式不可用（纪律照 `runPhysics.ts`） | W3-C | ✅ |
-| `apps/agent-city/ui/src/game/codeGameHost/codeGameSessionV2.ts` | 注入 `support` / `runClock`；code-game 捕获申请携带路面（`:238`） | W3-C / W3-F1 | ✅ |
+| `apps/agent-city/ui/src/game/codeGameHost/codeGameSessionV2.ts` | 注入 `support` / `runClock`；code-game 捕获申请携带路面（`:238`）；**接管已备好的场景**（不二次 acquire，v1.4） | W3-C / W3-F1 | ✅ |
 | `apps/agent-city/ui/src/engine/CityEngine.ts` / `gamePort.ts` | code-game 的场景捕获携带路面：`capture` 里路面的捕获条件不再只看 `vehicle === "car"`（`CityEngine.ts:382`）。带路面后 `capture.revision` 取 `drivingWorld.worldRevision`（`:402`，经 `gamePort.ts:237` 成为租约 revision；code-game 会话目前不读它） | W3-C | ✅ |
 | `apps/agent-city/ui/src/game/codeGameHost/citySnapshot.ts` | 快照能力集**按编译结果**补 `navigation.surface`（不是无条件加） | W3-C | ✅ |
+| `apps/agent-city/ui/src/game/codeGameHost/runPreparation.ts`（新） | 场景准备阶段：活动准入 → 场景租约 → 碰撞面编译 → 支撑面编译（**同一次捕获**）。能力声明绑定编译结果，因此编译必须早于快照 / 授权发布（§5.2 v1.4） | W3-C | ✅ |
 | `apps/agent-city/ui/src/game/driving/spawnPoints.ts` + `SpawnConfirmation.ts` | 只保留**算法**；签发的“入场授权凭据”改走公共契约 | W3-H | ✅ |
 | `games/miami-driving/src/driving/citySolids.ts` | 停用 legacy `buildCollisionIndex` 路径，改消费宿主注入的 versioned 实体集（通道待 D3-12） | W3-A | ✅ |
 | `games/miami-driving/src/driving/DrivingCollisionSolver.ts` | 滑动求解改为消费 SDK surface 实现，保留薄封装（入参形态待 D3-12） | W3-D | ✅ |
@@ -666,7 +667,7 @@ export type SupportSampleV1 =
 | **Storage / 成绩档案** | 宿主 storage 端口 + 作用域语义 + `storage.game` 放行 | W3-F2（P1），独立任务 |
 | **Audio** | 宿主音频端口 + `audio.play.assets` 放行 | W3-F3（P2），延后 |
 | 道路开放图与审计的宿主面 | 生产最终护栏 / 关闭边界、最终重放证据生产者、密封发布 | City 产品面（RUN-02 引用的 S3 未闭合项） |
-| **支撑面能力声明与编译结果的绑定** | §5.2 / C3-07 要求「编译失败 → 不声明 `navigation.surface`」；现行实现绑在 manifest 声明上（快照与 access 在场景租约之前冻结，编译在租约之后——结构性的时序约束）。数据层 fail-closed 已成立，能力广告未绑定编译结果 | W3-C 收口：把编译提到快照 / 授权之前，或把能力改成活视图。**W3-G 之前必须闭合** |
+| ~~支撑面能力声明与编译结果的绑定~~ | **已闭合（v1.4）**：编译提到快照 / 授权发布之前（新增 `runPreparation.ts`），`supportSurfaceCapabilities` 改吃编译报告；编译失败 → 不声明能力 + 启动前可读原因（A3-16） | 已闭合，W3-G 前置条件已清 |
 | 其余通行模式 | `pedestrian` / `ground-unit` / `landing` | 词表已留位，按真实消费者再实现 |
 | Mecha / Cinema 接入同一 Runner 通路 | Mecha 是正式游戏候选；**Cinema 继续按 City 通用创作能力演进** | 后续 |
 | 塔防 / 战棋的空间查询 | 复用 `world.volumes` + `physics` + 本轮 `support` | 后续 |
@@ -710,14 +711,14 @@ export type SupportSampleV1 =
 - 已完成：对 `feat/run02-closeout@7291eb1b` 与 `dev@1420bf6c` 的**静态**事实核验（§2.1，42 条带位置的事实 + provenance 标注；v1.0 在 `452be88e` / `78a90cbf` 上核验的 29 条已逐条复核）、缺口推导（§2.2，21 条）、目标架构与分层（§3）、复用裁决（§4）、合同（§5）、工作包与路线（§6）、不变量（§7）、实现清单（§8）、验收（§9）、决策裁定（§11）、风险（§13）。
 - 已裁定：D3-01…D3-10（2026-12-11 架构评审）。其中 D3-03 与 D3-04 的前提被 v1.1 的代码复核动摇，分别转入 D3-12、D3-15 复议。
 - v1.1 补记（飞车）：F3-38…F3-42 / G3-18…G3-21 记录驾驶包飞车的现状——物理在包内、入口是 City 会话入参、空中段依赖整世界、专项检查未登记；范围已由 D3-16 裁定**纳入本轮**。
-- **v1.2 已实施**（用户指令开工，`feat/run03-driving`）：飞车守卫登记（`80a0153e`）、W3-D（`09617355`）、W3-A（`f8278d93`）、W3-E（`6713ef12`）；证据与偏离记录见 §15。**v1.3 已实施**：W3-B（支撑面 SDK 面，§15 记录 5）。
-- **未完成**：门禁 GATE-2…GATE-4（GATE-3 真机验收、`7291eb1b`/`4f1d422a` 经 PR #82 进 dev）；D3-11 / D3-13 / D3-14 / D3-15 的评审确认；**W3-C…W3-H** 的实现；真机验收。
-- **下一步**：① W3-B / W3-C（支撑面合同与宿主注入，D3-11 起草口径）→ ② W3-F1 / W3-G（时钟、入口、飞车与 `thruster` 映射）→ ③ W3-H → ④ RUN-03.4 真机验收（含 A3-21）→ ⑤ baseline 锁定回填。
+- **v1.2 已实施**（用户指令开工，`feat/run03-driving`）：飞车守卫登记（`80a0153e`）、W3-D（`09617355`）、W3-A（`f8278d93`）、W3-E（`6713ef12`）；证据与偏离记录见 §15。**v1.3 已实施**：W3-B（支撑面 SDK 面，§15 记录 5）。**v1.4 已实施**：W3-C 宿主接线（§15 记录 6）与**能力声明绑定编译结果的收口**（§15 记录 8）——§5.2 的偏差登记已闭合。
+- **未完成**：门禁 GATE-2…GATE-4（GATE-3 真机验收、`7291eb1b`/`4f1d422a` 经 PR #82 进 dev）；D3-11 / D3-13 / D3-14 / D3-15 的评审确认；**W3-F1 / W3-G / W3-H** 的实现；真机验收。
+- **下一步**：① W3-F1（宿主 Run Clock）/ W3-G（正式入口 + 飞车与 `thruster` 映射，D3-11 起草口径）→ ② W3-H → ③ RUN-03.4 真机验收（含 A3-21）→ ④ baseline 锁定回填。
 - **发布定位**：RUN-03 **不阻塞首次 Alpha 发布**。产品发布主线仍是 RUN-02 → W00 → W06 / COMM-02 → Alpha；RUN-03 属平台演进主线，可在独立分支并行推进。
 
 ---
 
-## 15. v1.2 实施记录（2026-12-11，用户指令开工）
+## 15. v1.2–v1.4 实施记录（2026-12-11 用户指令开工；2026-12-12 支撑面 SDK 面与能力绑定收口）
 
 > 分支 `feat/run03-driving`（基点 `4f1d422a` = `7291eb1b` + RUN-02 SPEC 文档提交；代码与 SPEC v1.1 核验基线完全一致）。worktree 在 `.worktrees/run03`。**以下为静态与脚本验证结果，真机验收（GATE-3、RUN-03.4）未做。**
 
@@ -730,6 +731,7 @@ export type SupportSampleV1 =
 | 5 | `11ce4ef6` | **W3-B（支撑面 SDK 面）**：公共合同 `api/support.ts`（`SupportSurfaceV1` / `SurfaceQueryV1` / `SupportSampleV1` / `SupportRegionV1` / `SupportSegmentV1` / `FootprintQueryV1` / `SurfaceBandQueryV1` / `TraversalModeV1` / 稳定原因码）+ 米制薄适配 `surface/supportSurface.ts`（复用 `buildSurfaceIndex` + `buildSurfaceRegions`；有界 region 查询 / 足迹段采样 / 高度带查询 / 显式不可用）+ 宿主注入端口 `SupportProviderV1` + `navigation.query` 权限门（V1 宿主逐查询重查；V2 宿主按 `navigation.surface` 能力判定） | SDK typecheck 0 错；SDK 套件 133 项 / 125 过 / 8 失败（**与主树基线同一组**：19,20,22,23,109,117,118,119）；新增 10 项 W3-B 单测全过；driving 包 15/15；app typecheck 0 错；SDK 构建通过 |
 | 6 | `1efab5bb` + `6a625372` | **W3-C（宿主支撑面注入）**：code-game 捕获按 manifest 声明携带路面（**同一次 acquire**，C3-11 / R3-15）；`runSupport.ts` 走 SDK 的 `compileSupportSurface`（编译单源 C3-03），失败即显式 `unavailable`（C3-07 / I3-05）；会话注入 provider；快照能力集按声明追加 `navigation.surface`；新增 `verify-city-driving-support` 守卫并登记（计数锁 119→120、game 组 33→34、CI 步骤） | 支撑面守卫过；app typecheck 0 错；SDK 套件与主树基线同组失败；driving 15/15 |
 | 7 | `bf310300` | **W3-B 独立审查修复**（2 major + 6 minor/nit）：region 查询的大半径误答（预算前置检查 + 扫描工作量预算 + 半径不静默截断）；上一支撑面 ID 不再回落到别的层（解析出的层即候选层，外来 ID 不断言连续性）；`heightDeltaMeters` 无参考高度时为 `null`；缺 mode 记 `invalid-input`；带查询边界校验；无头测试默认 manifest 不再授予 `navigation.query`；**Preview 与正式 Run 同一条能力推导**（否则声明 `navigation.surface` 的包在 Preview 启动前被拒） | SDK typecheck 0 错；SDK 套件 139 项 / 131 过 / 8 失败（同一组基线失败）；W3-B 单测 16 项全过（新增 6 项钉住被修行为）；driving 15/15；app typecheck 0 错；支撑面守卫过 |
+| 8 | `b3abe0f7` | **W3-C 收口（能力声明绑定编译结果，§5.2 v1.4）**：新增 `runPreparation.ts`（活动准入 → 场景租约 → 碰撞面编译 → 支撑面编译，**同一次捕获**）；`supportSurfaceCapabilities` 改吃**编译报告**（编译成功才声明；失败**不声明** + 启动前可读原因，A3-16）；正式 Run / V2 Preview 改为「备场景 → 编译 → 建能力集与授权 → 过门禁 → 会话接管」；会话接管已备好的场景（不二次 acquire）+ 幂等重入（`activeRun` + 不含编译结果的身份指纹）；准备时限与渲染 / prepare **共享同一份预算**；Rust `SUPPORTED_RUN_PERMISSIONS` 7→8 项（放行 `navigation.query`，先实现后放开）+ 确认框补人话说明（`terrain.sample` 改通用表述）；新测试 `code-game-capability-binding.test.ts`（6 项，登记进 CI）+ 支撑面守卫加能力声明断言 | app typecheck 0 错；新测试 6/6；app 既有 code-game 测试 52/52；SDK 套件 139 项 / 131 过 / 8 失败（**与主树基线同一组**：19,20,22,23,109,117,118,119）；driving 15/15；支撑面 / verification / driving-entry / vtol / scene-lease / game-world / preparation / shared-ux / camera 九个守卫全过 |
 
 **环境备注（非本分支缺陷）**：`verify-city-collision` / `verify-city-road-obstructions` / `verify-city-road-terrain` 在本机（含主树、含未改动基线）因 `parkedVehicles` 加载崩溃——Windows 本机环境既有问题，CI（Linux）为准；`verify-city-game-session` / `verify-city-game-controller` / `verify-city-driving-surface` 在本机因 esbuild 的 `/C:/...` 路径解析失败（**主树基线逐条同错**，非本分支引入）；SDK 套件的 8 个失败与 `build-artifact` 文件内的 3 个失败同样在主树复现。**GATE-2…GATE-4 未清即开工系用户指令**；`7291eb1b`/`4f1d422a` 仍待经 PR #82 进入 `dev` 后锁定 baseline（GATE-4）。
 
@@ -748,4 +750,4 @@ export type SupportSampleV1 =
 | nit：无头测试默认 manifest 授予了真实 Runner 并不接受的 `navigation.query` | 已修：默认不再授予（测试夹具不得比生产更宽松） |
 | nit：`parseSupportId` 按最后一个 `#` 拆分 | 保留（现行 region id 不含 `#`，潜伏项） |
 | W3-C：Preview 与正式 Run 的能力推导不一致 → 声明 `navigation.surface` 的包在 Preview 启动前被 `capability-unavailable` 拒掉 | 已修（`bf310300`）：统一为 `supportSurfaceCapabilities` |
-| W3-C：能力声明绑 manifest 而非编译结果（§5.2 / C3-07） | **未闭合**（结构性时序约束：快照与 access 在场景租约之前冻结，编译在租约之后）→ §5.2 偏差登记 ＋ §12 缺口队列；**W3-G 之前必须闭合** |
+| W3-C：能力声明绑 manifest 而非编译结果（§5.2 / C3-07） | **已闭合**（§5.2 v1.4）：编译提到快照 / 授权发布之前（新增 `runPreparation.ts`），能力声明绑定编译结果；编译失败 → 不声明 + 启动前可读原因（A3-16）。W3-G 前置条件已清 |
