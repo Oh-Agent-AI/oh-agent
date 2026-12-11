@@ -445,7 +445,11 @@ export class CodeGameHostV1 {
         ? createSupportSurfaceApi(provider.compiled)
         : createUnavailableSupportSurfaceApi(provider.revision, provider.reason);
     return Object.freeze({
-      revision: source.revision,
+      // D3-11 (drafted, pending review): the provider revision is the composed
+      // support identity (road capture revision + solid-set revision); the
+      // face publishes it verbatim so a game can bind queries to the frozen
+      // world identity instead of the bare region-set revision.
+      revision: provider.status === "ready" ? provider.revision : source.revision,
       resolve: (query: Parameters<SupportSurfaceV1["resolve"]>[0]) => {
         this.require("navigation.query", "navigation", "surface");
         return source.resolve(query);

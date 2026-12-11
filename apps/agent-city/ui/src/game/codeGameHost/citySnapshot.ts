@@ -17,6 +17,9 @@ export type CitySnapshotOptionsV1 = Readonly<{
   renderRevision?: string;
   clockRevision?: string;
   content?: Readonly<{ places?: readonly CityPlaceV1[]; residents?: readonly CityResidentV1[] }>;
+  /** RUN-03 W3-C（C3-07）：按 manifest 要求追加的世界能力（如 `navigation.surface`）。
+   *  只追加调用方显式给出的能力，缺省快照行为逐位不变。 */
+  extraCapabilities?: readonly CityWorldSnapshotV4["header"]["capabilities"][number][];
 }>;
 
 export function createCitySnapshotV4(options: CitySnapshotOptionsV1): CityWorldSnapshotV4 {
@@ -82,6 +85,12 @@ export function createCitySnapshotV4(options: CitySnapshotOptionsV1): CityWorldS
     places: options.content?.places ?? [],
     residents: options.content?.residents ?? [],
   };
+  // RUN-03 W3-C（C3-07）：仅按 manifest 要求追加能力（navigation.surface 与支撑面
+  // 编译绑定——编译失败时面按 SDK 语义以 unresolved 应答，见 runSupport.ts）。
+  const capabilities: CityWorldSnapshotV4["header"]["capabilities"] = [
+    "world.snapshot", "roads.graph", "objects.indexed", "volumes.indexed", "places.registry", "residents.registry", "terrain.heightfield",
+    ...(options.extraCapabilities ?? []),
+  ];
   const snapshot = compileWorld(plan, {
     cityId: options.cityId,
     cityRevision: options.cityRevision,
@@ -93,7 +102,7 @@ export function createCitySnapshotV4(options: CitySnapshotOptionsV1): CityWorldS
       codeDigest: CITY_GENERATOR_CODE_DIGEST,
     },
     assetsDigest: canonicalDigest({ roadRevision: view.worldRevision, objects: objects.map((object) => object.id), terrain: "live-field" }),
-    capabilities: ["world.snapshot", "roads.graph", "objects.indexed", "volumes.indexed", "places.registry", "residents.registry", "terrain.heightfield"],
+    capabilities,
   });
   return Object.freeze({
     ...snapshot,

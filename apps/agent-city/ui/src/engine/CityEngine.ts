@@ -379,7 +379,9 @@ export class CityEngine {
       const staticWorld = await this.staticWorldPort.capture(frozen.source, frozen.release, signal);
       if (staticWorld.status !== "ready") return Object.freeze({ status: staticWorld.status === "cancelled" ? "cancelled" : "unavailable", reason: staticWorld.reason ?? staticWorld.status });
       let drivingWorld: ReadyCitySurfaceCapture | undefined;
-      if (selection.vehicle === "car") {
+      // RUN-03 W3-C（C3-11）：code-game 在 manifest 声明 navigation.surface 时
+      // 与汽车共用同一次捕获携带路面——绝不为此二次 acquire。
+      if (selection.vehicle === "car" || (selection.vehicle === "game" && selection.supportSurface === true)) {
         let roads: CitySurfaceCapture;
         try { roads = await this.surfacePort.capture(frozen.drivingSource, signal); }
         catch {

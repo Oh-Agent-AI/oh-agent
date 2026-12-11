@@ -65,7 +65,9 @@ export type CodeGameSceneAcquisitionV1<Visual> =
 
 export type CodeGameScenePortV1<Visual> = Readonly<{
   acquireResult(
-    selection: Readonly<{ vehicle: "game"; activity: "code" }>,
+    /** RUN-03 W3-C：`supportSurface` 请求同一捕获携带路面（manifest 声明
+     *  `navigation.surface` 时置位；引擎侧据此编译支撑面，C3-11）。 */
+    selection: Readonly<{ vehicle: "game"; activity: "code"; supportSurface?: boolean }>,
     runId: number,
     signal: AbortSignal,
   ): Promise<CodeGameSceneAcquisitionV1<Visual>>;

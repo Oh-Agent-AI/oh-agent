@@ -9,9 +9,16 @@ import { FixedStepClock } from "../runtime/FixedStepClock";
 import { RUN_SEMANTIC_ACTION_MAP_V1 } from "../input/semanticActionMap";
 import type { CodeGameActivityCoordinatorV1, CodeGameActivityLeaseV1, CodeGameRenderFactoryV1, CodeGameRenderV1, CodeGameSceneLeaseV1, CodeGameScenePortV1 } from "./codeGameSession";
 import { compileRunPhysics, readFrozenStaticWorld, type RunPhysicsReport } from "./runPhysics";
+import { compileRunSupport } from "./runSupport";
 import { createCameraCollisionQuery } from "../driving/cameraCollisionQuery";
 
 export type CodeGameTelemetryV2 = Omit<GameTelemetryV1, "status"> & { status: CodeGameHostStatusV2 };
+
+/** RUN-03 W3-C（C3-07）：只有 manifest 声明 `navigation.surface` 的 Run 才请求
+ *  路面捕获与支撑面编译；未声明能力的 Run 请求与行为逐位不变（I3-13 同款）。 */
+export function needsSupportSurface(manifest: CodeGameHostOptionsV2["manifest"]): boolean {
+  return manifest.world.requiredCapabilities.includes("navigation.surface");
+}
 
 export type CodeGameRunOptionsV2<Visual> = Readonly<{
   launchId: string;
@@ -241,7 +248,13 @@ export class CodeGameRunV2<Visual> {
     });
     try {
       const acquiring = options.scenePort.acquireResult(
-        { vehicle: "game", activity: "code" },
+        {
+          vehicle: "game",
+          activity: "code",
+          // RUN-03 W3-C：manifest 声明 navigation.surface 才携带路面捕获
+          // （能力按需声明，捕获代价只在声明了能力的 Run 上发生，R3-15）。
+          ...(needsSupportSurface(options.manifest) ? { supportSurface: true } : {}),
+        },
         activity.runId,
         controller.signal,
       ).then((result) => {
@@ -276,6 +289,11 @@ export class CodeGameRunV2<Visual> {
             isCurrent: () => lease?.isCurrent() ?? false,
           }
         : undefined);
+      // RUN-03 W3-C：支撑面与 physics 同一次捕获（C3-11）；编译失败 → provider
+      // 显式 unavailable（面按 SDK 语义在场，逐查询以 unresolved 应答，I3-05）。
+      const supportReport = needsSupportSurface(options.manifest)
+        ? compileRunSupport({ lease, physicsRevision: physicsReport?.revision ?? null })
+        : null;
       // The chase camera sweeps against the **same** collision index the run
       // already uses: the frozen compiler's index, or the host-provided one.
       // The camera never gets a second index (RUN-02 W-C / W-D).
@@ -296,6 +314,7 @@ export class CodeGameRunV2<Visual> {
         ...(options.storage ? { storage: options.storage } : {}),
         ...(physics ? { physics } : {}),
         ...(kernelCollision ? { kernelCollision } : {}),
+        ...(supportReport ? { support: supportReport.provider } : {}),
         // W-D：渲染后端能驱动 City 相机时，把 SDK 相机面交给游戏；
         // 没有相机端口的游戏必须 feature-detect `context.camera`。
         ...(render.camera ? { camera: render.camera } : {}),

@@ -150,7 +150,12 @@ export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<Cod
   const view = input.engine.getCitySdkLayoutView();
   const layout = input.engine.currentLayout;
   if (!view || !layout) throw new Error("City layout is not ready.");
-  const snapshot = createCitySnapshotV4({ cityId: input.cityId, cityRevision: input.cityRevision, layout, view });
+  const snapshot = createCitySnapshotV4({
+    cityId: input.cityId, cityRevision: input.cityRevision, layout, view,
+    // RUN-03 W3-C（C3-07）：manifest 声明的支撑面能力进快照能力集；
+    // 捕获与编译按同一声明发生（codeGameSessionV2 needsSupportSurface）。
+    extraCapabilities: input.manifest.world.requiredCapabilities.filter((capability) => capability === "navigation.surface"),
+  });
   // 公开世界面一律米：地形采样器入参米、返回米（RUN-02 SPEC F-44 / C-11）。
   // 换算只在 terrainSampler 这一个共用件里发生，正式 Run 与其它调用方共用它。
   const world = createSnapshotWorldAPIV2(snapshot, { terrain: createMetreTerrainSampler(layout.terrain) });

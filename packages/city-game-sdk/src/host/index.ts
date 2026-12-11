@@ -13,6 +13,7 @@ export type {
   KernelCollisionProviderV1,
   PhysicsProviderV1,
   RenderPortV1,
+  SupportProviderV1,
   RunClockV1,
   WorldSourceV1,
 } from "./types";
