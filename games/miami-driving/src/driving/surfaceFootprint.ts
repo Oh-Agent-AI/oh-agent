@@ -14,7 +14,7 @@
  *
  * 不包含：固体障碍（建筑/护栏/桥墩，CollisionIndex 由调用方另行检查）、TOI/滑动（Agent C）。
  * 结果失败即关闭；本模块不会把任何道路标为已通行。 */
-import type { SurfacePointState, SurfaceRegionsBuild, RegionBoundarySegment } from "@oh-agent/city-game-sdk/surface";
+import type { SegmentBoxResult, SurfacePointState, SurfaceRegionsBuild, RegionBoundarySegment } from "@oh-agent/city-game-sdk/surface";
 import { DRIVING_FOOTPRINT, GAMEPLAY_DRIVING_FOOTPRINT } from "./vehicleFootprint";
 import { carBody, type CollisionIndex, type Solid } from "./CollisionIndex";
 import { isValidMountableHeight } from "./staticSolidContracts";
@@ -114,7 +114,29 @@ export type MotionValidation =
   | Readonly<{ ok: true; support: FootprintSupport; samples: number }>
   | (FootprintFailure & Readonly<{ lastValidFraction: number }>);
 
-type Ready = Extract<SurfaceRegionsBuild, { status: "ready" }>;
+/** RUN-03 D3-13 起草口径（待评审确认）：支撑 / 越界判定消费的最小数据面。
+ *  判定规则留在本模块（I3-17）；数据可来自整份 SurfaceRegionsBuild（GR-04 与
+ *  City 会话，regionsDataSource）或公共 SupportSurfaceV1（正式 Run 的 W3-G 适配器，
+ *  按有界查询应答；语义差异随适配器一并评审）。 */
+export type SupportDataSource = Readonly<{
+  /** 区域的层列表；未知区域为 null（等价 regionById 缺失）。 */
+  layerIdsOf(regionId: string): readonly string[] | null;
+  supportAt(x: number, z: number, regionId: string, nearY?: number): SurfacePointState;
+  segmentsInBox(regionId: string, minX: number, minZ: number, maxX: number, maxZ: number, maxResults: number): SegmentBoxResult;
+  classify(x: number, z: number, layerId: string): SurfacePointState;
+}>;
+/** 整份构建的数据源适配器：同一批函数直通，零行为变化；未就绪返回 null。 */
+export function regionsDataSource(regions: SurfaceRegionsBuild): SupportDataSource | null {
+  if (regions.status !== "ready") return null;
+  return Object.freeze({
+    layerIdsOf: (regionId) => regions.regionById(regionId)?.layerIds ?? null,
+    supportAt: (x, z, regionId, nearY) => regions.supportAt(x, z, regionId, nearY),
+    segmentsInBox: (regionId, minX, minZ, maxX, maxZ, maxResults) => regions.segmentsInBox(regionId, minX, minZ, maxX, maxZ, maxResults),
+    classify: (x, z, layerId) => regions.classify(x, z, layerId),
+  });
+}
+const asSource = (regions: SurfaceRegionsBuild | SupportDataSource): SupportDataSource | null =>
+  "status" in regions ? regionsDataSource(regions) : regions;
 type P = { x: number; z: number };
 const failure = (reason: FootprintFailure["reason"], detail: string, witness: RegionBoundarySegment | null = null): FootprintFailure =>
   Object.freeze({ ok: false, reason, detail, witness });
@@ -162,14 +184,14 @@ type Plane = Readonly<{ x: number; y: number; z: number; normal: Readonly<{ x: n
 const planeAt = (plane: Plane, x: number, z: number) => plane.y - (plane.normal.x * (x - plane.x) + plane.normal.z * (z - plane.z)) / plane.normal.y;
 
 /** Is the car on this segment's layer where the segment crosses it? Single-layer regions: always. */
-function concernsCar(regions: Ready, layerIds: readonly string[], segment: RegionBoundarySegment, t0: number, t1: number, plane: Plane): boolean {
+function concernsCar(source: SupportDataSource, layerIds: readonly string[], segment: RegionBoundarySegment, t0: number, t1: number, plane: Plane): boolean {
   for (const t of [t0, (t0 + t1) / 2, t1]) {
     const x = segment.ax + (segment.bx - segment.ax) * t; const z = segment.az + (segment.bz - segment.az) * t;
     const h = planeAt(plane, x, z); const own = Math.abs(segment.ya + (segment.yb - segment.ya) * t - h);
     if (own > BOUNDARY_VERTICAL_REACH) continue;
     const nearer = layerIds.some((layerId) => {
       if (layerId === segment.layerId) return false;
-      const there = regions.classify(x, z, layerId);
+      const there = source.classify(x, z, layerId);
       return there.status === "drivable" && there.regionId === segment.regionId && Math.abs(there.y - h) < own;
     });
     if (!nearer) return true;
@@ -179,8 +201,7 @@ function concernsCar(regions: Ready, layerIds: readonly string[], segment: Regio
 
 /** curb-island 边界豁免：段两侧探测可越岛顶。段的法向两侧各探一点（0.4 深），
  *  任一侧落在预算内可越固体上即视为可跨越路缘——该段不再是区域边界。 */
-function mountableCurbside(regions: Ready, segment: RegionBoundarySegment, mountable: MountableQuery, plane: Plane): boolean {
-  void regions;
+function mountableCurbside(segment: RegionBoundarySegment, mountable: MountableQuery, plane: Plane): boolean {
   const mx = (segment.ax + segment.bx) / 2, mz = (segment.az + segment.bz) / 2;
   const ex = segment.bx - segment.ax, ez = segment.bz - segment.az;
   const len = Math.hypot(ex, ez) || 1;
@@ -192,17 +213,17 @@ function mountableCurbside(regions: Ready, segment: RegionBoundarySegment, mount
   return false;
 }
 
-function boundaryHit(regions: Ready, regionId: string, polygon: P[], maxSegments: number, plane: Plane, mountable?: MountableQuery): FootprintFailure | null {
-  const layerIds = regions.regionById(regionId)?.layerIds ?? [];
+function boundaryHit(source: SupportDataSource, regionId: string, polygon: P[], maxSegments: number, plane: Plane, mountable?: MountableQuery): FootprintFailure | null {
+  const layerIds = source.layerIdsOf(regionId) ?? [];
   const xs = polygon.map((p) => p.x); const zs = polygon.map((p) => p.z);
-  const box = regions.segmentsInBox(regionId, Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs), maxSegments);
+  const box = source.segmentsInBox(regionId, Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs), maxSegments);
   if (box.status !== "ok") return box.status === "budget" ? failure("query-budget", "boundary-segments") : failure("invalid-input", "boundary-box");
   for (const segment of box.segments) {
     const clip = clipConvex(segment, polygon);
     if (!clip) continue;
-    if (layerIds.length > 1 && !concernsCar(regions, layerIds, segment, clip[0], clip[1], plane)) continue;
+    if (layerIds.length > 1 && !concernsCar(source, layerIds, segment, clip[0], clip[1], plane)) continue;
     // 可越路缘：island 缘石的 curb 段在后侧有预算内可越岛时不算跨界（支撑融合接管）。
-    if (mountable && segment.cause === "island" && mountableCurbside(regions, segment, mountable, plane)) continue;
+    if (mountable && segment.cause === "island" && mountableCurbside(segment, mountable, plane)) continue;
     return failure("unsupported-footprint", `${segment.label}:${segment.cause}`, segment);
   }
   return null;
@@ -227,14 +248,14 @@ function validParams(f: VehicleFootprint, p: FootprintParams): boolean {
  * 可越预算本身界定（≤ mountableHeight），因此融合支撑间的 wheel-twist 与中心台阶
  * 检查按预算豁免；坡度/俯仰/滚转仍按融合平面满限检查（构造上 ≤ atan(预算/轴距)）。
  */
-export function footprintSupport(regions: SurfaceRegionsBuild, pose: GroundPose, regionId: string,
+export function footprintSupport(regions: SurfaceRegionsBuild | SupportDataSource, pose: GroundPose, regionId: string,
   footprint: VehicleFootprint = DRIVING_FOOTPRINT, params: FootprintParams = DEFAULT_FOOTPRINT_PARAMS, collision?: CollisionIndex, mountable?: MountableQuery): FootprintSupport | FootprintFailure {
-  if (regions.status !== "ready") return failure("invalid-input", "regions-unresolved");
+  const source = asSource(regions);
+  if (!source) return failure("invalid-input", "regions-unresolved");
   if (![pose.x, pose.z, pose.heading].every(Number.isFinite) || !validParams(footprint, params)) return failure("invalid-input", "pose-or-params");
-  const region = regions.regionById(regionId);
-  if (!region) return failure("invalid-input", "unknown-region");
+  if (source.layerIdsOf(regionId) === null) return failure("invalid-input", "unknown-region");
   if (pose.y !== undefined && !Number.isFinite(pose.y)) return failure("invalid-input", "pose-or-params");
-  const centerQuery = regions.supportAt(pose.x, pose.z, regionId, pose.y);
+  const centerQuery = source.supportAt(pose.x, pose.z, regionId, pose.y);
   let centerFused = false;
   let layerId: string;
   let center: { y: number; normal: { x: number; y: number; z: number } };
@@ -253,7 +274,7 @@ export function footprintSupport(regions: SurfaceRegionsBuild, pose: GroundPose,
   }
   const plane: Plane = { x: pose.x, y: center.y, z: pose.z, normal: center.normal };
   const body = rectangle(pose, footprint.halfLength + params.longitudinalMargin, footprint.halfWidth + params.lateralMargin);
-  const hit = boundaryHit(regions, regionId, body, params.maxSegmentsPerQuery, plane, mountable);
+  const hit = boundaryHit(source, regionId, body, params.maxSegmentsPerQuery, plane, mountable);
   if (hit) return hit;
   const contacts = rectangle(pose, footprint.wheelbase / 2, footprint.track / 2);
   // rectangle(): [rear-right, front-right, front-left, rear-left] → fl, fr, rl, rr.
@@ -261,7 +282,7 @@ export function footprintSupport(regions: SurfaceRegionsBuild, pose: GroundPose,
   const heights: number[] = [];
   let wheelsFused = 0;
   for (const p of order) {
-    const state = regions.supportAt(p.x, p.z, regionId, planeAt(plane, p.x, p.z));
+    const state = source.supportAt(p.x, p.z, regionId, planeAt(plane, p.x, p.z));
     if (state.status === "drivable") {
       if (state.regionId !== regionId) return failure("unsupported-footprint", "wheel:region-change");
       heights.push(state.y);
@@ -302,19 +323,20 @@ function solidHit(collision: CollisionIndex, body: ReturnType<typeof carBody>, m
 
 /** Continuous validation of one motion primitive from → to (linear in x, z, heading, or the
  * kernel's circular arc between them). Every sub-step's swept hull must stay inside the region. */
-export function validateMotion(regions: SurfaceRegionsBuild, from: GroundPose, to: GroundPose, regionId: string,
+export function validateMotion(regions: SurfaceRegionsBuild | SupportDataSource, from: GroundPose, to: GroundPose, regionId: string,
   footprint: VehicleFootprint = DRIVING_FOOTPRINT, params: FootprintParams = DEFAULT_FOOTPRINT_PARAMS, collision?: CollisionIndex, mountable?: MountableQuery): MotionValidation {
   const fail = (f: FootprintFailure, fraction: number): MotionValidation => Object.freeze({ ...f, lastValidFraction: fraction });
+  const source = asSource(regions);
+  if (!source) return fail(failure("invalid-input", "regions-unresolved"), 0);
   if (![from.x, from.z, from.heading, to.x, to.z, to.heading].every(Number.isFinite)) return fail(failure("invalid-input", "pose"), 0);
   const turn = to.heading - from.heading;
   if (Math.abs(turn) > Math.PI) return fail(failure("invalid-input", "turn-exceeds-pi"), 0);
   const distance = Math.hypot(to.x - from.x, to.z - from.z);
   const n = Math.max(1, Math.ceil(Math.abs(turn) / params.maxAngleStep), Math.ceil(distance / params.maxSampleDistance));
   if (!Number.isSafeInteger(n) || n > params.maxSamples) return fail(failure("query-budget", "motion-samples"), 0);
-  let previous = footprintSupport(regions, from, regionId, footprint, params, collision, mountable);
+  let previous = footprintSupport(source, from, regionId, footprint, params, collision, mountable);
   if (!previous.ok) return fail(previous, 0);
   let mountBudget = 0;
-  if (regions.status !== "ready") return fail(failure("invalid-input", "regions-unresolved"), 0);
   const dTheta = Math.abs(turn) / n; const chord = distance / n;
   const halfL = footprint.halfLength + params.longitudinalMargin; const halfW = footprint.halfWidth + params.lateralMargin;
   const reach = Math.hypot(halfL, halfW);
@@ -326,9 +348,9 @@ export function validateMotion(regions: SurfaceRegionsBuild, from: GroundPose, t
     const t0 = (i - 1) / n; const t1 = i / n;
     const at = (t: number): GroundPose => ({ x: from.x + (to.x - from.x) * t, z: from.z + (to.z - from.z) * t, heading: from.heading + turn * t });
     const hull = convexHull([...rectangle(at(t0), halfL + inflate, halfW + inflate), ...rectangle(at(t1), halfL + inflate, halfW + inflate)]);
-    const hit = boundaryHit(regions, regionId, hull, params.maxSegmentsPerQuery, { x: at(t0).x, y: previous.y, z: at(t0).z, normal: previous.normal }, mountable);
+    const hit = boundaryHit(source, regionId, hull, params.maxSegmentsPerQuery, { x: at(t0).x, y: previous.y, z: at(t0).z, normal: previous.normal }, mountable);
     if (hit) return fail(hit, t0);
-    const next = footprintSupport(regions, { ...at(t1), y: previous.y }, regionId, footprint, params, collision, mountable);
+    const next = footprintSupport(source, { ...at(t1), y: previous.y }, regionId, footprint, params, collision, mountable);
     if (!next.ok) return fail(next, t0);
     if (mountable && mountBudget === 0) {
       // 可越预算（本段路径任一端点邻近的最高可越顶 − 较低支撑）：上下路缘的中心台阶豁免上界。
