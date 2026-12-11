@@ -326,6 +326,8 @@ jobs:
           node scripts/verify-city-driving-entry.mjs
           node scripts/verify-city-shared-game-ux.mjs
           node scripts/verify-city-i18n-catalog.mjs
+      - name: 飞车空中段守卫
+        run: node scripts/verify-city-driving-vtol.mjs
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
