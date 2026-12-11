@@ -6,7 +6,7 @@ import { defineGameV2, type DialogueAPIV1, type StoryEventAPIV1 } from "@oh-agen
 import type { CodeGameTelemetryV2 } from "./codeGameSessionV2";
 import { CodeGameRunV2 } from "./codeGameSessionV2";
 import { InstalledGameRegistryV1, InteractionRouter, type GameLaunchRequestV1 } from "@agent-vitals/city-game-runtime";
-import { createCitySnapshotV4 } from "./citySnapshot";
+import { createCitySnapshotV4, supportSurfaceCapabilities } from "./citySnapshot";
 import { createMetreTerrainSampler } from "./terrainSampler";
 import { citySnapshotExportPayload, shouldExportCitySnapshot, type SnapshotBootV1 } from "./citySnapshotExport";
 import { createThreeCodeGameRender } from "./threeRenderPort";
@@ -50,6 +50,10 @@ export async function startCodeGamePreviewV2(input: CodeGamePreviewStartV2): Pro
     cityRevision: input.cityRevision ?? layout.derivedNetworkVersion ?? 0,
     layout,
     view,
+    // RUN-03 W3-C（C3-07）：与正式 Run 同一条推导——Preview 少声明这一项，
+    // 声明了 navigation.surface 的包会在 Preview 启动前被 capability-unavailable
+    // 拒掉（I3-01：Preview 路径不退化）。
+    extraCapabilities: supportSurfaceCapabilities(input.manifest),
   });
   // PR05 渲染端导出（PR08 补齐）：真实 City 的独立 Preview 在快照物化后上报一份
   // 给宿主缓存（code_preview_window 的 plugin_message 窄面 city.snapshot.export；

@@ -22,6 +22,23 @@ export type CitySnapshotOptionsV1 = Readonly<{
   extraCapabilities?: readonly CityWorldSnapshotV4["header"]["capabilities"][number][];
 }>;
 
+/**
+ * The support-surface capability a run may claim (RUN-03 W3-C, C3-07).
+ *
+ * Only a manifest that declares `navigation.surface` gets it. The formal
+ * run AND the Studio preview must derive it the SAME way: a preview that
+ * omitted it would refuse such a package with `capability-unavailable`
+ * before the game ever starts (I3-01: the preview path must not degrade).
+ */
+export function supportSurfaceCapabilities(
+  manifest: Readonly<{ world: { requiredCapabilities: readonly string[] } }>,
+): readonly CityWorldSnapshotV4["header"]["capabilities"][number][] {
+  return manifest.world.requiredCapabilities.filter(
+    (capability): capability is CityWorldSnapshotV4["header"]["capabilities"][number] =>
+      capability === "navigation.surface",
+  );
+}
+
 export function createCitySnapshotV4(options: CitySnapshotOptionsV1): CityWorldSnapshotV4 {
   const { layout, view } = options;
   const ground = (x: number, z: number) => toMeters(layout.terrain.height(x, z));

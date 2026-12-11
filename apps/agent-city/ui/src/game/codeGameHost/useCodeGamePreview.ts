@@ -11,7 +11,7 @@ import { createCityEngineWorldSourceV1 } from "./cityEngineWorldSource";
 import { CodeGameRunV1 } from "./codeGameSession";
 import { CodeGameRunV2, type CodeGameTelemetryV2 } from "./codeGameSessionV2";
 import { canExportCitySnapshot, exportCitySnapshotOnce, startCodeGamePreviewV2 } from "./codeGamePreviewV2";
-import { createCitySnapshotV4 } from "./citySnapshot";
+import { createCitySnapshotV4, supportSurfaceCapabilities } from "./citySnapshot";
 import { previewSnapshotIdentity, type SnapshotBootV1 } from "./citySnapshotExport";
 import type { DialogueAPIV1 } from "@oh-agent/city-game-sdk";
 
@@ -216,7 +216,13 @@ export function useCodeGamePreview(options: Readonly<{
           layout.derivedNetworkVersion ?? 0,
         );
         if (canExportCitySnapshot()) {
-          exportCitySnapshotOnce(createCitySnapshotV4({ ...snapshotIdentity, layout, view }));
+          exportCitySnapshotOnce(createCitySnapshotV4({
+            ...snapshotIdentity,
+            layout,
+            view,
+            // RUN-03 W3-C：上报的快照与运行快照的能力集一致（同一条推导）。
+            extraCapabilities: supportSurfaceCapabilities(manifest),
+          }));
         }
         const world = createCityEngineWorldSourceV1({
           cityId: snapshotIdentity.cityId,

@@ -90,10 +90,26 @@ export const DEFAULT_SUPPORT_REGION_RADIUS_METERS = 20;
 export const DEFAULT_SUPPORT_REGION_LIMIT = 32;
 /** Hard cap of the region query result. */
 export const MAX_SUPPORT_REGION_LIMIT = 128;
-/** Hard cap of the region query radius, in metres. */
-export const MAX_SUPPORT_REGION_RADIUS_METERS = 2_000;
-/** Regions the region query may scan before it gives up as over budget. */
-export const MAX_SUPPORT_REGIONS_SCANNED = 4_096;
+/**
+ * Largest disc radius the region query even attempts, in metres.
+ *
+ * The region's boundary grid is addressed in cells of `segmentCellSize`
+ * (8 layout units), and the compiler refuses a box that spans more cells
+ * than `maxSegmentCellsPerSegment` — every region then answers "budget",
+ * which the adapter cannot read as "this region touches the disc". A radius
+ * beyond this is therefore refused **explicitly** (unresolved/budget), never
+ * silently clamped: a clamped radius would answer a different question than
+ * the one that was asked.
+ */
+export const MAX_SUPPORT_REGION_RADIUS_METERS = 512;
+/**
+ * Work budget of the region query, in grid cells.
+ *
+ * The scan is O(regions x box cells); the result alone is not a bound. A
+ * surface whose region set times the box would exceed this cannot answer
+ * the query and says so (unresolved/budget).
+ */
+export const MAX_SUPPORT_REGION_SCAN_CELLS = 262_144;
 /** Boundary segments a single footprint query may return. */
 export const MAX_SUPPORT_FOOTPRINT_SEGMENTS = 4_096;
 
@@ -244,17 +260,23 @@ export function createSupportSurfaceApi(compiled: SupportSurfaceCompileV1): Supp
     state: DrivableState,
     layerId: string,
     referenceMeters: number | undefined,
-    previousLayerId: string | undefined,
+    continuity: Readonly<{ layerId: string; known: boolean }> | undefined,
     remember: boolean,
   ): SupportSampleV1 => {
     const heightMeters = toMeters(state.y);
     const normal = state.normal;
     const supportId = supportIdOf(state.regionId, layerId);
-    const heightDeltaMeters = referenceMeters === undefined ? 0 : heightMeters - referenceMeters;
+    // No reference height means "unknown", not "no change" (SPEC §5.1: a
+    // missing column is more useful than a fabricated one).
+    const heightDeltaMeters = referenceMeters === undefined ? null : heightMeters - referenceMeters;
+    // Continuity is asserted only against a support THIS surface reported,
+    // on the same layer, within the seam tolerance.
     const continuous =
-      previousLayerId !== undefined &&
-      previousLayerId === layerId &&
-      (referenceMeters === undefined || Math.abs(heightDeltaMeters) <= toleranceMeters);
+      continuity !== undefined &&
+      continuity.known &&
+      continuity.layerId === layerId &&
+      heightDeltaMeters !== null &&
+      Math.abs(heightDeltaMeters) <= toleranceMeters;
     if (remember) reportedHeights.set(supportId, heightMeters);
     return Object.freeze({
       status: "supported" as const,
@@ -269,7 +291,12 @@ export function createSupportSurfaceApi(compiled: SupportSurfaceCompileV1): Supp
   };
 
   const resolve = (query: SurfaceQueryV1): SupportSampleV1 => {
-    if (query?.mode !== "vehicle") {
+    // A malformed query and an unimplemented mode are different failures:
+    // the mode is checked for shape first, then for support.
+    if (typeof query?.mode !== "string") {
+      return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+    }
+    if (query.mode !== "vehicle") {
       return Object.freeze({ status: "unsupported", reason: "unsupported-mode" });
     }
     if (!isFiniteNumber(query.x) || !isFiniteNumber(query.z)) {
@@ -293,21 +320,36 @@ export function createSupportSurfaceApi(compiled: SupportSurfaceCompileV1): Supp
 
     const x = m(query.x);
     const z = m(query.z);
-    const previous = query.previousSupportId ? parseSupportId(query.previousSupportId) : null;
-    const previousKnown =
-      previous !== null && regions.regionById(previous.regionId) !== null;
+
+    // A previous support id either names a support this surface reported
+    // (the normal case) or a foreign id. A foreign id still names a LAYER,
+    // and that layer is what the caller asked to continue from: while a
+    // previous support is named, the query never falls back to "any layer"
+    // (SPEC §5.1 rule 3, C3-05). An id that is not a support id at all is a
+    // malformed query.
+    let previous: Readonly<{ regionId: string; layerId: string }> | null = null;
+    if (query.previousSupportId !== undefined) {
+      previous = parseSupportId(query.previousSupportId);
+      if (previous === null) {
+        return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+      }
+    }
+    // The reference height defaults to the height this surface last reported
+    // for that support (usually the previous frame's).
+    const previousHeight =
+      query.previousSupportId !== undefined
+        ? reportedHeights.get(query.previousSupportId)
+        : undefined;
     const referenceMeters =
       query.referenceHeightMeters !== undefined
         ? query.referenceHeightMeters
-        : previousKnown && query.previousSupportId !== undefined
-          ? reportedHeights.get(query.previousSupportId)
-          : undefined;
+        : previousHeight;
 
     // Candidate layers: an explicit layer wins; otherwise the layer of the
     // previous support; otherwise every layer the region set spans.
     let candidates: readonly string[];
     if (query.layerId !== undefined) candidates = [query.layerId];
-    else if (previousKnown && previous !== null) candidates = [previous.layerId];
+    else if (previous !== null) candidates = [previous.layerId];
     else candidates = compiled.layerIds;
 
     const states = candidates.map((layerId) => ({
@@ -321,13 +363,17 @@ export function createSupportSurfaceApi(compiled: SupportSurfaceCompileV1): Supp
       }
     }
 
-    const previousLayerId = previousKnown && previous !== null ? previous.layerId : undefined;
+    // Continuity is only assertable against a support this surface reported.
+    const continuity =
+      previous !== null
+        ? { layerId: previous.layerId, known: previousHeight !== undefined }
+        : undefined;
     const finish = (
       entry: Readonly<{ layerId: string; state: DrivableState }>,
     ): SupportSampleV1 =>
-      supportedSample(entry.state, entry.layerId, referenceMeters, previousLayerId, true);
+      supportedSample(entry.state, entry.layerId, referenceMeters, continuity, true);
 
-    if (query.layerId !== undefined || (previousKnown && previous !== null)) {
+    if (query.layerId !== undefined || previous !== null) {
       const only = states[0];
       if (!only) return Object.freeze({ status: "unsupported", reason: "no-surface" });
       if (only.state.status !== "drivable") {
@@ -376,20 +422,26 @@ export function createSupportSurfaceApi(compiled: SupportSurfaceCompileV1): Supp
   const queryRegions = (
     query: SupportRegionQueryV1,
   ): SupportListResultV1<SupportRegionV1> => {
-    if (query?.mode !== "vehicle") {
+    if (typeof query?.mode !== "string") {
+      return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+    }
+    if (query.mode !== "vehicle") {
       return Object.freeze({ status: "unsupported", reason: "unsupported-mode" });
     }
     if (!isFiniteNumber(query.x) || !isFiniteNumber(query.z)) {
       return Object.freeze({ status: "unresolved", reason: "invalid-input" });
     }
-    const radiusMeters = Math.min(
+    const radiusMeters =
       query.radiusMeters === undefined
         ? DEFAULT_SUPPORT_REGION_RADIUS_METERS
-        : query.radiusMeters,
-      MAX_SUPPORT_REGION_RADIUS_METERS,
-    );
+        : query.radiusMeters;
     if (!isFiniteNumber(radiusMeters) || radiusMeters <= 0) {
       return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+    }
+    // A radius beyond what the boundary grid can address is refused, never
+    // clamped: a clamped radius would answer a different question.
+    if (radiusMeters > MAX_SUPPORT_REGION_RADIUS_METERS) {
+      return Object.freeze({ status: "unresolved", reason: "budget" });
     }
     const limit = Math.min(
       query.limit === undefined ? DEFAULT_SUPPORT_REGION_LIMIT : query.limit,
@@ -398,7 +450,26 @@ export function createSupportSurfaceApi(compiled: SupportSurfaceCompileV1): Supp
     if (!Number.isSafeInteger(limit) || limit <= 0) {
       return Object.freeze({ status: "unresolved", reason: "invalid-input" });
     }
-    if (regions.regions.length > MAX_SUPPORT_REGIONS_SCANNED) {
+    // The boundary grid is addressed in cells of `segmentCellSize`. A box
+    // that spans more cells than the compiler allows makes EVERY region
+    // answer "budget", which cannot be read as "this region touches the
+    // disc" — the query would answer "the first N regions of the city"
+    // while claiming to answer "the regions near me". The budget is checked
+    // BEFORE the scan so an oversized query fails explicitly (SPEC §5.1
+    // rule 5, C3-09).
+    const cellSize = regions.params.segmentCellSize;
+    const minX = m(query.x - radiusMeters);
+    const maxX = m(query.x + radiusMeters);
+    const minZ = m(query.z - radiusMeters);
+    const maxZ = m(query.z + radiusMeters);
+    const cellsX = Math.floor(maxX / cellSize) - Math.floor(minX / cellSize) + 1;
+    const cellsZ = Math.floor(maxZ / cellSize) - Math.floor(minZ / cellSize) + 1;
+    const boxCells = cellsX * cellsZ;
+    if (!Number.isSafeInteger(boxCells) || boxCells > regions.params.maxSegmentCellsPerSegment) {
+      return Object.freeze({ status: "unresolved", reason: "budget" });
+    }
+    // The scan is O(regions x box cells): bound the work, not just the result.
+    if (regions.regions.length * boxCells > MAX_SUPPORT_REGION_SCAN_CELLS) {
       return Object.freeze({ status: "unresolved", reason: "budget" });
     }
 
@@ -415,11 +486,9 @@ export function createSupportSurfaceApi(compiled: SupportSurfaceCompileV1): Supp
       const state = regions.classify(m(query.x), m(query.z), layerId);
       if (state.status === "drivable") add(state.regionId);
     }
-    // The regions whose boundary touches the disc.
-    const minX = m(query.x - radiusMeters);
-    const maxX = m(query.x + radiusMeters);
-    const minZ = m(query.z - radiusMeters);
-    const maxZ = m(query.z + radiusMeters);
+    // The regions whose boundary touches the disc. The scan order is the
+    // region id order, so a truncated list is deterministic (but not
+    // distance-ordered).
     for (const region of regions.regions) {
       if (found.size >= limit) break;
       const box = regions.segmentsInBox(region.id, minX, minZ, maxX, maxZ, 64);
@@ -473,7 +542,10 @@ export function createSupportSurfaceApi(compiled: SupportSurfaceCompileV1): Supp
   const queryFootprint = (
     query: FootprintQueryV1,
   ): SupportListResultV1<SupportSegmentV1> => {
-    if (query?.mode !== "vehicle") {
+    if (typeof query?.mode !== "string") {
+      return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+    }
+    if (query.mode !== "vehicle") {
       return Object.freeze({ status: "unsupported", reason: "unsupported-mode" });
     }
     if (
@@ -556,15 +628,24 @@ export function createSupportSurfaceApi(compiled: SupportSurfaceCompileV1): Supp
   const querySupports = (
     query: SurfaceBandQueryV1,
   ): SupportListResultV1<SupportSampleV1> => {
-    if (query?.mode !== "vehicle") {
+    if (typeof query?.mode !== "string") {
+      return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+    }
+    if (query.mode !== "vehicle") {
       return Object.freeze({ status: "unsupported", reason: "unsupported-mode" });
     }
     if (!isFiniteNumber(query.x) || !isFiniteNumber(query.z)) {
       return Object.freeze({ status: "unresolved", reason: "invalid-input" });
     }
+    if (
+      (query.minHeightMeters !== undefined && !isFiniteNumber(query.minHeightMeters)) ||
+      (query.maxHeightMeters !== undefined && !isFiniteNumber(query.maxHeightMeters))
+    ) {
+      return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+    }
     const minHeight = query.minHeightMeters === undefined ? -Infinity : query.minHeightMeters;
     const maxHeight = query.maxHeightMeters === undefined ? Infinity : query.maxHeightMeters;
-    if (Number.isNaN(minHeight) || Number.isNaN(maxHeight) || minHeight > maxHeight) {
+    if (minHeight > maxHeight) {
       return Object.freeze({ status: "unresolved", reason: "invalid-input" });
     }
     const x = m(query.x);

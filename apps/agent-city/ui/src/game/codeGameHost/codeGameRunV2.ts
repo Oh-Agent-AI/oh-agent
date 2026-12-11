@@ -13,7 +13,7 @@ import type { PlayerScopeV1 } from "@oh-agent/city-sdk/contracts";
 import type { CodeGameTelemetryV2 } from "./codeGameSessionV2";
 import { CodeGameRunV2 } from "./codeGameSessionV2";
 import { InstalledGameRegistryV1, InteractionRouter, type GameLaunchRequestV1 } from "@agent-vitals/city-game-runtime";
-import { createCitySnapshotV4 } from "./citySnapshot";
+import { createCitySnapshotV4, supportSurfaceCapabilities } from "./citySnapshot";
 import { createThreeCodeGameRender } from "./threeRenderPort";
 import { createMetreTerrainSampler } from "./terrainSampler";
 import type { SolidInput } from "../../engine/surface/collisionIndex";
@@ -154,7 +154,7 @@ export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<Cod
     cityId: input.cityId, cityRevision: input.cityRevision, layout, view,
     // RUN-03 W3-C（C3-07）：manifest 声明的支撑面能力进快照能力集；
     // 捕获与编译按同一声明发生（codeGameSessionV2 needsSupportSurface）。
-    extraCapabilities: input.manifest.world.requiredCapabilities.filter((capability) => capability === "navigation.surface"),
+    extraCapabilities: supportSurfaceCapabilities(input.manifest),
   });
   // 公开世界面一律米：地形采样器入参米、返回米（RUN-02 SPEC F-44 / C-11）。
   // 换算只在 terrainSampler 这一个共用件里发生，正式 Run 与其它调用方共用它。

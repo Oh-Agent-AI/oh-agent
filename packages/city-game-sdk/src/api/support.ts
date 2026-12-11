@@ -115,8 +115,12 @@ export type SupportSampleV1 =
        * gap ②).
        */
       readonly continuous: boolean;
-      /** Height change relative to the reference height, in metres. */
-      readonly heightDeltaMeters: number;
+      /**
+       * Height change relative to the reference height, in metres, or
+       * `null` when there is no reference height to compare against (a
+       * missing column is more useful than a fabricated one).
+       */
+      readonly heightDeltaMeters: number | null;
     }>
   | Readonly<{
       readonly status: "unsupported" | "unresolved";

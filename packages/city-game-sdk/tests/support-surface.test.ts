@@ -132,6 +132,25 @@ const FIXTURE = (): CompiledCitySurface => {
       },
     ],
   );
+  // A sidewalk next to the road: it is not traversable, so the road edge
+  // becomes a curb and a point on it answers not-drivable.
+  const walk = patch(
+    "walk-a",
+    "sidewalk",
+    "ground",
+    grid(40, 0, 44, 40, 1, 4, () => 0),
+    [
+      {
+        hole: false,
+        vertices: [
+          { x: 40, z: 0 },
+          { x: 44, z: 0 },
+          { x: 44, z: 40 },
+          { x: 40, z: 40 },
+        ],
+      },
+    ],
+  );
   const deck = patch(
     "deck-a",
     "carriageway",
@@ -149,7 +168,7 @@ const FIXTURE = (): CompiledCitySurface => {
       },
     ],
   );
-  return snapshotOf([ground, deck]);
+  return snapshotOf([ground, walk, deck]);
 };
 
 /** A snapshot whose geometry cannot be compiled (a degenerate triangle). */
@@ -302,11 +321,19 @@ test("W3-B: continuity follows the previous support, and is never assumed", () =
   assert.equal(second.supportId, first.supportId);
   assert.equal(second.heightDeltaMeters, 0);
 
-  // An unknown previous support cannot claim continuity.
-  const unknown = api.resolve({ x: 10, z: 10, previousSupportId: "region:nope:nope#ground", ...VEHICLE });
+  // A foreign previous support is honoured on ITS layer but cannot claim
+  // continuity: this surface never reported it.
+  const unknown = api.resolve({
+    x: 10,
+    z: 10,
+    previousSupportId: "region:nope:nope#ground",
+    ...VEHICLE,
+  });
   assert.equal(unknown.status, "supported");
   if (unknown.status !== "supported") throw new Error("unreachable");
+  assert.equal(unknown.layerId, "ground");
   assert.equal(unknown.continuous, false);
+  assert.equal(unknown.heightDeltaMeters, null, "no reference height: unknown, not zero");
 
   // A layer change of 4 m is not a continuity: the height discontinuity is
   // far beyond the seam tolerance, so the support is not accepted
@@ -399,6 +426,127 @@ test("W3-B: the band query finds every layer under a point", () => {
   assert.equal(high.items.length, 1);
   if (high.items[0].status !== "supported") throw new Error("unreachable");
   assert.equal(high.items[0].layerId, "deck");
+});
+
+test("W3-B: a previous support id is never answered on another layer", () => {
+  const api = surface();
+
+  // A foreign id still names a layer: the query answers THAT layer and
+  // never swaps it for another one (SPEC §5.1 rule 3, C3-05).
+  const foreign = api.resolve({
+    x: 70,
+    z: 70,
+    previousSupportId: "region:nope:nope#deck",
+    ...VEHICLE,
+  });
+  assert.equal(foreign.status, "supported");
+  if (foreign.status !== "supported") throw new Error("unreachable");
+  assert.equal(foreign.layerId, "deck", "the named layer is honoured, never swapped");
+  assert.equal(foreign.continuous, false, "a support this surface never reported cannot claim continuity");
+
+  // An id that is not a support id at all is a malformed query.
+  const garbage = api.resolve({
+    x: 10,
+    z: 10,
+    previousSupportId: "not-a-support-id",
+    ...VEHICLE,
+  });
+  assert.equal(garbage.status, "unresolved");
+  if (garbage.status === "supported") throw new Error("unreachable");
+  assert.equal(garbage.reason, "invalid-input");
+});
+
+test("W3-B: the region query refuses a radius the boundary grid cannot address", () => {
+  const api = surface();
+  // 5 km spans more grid cells than the compiler allows: every region would
+  // answer "budget", which the adapter cannot read as "touches the disc".
+  const huge = api.regions({ x: 10, z: 10, radiusMeters: 5_000, ...VEHICLE });
+  assert.equal(huge.status, "unresolved");
+  if (huge.status === "ok") throw new Error("unreachable");
+  assert.equal(huge.reason, "budget");
+
+  // The radius is never silently clamped: a sane radius still answers.
+  const near = api.regions({ x: 10, z: 10, radiusMeters: 20, ...VEHICLE });
+  assert.equal(near.status, "ok");
+});
+
+test("W3-B: the seam tolerance decides what counts as a discontinuity", () => {
+  const api = surface();
+  // The seam tolerance is the region's own alias tolerance: 0.1 layout
+  // units = 0.2 m. A delta of exactly the tolerance is accepted.
+  const within = api.resolve({ x: 10, z: 10, referenceHeightMeters: 0.2, ...VEHICLE });
+  assert.equal(within.status, "supported");
+  if (within.status !== "supported") throw new Error("unreachable");
+  assert.equal(within.heightDeltaMeters, -0.2);
+
+  const beyond = api.resolve({ x: 10, z: 10, referenceHeightMeters: 0.3, ...VEHICLE });
+  assert.equal(beyond.status, "unresolved");
+  if (beyond.status === "supported") throw new Error("unreachable");
+  assert.equal(beyond.reason, "height-discontinuity");
+});
+
+test("W3-B: a non-traversable surface answers not-drivable, not no-surface", () => {
+  const api = surface();
+  // The sidewalk patch sits at layout (40..44, 0..40) = metres (80..88).
+  const walk = api.resolve({ x: 84, z: 20, ...VEHICLE });
+  assert.equal(walk.status, "unsupported");
+  if (walk.status === "supported") throw new Error("unreachable");
+  assert.equal(walk.reason, "not-drivable");
+
+  // The road edge next to it is a curb, and the curb carries that cause.
+  const curb = api.footprint({
+    x: 79,
+    z: 20,
+    heading: 0,
+    halfLength: 4,
+    halfWidth: 2,
+    layerId: "ground",
+    ...VEHICLE,
+  });
+  assert.equal(curb.status, "ok");
+  if (curb.status !== "ok") throw new Error("unreachable");
+  assert.ok(curb.items.length >= 1, "the road edge is inside the footprint");
+  assert.ok(curb.items.some((segment) => segment.label === "curb"));
+  assert.ok(curb.items.every((segment) => segment.cause === "not-drivable" || segment.cause === "step"));
+});
+
+test("W3-B: malformed queries are invalid-input, and band bounds are checked", () => {
+  const api = surface();
+  const empty = api.resolve({} as never);
+  assert.equal(empty.status, "unresolved");
+  if (empty.status === "supported") throw new Error("unreachable");
+  assert.equal(empty.reason, "invalid-input");
+
+  const badBand = api.supports({
+    x: 10,
+    z: 10,
+    minHeightMeters: "low" as never,
+    ...VEHICLE,
+  });
+  assert.equal(badBand.status, "unresolved");
+  if (badBand.status === "ok") throw new Error("unreachable");
+  assert.equal(badBand.reason, "invalid-input");
+
+  // An empty band is an ok empty answer, not a failure.
+  const emptyBand = api.supports({
+    x: 70,
+    z: 70,
+    minHeightMeters: 10,
+    maxHeightMeters: 20,
+    ...VEHICLE,
+  });
+  assert.equal(emptyBand.status, "ok");
+  if (emptyBand.status !== "ok") throw new Error("unreachable");
+  assert.equal(emptyBand.items.length, 0);
+});
+
+test("W3-B: the returned lists are frozen", () => {
+  const api = surface();
+  const regions = api.regions({ x: 10, z: 10, ...VEHICLE });
+  assert.equal(regions.status, "ok");
+  if (regions.status !== "ok") throw new Error("unreachable");
+  assert.equal(Object.isFrozen(regions.items), true);
+  assert.equal(Object.isFrozen(regions.items[0]), true);
 });
 
 test("W3-B: an uncompiled surface is explicit, never an empty world", () => {

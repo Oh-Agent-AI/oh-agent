@@ -360,8 +360,11 @@ export type SupportSampleV1 =
 
 - `TraversalMode` 在 SDK 侧落地为 **`TraversalModeV1`**（与 SDK 其余公共类型同款版本后缀）；
 - `SupportSurfaceV1` 带 `revision`（编译产物的版本身份——§5.2 的 `surfaceRevision` 绑定需要游戏侧读得到它）；
-- **多层候选层判定顺序**（实现口径）：① 给了 `layerId` → 只查该层；② 给了可解析的 `previousSupportId` → 候选层 = 上一支撑面所在层，**不回落**到别的层；③ 否则候选层 = 全部层，再用 `referenceHeightMeters` 在接缝容差内筛选（0 个 → `height-discontinuity`，多个 → `ambiguous-layer`，1 个 → 采用）。**禁止就近选层**（C3-05）。
+- **多层候选层判定顺序**（实现口径）：① 给了 `layerId` → 只查该层；② 给了 `previousSupportId` → 候选层 = **该 ID 解析出的层**（即使那个区域不在本面，也照它解析出的层回答——**绝不回落**到别的层；ID 不是支撑面 ID → `unresolved`/`invalid-input`）；③ 否则候选层 = 全部层，再用 `referenceHeightMeters` 在接缝容差内筛选（0 个 → `height-discontinuity`，多个 → `ambiguous-layer`，1 个 → 采用）。**禁止就近选层**（C3-05）。
 - `referenceHeightMeters` 缺省 = 本面**上次**为该支撑面报告的高度（通常即上一帧高度）；缺省参考高度 + 无上一支撑面时不做高差判定。
+- **连续性只对本面报过的支撑面断言**：`continuous = true` 需要同时满足「该支撑面 ID 是本面报过的」「同层」「高差在接缝容差内」；否则恒为 `false`（外来 ID 不得借连续性过关）。
+- `heightDeltaMeters` 在**没有参考高度**时是 `null`（未知），不是 0——缺失的列比编造的列有用。
+- **有界查询的边界也要显式**：region 查询的半径超过边界网格能寻址的跨度 → `unresolved`/`budget`（半径**绝不静默截断**——截断后的半径回答的是另一个问题）；扫描工作量（区域数 × 网格格数）另有预算上限。
 - 接缝容差 = 区域编译器的 `aliasTolerance`（0.1 布局单位 = 0.2 m），换算只走 `@oh-agent/city-sdk/scale` 单源（C3-01 / C3-12）。
 - 通行模式只实现 `vehicle`；其余模式**显式** `unsupported`（`unsupported-mode`），不按 vehicle 放行（C3-02）。
 
@@ -382,6 +385,8 @@ export type SupportSampleV1 =
 - `surfaceRevision` 与冻结世界身份绑定（`cityRevision` + `snapshotDigest` + 实体集 revision），避免 Driving 使用与渲染场景不一致的支撑面。
 - **v1.1 复核**：这个三元组里没有一项是路面内容本身的摘要，而路面捕获自带 `revision` / `worldRevision`（F3-36）；构成方式待 D3-11。另，C3-11 的“同一次捕获”使身份不一致在构造上不会自然发生，A3-17 需要故障注入。
 - 快照能力集当前 7 项（F3-20），`navigation.surface` 只在编译成功时出现。
+
+**v1.3 偏差登记（能力声明与编译结果的绑定尚未闭合）**：§5.2 要求「编译失败 → **不声明** `navigation.surface`」。现行实现（`1efab5bb`）把能力声明绑在 **manifest 声明**上而不是绑在编译结果上——**结构性原因**：快照与授权 access 在场景租约**之前**冻结，而编译必须发生在租约**之后**（C3-11 同一次捕获），两者不在同一时刻。**数据层仍然 fail-closed**：编译失败 → provider 显式 `unavailable` → 面逐查询以 `unresolved` 应答（I3-05 / I3-06 成立），游戏拿不到错的支撑面；但**能力广告**尚未绑定编译结果。闭合路径见 §12 缺口队列，**W3-G 让 driving manifest 声明 `navigation.surface` 之前必须闭合**。
 
 ### 5.3 碰撞面复用与滑动求解
 
@@ -659,6 +664,7 @@ export type SupportSampleV1 =
 | **Storage / 成绩档案** | 宿主 storage 端口 + 作用域语义 + `storage.game` 放行 | W3-F2（P1），独立任务 |
 | **Audio** | 宿主音频端口 + `audio.play.assets` 放行 | W3-F3（P2），延后 |
 | 道路开放图与审计的宿主面 | 生产最终护栏 / 关闭边界、最终重放证据生产者、密封发布 | City 产品面（RUN-02 引用的 S3 未闭合项） |
+| **支撑面能力声明与编译结果的绑定** | §5.2 / C3-07 要求「编译失败 → 不声明 `navigation.surface`」；现行实现绑在 manifest 声明上（快照与 access 在场景租约之前冻结，编译在租约之后——结构性的时序约束）。数据层 fail-closed 已成立，能力广告未绑定编译结果 | W3-C 收口：把编译提到快照 / 授权之前，或把能力改成活视图。**W3-G 之前必须闭合** |
 | 其余通行模式 | `pedestrian` / `ground-unit` / `landing` | 词表已留位，按真实消费者再实现 |
 | Mecha / Cinema 接入同一 Runner 通路 | Mecha 是正式游戏候选；**Cinema 继续按 City 通用创作能力演进** | 后续 |
 | 塔防 / 战棋的空间查询 | 复用 `world.volumes` + `physics` + 本轮 `support` | 后续 |
