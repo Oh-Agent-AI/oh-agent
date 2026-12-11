@@ -1,14 +1,14 @@
 # City Game 正式玩法第四阶段（RUN-04）实施 SPEC
 
-> 版本：v0.1（草案）· 2026-12-11
-> 状态：**方案草案。本轮只出规格，不开始实施**（评审指令：“不急于实施”）。
+> 版本：v0.2（按代码现状复核的事实修订）· 2026-12-11（v0.1 草案 · 2026-12-11）
+> 状态：**方案草案。本轮只出规格，不开始实施**（评审指令：“不急于实施”）。v0.2 只修订事实，并标出与代码冲突的草案内容，留待评审裁定。
 > 评审：2026-12-11 架构提案《Mecha 游戏解耦架构方案（RUN-04）》。
-> 基线：同 RUN-03——远端 `dev` 当前为 `78a90cbf`；`be7d99f7` / `452be88e` 是 PR #81 分支 `feat/run02-closeout` 上的提交，**不是 dev**。本文事实核验在 `feat/run02-closeout@452be88e` 与当前工作树上做，并逐条标注 provenance（§2.1）。**RUN-04 的 baseline commit 待锁**（门禁见 §1.1）。
-> **基线更正（2026-12-11，RUN-02 最终审核修复轮）**：PR #81 已以 merge commit `1420bf6c` **合入 `dev`**，因此上面「远端 `dev` 当前为 `78a90cbf`」**已过时**。§2.1 的 provenance 列是**写作时**的事实记录，本轮**不回改**（回改等于伪造核验记录）；重新锁定 baseline commit 时须逐条复核。**文档边界**：本文与 RUN-03 SPEC 同处 `feat/run02-closeout` 分支，但**不属于 RUN-02 最终审核修复的评审与验收范围**，应作为独立评审范围处理。
+> 基线：已合入部分以 `dev@1420bf6c` 为准（PR #81 merge commit，2026-12-10 合入；本文 v0.1 已随 #81 进入 `dev`）。v0.2 的事实核验在 `feat/run02-closeout@7291eb1b` 上逐条重做——它等于 `dev@1420bf6c` 加两个尚未进入 dev 的提交：`2b1128ad`（文档）与 `7291eb1b`（RUN-02 第三轮修复）。§2.1 provenance 列：`dev` = `dev@1420bf6c` 上成立；`包` = `games/miami-mecha` 内成立且与 dev 一致；`第三轮` = 只在 `7291eb1b` 上成立、与 dev 不同。**所有行号均为 `7291eb1b` 的行号。** RUN-04 的 baseline commit 待锁（门禁见 §1.1）。
+> **修订记录**：v0.1 的基线描述（远端 `dev` 为 `78a90cbf`、#81 未合入、SPEC 只在 `feat/run02-closeout` 分支上）已过时。v0.2 完成逐条复核并回改 §0.1、§1.1、§2.1、§2.2，明细见 §0.4。**文档边界**：本文与 RUN-03 SPEC 已随 #81 进入 `dev`，但**不属于 RUN-02 的评审与验收范围**，应作为独立评审范围处理。
 > 关联：[RUN-01 SPEC](CITY_GAME_FORMAL_RUNNER_RUN01_SPEC_2026-12-06.md)、[RUN-02 SPEC](CITY_GAME_FORMAL_RUNNER_RUN02_SPEC_2026-12-09.md)、[RUN-03 SPEC](CITY_GAME_FORMAL_RUNNER_RUN03_SPEC_2026-12-10.md)、[内置游戏 SDK 迁移 SPEC（PR-05）](CITY_BUILTIN_GAMES_SDK_MIGRATION_SPEC_2026-11-19.md)、[共享游戏基础设施 SPEC](CITY_SHARED_GAME_FOUNDATION_SPEC.md)、[Mecha v1.5 回合 SPEC](MECHA_V15_SEQUENTIAL_TURN_SPEC_2026_11_06.md)。
 > 编号约定：事实/缺口/约束/不变量/决策/风险一律带 `4` 后缀（F4-xx / G4-xx / C4-xx / I4-xx / D4-xx / R4-xx），工作包 `W4-x`。
 > 范围：RUN-01 建立可信运行机制；RUN-02 验证第一个独立游戏（Flight）；RUN-03 验证公共能力可复用性（Driving + 支撑面）；**RUN-04 验证复杂战斗类游戏范式**（多实体控制、回合规则、AI 行为、演出）。
-> **发布定位**：RUN-04 **不阻塞首次 Alpha 发布**，且**依赖 RUN-03**（等 RUN-03 的 Navigation / 公共碰撞 / 运行时合同稳定后，再确定 Mecha 需要新增的最小公共能力）。
+> **发布定位**：RUN-04 **不阻塞首次 Alpha 发布**，且**依赖 RUN-03**（等 RUN-03 的 Navigation / 公共碰撞 / 运行时合同稳定后，再确定 Mecha 需要新增的最小公共能力；依赖的实际内容见 F4-42 / D4-12）。
 
 ---
 
@@ -25,24 +25,40 @@
 | 交互 | 键鼠实时输入 | **点选格子/单位 + 回合指令** |
 | 表现 | 轻 | **模型 + 骨骼动画 + 演出 + 复杂 HUD** |
 
-结论：Mecha 推动的是**另一组公共能力**（Picking / 战术相机 / 演出时间线 / 多实体交互 UI），而不是 RUN-03 已建成的那组（支撑面 / 碰撞 / 相机跟随 / 语义输入 / 运行钟）。
+结论：Mecha 推动的是**另一组公共能力**（Picking / 战术相机 / 演出时间线 / 多实体交互 UI），而不是 RUN-02 已建成、RUN-03 继续复用的那组（碰撞 / 相机跟随 / 语义输入 / 运行钟），也不是 RUN-03 待建的支撑面。
 
 ### 0.2 本 SPEC 相对提案的三处修正（事实驱动）
 
 | # | 提案表述 | 核实结果 | 处置 |
 |---|---|---|---|
-| X-1 | “当前代码已经存在 `BattleScenePort`（applySnapshot / playTurn / setPaused / dispose），这是很好的解耦起点” | 该接口定义在 `apps/agent-city/ui/src/game/mecha/presentation/BattleScenePort.ts:5`（共 9 行），但**全仓无消费方、无实现**——是孤儿契约 | 不作为起点；要么补实现 + 消费方，要么在新的公共演出面上重新定义（§5.4） |
-| X-2 | “当前 Mecha 已经存在 `CityMechaSite`、`matchFromSite` 等契约，应该优先复用” | **类型与 `matchFromSite` 已在包内**（F4-07/F4-08）；但**选址算法仍在 City 侧**（`citySite.ts` 923 行），依赖引擎私有的 `RoadEdge` / `groundRoadClearance` / `LOT` | 复用契约；**Battle Site 派生所需的“世界读取面”是 RUN-04 最大能力缺口**（G4-02） |
-| X-3 | MVP 第 7 项“播放移动及攻击动画” | 宿主 code-game 渲染端口**丢弃 GLB 动画**：`threeRenderPort.ts:43-60` 不读 `gltf.animations`、不建 mixer，且**不报错** | 切片阶段用最简程序化插值；公共动画面延后到切片验证之后（§7 W4-G） |
+| X-1 | “当前代码已经存在 `BattleScenePort`（applySnapshot / playTurn / setPaused / dispose），这是很好的解耦起点” | 该接口定义在 `apps/agent-city/ui/src/game/mecha/presentation/BattleScenePort.ts:5`（共 10 行），但**全仓无消费方、无实现**——是孤儿契约 | 不作为起点；要么补实现 + 消费方，要么在新的公共演出面上重新定义（§5.4） |
+| X-2 | “当前 Mecha 已经存在 `CityMechaSite`、`matchFromSite` 等契约，应该优先复用” | **类型与 `matchFromSite` 已在包内**（F4-07/F4-08）；但**选址算法仍在 City 侧**（`citySite.ts` 990 行），依赖引擎私有的 `RoadEdge` / `groundRoadClearance` / `LOT` | 复用契约；**Battle Site 派生所需的“世界读取面”是 RUN-04 最大能力缺口**（G4-02） |
+| X-3 | MVP 第 7 项“播放移动及攻击动画” | 宿主 code-game 渲染端口**丢弃 GLB 动画**：`threeRenderPort.ts:529-539` 只取 `gltf.scene`，不读 `gltf.animations`、不建 mixer，且**不报错** | 切片阶段用最简程序化插值；公共动画面延后到切片验证之后（§7 W4-G） |
 
 ### 0.3 范围收窄（沿用 RUN-03 的 keep-narrow 教训）
 
-提案的 W4-A…W4-L 有 8 个 P0，等于**全量迁移 88 个 City 侧真实实现文件 + 36 个渲染文件 + 21 个 HUD 组件**。RUN-03 的评审结论是“收窄实施范围”。本 SPEC 的收窄原则：
+提案的 W4-A…W4-L 有 8 个 P0，等于**全量迁移约 85 个 City 侧真实实现文件 + 35 个渲染文件 + 21 个 HUD 组件**（v0.2 按 `7291eb1b` 重数；v0.1 写 88 / 36）。RUN-03 的评审结论是“收窄实施范围”。本 SPEC 的收窄原则：
 
 1. **不搬 City 侧实现**。City 侧 Mecha 保持不动（迁移 SPEC R6 允许双轨期）；RUN-04 在包内**重建一条最小垂直切片**，用最简表现形态验证通路。
 2. **只新增 4 条最窄公共能力**：Picking（+ 宿主投递）、战术相机（最小形态）、HUD 交互动作、实体空间查询。
-3. **公共能力缺口清单**（§2.2 的 10 项阻断项）在本轮**只解 4 项**；动画/Timeline、战术网格语义、世界资产注入、多实体批处理**延后**。
+3. **公共能力缺口清单**（§2.2 的 12 项缺口；v0.1 为 10 项）在本轮**只解 4 项**；动画/Timeline、战术网格语义、世界资产注入、多实体批处理**延后**。
 4. **迁移 SPEC 的纪律仍然有效**：R1 远程对战保持宿主内；R4 GLB 按需资产；R5 stateKeys 一次性搬运；R6 双轨期禁止双入口并存上线。
+
+### 0.4 v0.2 修订明细（按 `7291eb1b` 的代码现状复核）
+
+| # | 代码现状 | v0.1 写法 | 本版落点 |
+|---|---|---|---|
+| 1 | PR #81 已以 `1420bf6c` 合入 `dev`，本文 v0.1 亦在其中；分支上的 `7291eb1b` 尚未进入 dev | 基线为 `dev@78a90cbf`，provenance 分 `dev` / `PR#81` | 文首基线、§1.1、§2.1 provenance 说明 |
+| 2 | 相机端口在 `7291eb1b` 上已不是“忽略选项”：`damping` / `collisionAvoidance` 生效，`orbit` / `first-person` 显式拒绝（F4-24） | F4-24 / G4-04：“`mode` 是死参数、位姿固定斜后方” | F4-24、G4-04 |
+| 3 | `spawn()` 只接受 manifest 的 `model/glb` 资产，盒体兜底对游戏不可达（F4-40） | §0.3 / §5.3 / W4-E：“切片用最简程序化几何，不需要模型资产” | G4-11、§5.3、§5.4、§7 W4-B / W4-E、D4-02 |
+| 4 | `assets/mecha/` 下只有机甲 GLB，没有怪兽模型（F4-41） | 未提及切片单位用什么资产 | G4-11、§5.4、D4-02、D4-13 |
+| 5 | RUN-03 本轮只实现 `vehicle` 通行模式，机甲消费不到它的支撑面（F4-42） | §4 把 Navigation 支撑面标为 Mecha 复用 RUN-03；GATE-4-A 写成语义依赖 | §0.1、§1.1、§4、D4-12 |
+| 6 | `emit()` 是现成挂点，但 `GameEventMapV1` 的三种事件全仓零生产者、零消费者（F4-22） | §5.2 称其为“现成挂点”，未计入新增能力 | F4-22、§5.2、§6.1 |
+| 7 | HUD 动作：§5.2 W4-P3 让游戏声明动作 id，§6.3 又要求 id 来自宿主词表 | 两处互相矛盾 | §5.2、§6.3、G4-05、D4-06 |
+| 8 | Picking 草案是拉取式 `pick(screenX, screenY)`，与 I4-04“游戏不读 DOM”冲突；`PickResultV1` 没有未命中态 | §6.1 | §5.2、§6.1、D4-05 |
+| 9 | “RUN-03 已建成那组能力”不准确：碰撞 / 相机 / 输入 / 运行钟是 RUN-02 建的，支撑面是 RUN-03 待建的 | §0.1 结论 | §0.1 |
+| 10 | 规模数字：`game/mecha` 133 文件 / 8627 行（一致），其中纯转发桩 48 个、真实实现约 85 个；`render/mecha` 35 文件 / 3719 行；另有 5 个文件的行数与 v0.1 不符 | “约 40–45 个 shim”“36 文件”“~88 个实现”；1636 / 718 / 363 / 923 / 964 行 | F4-12、F4-13、F4-15…F4-19、§0.2、§0.3、§1.2、§11 D4-01、§12 |
+| 11 | 若干位置引用偏差（`matchFromSite.ts` 在第 16 行；`SurfaceIndex.ts` / `verify-mecha-layers.ts` / `CityMechaWorld.tsx` 引用的行段与所述内容不对应；被 `7291eb1b` 改动的文件行号已变） | §2.1 位置列 | §2.1 全表 |
 
 ---
 
@@ -52,12 +68,14 @@
 
 | # | 门禁 | 现状 |
 |---|---|---|
-| GATE-4-A | RUN-03 合入 `dev`，其 SupportSurface / 公共碰撞 / 运行时合同稳定 | ⛔ RUN-03 仍在规格阶段（v1.0 已提交，实现未开始） |
+| GATE-4-A | RUN-03 合入 `dev`，其 SupportSurface / 公共碰撞 / 运行时合同稳定 | ⛔ RUN-03 仍在规格阶段（v1.0 已随 #81 合入 dev，v1.1 事实修订；实现未开始） |
 | GATE-4-B | 明确 **Battle Site 派生的世界读取面**（宿主给游戏什么） | ⛔ 未裁定（G4-02 / D4-03） |
-| GATE-4-C | 裁定本轮**最小新增公共能力**（§5 的 4 条） | ⛔ 待评审（§11） |
-| GATE-4-D | 锁定 RUN-04 baseline commit 并回填本文 | ⛔ 待 GATE-4-A…C |
+| GATE-4-C | 裁定本轮**最小新增公共能力**（§5 的 4 条） | ⛔ 待评审（§11；含 v0.2 标出的 D4-02 / D4-05 / D4-06 复议） |
+| GATE-4-D | 锁定 RUN-04 baseline commit 并回填本文 | ⛔ 待 GATE-4-A…C；并等 `7291eb1b` 进入 dev |
 
 **不在 RUN-03 未稳定的公共合同之上叠加第三种游戏范式。** 规格与审计可以先行；实现按 §8 路线在门禁后启动。
+
+**v0.2 注**：切片并不消费 RUN-03 的支撑面（F4-42）；它与 RUN-03 的实际耦合在四个共享文件上（`types.ts` / `codeGameHost.ts` / `threeRenderPort.ts` / `city_run_window.rs`）。这道门禁的口径待 D4-12。
 
 ### 1.2 完成定义（垂直切片）
 
@@ -65,7 +83,7 @@
 2. **战斗规则与表现分离**：规则层产出确定性 Battle Events；表现层消费事件播放演出；**伤害判定不依赖动画是否播完**。
 3. **公共能力最小闭环**：Picking、战术相机、HUD 交互、实体空间查询这 4 条能力在 SDK 内可被第二个游戏复用，且**不绑定 Miami 语义**。
 4. **既有行为不退化**：Flight / Driving 正式入口、City 侧既有 Mecha 模式、GR-04 digest 基线全部不破。
-5. **范围封口**：本轮不迁 88 个 City 侧表现层文件、不做 GLB 骨骼动画接入、不做远程对战、不做城市破坏。
+5. **范围封口**：本轮不迁约 85 个 City 侧表现层文件、不做 GLB 骨骼动画接入、不做远程对战、不做城市破坏。
 
 ### 1.3 非目标（本轮明确不做）
 
@@ -83,7 +101,7 @@
 
 ## 2. 已核事实与缺口
 
-> **provenance 列**：`dev` = 远端 `dev@78a90cbf` 成立；`PR#81` = 仅 `feat/run02-closeout@452be88e` 成立；`包` = `games/miami-mecha` 内成立（该包在 dev 与分支一致）。
+> **provenance 列（v0.2）**：`dev` = `dev@1420bf6c` 上成立；`包` = `games/miami-mecha` 内成立，且 dev 与 `7291eb1b` 一致；`第三轮` = 只在 `7291eb1b`（RUN-02 第三轮修复，已提交、尚未进入 dev）上成立或与 dev 不同。v0.1 的 `PR#81` 取值已随 #81 合入并入 `dev`。
 
 ### 2.1 事实表
 
@@ -91,15 +109,15 @@
 
 | # | 事实 | provenance | 位置 |
 |---|---|---|---|
-| F4-01 | manifest **只有一个入口** `mecha-preview`（`export:"default"`）；permissions 为 `world.read` / `input.read` / `ui.hud` / **`storage.game`**；requiredCapabilities 仅 `world.snapshot`；**`limits.maxEntities: 1`**；`assets: []` | 包 | `games/miami-mecha/game.manifest.json:10-19` |
-| F4-02 | 默认导出是**诚实预览壳**：`onStart` 里立即 `finish("success", "mecha_preview_shell: rules kernel shipped; interactive shell is PR-08 wiring")` | 包 | `games/miami-mecha/src/index.ts:71` |
-| F4-03 | 包头注释写明：**UI 组件、渲染工厂、远程客户端与宿主存储适配器留在应用侧**；依赖边界“不 import apps/*、不 import three.js、不 import 宿主” | 包 | `games/miami-mecha/src/index.ts:8-16` |
+| F4-01 | manifest **只有一个入口** `mecha-preview`（`export:"default"`）；permissions 为 `world.read` / `input.read` / `ui.hud` / **`storage.game`**；requiredCapabilities 仅 `world.snapshot`；**`limits.maxEntities: 1`**；`assets: []` | 包 | `games/miami-mecha/game.manifest.json:10-16` |
+| F4-02 | 默认导出是**诚实预览壳**：`onStart` 里立即 `finish("success", "mecha_preview_shell: rules kernel shipped; interactive shell is PR-08 wiring")` | 包 | `games/miami-mecha/src/index.ts:71-73` |
+| F4-03 | 包头注释写明：**UI 组件、渲染工厂、远程客户端与宿主存储适配器留在应用侧**；依赖边界“不 import apps/*、不 import three.js、不 import 宿主” | 包 | `games/miami-mecha/src/index.ts:3-17` |
 | F4-04 | 包依赖只有 `@oh-agent/city-game-sdk`（无 `three`、无 `@oh-agent/city-sdk`） | 包 | `games/miami-mecha/package.json` |
-| F4-05 | 规则内核已高度解耦：`board` / `combat` / `rules` / `deployment` / `planning` / `ai/*` / `enemy/*` / `sequentialTurn` / `sequentialController` / `sequentialDurable` / `sequentialReplay*` / `contracts/*` / `storage`（port）/ `site`（类型）/ `monsters/contracts` / `presentationSnapshot` 均在包内 | 包 | `games/miami-mecha/src/**`（约 54 模块，README 口径） |
+| F4-05 | 规则内核已高度解耦：`board` / `combat` / `rules` / `deployment` / `planning` / `ai/*` / `enemy/*` / `sequentialTurn` / `sequentialController` / `sequentialDurable` / `sequentialReplay*` / `contracts/*` / `storage`（port）/ `site`（类型）/ `monsters/contracts` / `presentationSnapshot` 均在包内 | 包 | `games/miami-mecha/src/**`（README 口径 54 个模块；`src/` 现有 58 个 `.ts`） |
 | F4-06 | **GR-04 等价性已钉死**：总 digest `1875baab4ca3ac134796641b530669570a5274742e0a4057a7955c65d56527a0`，A~F 分段逐段钉死，基线来自 `a26312ae` 实测 | 包 | `games/miami-mecha/tests/gr04-equivalence.test.ts`；README |
 | F4-07 | `CityMechaSite` / `CityMechaBuilding` **类型单源在包**；City 侧 `citySite.ts` 只 re-export 类型 | 包 | `games/miami-mecha/src/site.ts:10,21`；`apps/agent-city/ui/src/game/mecha/citySite.ts:24-25` |
-| F4-08 | `matchFromSite` **唯一实现在包**（CityMechaSite → MatchState 的唯一入口）；City 侧是纯转发桩 | 包 | `games/miami-mecha/src/matchFromSite.ts:15`；`apps/agent-city/ui/src/game/mecha/matchFromSite.ts:5` |
-| F4-09 | `presentationSnapshot` / `movementSnapshot` 在包内 `board.ts`；**是规则与表现之间唯一的正式数据面**（纯规则快照，不含 3D/材质/坐标） | 包 | `games/miami-mecha/src/board.ts:380-397,401,416` |
+| F4-08 | `matchFromSite` **唯一实现在包**（CityMechaSite → MatchState 的唯一入口）；City 侧是纯转发桩 | 包 | `games/miami-mecha/src/matchFromSite.ts:16`；`apps/agent-city/ui/src/game/mecha/matchFromSite.ts:5` |
+| F4-09 | `presentationSnapshot` / `movementSnapshot` 在包内 `board.ts`；**是规则与表现之间唯一的正式数据面**（纯规则快照，不含 3D/材质/坐标） | 包 | `games/miami-mecha/src/board.ts:381,401,416` |
 | F4-10 | GLB 预算**已定案**（迁移 SPEC R4 方案二）：7 件机甲 GLB 共 6,124,829 字节 > 宿主预览上限 5,000,000 → **GLB 为安装期按需资产**，预览 build 只带规则内核与 HUD 逻辑；**不上调预览预算** | 包 | `games/miami-mecha/src/assets.ts`（`wiringPending = true`）；README |
 | F4-11 | GLB 文件仍在 `apps/agent-city/ui/src/assets/mecha/`（7 个 .glb + manifest）；模型工厂 / 加载机制留引擎与应用侧 | 包 | `apps/agent-city/ui/src/assets/mecha/` |
 
@@ -107,43 +125,46 @@
 
 | # | 事实 | provenance | 位置 |
 |---|---|---|---|
-| F4-12 | `apps/agent-city/ui/src/game/mecha/` 共 **133 文件 / 8627 行**，其中约 40–45 个是 5 行 re-export shim，其余为**真实实现** | PR#81 | `apps/agent-city/ui/src/game/mecha/**` |
-| F4-13 | `apps/agent-city/ui/src/render/mecha/` **36 文件 / 3719 行**，全部是表现层（`models.ts` 489 / `animation.ts` 595 / `monsterSpeciesOrnaments.ts` 609 / `glbModels.ts` 250 / IK 与 gait 系列） | PR#81 | `apps/agent-city/ui/src/render/mecha/**` |
-| F4-14 | City 顶层 **21 个 `Mecha*.tsx` HUD 组件 / 1681 行** | PR#81 | `apps/agent-city/ui/src/game/Mecha*.tsx` |
-| F4-15 | `CityMechaWorld.tsx`（**1636 行**）直接依赖 React、three、`CityEngine`、城市地形采样、机甲模型工厂、战斗动画播放器、棋盘↔世界坐标换算；且它是**唯一的拾取层**（`canvas` 上 `pointerdown/up/move` + `THREE.Raycaster`，格子层 `layers.set(1)`，单位层 hoverRay） | PR#81 | `apps/agent-city/ui/src/game/CityMechaWorld.tsx:2-3,10-27,778-880` |
-| F4-16 | `SequentialMechaMatch.tsx`（718 行）是对局主界面：控制器订阅（`useSyncExternalStore`）、HUD 编排、回合/行动/部署交互；选中态是**组件本地 React state**，真正的选择在 `SequentialController` | PR#81 | `apps/agent-city/ui/src/game/SequentialMechaMatch.tsx:36,64,78-93,262-276,567-573` |
-| F4-17 | `MechaBoard.tsx`（363 行）是对局外壳（战场搜索 / 模式选择 / 挂载），依赖 `CityEngine`、`engine.currentLayout/currentModel`、`window`/`document` 全局 | PR#81 | `apps/agent-city/ui/src/game/MechaBoard.tsx:26-28,177-179,219-221` |
-| F4-18 | **选址算法仍在 City 侧**：`citySite.ts`（923 行）做地形采样、窗口枚举评分、落点、blocked 集合、路网涂格、指纹；依赖引擎私有 `engine/cityLayout`（RoadEdge）、`engine/surface/roadClearance`、`engine/worldScale`（LOT） | PR#81 | `apps/agent-city/ui/src/game/mecha/citySite.ts:20-29,116,402` |
-| F4-19 | **规则控制器直接引 3D 表现类型**：v1.4 `mecha/controller.ts`（964 行）import `../../render/mecha/performance` 与 `../../render/mecha/animation` | PR#81 | `apps/agent-city/ui/src/game/mecha/controller.ts:21-22` |
-| F4-20 | `BattleScenePort` 定义在 City 侧（9 行），**无消费方、无实现** → 孤儿契约 | PR#81 | `apps/agent-city/ui/src/game/mecha/presentation/BattleScenePort.ts:5-10` |
-| F4-21 | 城市布局 SDK 视图**已存在**：`CityLayoutSdkViewV1`（`layout` + `geometry` Map + `roadSegments` 中心线 + `preferredStartMeters`）+ `createSdkViewForCityLayout` 适配器；已被 mini-game（zoneCollect / releaseLayout）消费 | PR#81 | `packages/agent-vitals-city-sdk/src/layoutAdapter.ts:66-70,139`；`apps/agent-city/ui/src/engine/sdk/cityLayoutAdapter.ts:13` |
+| F4-12 | `apps/agent-city/ui/src/game/mecha/` 共 **133 文件 / 8627 行**，其中 48 个是纯转发桩（非注释内容只有 `export … from`），其余约 85 个为**真实实现** | dev | `apps/agent-city/ui/src/game/mecha/**` |
+| F4-13 | `apps/agent-city/ui/src/render/mecha/` **35 文件 / 3719 行**，全部是表现层（`models.ts` 489 / `animation.ts` 595 / `monsterSpeciesOrnaments.ts` 609 / `glbModels.ts` 250 / IK 与 gait 系列） | dev | `apps/agent-city/ui/src/render/mecha/**` |
+| F4-14 | City 顶层 **21 个 `Mecha*.tsx` HUD 组件 / 1681 行** | dev | `apps/agent-city/ui/src/game/Mecha*.tsx` |
+| F4-15 | `CityMechaWorld.tsx`（**1660 行**）直接依赖 React、three、`CityEngine`、城市地形采样、机甲模型工厂、战斗动画播放器、棋盘↔世界坐标换算；且它是**唯一的拾取层**（`canvas` 上 `pointerdown/up/move` + `THREE.Raycaster`，格子层 `layers.set(1)`，单位层 hoverRay） | dev | `apps/agent-city/ui/src/game/CityMechaWorld.tsx:2-28,778-881` |
+| F4-16 | `SequentialMechaMatch.tsx`（720 行）是对局主界面：控制器订阅（`useSyncExternalStore`）、HUD 编排、回合/行动/部署交互；选中态是**组件本地 React state**，真正的选择在 `SequentialController` | dev | `apps/agent-city/ui/src/game/SequentialMechaMatch.tsx:36,67-69,77-101,262-276,567-573` |
+| F4-17 | `MechaBoard.tsx`（385 行）是对局外壳（战场搜索 / 模式选择 / 挂载），依赖 `CityEngine`、`engine.currentLayout/currentModel`、`window`/`document` 全局 | dev | `apps/agent-city/ui/src/game/MechaBoard.tsx:27,176-180,216-217,291-292` |
+| F4-18 | **选址算法仍在 City 侧**：`citySite.ts`（990 行）做地形采样、窗口枚举评分、落点、blocked 集合、路网涂格、指纹；依赖引擎私有 `engine/cityLayout`（RoadEdge）、`engine/surface/roadClearance`、`engine/worldScale`（LOT） | dev | `apps/agent-city/ui/src/game/mecha/citySite.ts:20-22,116,402` |
+| F4-19 | **规则控制器直接引 3D 表现类型**：v1.4 `mecha/controller.ts`（1005 行）import `../../render/mecha/performance` 与 `../../render/mecha/animation` | dev | `apps/agent-city/ui/src/game/mecha/controller.ts:21-22` |
+| F4-20 | `BattleScenePort` 定义在 City 侧（10 行），**无消费方、无实现** → 孤儿契约 | dev | `apps/agent-city/ui/src/game/mecha/presentation/BattleScenePort.ts:5-10` |
+| F4-21 | 城市布局 SDK 视图**已存在**：`CityLayoutSdkViewV1`（`layout` + `geometry` Map + `roadSegments` 中心线 + `preferredStartMeters`）+ `createSdkViewForCityLayout` 适配器；已被 mini-game（zoneCollect / releaseLayout）消费 | dev | `packages/agent-vitals-city-sdk/src/layoutAdapter.ts:66-70,139`；`apps/agent-city/ui/src/engine/sdk/cityLayoutAdapter.ts:13` |
 
 #### C. SDK 与宿主侧能力现状（阻断项）
 
 | # | 事实 | provenance | 位置 |
 |---|---|---|---|
-| F4-22 | **Picking 无公共面**：`GameContextV1/V2` 无任何 pick / raycast / pointer 成员；`entity.clicked` 只有类型，`emit()` 全仓**零调用点** | PR#81 | `packages/city-game-sdk/src/api/types.ts:94`；`src/host/codeGameHost.ts:355` |
-| F4-23 | 宿主内部 raycast 成熟但**不对游戏开放**：City 引擎 pick box（`parkedMechaPickBoxes` + `intersectObjects`）、CityMechaWorld 的格子层与单位层 | PR#81 | `apps/agent-city/ui/src/engine/CityEngine.ts:215,2050-2112`；`CityMechaWorld.tsx:778-880` |
-| F4-24 | **相机只有跟随**：`CameraAPIV1` = follow / release / lookAt；`CameraFollowModeV1` = chase / orbit / first-person，但宿主实现**忽略 mode / damping / collisionAvoidance**，位姿固定为斜后方；`lookAt` 只改 target 不改机位；**无 pan / zoom / rotate / focus / cinematic** | 合同 dev / 接线 PR#81 | `packages/city-game-sdk/src/api/types.ts:220,245-260`；`apps/agent-city/ui/src/game/codeGameHost/threeRenderPort.ts:120-154` |
-| F4-25 | 宿主**已有 orbit 实现**可参考：`setOrbitView` / `acquireModeLease({camera:"orbit"})`；但 Mecha 的“旋转视角/重置视角”按钮走宿主 UI，与 SDK 相机面无关 | PR#81 | `apps/agent-city/ui/src/engine/CityEngine.ts:1061-1122`；`CityMechaWorld.tsx:759-767` |
-| F4-26 | **战术网格 / 格子 / LOS / 寻路：公共面全空白**。`SurfaceIndex` 有纯 CPU 网格 broad phase 与盒内三角形查询，但**未接入 GameContext**；`surface.read` 权限无任何面消费 | PR#81 | `packages/city-game-sdk/src/surface/SurfaceIndex.ts:44-51,150-231`；`src/protocol/permissions.ts:47` |
-| F4-27 | **`navigation.*` 能力当前永远不可用**：活快照能力集无 `navigation.surface` / `navigation.volume`，而 `navigation.query` 权限判定要求对应 capability → 恒被拒 | PR#81 | `apps/agent-city/ui/src/game/codeGameHost/citySnapshot.ts:96`；`packages/city-game-sdk/src/protocol/access.ts:97-103` |
-| F4-28 | **动画 / Timeline / 特效：公共面零**。`EntityAPIV1` 仅 spawn / update / get / query / destroy，无动画、无挂载点、无 clip、无事件队列 | PR#81 | `packages/city-game-sdk/src/api/types.ts:77-91` |
-| F4-29 | 宿主 code-game 渲染端口**丢弃 GLB 动画且不报错**：只 `GLTFLoader.parseAsync` 取 scene，不读 `gltf.animations`、不建 mixer；宿主内部动画栈（mixer/actions）完整但**仅宿主 Mecha 模式专用** | PR#81 | `apps/agent-city/ui/src/game/codeGameHost/threeRenderPort.ts:43-60`；`apps/agent-city/ui/src/render/mecha/glbModels.ts:198,208-215` |
-| F4-30 | **宿主→游戏的事件投递面不存在**：Runner 窄面全是 Runner↔宿主的数据/遥测（`city.game.run.*` / `code-game.state` / `code-game.timing`）；宿主推给游戏的现行通道**只有 input** | PR#81 | `apps/desktop/src-tauri/src/city_run_window.rs:319-470`；`packages/city-game-sdk/src/host/codeGameHost.ts:464-478` |
-| F4-31 | **`UiAPIV1` 只有 `setHud(snapshot)`**，注释明示“P0 deliberately does not allow DOM access”；宿主实现限 plain object + 8192 字节上限 + 100 ms 轮询渲染 | PR#81 | `packages/city-game-sdk/src/api/types.ts:123-127`；`src/host/codeGameHost.ts:480-482,706-716`；`apps/agent-city/ui/src/run/useCodeGameRun.ts:238-248` |
-| F4-32 | **游戏无法渲染自己的 UI**：Runner 的 React root 是宿主的（`run/main.tsx:4`）；游戏以 blob URL 动态 import 载入同窗，但**只给模块命名空间，不给 DOM 挂载点**；宿主没有“游戏 UI 区域”概念，唯一区域 `.city-run-hud` 是宿主渲染的 key/value 平铺 | PR#81 | `apps/agent-city/ui/src/run/main.tsx:4`；`useCodeGameRun.ts:31-38,162`；`RunnerApp.tsx:74` |
-| F4-33 | **多实体合同允许（≤1024）但 Mecha 现在一个实体都生不出来**：manifest 未申请 `entities.write.owned` 且 `maxEntities:1`；`spawn` 五个方法全部要求该权限。渲染侧每实体 `template.clone(true)`，**无实例化**；`query()` 无空间过滤；`update()` 逐个同步 | PR#81 | `packages/city-game-sdk/src/protocol/manifestV2.ts:415-422`；`src/host/codeGameHost.ts:162,647`；`src/host/entities.ts:87-93`；`threeRenderPort.ts:164-175` |
-| F4-34 | **世界资产面在 Runner 未接线**：正式 Run 只注入 terrain，`openModel()` / `openTerrainTile()` 在正式 Run 中**必然抛 `game_asset_invalid`** | PR#81 | `apps/agent-city/ui/src/game/codeGameHost/codeGameRunV2.ts:145`；`packages/city-game-sdk/src/host/snapshotWorld.ts:95-107` |
-| F4-35 | **游戏自带 GLB 链路是通的**：manifest `assets[]` → Runner 读 `asset:<id>` 字节 → 渲染端口预加载 → 实体 clone；Mecha `assets: []`，7 个 GLB 只作数据 | PR#81 | `apps/agent-city/ui/src/run/useCodeGameRun.ts:159-161`；`codeGameRunV2.ts:214-218`；`threeRenderPort.ts:43-60` |
+| F4-22 | **Picking 无公共面**：`GameContextV1/V2` 无任何 pick / raycast / pointer 成员；`entity.clicked` 只有类型。宿主侧有 `emit()` 挂点（注释写明用于 pointer picking / zones / HUD buttons），但 `GameEventMapV1` 的三种事件（`entity.clicked` / `zone.entered` / `ui.action`）全仓**零生产者、零消费者** | dev | `packages/city-game-sdk/src/api/types.ts:93-97`；`src/host/codeGameHost.ts:355` |
+| F4-23 | 宿主内部 raycast 成熟但**不对游戏开放**：City 引擎 pick box（`parkedMechaPickBoxes` + `intersectObjects`）、CityMechaWorld 的格子层与单位层 | dev | `apps/agent-city/ui/src/engine/CityEngine.ts:215,2050-2112,2178-2201`；`CityMechaWorld.tsx:778-881` |
+| F4-24 | **相机只有跟随**：`CameraAPIV1` = follow / release / lookAt；`CameraFollowModeV1` = chase / orbit / first-person，但端口**只实现 chase**：`orbit` / `first-person` 显式抛 `game_world_capability_missing`；`damping` 与 `collisionAvoidance` 已生效；`lookAt` 只改瞄准点不改机位，`release()` 之后再调用会抛错；**无 pan / zoom / rotate / focus / cinematic** | 合同 dev / 端口行为 第三轮 | `packages/city-game-sdk/src/api/types.ts:227-262`；`apps/agent-city/ui/src/game/codeGameHost/threeRenderPort.ts:152-448`（拒绝分支 `:347-358`、damping `:236-259`、净空 `:272-282`、lookAt `:399-447`）。v0.1 的“忽略 mode / damping / collisionAvoidance、位姿固定斜后方”是 `dev@1420bf6c` 上的事实 |
+| F4-25 | 宿主**已有 orbit 实现**可参考：`setOrbitView` / `acquireModeLease({camera:"orbit"})`；但 Mecha 的“旋转视角/重置视角”按钮走宿主 UI，与 SDK 相机面无关 | dev | `apps/agent-city/ui/src/engine/CityEngine.ts:1061-1122`；`CityMechaWorld.tsx:163,763,773` |
+| F4-26 | **战术网格 / 格子 / LOS / 寻路：公共面全空白**。`SurfaceIndex` 有纯 CPU 网格 broad phase 与盒内三角形查询，但**未接入 GameContext**；`surface.read` 权限无任何面消费 | dev | `packages/city-game-sdk/src/surface/SurfaceIndex.ts:26-42,55-66,88-91`；`src/protocol/permissions.ts:47` |
+| F4-27 | **`navigation.*` 能力当前永远不可用**：活快照能力集无 `navigation.surface` / `navigation.volume`，而 `navigation.query` 权限判定要求对应 capability → 恒被拒 | dev | `apps/agent-city/ui/src/game/codeGameHost/citySnapshot.ts:96`；`packages/city-game-sdk/src/protocol/access.ts:97-103` |
+| F4-28 | **动画 / Timeline / 特效：公共面零**。`EntityAPIV1` 仅 spawn / update / get / query / destroy，无动画、无挂载点、无 clip、无事件队列 | dev | `packages/city-game-sdk/src/api/types.ts:77-91` |
+| F4-29 | 宿主 code-game 渲染端口**丢弃 GLB 动画且不报错**：只 `GLTFLoader.parseAsync` 取 scene，不读 `gltf.animations`、不建 mixer；宿主内部动画栈（mixer/actions）完整但**仅宿主 Mecha 模式专用** | dev | `apps/agent-city/ui/src/game/codeGameHost/threeRenderPort.ts:117-133,529-539`；`apps/agent-city/ui/src/render/mecha/glbModels.ts:184-185,208-215` |
+| F4-30 | **宿主→游戏的事件投递面不存在**：Runner 窄面全是 Runner↔宿主的数据/遥测（`city.game.run.*` / `code-game.state` / `code-game.timing`）；宿主推给游戏的现行通道**只有 input** | dev | `apps/desktop/src-tauri/src/city_run_window.rs:319-470`；`packages/city-game-sdk/src/host/codeGameHost.ts:355,464-482` |
+| F4-31 | **`UiAPIV1` 只有 `setHud(snapshot)`**，注释明示“P0 deliberately does not allow DOM access”；宿主实现限 plain object + 8192 字节上限 + 100 ms 轮询渲染 | dev | `packages/city-game-sdk/src/api/types.ts:130-134`；`src/host/codeGameHost.ts:158,484-486,710`；`apps/agent-city/ui/src/run/useCodeGameRun.ts:276-284` |
+| F4-32 | **游戏无法渲染自己的 UI**：Runner 的 React root 是宿主的（`run/main.tsx:4`）；游戏以 blob URL 动态 import 载入同窗，但**只给模块命名空间，不给 DOM 挂载点**；宿主没有“游戏 UI 区域”概念，唯一区域 `.city-run-hud` 是宿主渲染的 key/value 平铺 | dev | `apps/agent-city/ui/src/run/main.tsx:4`；`useCodeGameRun.ts:33,249-274`；`RunnerApp.tsx:74` |
+| F4-33 | **多实体合同允许（≤1024）但 Mecha 现在一个实体都生不出来**：manifest 未申请 `entities.write.owned` 且 `maxEntities:1`；`spawn` 五个方法全部要求该权限。渲染侧每实体 `template.clone(true)`，**无实例化**；`query()` 无空间过滤；`update()` 逐个同步 | dev | `packages/city-game-sdk/src/protocol/manifestV2.ts:415-422`；`src/host/codeGameHost.ts:162,646-662`；`src/host/entities.ts:84-86`；`threeRenderPort.ts:458-473` |
+| F4-34 | **世界资产面在 Runner 未接线**：正式 Run 只注入 terrain，`openModel()` / `openTerrainTile()` 在正式 Run 中**必然抛 `game_asset_invalid`** | dev | `apps/agent-city/ui/src/game/codeGameHost/codeGameRunV2.ts:156`；`packages/city-game-sdk/src/host/snapshotWorld.ts:95-107` |
+| F4-35 | **游戏自带 GLB 链路是通的**：manifest `assets[]` → Runner 读 `asset:<id>` 字节 → 渲染端口预加载 → 实体 clone；Mecha `assets: []`，7 个 GLB 只作数据 | dev | `apps/agent-city/ui/src/run/useCodeGameRun.ts:184-187`；`codeGameRunV2.ts:224-227`；`threeRenderPort.ts:117-133` |
+| F4-40 | **`spawn()` 只接受 manifest 里的 `model/glb` 资产**：其它 prefab 抛 `game_asset_invalid`；渲染端口里的盒体兜底（`new THREE.Mesh(geometry, material)`）对游戏不可达。正式 Run 里游戏能渲染的只有 manifest GLB 实体 | dev | `packages/city-game-sdk/src/host/codeGameHost.ts:646-662`；`apps/agent-city/ui/src/game/codeGameHost/threeRenderPort.ts:462` |
+| F4-41 | **没有怪兽 GLB**：`apps/agent-city/ui/src/assets/mecha/` 下 7 个 GLB 全是机甲（assault 系列 / gunner / support）；Mecha manifest `assets: []`。切片的两个单位今天都没有可供 `spawn()` 的资产 | dev | `apps/agent-city/ui/src/assets/mecha/`；`games/miami-mecha/game.manifest.json:16` |
+| F4-42 | **RUN-03 的支撑面本轮只实现 `vehicle`**：`pedestrian` / `ground-unit` / `landing` 查询显式返回 `unsupported`（RUN-03 C3-02）；机甲属于 `ground-unit`，消费不到 RUN-03 的支撑面 | — | RUN-03 SPEC §5.1 / §6.3 C3-02 |
 
 #### D. 已有验证资产
 
 | # | 事实 | provenance | 位置 |
 |---|---|---|---|
-| F4-36 | Mecha 验证脚本 **65 个**（48 浏览器 + 17 合成断言）；CI **只跑 8 个合成脚本**（`verify-mecha-tactics` / `city-site` / `doctrine` / `lease` / `invariants` / `controller` / `search-runner` / `layers`） | PR#81 | `.github/workflows/verify.yml:565-572` |
-| F4-37 | 48 个浏览器脚本全部绑 `apps/agent-city/ui` 的 Vite dev server + 合成 fixture，**没有一个跑包的 sealed build**；迁移后驱动入口必须改 | PR#81 | `scripts/verify-{city-,remote-,}mecha-*` |
-| F4-38 | `scripts/verify-mecha-layers.ts` 是现成的**依赖方向守卫**（engine↛game/mecha；包内核只准相对 import；controller/ai/matchFromSite 不准引 react/three/engine；HUD 边界） | PR#81 | `scripts/verify-mecha-layers.ts:93-129` |
+| F4-36 | Mecha 验证脚本 **65 个**（48 浏览器 + 17 合成断言）；CI **只跑 8 个合成脚本**（`verify-mecha-tactics` / `city-site` / `doctrine` / `lease` / `invariants` / `controller` / `search-runner` / `layers`） | dev | `.github/workflows/verify.yml:565-572` |
+| F4-37 | 48 个浏览器脚本全部用 playwright（取自 `apps/desktop/ui-dev`）驱动 `apps/agent-city/ui` 的 Vite dev server（默认 `http://127.0.0.1:5190`）加合成 fixture，**没有一个引用包的 sealed build**；迁移后驱动入口必须改 | dev | `scripts/verify-{city-,remote-,}mecha-*` |
+| F4-38 | `scripts/verify-mecha-layers.ts` 是现成的**依赖方向守卫**（engine↛game/mecha；包内核只准相对 import；controller/ai/matchFromSite 不准引 react/three/engine；HUD 边界） | dev | `scripts/verify-mecha-layers.ts:78-124` |
 | F4-39 | 包内测试齐备：`gr04-equivalence` / `manifest` / `assets`（GLB 预算）/ `storage-port` / `preview-shell-host` | 包 | `games/miami-mecha/tests/**` |
 
 ### 2.2 由事实得到的缺口
@@ -153,20 +174,23 @@
 | G4-01 | **缺正式入口**：manifest 只有 `mecha-preview`，默认导出是立即 finish 的诚实预览壳（F4-01/F4-02） |
 | G4-02 | **Battle Site 派生的世界读取面缺失**（本轮最大缺口）：选址算法在 City 侧且依赖引擎私有（F4-18）；SDK 公开面只有**地块级 AABB**（`world.objects`，高度写死 8 m，RUN-02 F-22）与**道路中心线**（RUN-02 F-21）；`CityLayoutSdkViewV1` 提供 anchors + 中心线但**无建筑体量、无路面多边形**（F4-21） |
 | G4-03 | **拾取与事件投递缺失**：游戏不知道玩家点了什么（无 Picking 面 + `emit()` 零生产者，F4-22/F4-30） |
-| G4-04 | **战术相机缺失**：SDK 只有跟随，`mode` 是死参数，无 pan/zoom/rotate/focus（F4-24） |
-| G4-05 | **游戏自有 UI 无载体**：HUD 是只读平铺 JSON，且连按钮与 `ui.action` 发射点都没有（F4-31/F4-32） |
+| G4-04 | **战术相机缺失**：SDK 只有跟随，没有俯视 / pan / zoom / rotate / focus；`orbit` / `first-person` 在合同里声明，却被端口显式拒绝（F4-24） |
+| G4-05 | **游戏自有 UI 无载体**：HUD 是只读平铺 JSON，且连按钮与 `ui.action` 发射点都没有（F4-31/F4-32）；草案里动作 id 的归属自相矛盾（§6.3 / D4-06） |
 | G4-06 | **动画 / Timeline 公共面零**，且宿主渲染端口静默丢弃 GLB 动画（F4-28/F4-29） |
 | G4-07 | **多实体链路缺原语**：manifest 权限与上限未开、渲染无实例化、`query()` 无空间过滤（F4-33） |
 | G4-08 | **世界资产面未接线**（F4-34） |
 | G4-09 | **manifest 声明了 `storage.game` 但 Runner 支持集没有它** → 与 Driving 的 `audio.play.assets` 同类陷阱：正式入口一加就会被 `game_permission_unsupported` 在确认框前拒绝（F4-01） |
 | G4-10 | **CI 与真机回归缺位**：48 个浏览器脚本不在 CI；没有一个跑包的 sealed build（F4-36/F4-37） |
+| G4-11 | **切片缺可渲染资产**（v0.2 新增）：机甲与怪兽都必须以 manifest GLB 实体出现（F4-40 / F4-41）；§5.4 路 A 与 §0.3“最简几何”在现有边界下不可实现，且与 F4-10“GLB 为按需资产”需要对账 |
+| G4-12 | **对 RUN-03 的依赖是文件级而非语义级**（v0.2 新增）：切片用到的都是 RUN-02 已有能力（§5.1），不消费 RUN-03 支撑面（F4-42）；实际耦合在 `types.ts` / `codeGameHost.ts` / `threeRenderPort.ts` / `city_run_window.rs` 四个共享文件 |
 
 ### 2.3 本次未完成的审计
 
 - 未运行任何构建 / 测试 / 真机；全部结论为**静态代码阅读**。
-- `render/mecha/` 36 文件只做了行数与 three 依赖统计，**未逐文件审计内部依赖**。
+- `render/mecha/` 35 文件只做了行数与 three 依赖统计，**未逐文件审计内部依赖**。
 - `packages/agent-vitals-city-sdk` 未逐文件通读，只确认 `contracts.ts` 的 `WorldQueryV1` / `WorldAssetV1` 与 `layoutAdapter.ts`。
 - 引擎侧 `engine/surface/collisionIndex.ts` 与 SDK `surface/collisionIndex.ts` 是否完全同源未核对（RUN-03 W3-A 会处理）。
+- **v0.2 复核范围**：F4-01…F4-42 的位置列已对 `7291eb1b` 重核（静态阅读，未运行构建 / 测试 / 真机）。未重核：F4-06 的分段断言、F4-09 的“不含 3D/材质/坐标”、F4-21 的“已被 mini-game 消费”、F4-26 的“`surface.read` 无任何面消费”，以及对 RUN-02 内部编号（F-xx）的引用。
 
 ---
 
@@ -231,7 +255,7 @@ Native Host
 | 实体管理 | ✓ | ✓ | ✓ | 公共（SDK） |
 | 三维碰撞 | ✓ | ✓ | ✓ | 公共（SDK） |
 | 地形采样 | ✓ | ✓ | ✓ | 公共（SDK） |
-| Navigation 支撑面 | | ✓ | ✓ | 公共（RUN-03） |
+| Navigation 支撑面 | | ✓ | （RUN-03 本轮只实现 `vehicle`，`ground-unit` 待实现，F4-42） | 公共（RUN-03） |
 | 载具控制 | ✓ | ✓ | | 载具专属 |
 | 追尾相机 | ✓ | ✓ | | 载具专属内核 |
 | **战术俯视相机** | | | ✓ | **公共（RUN-04 新增）** |
@@ -265,9 +289,9 @@ Native Host
 
 | # | 能力 | 最小形状 | 理由 |
 |---|---|---|---|
-| **W4-P1** | **Picking** | `pick(input): PickResultV1`，`PickResultV1 = { entityId?, worldPosition, surfaceId?, kind }`；宿主把指针结果经 `entity.clicked` / 新增 `pick` 事件投递给游戏 | 游戏必须知道点了什么；宿主内部 raycast 已成熟，只是没开口子（F4-22/F4-23） |
-| **W4-P2** | **战术相机（最小形态）** | `camera.setTactical({ centerMeters, radiusMeters, pitchRadians? })` —— **只做俯视 + 中心 + 范围**，不做 pan/zoom/rotate 全套 | 战棋 MVP 只需要“看得见整块棋盘”；宿主 `setOrbitView` 有可参考实现（F4-24/F4-25） |
-| **W4-P3** | **HUD 交互动作** | `ui.setActions([{ id, label, enabled? }])` + 宿主把点击转成 `ui.action` 事件（现成挂点：`emit()`） | 回合指令必须有按钮可点；现在 HUD 连按钮都没有（F4-30/F4-31） |
+| **W4-P1** | **Picking** | `pick(input): PickResultV1`，`PickResultV1 = { entityId?, worldPosition, surfaceId?, kind }`；宿主把指针结果经 `entity.clicked` / 新增 `pick` 事件投递给游戏 | 游戏必须知道点了什么；宿主内部 raycast 已成熟，只是没开口子（F4-22/F4-23）。**v0.2：`emit()` 挂点存在但零生产者，这条投递链本身是新增能力，且草案合同有缺口（§6.1）** |
+| **W4-P2** | **战术相机（最小形态）** | `camera.setTactical({ centerMeters, radiusMeters, pitchRadians? })` —— **只做俯视 + 中心 + 范围**，不做 pan/zoom/rotate 全套 | 战棋 MVP 只需要“看得见整块棋盘”；宿主 `setOrbitView` 有可参考实现（F4-24/F4-25）。**v0.2：端口对非 chase 模式是显式拒绝（F4-24），战术视角不能借 `follow` 的 `mode` 表达，必须是独立的新面或新方法** |
+| **W4-P3** | **HUD 交互动作** | `ui.setActions([{ id, label, enabled? }])` + 宿主把点击转成 `ui.action` 事件（现成挂点：`emit()`） | 回合指令必须有按钮可点；现在 HUD 连按钮都没有（F4-30/F4-31）。**v0.2：动作 id 的归属与 §6.3 自相矛盾（D4-06）** |
 | **W4-P4** | **实体空间查询** | `entities.query({ prefabId?, withinMeters?: {center, radius} })` —— **只加范围过滤**，不加格子语义 | 战棋每帧要算邻近与射程；现在只能全量拉取（F4-33） |
 
 ### 5.3 本轮**不做**的公共能力（延后及其理由）
@@ -276,7 +300,7 @@ Native Host
 |---|---|
 | 骨骼动画 / Timeline / 特效节拍 | 切片用最简程序化插值；宿主渲染端口当前**静默丢弃 GLB 动画**（F4-29），补这条要先改渲染端口语义 |
 | 战术网格公共语义 | 格子是玩法（棋盘尺寸/行动点/射程）；公共面只提供坐标与地形的换算基础 |
-| 世界资产面接线（`openModel` / `openTerrainTile`） | Runner 只注入 terrain（F4-34）；切片可用最简程序化几何，不需要模型资产 |
+| 世界资产面接线（`openModel` / `openTerrainTile`） | Runner 只注入 terrain（F4-34）；v0.1 写“切片可用最简程序化几何，不需要模型资产”。**v0.2：切片的每个单位仍必须是 manifest `model/glb` 实体（F4-40），所以仍需要代理资产，见 G4-11** |
 | 多实体批处理 / 实例化渲染 | 切片只 2 个单位；量级问题在迁移真实 Mecha 时才出现 |
 | 声明式机甲 / 技能配置 | 需前三个游戏的共同需求 |
 
@@ -286,6 +310,11 @@ Native Host
 - **路 B**：宿主渲染端口支持动画与网格高亮 —— 需要扩 `threeRenderPort.ts`（读 `gltf.animations`、建 mixer、暴露 clip 与时间线），并新增公共演出面。**优点**：视觉统一；**缺点**：改动面大，直接把 RUN-04 变成基础设施建设。
 
 **建议**：切片走路 A 的**最简形态**（纯色几何体 + 位置插值），把路 B 留给“切片验证通过后”的阶段。
+
+**v0.2 代码复核**：路 A 按原文不可实现——包的依赖边界写明不 import three.js（F4-03 / F4-04），游戏没有 DOM 挂载点（F4-32），`spawn()` 又只接受 manifest 的 `model/glb`（F4-40）。在正式 Runner 里，切片的单位只能是 manifest GLB 实体。可行形态有两条，待 D4-02 选定：
+
+- **A′（不新增公共能力）**：把机甲与怪兽的代理网格导出成小 GLB，放进 manifest `assets[]`，用 `entities.update()` 做位置插值（Flight 的 `plane.glb` 1.4 KB 是先例）。代价：sealed 产物变大，须与 F4-10 的“GLB 为安装期按需资产、不上调预览预算”及钉死它的 `assets` 测试对账，并补一个怪兽代理（F4-41）。
+- **B′（新增一条公共能力）**：宿主支持图元 prefab。代价：与 §0.3“只做 4 条”冲突。
 
 ---
 
@@ -312,6 +341,8 @@ export interface PickingAPIV1 {
 ```
 
 **投递**：宿主在指针抬起时经 `emit()` 投递（新增事件类型 `pick`，或复用 `entity.clicked` + `ui.action`）。**游戏不能自己读 DOM**（同 `UiAPIV1` 的 P0 纪律）。
+
+**v0.2 复核**：① `pick()` 是拉取式，但 I4-04 规定游戏不读 DOM——屏幕坐标只能来自宿主推来的指针事件，而那次事件本身就可以带拾取结果，拉取接口的输入来源需要定义；② `PickResultV1` 没有未命中态（指到天空时返回什么）；③ `emit()` 是现成挂点但全仓零生产者（F4-22），宿主到游戏的事件投递链今天不存在——Picking 与 HUD 动作都压在它上面，这实际是第 5 条新增能力。
 
 ### 6.2 战术相机（最小形态）
 
@@ -345,6 +376,8 @@ export interface UiAPIV1 {
 
 **约束**：动作 id 来自游戏声明的**固定词表**（沿用 RUN-02 §5.3 的语义动作纪律：宿主拥有词表，游戏只能用已定义动作）；**不开放任意 DOM / HTML / 脚本**。
 
+**v0.2 复核**：上面的约束与本节接口、§5.2 W4-P3 互相矛盾——那两处让游戏声明 `[{ id, label }]`，这里又要求 id 来自宿主拥有的词表。回合指令的 id 是玩法专属，宿主无法预置。待 D4-06 复议。
+
 ### 6.4 实体空间查询
 
 ```ts
@@ -374,10 +407,10 @@ export interface EntityQueryV1 {
 | # | 工作包 | 内容 | 优先级 | 本轮 |
 |---|---|---|---|---|
 | **W4-A** | Battle Site 与冻结世界绑定 | Battle Site 派生（读取面裁定后）+ 棋盘生成 | P0 | ✅ 切片 |
-| **W4-B** | Mecha 正式入口 `mecha-run` | 具名导出 + manifest 条目 + **移除未实现权限 `storage.game`** + `maxEntities` 与 `entities.write.owned` 调整 | P0 | ✅ 切片 |
+| **W4-B** | Mecha 正式入口 `mecha-run` | 具名导出 + manifest 条目 + **移除未实现权限 `storage.game`** + `maxEntities` 与 `entities.write.owned` 调整；**切片单位的代理资产进 manifest `assets[]`**（形态待 D4-02，F4-40 / F4-41） | P0 | ✅ 切片 |
 | **W4-C** | 公共 Picking 与输入交互 | Picking 面 + 宿主投递链 + 格子身份传递 | P0 | ✅ 切片 |
 | **W4-D** | 战术相机 | `setTactical` 最小形态 + 宿主实现 | P0 | ✅ 切片 |
-| **W4-E** | 实体模型与资产迁移 | GLB 装配 / 模型工厂 / 骨骼 | P0 | ❌ 延后（切片用最简几何） |
+| **W4-E** | 实体模型与资产迁移 | GLB 装配 / 模型工厂 / 骨骼 | P0 | ❌ 延后（切片用代理资产，形态待 D4-02） |
 | **W4-F** | 战斗 UI 独立化 | HUD 组件迁包 + 宿主容器协议 | P0 | ⚠️ 切片只做 `setActions` + 最简 HUD |
 | **W4-G** | 战斗动画与 Timeline 适配 | 演出事件 → 动画 / 特效 / 镜头 | P0 | ⚠️ 切片只做事件 → 位置插值 |
 | **W4-H** | Host 结算与生命周期 | 结局窄面 + 降级判定 + 释放 | P0 | ✅ 切片（复用 RUN-02 已有） |
@@ -394,14 +427,14 @@ export interface EntityQueryV1 {
 
 | 阶段 | 内容 | 估算 |
 |---|---|---|
-| **RUN-04.0 · 前置** | RUN-03 合入并稳定；裁定 Battle Site 读取面与最小公共能力；锁 baseline | 前置 |
+| **RUN-04.0 · 前置** | RUN-03 合入并稳定（口径待 D4-12）；裁定 Battle Site 读取面、最小公共能力与 D4-02 / D4-06；锁 baseline | 前置 |
 | **RUN-04.1 · 公共能力最小集** | Picking + 战术相机 + HUD Actions + 实体范围查询 | 3–4 天 |
 | **RUN-04.2 · Battle Site 与入口** | 读取面接线、棋盘派生、`mecha-run` 入口、manifest 修正 | 2–3 天 |
 | **RUN-04.3 · 切片玩法** | 部署 → 点选 → 移动 → 攻击 → 敌方回合 → 胜负判定 → 结算 | 2–3 天 |
 | **RUN-04.4 · 真机验收** | MVP 11 项 + Flight / Driving / City 侧 Mecha 回归 | 1–2 天 |
 | **RUN-04.5 · 收口** | 依赖守卫（包内不得引 apps/*）、契约固化、sealed 重生成、文档 | 0.5–1 天 |
 
-**预计 9–13 个有效开发日**（收窄后）。不包含 RUN-04.0 前置，也不含全量迁移 City 侧表现层（W4-E/F/G 的完整版）。
+**预计 9–13 个有效开发日**（收窄后；沿自 v0.1，未含代理资产的制作与 D4-02 的裁定影响）。不包含 RUN-04.0 前置，也不含全量迁移 City 侧表现层（W4-E/F/G 的完整版）。
 
 ---
 
@@ -411,11 +444,11 @@ export interface EntityQueryV1 {
 |---|---|---|
 | 1 | 在真实 City 中选择一块战斗区域 | 用户选择或事件指定 |
 | 2 | 从冻结世界生成战术棋盘 | 棋盘与真实世界同源（世界身份绑定） |
-| 3 | 生成一台己方机甲与一只敌方怪兽 | 实体经 `entities.write.owned` 申请 |
+| 3 | 生成一台己方机甲与一只敌方怪兽 | 实体经 `entities.write.owned` 申请，prefab 须是 manifest `model/glb` 资产（F4-40 / F4-41） |
 | 4 | 鼠标选择机甲和目标格子 | 经 Picking 面，不读 DOM |
 | 5 | 执行移动、攻击、结束回合 | 回合指令经 HUD 动作 |
 | 6 | 敌方 AI 执行回合 | 包内 AI 不变 |
-| 7 | 播放移动及攻击动画 | **切片口径：最简程序化插值**，不算骨骼动画接入 |
+| 7 | 播放移动及攻击动画 | **切片口径：最简程序化插值**（实体位置插值），不算骨骼动画接入；所用代理资产的形态待 D4-02 |
 | 8 | 完成胜利或失败判定 | 规则层判定，**不依赖动画播完** |
 | 9 | Host 接受并持久记录结局 | `code-game.state` 窄面 + 世界指纹 |
 | 10 | 退出后 City 状态不被修改 | 临时实体全部销毁、相机归还 |
@@ -450,19 +483,23 @@ export interface EntityQueryV1 {
 
 ## 11. 决策点（待评审裁定）
 
+> v0.2：D4-02 / D4-05 / D4-06 的原建议与代码现状冲突或自相矛盾，已在“建议”列标出；D4-12 / D4-13 为 v0.2 新增。均未裁定。
+
 | # | 决策 | 建议 | 理由与代价 |
 |---|---|---|---|
-| D4-01 | **本轮范围** | **垂直切片**（不搬 City 侧 88 个实现文件） | 沿用 RUN-03 的 keep-narrow；代价：City 侧与包内并存一段时间（R6 双轨期） |
-| D4-02 | **演出路线** | 切片走**包内自绘最简几何 + 位置插值**；宿主渲染端口的动画支持延后 | 不碰宿主渲染端口；代价：视觉不统一 |
+| D4-01 | **本轮范围** | **垂直切片**（不搬 City 侧约 85 个实现文件） | 沿用 RUN-03 的 keep-narrow；代价：City 侧与包内并存一段时间（R6 双轨期） |
+| D4-02 | **演出路线** | 切片走**包内自绘最简几何 + 位置插值**；宿主渲染端口的动画支持延后。**v0.2：原文不可实现**（F4-03 / F4-32 / F4-40）。需在两条可行形态里选定：**A′** 小代理 GLB 进 manifest `assets[]`，用 `entities.update()` 做位置插值；**B′** 宿主图元 prefab（见 §5.4） | 不碰宿主渲染端口；代价：视觉不统一。A′ 还要与 F4-10 对账并补怪兽代理（F4-41）；B′ 是第 5 条公共能力，与 §0.3 冲突 |
 | D4-03 | **Battle Site 读取面** | 切片用**候选 C**（宿主注入已派生的战场候选）；建筑体量 / 路面查询延后 | 省事且不暴露全城几何；代价：战场可变性受限 |
 | D4-04 | **战术相机形态** | 只做 `setTactical(center, radius, pitch)`；不做 pan/zoom/rotate | MVP 只需要看得见整块棋盘 |
-| D4-05 | **Picking 投递方式** | 宿主经 `emit()` 投 `pick` 事件；不新增 Runner 窄面 | 复用现成挂点；代价：事件类型需扩展 |
-| D4-06 | **HUD 交互形态** | `setActions` + `ui.action` 事件；动作 id 走宿主词表 | 不开放任意 DOM；代价：词表要随玩法增长 |
+| D4-05 | **Picking 投递方式** | 宿主经 `emit()` 投 `pick` 事件；不新增 Runner 窄面。**v0.2：以投递事件为准**——草案里的拉取式 `pick(screenX, screenY)` 需要游戏自己拿屏幕坐标，与 I4-04 冲突 | `emit()` 挂点现成但零生产者，整条投递链要新建；代价：事件类型需扩展 |
+| D4-06 | **HUD 交互形态** | `setActions` + `ui.action` 事件。**v0.2：原文与 §5.2 W4-P3 矛盾**；起草建议改为“动作 id 由游戏定义，宿主只限制形状、数量与长度”（与 `setHud` 快照的纪律一致） | 不开放任意 DOM；原方案的代价是宿主词表要随玩法增长，而玩法专属 id 宿主无法预置 |
 | D4-07 | **实体上限** | 切片 `maxEntities` 取 8~16（2 单位 + 表现辅助），按需而非照搬 | 战棋几十单位是后续问题 |
 | D4-08 | **`storage.game`** | 切片期**从 manifest 移除**；W4-I 独立立项 | 与 Driving 的 audio 同类陷阱：移除未实现权限比扩大授权合理 |
 | D4-09 | **City 侧既有 Mecha** | 保持不动（双轨期），不迁移、不删除 | 迁移 SPEC R6；切片验证前不得动 |
 | D4-10 | **CI 覆盖** | 切片的关键路径（入口、拾取、回合、结算）**补进 CI** | 现状 48 个浏览器脚本全不在 CI |
 | D4-11 | **声明式机甲** | 延后，待三个游戏的共同需求 | 先验证真实共同需求再抽象 |
+| D4-12 | **对 RUN-03 的依赖口径**（v0.2 新增） | GATE-4-A 改写为“RUN-03 已合入，或两边改动的合同文件不冲突” | 切片不消费 RUN-03 的支撑面（F4-42）；实际耦合在 `types.ts` / `codeGameHost.ts` / `threeRenderPort.ts` / `city_run_window.rs`。按语义依赖写会把 RUN-04 不必要地串行化 |
+| D4-13 | **切片单位的可渲染资产**（v0.2 新增，D4-02 的一部分） | 若选 A′：为机甲与怪兽各导出一个代理 GLB，并在 `assets` 测试里为切片登记 | 仓库没有怪兽 GLB（F4-41）；F4-10 的“GLB 为安装期按需资产”与钉死它的测试需要对账 |
 
 ---
 
@@ -470,7 +507,8 @@ export interface EntityQueryV1 {
 
 | 项 | 内容 | 归属 |
 |---|---|---|
-| 全量迁移 City 侧 Mecha 表现层 | 133 文件中的 ~88 个真实实现 + 36 个渲染文件 + 21 个 HUD 组件 | 迁移 SPEC PR-05 的后续切片 |
+| 全量迁移 City 侧 Mecha 表现层 | 133 文件中的约 85 个真实实现 + 35 个渲染文件 + 21 个 HUD 组件 | 迁移 SPEC PR-05 的后续切片 |
+| 切片单位的可渲染资产 | 机甲 / 怪兽的代理 GLB，或宿主图元 prefab | W4-B / D4-02 / D4-13（G4-11） |
 | GLB 骨骼动画与 IK | `render/mecha/animation.ts` 的 mixer / clip / IK 栈对外开放 | W4-E / W4-G |
 | 公共演出面（Timeline / 特效节拍） | 事件 → 动作 / 特效 / 镜头的时间线 | 延后（D4-02） |
 | 战术网格公共语义 | 格子坐标 / 占位 / 邻接 / LOS / 寻路 | 延后；公共工具与玩法规则分层 |
@@ -496,14 +534,16 @@ export interface EntityQueryV1 {
 | R4-08 | **回归缺位**（48 个浏览器脚本不在 CI） | D4-10 切片关键路径进 CI |
 | R4-09 | **GR-04 基线被改坏** | H2；规则内核不动，表现层另开 |
 | R4-10 | 与用户工作树中的未提交改动冲突 | 实施前重新比较 HEAD；不把未提交改动混入 PR |
+| R4-11 | **切片没有可渲染的单位**：`spawn()` 只收 GLB，仓库无怪兽模型 | D4-02 / D4-13；W4-B 把代理资产列为交付物（G4-11） |
+| R4-12 | **事实随分支漂移**：`7291eb1b` 尚未进入 dev，F4-24 这类行曾因此过时 | GATE-4-D 锁 baseline 后再核一遍 §2.1 |
 
 ---
 
 ## 14. 验收状态与下一步
 
-> **本文是 v0.1 方案草案。本轮只出规格，不开始实施。**
+> **本文是 v0.2 事实修订版（v0.1 草案）。本轮只出规格，不开始实施。**
 
-- 已完成：对 `feat/run02-closeout@452be88e` 与当前工作树的**静态**核验（§2.1，39 条带位置的事实 + provenance）、缺口推导（§2.2，10 条）、四层数据架构（§3.1）、能力演进与归属裁定（§4）、最小新增公共能力（§5.2）、合同草案（§6）、工作包与路线（§7/§8）、MVP Gate（§9）、不变量（§10）、决策点（§11）、风险（§13）。
-- **未完成**：§2.3 列出的四项审计；全部决策点裁定；实现；真机验收。
-- **下一步**：① 评审 §11 的 11 条决策（尤其 D4-01/D4-02/D4-03）；② 等 RUN-03 合入并稳定；③ 裁定 Battle Site 读取面与最小公共能力；④ 锁 baseline 并回填本文。
+- 已完成：对 `feat/run02-closeout@7291eb1b` 与 `dev@1420bf6c` 的**静态**核验（§2.1，42 条带位置的事实 + provenance；v0.1 的 39 条已逐条复核）、缺口推导（§2.2，12 条）、四层数据架构（§3.1）、能力演进与归属裁定（§4）、最小新增公共能力（§5.2）、合同草案（§6）、工作包与路线（§7/§8）、MVP Gate（§9）、不变量（§10）、决策点（§11）、风险（§13）。
+- **未完成**：§2.3 列出的审计；全部决策点裁定（D4-02 / D4-05 / D4-06 待复议，D4-12 / D4-13 新增）；实现；真机验收。
+- **下一步**：① 评审 §11 的 13 条决策（尤其 D4-02 / D4-03 / D4-12）；② 等 RUN-03 合入并稳定（口径见 D4-12）；③ 裁定 Battle Site 读取面与最小公共能力；④ 锁 baseline 并回填本文。
 - **发布定位**：RUN-04 **不阻塞首次 Alpha 发布**；产品发布主线仍是 RUN-02 → W00 → W06 / COMM-02 → Alpha。
