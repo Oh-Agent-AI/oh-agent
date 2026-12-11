@@ -328,6 +328,8 @@ jobs:
           node scripts/verify-city-i18n-catalog.mjs
       - name: 飞车空中段守卫
         run: node scripts/verify-city-driving-vtol.mjs
+      - name: 支撑面公共面守卫
+        run: node scripts/verify-city-driving-support.mjs
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

@@ -17,8 +17,9 @@ assert(manifest.some((s) => s.file === "verify-city-solve.mjs" && !s.shared));
 // 88（驾驶线）+ 视觉风格线 3 个（junction-rings / highway-ramps / world-scale）+ 机甲 UX 守卫（verify-city-mecha-ux，挂在 game 组）。计数锁防的是悄悄增减，
 // 有意登记就同步改这里，并在下面断言它们确实挂进了 planning 组——否则登记了却不跑。
 // 117 + verify-city-empty-window（空会话/空时间窗仍挂基础世界；挂 fast 与 display）
-//   + verify-city-driving-vtol（飞车空中段守卫；挂 game 组）。
-assert.equal(manifest.length, 119);
+//   + verify-city-driving-vtol（飞车空中段守卫；挂 game 组）
+//   + verify-city-driving-support（支撑面公共面守卫；挂 game 组）。
+assert.equal(manifest.length, 120);
 assert(selectStages("module", "display").some(stage => stage.id === "verify-city-coastal-receivers"));
 for (const id of ["verify-city-road-audit-ui", "verify-city-road-audit-worker", "verify-city-road-audit-history"]) {
   assert(manifest.some((stage) => stage.id === id), `${id} must be registered`);
@@ -77,9 +78,11 @@ for (const id of ["verify-city-world", "verify-city-access-capabilities", "verif
 for (const mode of ["full", "fast", "module"]) assert(selectStages(mode, mode === "module" ? "planning" : undefined)
   .some((stage) => stage.id === "verify-city-radius"));
 assert(manifest.some((s) => s.id === "verify-city-road-report"));
-assert.equal(selectStages("module", "game").length, 33);
+assert.equal(selectStages("module", "game").length, 34);
 assert(selectStages("module", "game").some((stage) => stage.id === "verify-city-driving-vtol"),
   "vtol air-phase guard must run in the game group");
+assert(selectStages("module", "game").some((stage) => stage.id === "verify-city-driving-support"),
+  "support-surface guard must run in the game group");
 for (const id of ["verify-city-continuous-driving", "verify-city-driving-collision-differential", "verify-city-rotation-budget"])
   assert(selectStages("module", "game").some(stage => stage.id === id));
 assert(selectStages("module", "game").some((stage) => stage.id === "verify-city-shared-runtime"));

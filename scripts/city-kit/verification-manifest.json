@@ -606,6 +606,12 @@
     "shared": false
   },
   {
+    "id": "verify-city-driving-support",
+    "file": "verify-city-driving-support.mjs",
+    "env": {},
+    "shared": false
+  },
+  {
     "id": "verify-city-shared-runtime",
     "file": "verify-city-shared-runtime.mjs",
     "env": {},
