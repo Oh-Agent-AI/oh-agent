@@ -54,7 +54,7 @@ import type {
   WorldSourceV1,
 } from "./types";
 import type { KernelCollisionPortV1 } from "../api/types";
-import type { SupportSurfaceV1 } from "../api/support";
+import type { KernelSupportPortV1, SupportSurfaceV1 } from "../api/support";
 
 type EventHandlerV1 = (payload: unknown) => void;
 
@@ -77,6 +77,9 @@ export type CodeGameHostContextV1 = GameContextV1 & {
   readonly physics?: PhysicsAPIV1;
   readonly camera?: CameraAPIV1;
   readonly support?: SupportSurfaceV1;
+  /** Trusted layout-unit support face over the SAME compiled region set the
+   * metre `support` face serves (RUN-03 W3-G). */
+  readonly kernelSupport?: KernelSupportPortV1;
 };
 
 /**
@@ -113,6 +116,7 @@ export class CodeGameHostV1 {
   private readonly physicsApi: PhysicsAPIV1 | undefined;
   private readonly kernelCollisionApi: KernelCollisionPortV1 | undefined;
   private readonly supportApi: SupportSurfaceV1 | undefined;
+  private readonly kernelSupportApi: KernelSupportPortV1 | undefined;
   private readonly cameraPort: CameraPortV1 | null;
   private readonly cameraApi: CameraAPIV1 | undefined;
   private readonly runClock: RunClockV1 | null;
@@ -173,6 +177,7 @@ export class CodeGameHostV1 {
     this.physicsApi = options.physics ? this.createPhysicsApi(options.physics) : undefined;
     this.kernelCollisionApi = options.kernelCollision ? this.createKernelCollisionApi(options.kernelCollision) : undefined;
     this.supportApi = options.support ? this.createSupportApi(options.support) : undefined;
+    this.kernelSupportApi = options.support ? this.createKernelSupportApi(options.support) : undefined;
     this.cameraPort = options.camera ?? null;
     this.cameraApi = this.cameraPort ? this.createCameraApi(this.cameraPort) : undefined;
     this.runClock = options.runClock ?? null;
@@ -470,6 +475,39 @@ export class CodeGameHostV1 {
   }
 
   /**
+   * Builds the trusted layout-unit support face over the SAME compiled
+   * region set the metre support face serves (RUN-03 W3-G, D3-13). One host
+   * compilation backs both faces — this is a second view of one frozen
+   * world, never a second compilation.
+   *
+   * It exists for first-party driving kernels, whose support and
+   * out-of-bounds judgement is region-scoped: routing them through the
+   * bounded public face would collapse the island / sidewalk distinction
+   * their curb rules depend on (SPEC §5.1 rule 4, C3-06, I3-17). The
+   * JUDGEMENT stays in the kernel; this face only carries the DATA.
+   *
+   * Every read re-checks `navigation.query` in the `surface` navigation
+   * mode, exactly like the public face. An `unavailable` provider leaves
+   * the face absent — the game feature-detects it and fails closed.
+   */
+  private createKernelSupportApi(provider: SupportProviderV1): KernelSupportPortV1 | undefined {
+    if (provider.status !== "ready" || provider.compiled.status !== "ready") return undefined;
+    const compiled = provider.compiled;
+    return Object.freeze({
+      revision: provider.revision,
+      isCurrent: provider.isCurrent ?? (() => true),
+      regions: () => {
+        this.require("navigation.query", "navigation", "surface");
+        return compiled.regions;
+      },
+      index: () => {
+        this.require("navigation.query", "navigation", "surface");
+        return compiled.index;
+      },
+    });
+  }
+
+  /**
    * Builds the public camera surface over the host-owned camera port. The
    * host keeps the camera — the game only gets control rights — so every
    * call re-checks the `camera.control` permission exactly like the other
@@ -594,6 +632,7 @@ export class CodeGameHostV1 {
       ...(this.kernelCollisionApi ? { kernelCollision: this.kernelCollisionApi } : {}),
       ...(this.cameraApi ? { camera: this.cameraApi } : {}),
       ...(this.supportApi ? { support: this.supportApi } : {}),
+      ...(this.kernelSupportApi ? { kernelSupport: this.kernelSupportApi } : {}),
     });
   }
 

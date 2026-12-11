@@ -9,7 +9,7 @@ import { GameSdkError } from "../protocol/errors";
 import type { GamePermissionV2 } from "../protocol/permissions";
 import { validateCodeGameManifestV2, type CodeGameManifestV2 } from "../protocol/manifestV2";
 import { CodeGameHostV1, createCodeGameHostV1 } from "./codeGameHost";
-import type { CameraPortV1, CodeGameHostOptionsV1, GameTelemetryV1, PhysicsProviderV1, RunClockV1, SupportProviderV1 } from "./types";
+import type { CameraPortV1, CodeGameHostOptionsV1, GameTelemetryV1, KernelCollisionProviderV1, PhysicsProviderV1, RunClockV1, SupportProviderV1 } from "./types";
 import type { SemanticActionMapV1 } from "../api/actions";
 
 export type CodeGameHostStatusV2 =
@@ -35,6 +35,10 @@ export type CodeGameHostOptionsV2 = Readonly<{
   /** Frozen static solid set behind the public `physics` surface. Omit it and
    * `context.physics` is absent; the game must feature-detect it. */
   physics?: PhysicsProviderV1;
+  /** Trusted layout-unit kernel face over the SAME frozen index (RUN-03 W3-A,
+   * D3-12 route B). Omit it and `context.kernelCollision` is absent: the game
+   * must feature-detect it and fail closed. */
+  kernelCollision?: KernelCollisionProviderV1;
   /** Host-owned camera port behind the public `camera` surface. Omit it and
    * `context.camera` is absent; the game must feature-detect it. */
   camera?: CameraPortV1;
@@ -83,6 +87,7 @@ export class CodeGameHostV2 {
       render: options.render,
       hudByteLimit: options.hudByteLimit,
       physics: options.physics,
+      kernelCollision: options.kernelCollision,
       camera: options.camera,
       support: options.support,
       actionMap: options.actionMap,

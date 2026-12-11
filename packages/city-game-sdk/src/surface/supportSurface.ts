@@ -30,6 +30,7 @@ import {
   DEFAULT_SURFACE_INDEX_BUDGET,
   buildSurfaceIndex,
   type SurfaceIndexBudget,
+  type SurfaceIndexBuild,
 } from "./SurfaceIndex";
 import {
   DEFAULT_SURFACE_REGION_PARAMS,
@@ -68,6 +69,13 @@ export type SupportSurfaceCompileV1 =
       readonly revision: string;
       readonly regions: ReadyRegions;
       readonly layerIds: readonly string[];
+      /**
+       * The surface index the region set was built from — every surface
+       * kind, not only the drivable ones. The trusted kernel face needs it
+       * for landing / hover searches over surfaces the drivable region set
+       * excludes (RUN-03 W3-G); the public metre face never exposes it.
+       */
+      readonly index: SurfaceIndexBuild;
     }>
   | Readonly<{
       readonly status: "unresolved";
@@ -211,7 +219,7 @@ export function compileSupportSurface(
     return Object.freeze({ status: "unresolved", revision, reason });
   }
   const layerIds = [...new Set(regions.regions.flatMap((region) => region.layerIds))].sort();
-  return Object.freeze({ status: "ready", revision: regions.revision, regions, layerIds });
+  return Object.freeze({ status: "ready", revision: regions.revision, regions, layerIds, index });
 }
 
 /**

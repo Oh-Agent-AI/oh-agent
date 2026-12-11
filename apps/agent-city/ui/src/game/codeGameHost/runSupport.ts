@@ -73,13 +73,22 @@ export type RunSupportReport = Readonly<{
  * 读不到（无 snapshot / 未按需捕获 / 租约已失效 / readWorld 抛错）一律返回
  * null，由调用方走 fail-closed 分支——绝不返回「没有路面」冒充成功。
  */
-export function readFrozenRoadWorld(lease: unknown): { revision: string; surface: CityDrivingSnapshot["surface"] } | null {
+export function readFrozenRoadWorld(lease: unknown): {
+  revision: string;
+  surface: CityDrivingSnapshot["surface"];
+  /** 租约是否仍然有效（内核支撑面用它判「面是否还新鲜」）。 */
+  isCurrent: () => boolean;
+} | null {
   const drivingWorld = (lease as RunSupportLease | null | undefined)?.snapshot?.drivingWorld;
   if (!drivingWorld || !drivingWorld.isLeaseCurrent()) return null;
   try {
     const world = drivingWorld.readWorld();
     if (!world?.surface) return null;
-    return Object.freeze({ revision: drivingWorld.revision, surface: world.surface });
+    return Object.freeze({
+      revision: drivingWorld.revision,
+      surface: world.surface,
+      isCurrent: () => drivingWorld.isLeaseCurrent(),
+    });
   } catch {
     return null;
   }
@@ -116,7 +125,9 @@ export function compileRunSupport(input: Readonly<{ lease: unknown; physicsRevis
   // D3-11 起草口径：以路面捕获自带的 revision 为基（捕获身份，F3-36），附实体集 revision。
   const revision = input.physicsRevision ? `${road.revision}+${input.physicsRevision}` : road.revision;
   return Object.freeze({
-    provider: Object.freeze({ status: "ready", compiled, revision }),
+    // 租约语义随 provider 一起下发：可信内核支撑面据此判「面是否还新鲜」
+    // （与 W3-A 的 kernelCollision provider 同一纪律）。
+    provider: Object.freeze({ status: "ready", compiled, revision, isCurrent: road.isCurrent }),
     status: "ready",
     reason: null,
     revision,

@@ -117,6 +117,14 @@ export type SupportProviderV1 =
       readonly compiled: SupportSurfaceCompileV1;
       /** Revision of the compiled support surface. */
       readonly revision: string;
+      /**
+       * Lease currency of the frozen world behind the compiled surface.
+       * The host revokes it when the scene lease ends; the trusted kernel
+       * face reads it so a kernel can tell a live surface from a stale one
+       * (same discipline as the kernel collision provider, RUN-03 W3-A).
+       * Omit it only for hosts with no scene lease.
+       */
+      readonly isCurrent?: () => boolean;
     }>
   | Readonly<{
       readonly status: "unavailable";

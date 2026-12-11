@@ -16,7 +16,7 @@ import type {
   WorldQueryV1,
 } from "@oh-agent/city-sdk/contracts";
 import type { CameraAPIV1, GameContextV1, GameOutcomeV1, KernelCollisionPortV1, PhysicsAPIV1, UnsubscribeV1 } from "./types";
-import type { SupportSurfaceV1 } from "./support";
+import type { KernelSupportPortV1, SupportSurfaceV1 } from "./support";
 
 export type GameLaunchContextV1 = Readonly<{
   launchId: string;
@@ -160,6 +160,12 @@ export interface GameContextV2 extends Omit<GameContextV1, "world" | "onDispose"
    * host injected no support provider: a game must feature-detect it and fail
    * closed, never assume an obstacle-free world (RUN-03 W3-B). */
   readonly support?: SupportSurfaceV1;
+  /** Trusted layout-unit support face over the SAME compiled region set the
+   * metre `support` face serves (RUN-03 W3-G). A first-party driving kernel
+   * reads it so its region-scoped support judgement keeps the exact
+   * semantics (I3-17); the judgement itself stays in the kernel (C3-06).
+   * Absent when the host injected no support provider. */
+  readonly kernelSupport?: KernelSupportPortV1;
   readonly cityTime?: CityTimeReadAPIV1;
   readonly story?: StoryEventAPIV1;
   readonly actors?: AgentActorAPIV1;

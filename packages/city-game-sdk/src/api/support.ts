@@ -1,4 +1,6 @@
 import type { Vec3V1 } from "./types";
+import type { SurfaceIndexBuild } from "../surface/SurfaceIndex";
+import type { SurfaceRegionsBuild } from "../surface/surfaceRegions";
 
 /**
  * Public support-surface contract (RUN-03 W3-B, SPEC §5.1).
@@ -250,4 +252,50 @@ export interface SupportSurfaceV1 {
   footprint(query: FootprintQueryV1): SupportListResultV1<SupportSegmentV1>;
   /** Lists every traversable support under a point within a height band. */
   supports(query: SurfaceBandQueryV1): SupportListResultV1<SupportSampleV1>;
+}
+
+/**
+ * Trusted kernel support face (RUN-03 W3-G, 2026-12-12).
+ *
+ * Layout units — the engine's native surface space — over the SAME compiled
+ * region set the public metre `support` face serves. One host compilation
+ * backs both faces: this port is a second view of one frozen world, never a
+ * second compilation (the same discipline as the kernel collision face,
+ * RUN-03 W3-A / D3-12 route B).
+ *
+ * It exists for first-party driving kernels. The kernel's support and
+ * out-of-bounds judgement is region-scoped: it asks "is this point drivable
+ * in the region the vehicle is in" and "which boundary segments touch this
+ * footprint". The bounded public face deliberately does not answer those
+ * questions — it collapses the island / sidewalk distinction the kernel's
+ * curb rules depend on, and it never hands out a whole region set — so
+ * routing the kernel through it would silently degrade the existing driving
+ * behaviour (SPEC §5.1 rule 4, C3-06, I3-17).
+ *
+ * The JUDGEMENT stays in the kernel; this port only carries the DATA
+ * (SPEC §5.1 rule 4, D3-13).
+ *
+ * Absent when the host injected no support provider: a game must
+ * feature-detect it and fail closed, never assume an obstacle-free world
+ * (I3-05).
+ */
+export interface KernelSupportPortV1 {
+  /** Revision of the compiled support surface (the frozen world identity). */
+  readonly revision: string;
+  /** False once the scene lease behind this surface is no longer current. */
+  isCurrent(): boolean;
+  /**
+   * The compiled region set in layout units. The judgement over it belongs
+   * to the kernel; a caller must not mutate it and must not retain it past
+   * the run.
+   */
+  regions(): SurfaceRegionsBuild;
+  /**
+   * The compiled surface index in layout units — every surface kind, not
+   * only the drivable ones. A landing / hover search needs the height of
+   * surfaces the support region set excludes (sidewalks, islands, decor);
+   * without it a descending vehicle would sink into ground the drivable
+   * surface set never mentions.
+   */
+  index(): SurfaceIndexBuild;
 }

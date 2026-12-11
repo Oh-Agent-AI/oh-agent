@@ -5,13 +5,76 @@
   "displayName": "Miami Driving",
   "version": "0.1.0",
   "entry": "src/index.ts",
-  "sdk": { "name": "@oh-agent/city-game-sdk", "apiMajor": 2 },
-  "citySdk": { "name": "@oh-agent/city-sdk", "schemaMajor": 2 },
-  "world": { "requiredCapabilities": ["world.snapshot", "roads.graph"], "binding": "capability-based" },
-  "render": { "compatibleProfiles": ["city-render-v1"] },
-  "presentation": { "supported": ["exclusive", "overlay"], "default": "exclusive" },
-  "permissions": ["world.read", "roads.read", "input.read", "ui.hud", "audio.play.assets"],
-  "entries": [{ "id": "driving-preview", "export": "default", "presentation": ["exclusive"] }],
-  "limits": { "maxEntities": 1, "maxProjectiles": 0 },
-  "assets": []
+  "sdk": {
+    "name": "@oh-agent/city-game-sdk",
+    "apiMajor": 2
+  },
+  "citySdk": {
+    "name": "@oh-agent/city-sdk",
+    "schemaMajor": 2
+  },
+  "world": {
+    "requiredCapabilities": [
+      "world.snapshot",
+      "roads.graph",
+      "navigation.surface"
+    ],
+    "binding": "capability-based"
+  },
+  "render": {
+    "compatibleProfiles": [
+      "city-render-v1"
+    ]
+  },
+  "presentation": {
+    "supported": [
+      "exclusive",
+      "overlay"
+    ],
+    "default": "exclusive"
+  },
+  "permissions": [
+    "world.read",
+    "roads.read",
+    "entities.write.owned",
+    "input.read",
+    "ui.hud",
+    "terrain.sample",
+    "camera.control",
+    "navigation.query"
+  ],
+  "entries": [
+    {
+      "id": "driving-preview",
+      "export": "default",
+      "presentation": [
+        "exclusive"
+      ]
+    },
+    {
+      "id": "driving-run",
+      "export": "drivingRun",
+      "presentation": [
+        "exclusive"
+      ]
+    },
+    {
+      "id": "driving-run-vtol",
+      "export": "drivingVtolRun",
+      "presentation": [
+        "exclusive"
+      ]
+    }
+  ],
+  "limits": {
+    "maxEntities": 1,
+    "maxProjectiles": 0
+  },
+  "assets": [
+    {
+      "id": "car",
+      "path": "assets/car.glb",
+      "type": "model/glb"
+    }
+  ]
 }

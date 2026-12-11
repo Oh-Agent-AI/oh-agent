@@ -24,6 +24,8 @@ export * from "./driving/cameraCollisionQuery";
 export * from "./driving/CollisionIndex";
 export * from "./driving/staticSolidContracts";
 export * from "./driving/audit/contracts";
+// ── 正式入口（manifest entries "driving-run" / "driving-run-vtol"）────────
+export * from "./run";
 
 // ── Sealed build 预览入口（manifest entries "driving-preview"）───────────────
 // 驾驶会话 UI 与宿主活动入口按 PR-08 接线（README 剩余接线项 4）。这里只提供
