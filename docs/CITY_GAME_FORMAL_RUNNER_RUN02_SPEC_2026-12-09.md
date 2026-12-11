@@ -873,7 +873,7 @@ publish("code-game.state", { outcome, reason, … }) → 宿主核验并落 city
 
 - ⛔ **真机验收仍未做**：§9 的 A1–A13 一项未执行，本轮没有在可交互桌面完成一次完整穿环通关、撞击建筑、地形检测、相机避障与回执核对。
 - ⛔ **未重封 Flight**：`games/miami-flight/dist` 保持入库产物 `fdd6b4bf…`（旧赛道安全 + 旧输入语义）。因此**已安装的桌面 app 跑不到本轮的赛道安全与语义输入代码**；相机与结算在宿主侧，重建桌面 app 即可生效。
-- ⛔ **Rust lib 测试本机仍无法运行**：测试二进制启动即 `0xc0000139`（同 §15.5）。本轮新增/重写的 Rust 用例**本机未执行**，只能由 CI 的 Linux `cargo test --lib` 验证。
+- ⛔ **Rust lib 测试本机仍无法运行**：测试二进制启动即 `0xc0000139`（同 §15.5）。本轮新增/重写的 Rust 用例**本机未执行**，只能由 CI 的 Linux `cargo test --lib` 验证 —— **CI 上已验证通过**（725 tests / 723 passed / 0 failed / 2 ignored，见 §17.7）。
 - ⛔ **规则证据复算仍未做**（§5.5 / I-10）：`rulesVerified` 是宿主对客户端声明的规则判定，不是宿主复算出的通关事实。「宿主已结算」≠「已验证通关」。
 - ⛔ 存档与成绩档案（`storage.game`）、声明式载具 / VTOL、音效仍未做（按指令本轮不新增）。
 - ⛔ 浏览器 / vite 打包未跑（本轮只跑了 node 下的类型剥离运行 + `tsc`）。
@@ -892,10 +892,12 @@ publish("code-game.state", { outcome, reason, … }) → 宿主核验并落 city
 | `npm run typecheck --prefix packages/city-game-sdk` | **退出码 0** |
 | `npm test --prefix packages/city-game-sdk` | **123 tests / 115 passed / 8 failed** —— 8 项为 **Windows 环境性失败**（`ERR_UNSUPPORTED_ESM_URL_SCHEME: Received protocol 'c:'`、`previewGame` 子进程 `Unexpected end of JSON input`），与本轮改动无关 |
 | `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib` | **本机仍无法运行**：测试二进制启动即 `0xc0000139`（同 §15.5） |
+| CI `Verify`（run 48688913022，提交 `7291eb1b`） | **16 success / 1 skipped（City heavy guard 按例跳过）/ 0 失败** |
+| CI `Windows and Linux desktop packages`（run 48688913010，提交 `7291eb1b`） | **Linux deb/AppImage + Windows NSIS 全绿**；Linux 的 `Test desktop lib suite` = **725 tests / 723 passed / 0 failed / 2 ignored**——本轮新增/重写的 Rust IPC 用例在 CI 上真实执行并通过（上一轮为 722 passed / 0 failed / 2 ignored） |
 
 ### 17.8 待裁决（本轮不自行决定）
 
 1. **Flight 封存构建是否重封**：不重封则真机验收跑不到新赛道安全/语义输入代码；重封要换 buildId 并同步官方游戏注册表、桌面资源注册表与 preset selection，且新连续净空可能在启动期拒掉真实城市课程。
 2. **连续净空口径**：保持 fail-closed 不放宽 / 只采腿内部点 / 让课程生成器地形感知（后者属范围扩大，本轮指令禁止）。
-3. **交付与推送**：PR #81 已 MERGED，本轮改动需要新的交付落点（提交到 `feat/run02-closeout` 并开新 PR 到 dev / 只提交不推送 / 暂不提交）。
+3. ~~**交付与推送**~~ **已定（2026-12-11）**：PR #81 已 MERGED 无法再推，故本轮改动提交为 `7291eb1b` 并推送到 `feat/run02-closeout`，新开 **PR #82**（Draft，`dev ← feat/run02-closeout`）等待复审。**未合并 dev**；合并需单独授权。
 4. **真机验收执行方式**：本轮只交付 CI 与测试 / 用户实机试玩 + 我负责构建安装与回执核对 / 我用 playtest 输入通道尝试自动通关。
