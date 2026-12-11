@@ -131,7 +131,7 @@ try {
   }
   assert.ok(chosen, 'current City must expose a straight ground road with supported start poses in both directions');
 
-  const solids = k.cityCollisionIndex(compiled.obstacles, lease.source.solids()).solids();
+  const solids = k.cityCollisionIndex(compiled.obstacles, lease.source.solids(), surface.revision).solids();
   const env = new k.ContinuousDrivingEnvironment(regions, {
     surfaceRevision: surface.revision,
     worldRevision: surface.revision,

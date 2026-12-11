@@ -25,7 +25,7 @@ const edges=allEdges.filter(edge=>{
   return ends.length===2&&ends.every(l=>l.connected);
 });
 assert.ok(edges.length>0,`seed ${seed}/${tier} must contain a bridge connector`);
-const solids=k.cityCollisionIndex(c.obstacles).solids();
+const solids=k.cityCollisionIndex(c.obstacles,[],`bridge-roll:${seed}/${tier}`).solids();
 let ticks=0;
 for(const edge of edges){
   const ends=k.landingConnectivity({...c,surface},regions).filter(l=>l.landing.structureId===`bridge:${edge.id}`);

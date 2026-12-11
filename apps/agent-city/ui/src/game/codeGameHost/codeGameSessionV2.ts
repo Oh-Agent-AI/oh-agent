@@ -1,7 +1,7 @@
 import type { GameDefinitionV2, SemanticActionMapV1 } from "@oh-agent/city-game-sdk";
 import type { PlayerScopeV1 } from "@oh-agent/city-sdk/contracts";
 import { CodeGameHostV2 } from "@oh-agent/city-game-sdk/host";
-import type { CodeGameHostOptionsV2, CodeGameHostStatusV2, PhysicsProviderV1 } from "@oh-agent/city-game-sdk/host";
+import type { CodeGameHostOptionsV2, CodeGameHostStatusV2, KernelCollisionProviderV1, PhysicsProviderV1 } from "@oh-agent/city-game-sdk/host";
 import type { GameTelemetryV1 } from "@oh-agent/city-game-sdk/host";
 import { GameSdkError, asGameSdkError, validGameInvocationIdentity } from "@oh-agent/city-game-sdk/protocol";
 import type { SolidInput } from "../../engine/surface/collisionIndex";
@@ -38,6 +38,12 @@ export type CodeGameRunOptionsV2<Visual> = Readonly<{
    * （Overlay 显式 collider），并入 sceneSolids 代理通道（C-12）。
    */
   frozenPhysics?: Readonly<{ solids?: readonly SolidInput[] }>;
+  /**
+   * W3-A（RUN-03 D3-12 路线 B）：可信内核碰撞端口的宿主注入。缺省时由本次
+   * `frozenPhysics` 编译的**同一个索引实例**派生（一份捕获、一次编译、两个面，
+   * I3-02 / I3-04）；宿主自带 `physics` 时端口缺省缺席——宿主同时拥有内核面。
+   */
+  kernelCollision?: KernelCollisionProviderV1;
   scenePort: CodeGameScenePortV1<Visual>;
   coordinator: CodeGameActivityCoordinatorV1;
   createRender: CodeGameRenderFactoryV1<Visual>;
@@ -259,6 +265,17 @@ export class CodeGameRunV2<Visual> {
         ? compileRunPhysics({ world: readFrozenStaticWorld(lease), solids: options.frozenPhysics.solids })
         : null);
       const physics = options.physics ?? physicsReport?.provider;
+      // W3-A（D3-12 路线 B）：可信内核碰撞端口与 metres physics 共用**同一个**
+      // 编译索引（一份捕获、一次编译，C-13）；租约失效经 isCurrent 显式暴露。
+      // 宿主自带 physics 时缺省不派生——内核面归宿主决定（feature-detect）。
+      const kernelCollision = options.kernelCollision ?? (physicsReport?.status === "ready" && physicsReport.provider.status === "ready"
+        ? {
+            status: "ready" as const,
+            index: physicsReport.provider.index,
+            revision: physicsReport.revision,
+            isCurrent: () => lease?.isCurrent() ?? false,
+          }
+        : undefined);
       // The chase camera sweeps against the **same** collision index the run
       // already uses: the frozen compiler's index, or the host-provided one.
       // The camera never gets a second index (RUN-02 W-C / W-D).
@@ -278,6 +295,7 @@ export class CodeGameRunV2<Visual> {
         ...(options.dialogue ? { dialogue: options.dialogue } : {}),
         ...(options.storage ? { storage: options.storage } : {}),
         ...(physics ? { physics } : {}),
+        ...(kernelCollision ? { kernelCollision } : {}),
         // W-D：渲染后端能驱动 City 相机时，把 SDK 相机面交给游戏；
         // 没有相机端口的游戏必须 feature-detect `context.camera`。
         ...(render.camera ? { camera: render.camera } : {}),

@@ -23,7 +23,7 @@ for (const width of [8,12]) for (const angle of [0, Math.PI / 2, Math.PI / 4]) {
     assert.ok(parts[i+2].sz>9,"cap joins the separate columns");
   }
   const obstacles = parts.map((p,i)=>({id:`pier:${i}`,role:p.role,shape:"box",corners:k.boxCorners(p)}));
-  const solids = k.cityCollisionIndex(obstacles).solids();
+  const solids = k.cityCollisionIndex(obstacles,[],`pier-portal:${width}/${angle}`).solids();
   assert.equal(k.sweepBody(solids,pose(a.x,a.z,angle),pose(b.x,b.z,angle),dims).status,"clear",`road angle ${angle}: full car must pass below the portal supports`);
   const c=parts[0];
   assert.equal(k.sweepBody(solids,pose(c.x,c.z,0),pose(c.x,c.z,0),dims).reason,"initial-overlap","columns remain physical collision solids");
@@ -34,7 +34,7 @@ if (process.argv.includes("--cities")) {
   for(const seed of [1,7,42,2026,65537]) for(const tier of [1,2,3]) {
     const plan=cachedPlan(k.createCityPlan,seed,tier), c=k.compileCitySurface(plan);
     const regions=k.buildSurfaceRegions(c.surface,k.buildSurfaceIndex(c.surface));assert.equal(regions.status,"ready");
-    const piers=c.obstacles.filter(p=>p.role==="expressway-pier"),collision=k.cityCollisionIndex(piers);
+    const piers=c.obstacles.filter(p=>p.role==="expressway-pier"),collision=k.cityCollisionIndex(piers,[],`piers:${seed}/${tier}`);
     const onRoad=k.solidsOnRoad(regions,collision);
     assert.deepEqual(onRoad,[],`${seed}/${tier}: supports still occupy a drivable surface: ${JSON.stringify(onRoad)}`);
     count+=piers.length;console.log(`Portal piers ${seed}/${tier}: ${piers.length} physical boxes, none on drivable road.`);

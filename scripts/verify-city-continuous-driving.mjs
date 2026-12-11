@@ -240,7 +240,7 @@ if(process.argv.includes("--cities")) {
     const layout=cachedPlan(createCityPlan,seed,tier),compilation=compileCitySurface(layout);
     const surface={...compilation.surface,revision:`C:${seed}/${tier}`};
     const regions=k.buildSurfaceRegions(surface,k.buildSurfaceIndex(surface));assert.equal(regions.status,"ready");
-    const solidIndex=cityCollisionIndex(compilation.obstacles);assert.equal(solidIndex.report.rejected,0);
+    const solidIndex=cityCollisionIndex(compilation.obstacles,[],surface.revision);assert.equal(solidIndex.report.rejected,0);
     let sceneRuns=0;
     for(const edge of layout.roadEdges.filter(e=>!e.bridge&&e.structure!=="deck"&&e.points.length===2)) {
       const [a,b]=edge.points,dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);if(len<35)continue;

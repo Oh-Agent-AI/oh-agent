@@ -193,7 +193,7 @@ const drive = (regions, x0, z, x1) => {
   const railingObstacleCount = frozenWorld.obstacles.filter((o) => o.role === "bridge-railing").length;
   assert.ok(deckObstacleCount >= 2 && railingObstacleCount >= 2,
     "the captured world carries the segmented deck slabs and its railings");
-  const capturedCollision = kit.cityCollisionIndex(frozenWorld.obstacles, frozenWorld.sceneSolids ?? []);
+  const capturedCollision = kit.cityCollisionIndex(frozenWorld.obstacles, frozenWorld.sceneSolids ?? [], first.revision);
   assert.ok(capturedCollision.report.byRole["bridge-deck"] === deckObstacleCount && capturedCollision.report.byRole["bridge-railing"] === railingObstacleCount,
     "same captured structural facts compile into the collision index without an escaping port capability");
   assert.equal(await port.capture(source), first, "same rendered source reuses the published snapshot");

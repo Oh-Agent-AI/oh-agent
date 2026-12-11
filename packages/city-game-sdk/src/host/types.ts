@@ -74,6 +74,29 @@ export type PhysicsProviderV1 =
     }>;
 
 /**
+ * Host-owned kernel collision provider (RUN-03 W3-A, D3-12 route B, 2026-12-11).
+ *
+ * The `ready` index MUST be the same compiled instance the `physics` provider
+ * serves — one capture, one compilation, two faces (I3-02 / I3-04; C-13).
+ * `isCurrent` lets a game detect lease revocation; omit it only for hosts
+ * with no scene lease. `unavailable` stays explicit so a run whose solid set
+ * failed to compile never silently loses the kernel face.
+ */
+export type KernelCollisionProviderV1 =
+  | Readonly<{
+      readonly status: "ready";
+      readonly index: CollisionIndex;
+      /** Revision of the frozen solid set (the versioned index identity). */
+      readonly revision: string;
+      readonly isCurrent?: () => boolean;
+    }>
+  | Readonly<{
+      readonly status: "unavailable";
+      readonly revision: string;
+      readonly reason: string;
+    }>;
+
+/**
  * Host-owned camera port (RUN-02 W-D, SPEC §5.2 / D-5).
  *
  * The City adapter owns the chase camera kernel; the SDK never links the
@@ -117,6 +140,11 @@ export type CodeGameHostOptionsV1 = Readonly<{
    * when the host has no collision set at all: `context.physics` is then
    * absent and the game must feature-detect it. */
   physics?: PhysicsProviderV1;
+  /** Trusted layout-unit kernel face over the SAME frozen index (RUN-03
+   * W3-A, D3-12 route B). Omit it when the host serves no kernel face:
+   * `context.kernelCollision` is then absent and the game must
+   * feature-detect it. */
+  kernelCollision?: KernelCollisionProviderV1;
   /** Additional Host authorization for every invocation on a delegated capability. */
   authorizePermission?: (permission: GamePermissionV1, surface?: string) => void;
   /** Host-owned camera port behind the public `camera` surface. Omit it and

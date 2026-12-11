@@ -39,16 +39,19 @@ import { SemanticActionTrackerV1 } from "./inputActions";
 import { cloneJson, isPlainRecord, readBounds } from "./json";
 import { SeededRandomV1, normalizeSeed } from "./random";
 import { createMetersPhysicsApi, createUnavailablePhysicsApi } from "../surface/metersAdapter";
+import type { Solid } from "../surface/collisionIndex";
 import type {
   CameraPortV1,
   CodeGameHostOptionsV1,
   CodeGameHostStatusV1,
   GameTelemetryV1,
+  KernelCollisionProviderV1,
   PhysicsProviderV1,
   RenderPortV1,
   RunClockV1,
   WorldSourceV1,
 } from "./types";
+import type { KernelCollisionPortV1 } from "../api/types";
 
 type EventHandlerV1 = (payload: unknown) => void;
 
@@ -104,6 +107,7 @@ export class CodeGameHostV1 {
   private readonly entities: EntityStoreV1;
   private readonly rng: SeededRandomV1;
   private readonly physicsApi: PhysicsAPIV1 | undefined;
+  private readonly kernelCollisionApi: KernelCollisionPortV1 | undefined;
   private readonly cameraPort: CameraPortV1 | null;
   private readonly cameraApi: CameraAPIV1 | undefined;
   private readonly runClock: RunClockV1 | null;
@@ -162,6 +166,7 @@ export class CodeGameHostV1 {
     this.entities = new EntityStoreV1(this.manifest.limits.maxEntities);
     this.rng = new SeededRandomV1(this.seed);
     this.physicsApi = options.physics ? this.createPhysicsApi(options.physics) : undefined;
+    this.kernelCollisionApi = options.kernelCollision ? this.createKernelCollisionApi(options.kernelCollision) : undefined;
     this.cameraPort = options.camera ?? null;
     this.cameraApi = this.cameraPort ? this.createCameraApi(this.cameraPort) : undefined;
     this.runClock = options.runClock ?? null;
@@ -394,6 +399,25 @@ export class CodeGameHostV1 {
   }
 
   /**
+   * Trusted layout-unit collision face over the SAME frozen index the metres
+   * physics face serves (RUN-03 W3-A, D3-12 route B). First-party kernels
+   * read the frozen solid set through it; every read re-checks `world.read`
+   * exactly like the metres face. An `unavailable` provider leaves the face
+   * absent — the game feature-detects it and fails closed.
+   */
+  private createKernelCollisionApi(provider: KernelCollisionProviderV1): KernelCollisionPortV1 | undefined {
+    if (provider.status !== "ready") return undefined;
+    return Object.freeze({
+      revision: provider.revision,
+      isCurrent: provider.isCurrent ?? (() => true),
+      solids: (): readonly Solid[] => {
+        this.require("world.read", "kernel-collision");
+        return provider.index.solids();
+      },
+    });
+  }
+
+  /**
    * Builds the public camera surface over the host-owned camera port. The
    * host keeps the camera — the game only gets control rights — so every
    * call re-checks the `camera.control` permission exactly like the other
@@ -515,6 +539,7 @@ export class CodeGameHostV1 {
       onDispose: (fn: () => void) => this.addDisposer(fn),
       finish: (outcome: GameOutcomeV1, reason?: string) => this.finish(outcome, reason),
       ...(this.physicsApi ? { physics: this.physicsApi } : {}),
+      ...(this.kernelCollisionApi ? { kernelCollision: this.kernelCollisionApi } : {}),
       ...(this.cameraApi ? { camera: this.cameraApi } : {}),
     });
   }

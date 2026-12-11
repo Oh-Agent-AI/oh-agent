@@ -3,15 +3,25 @@
  * Pure CPU; type-only engine imports. */
 import type { StructureObstacle } from "@oh-agent/city-game-sdk/surface";
 import type { SurfaceRegionsBuild } from "@oh-agent/city-game-sdk/surface";
-import { boxSolidFromCorners, buildCollisionIndex, carBody, type CollisionIndex, type SolidInput } from "./CollisionIndex";
+import { boxSolidFromCorners, carBody, type CollisionIndex, type SolidInput } from "./CollisionIndex";
+import { buildVersionedCollisionIndex } from "./CollisionIndex";
 
 export function structureSolids(obstacles: readonly StructureObstacle[]): SolidInput[] {
   return obstacles.map((o) => o.shape === "box"
-    ? boxSolidFromCorners(`structure:${o.id}`, o.role, o.corners)
-    : Object.freeze({ id: `structure:${o.id}`, role: o.role, kind: "prism" as const, ring: o.ring, yMin: o.yMin, yMax: o.yMax }));
+    // mountableHeight 必须透传（I3-03）：与引擎 compileCitySolidInputs 同规，
+    // 丢弃任何一环都会让桥面唇边 / 岛缘的可越语义在审计里失真。
+    ? (o.mountableHeight === undefined
+      ? boxSolidFromCorners(`structure:${o.id}`, o.role, o.corners)
+      : Object.freeze({ ...boxSolidFromCorners(`structure:${o.id}`, o.role, o.corners), mountableHeight: o.mountableHeight }))
+    : Object.freeze({ id: `structure:${o.id}`, role: o.role, kind: "prism" as const, ring: o.ring, yMin: o.yMin, yMax: o.yMax,
+      ...(o.mountableHeight === undefined ? {} : { mountableHeight: o.mountableHeight }) }));
 }
-export function cityCollisionIndex(obstacles: readonly StructureObstacle[], scene: readonly SolidInput[] = []): CollisionIndex {
-  return buildCollisionIndex([...structureSolids(obstacles), ...scene]);
+/** W3-A（RUN-03 C3-14）：只走 versioned 编译器，legacy unversioned 路径停用；
+ * revision 是这批 solids 的身份，调用方必须给真实来源（捕获 / 夹具 revision）。 */
+export function cityCollisionIndex(obstacles: readonly StructureObstacle[], scene: readonly SolidInput[] = [], revision: string): CollisionIndex {
+  const built = buildVersionedCollisionIndex(revision, [...structureSolids(obstacles), ...scene]);
+  if (built.status !== "ready") throw new Error(`collision-index-${built.reason}`);
+  return built.index;
 }
 
 export type SolidOnRoad = Readonly<{ id: string; role: string; x: number; z: number; regionId: string; layerId: string }>;

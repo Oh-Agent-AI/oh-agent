@@ -10,6 +10,7 @@ export type {
   CodeGameHostOptionsV1,
   CodeGameHostStatusV1,
   GameTelemetryV1,
+  KernelCollisionProviderV1,
   PhysicsProviderV1,
   RenderPortV1,
   RunClockV1,

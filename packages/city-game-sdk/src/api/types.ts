@@ -1,4 +1,5 @@
 import type { EntityIdV1 } from "../protocol/ids";
+import type { Solid } from "../surface/collisionIndex";
 
 export type UnsubscribeV1 = () => void;
 export type Vec3V1 = readonly [number, number, number];
@@ -218,6 +219,27 @@ export interface PhysicsAPIV1 {
   sweep(query: PhysicsQueryV1): CollisionResultV1;
   /** Single-pose overlap test against the same solid set. */
   overlap(query: PhysicsQueryV1): CollisionResultV1;
+}
+
+/**
+ * Trusted kernel collision face (RUN-03 W3-A, D3-12 route B, 2026-12-11).
+ *
+ * Layout units — the engine's native collision space — over the SAME frozen
+ * versioned solid set the public metres `physics` face serves. One host
+ * compilation backs both faces: this port is a second view of one frozen set,
+ * never a second compilation. It exists for first-party kernels that need the
+ * solid set and mountable-policy semantics the public face deliberately does
+ * not expose. Absent when the host injected no kernel provider: a game must
+ * feature-detect it and fail closed, never assume an obstacle-free world.
+ */
+export interface KernelCollisionPortV1 {
+  /** Revision of the frozen solid set (the versioned index identity). */
+  readonly revision: string;
+  /** False once the scene lease behind this set is no longer current. */
+  isCurrent(): boolean;
+  /** The frozen solid set in layout units. A read-only view: do not mutate it
+   * and do not retain it past the run. */
+  solids(): readonly Solid[];
 }
 
 /**
