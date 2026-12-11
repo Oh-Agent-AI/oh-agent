@@ -1,7 +1,7 @@
 # City Game 正式玩法第三阶段（RUN-03）实施 SPEC
 
-> 版本：v1.1（按代码现状复核的事实修订）· 2026-12-11（v1.0 架构评审定稿 · 2026-12-11；v0.1 草案 · 2026-12-10）
-> 状态：**v1.0 架构评审通过，裁决 keep-narrow。v1.1 只修订事实与补记缺口，不改变任何已裁定的设计；本轮仍只提交规格修订，不开始实现**（评审指令第 8 条）。v1.1 新发现的缺口（§2.2 G3-11…G3-21，其中 G3-11 / G3-12 阻断 W3-A / W3-D / W3-C，G3-18…G3-21 是飞车补记、决定 W3-G 的范围）在 §11.2 的待裁定项定案之前，W3-A / W3-D / W3-C / W3-G 不开工。
+> 版本：v1.2（裁定落版与开工记录）· 2026-12-11（v1.1 按代码现状复核 · 2026-12-11；v1.0 架构评审定稿 · 2026-12-11；v0.1 草案 · 2026-12-10）
+> 状态：**v1.0 架构评审通过，裁决 keep-narrow。v1.2 记录用户裁定（D3-12 → 路线 B，D3-16 → 飞车纳入本轮）并按用户指令在 `feat/run03-driving` 开工**；D3-11 / D3-13 / D3-14 / D3-15 按 §11.2 的起草建议执行、待评审确认（§0.3、§15）。评审指令第 8 条（“本轮只提交规格修订”）由用户开工指令替代。
 > 评审：2026-12-11 架构评审——方向 95 / 公共能力复用 95 / 模块职责划分 90 / 接口合同完整性 75 / 实施范围控制 70 / 验收标准 80 / 综合 84（主观评分，非代码完成率）。**评分针对 v1.0；v1.1 未经复审。**
 > 基线：**已合入部分以 `dev@1420bf6c` 为准**（PR #81 merge commit，2026-12-10 合入；本文 v1.0 已随 #81 进入 `dev`）。v1.1 的事实核验在 `feat/run02-closeout@7291eb1b` 上逐条重做——它等于 `dev@1420bf6c` 加两个尚未进入 dev 的提交：`2b1128ad`（文档）与 `7291eb1b`（RUN-02 第三轮修复）。§2.1 provenance 列：`dev` = `dev@1420bf6c` 上成立；`包` = 游戏包内成立，且 dev 与 `7291eb1b` 一致；`第三轮` = 只在 `7291eb1b` 上成立、与 dev 不同。**所有行号均为 `7291eb1b` 的行号。**（v1.0 在 `452be88e` 上核验，其基线描述“远端 `dev` 为 `78a90cbf`、#81 未合入”已过时。）**RUN-03 baseline commit 仍待锁**：第三轮修复进入 dev 之后锁定（§1.1 GATE-4）。
 > **修订记录**：v1.1 按“重新锁定 baseline 时逐条复核”的要求完成复核并回改 §1.1 与 §2.1 / §2.2（v1.0 曾约定 provenance 列“不回改”；本版即是那次复核）。修订明细见 §0.1。**文档边界**：本文与 RUN-04 SPEC 已随 #81 进入 `dev`，但**不属于 RUN-02 的评审与验收范围**，应作为独立评审范围处理。
@@ -52,6 +52,19 @@
 | 13 | Cinema 继续作为 City 通用创作能力演进，不默认归类为正式游戏 | §3.2 |
 | 14 | RUN-03 不阻塞 Alpha；保持现有分层，不建额外引擎，不物理拆仓 | 文首发布定位、§3、§12 |
 
+### 0.3 v1.2（裁定落版与开工记录，2026-12-11）
+
+| # | 事项 | 落点 |
+|---|---|---|
+| 1 | 用户裁定 **D3-12 = 路线 B**（可信内核碰撞端口，不扩 `PhysicsAPIV1`，D3-03 维持） | §5.3、§11.1、实施提交 `f8278d93` |
+| 2 | 用户裁定 **D3-16 = 飞车（VTOL 推进器）纳入本轮** | §1.3 注、§6.1 W3-G、§9 A3-21、§11.1、§12 |
+| 3 | D3-11 / D3-13 / D3-14 / D3-15：用户未答复；按 §11.2 起草建议执行，**待评审确认** | §5.1 ⑤、§5.4、§11.2、§15 |
+| 4 | 飞车专项检查登记进检查入口（G3-21 / R3-18 前置，先于 W3-A / W3-D 动碰撞入参） | `80a0153e`（manifest + game 组 + CI 步骤 + 双计数锁 118→119 / 32→33） |
+| 5 | W3-D 滑动求解上收 SDK surface（逐字节搬迁 + 包侧 re-export 壳） | `09617355`；GR-04 digest 逐字节一致 |
+| 6 | W3-A 可信内核碰撞端口 + citySolids 单轨化 + `mountableHeight` 透传 | `f8278d93` |
+| 7 | W3-E 单位边界文件 + `@oh-agent/city-sdk` 依赖补齐（F3-27 一并解决） | `6713ef12` |
+| 8 | 开工顺序偏离 §1.1 门禁（GATE-2…GATE-4 未清）：用户指令“新建 worktree，开始执行 Run03” | §15；GATE-3 / GATE-4 仍是 RUN-03.2+ 前的未清项 |
+
 ---
 
 ## 1. 目标与完成定义
@@ -64,7 +77,7 @@
 | GATE-2 | Host 可信结算闭环完成（身份面 + 降级判定 + 落库） | 🟡 部分：身份面与降级判定已在 `dev`；规则证据复算未做（RUN-02 §10.1 A-6） |
 | GATE-3 | Flight 真机通关验收完成（§9 A1–A13） | ⛔ 未执行：RUN-02 §14 / §15.4 记 A1–A13 一项未做，没有一次完整穿环通关 |
 | GATE-4 | 锁定 RUN-03 baseline commit 并回填本文 | ⛔ 待 GATE-3；并等 `7291eb1b` 进入 dev（在此之前本文的行号会随分支继续变化） |
-| GATE-5 | §11.2 待裁定项 D3-11…D3-16 定案（v1.1 新增；D3-16 为飞车补记） | ⛔ 未裁定：W3-A / W3-D / W3-C / W3-G 依赖 |
+| GATE-5 | §11.2 待裁定项 D3-11…D3-16 定案（v1.1 新增；D3-16 为飞车补记） | 🟡 v1.2：D3-12（路线 B）与 D3-16（纳入）已由用户裁定；D3-11 / D3-13 / D3-14 / D3-15 按 §11.2 起草建议执行、待评审确认 |
 
 **不在未稳定的 Runner 基础上继续叠加 Driving。** 规格设计、合同评审与回归护栏可以提前；实现按 §6.2 路线在门禁后启动。
 
@@ -357,7 +370,7 @@ export type SupportSampleV1 =
 - 滑动求解上收到 `city-game-sdk/src/surface/`：它是载具无关纯几何（只吃 `Solid[]` + 车身半长）。**不扩大 `PhysicsAPIV1` 的公开形状**（D3-03）；游戏包通过 SDK surface 实现调用，**不得**保留第二套滑动实现。
 - 驾驶专属保留：`carBody`、`DRIVING_FOOTPRINT` / `GAMEPLAY_COLLISION_INSET`、坡度与侧倾、VTOL 物理、玩法规则、支撑与越界判定。**v1.1 补记**：`VtolDrivingEnvironment` 是 `resolveDrivingCollision` / `sweepBody` 的第二个调用方，空中固定用严格策略（`mountablePolicy: "disabled"`）；D3-12 选通道时必须把它算进去（G3-19、G3-21）。
 
-**v1.1 复核（阻断，待 D3-12 裁定）**：前两条在现行代码上无法同时成立。游戏在正式 Run 里拿得到的“versioned 冻结实体集”只有 `context.physics`（`sweep` / `overlap`，米制）；而驾驶内核要的是它给不了的东西——`resolveDrivingCollision` 吃整份 `Solid[]`，`footprintSupport` 要 `collision.hit(body, "gameplay")` 与 `hit.solid.role`（F3-31）。公开 `PhysicsQueryV1` 没有可越策略入参，`CollisionResultV1` 不带 role 与可越结果，SDK 注释又写明游戏不能读宿主私有几何。于是“同一 obstacleId”（I3-02）、“`mountableHeight` 全链透传”（I3-03）、“不扩大 `PhysicsAPIV1`”（D3-03）与“内核不改、GR-04 不破”（C3-15）四条里至少要让出一条。可选路径与代价见 D3-12；裁定前 W3-A / W3-D 不开工。
+**v1.2 裁定与实施（D3-12 → 路线 B，`f8278d93`）**：公开 `physics` 面**不动**（D3-03 维持）；SDK 新增 `context.kernelCollision`（`KernelCollisionPortV1`：`revision` / `isCurrent()` / `solids()`，布局单位）与宿主注入类型 `KernelCollisionProviderV1`——宿主以**同一次捕获的同一个编译索引**同时供两个面（I3-02 / I3-04 构造性成立），`solids()` 每次调用重查 `world.read`。会话从本次 `frozenPhysics` 编译派生端口、经 `isCurrent` 暴露租约失效；宿主自带 `physics` 时端口缺省缺席。v1.1 所述的冲突（F3-31 的四选一）按路线 B 消解：游戏不再自建实体编译，`citySolids` 只走 versioned 编译器并透传 `mountableHeight`（I3-03），GR-04 基线未动。
 
 ### 5.4 相机 / 输入 / 时钟
 
@@ -580,7 +593,7 @@ export type SupportSampleV1 =
 | Desktop lint | `cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings` |
 | app-sdk 合同 | `npm run verify:contracts --prefix packages/agent-vitals-app-sdk` |
 | 驾驶既有入口（含飞车升空） | `node scripts/verify-city-driving-entry.mjs`（已在 CI） |
-| 飞车空中段（v1.1 补记） | `node scripts/verify-city-driving-vtol.mjs`（**尚未登记进任何检查入口**，F3-41；W3-A / W3-D 需要它守门，G3-21） |
+| 飞车空中段（v1.1 补记） | `node scripts/verify-city-driving-vtol.mjs`。**v1.2：已登记**进检查入口（manifest、`game` 组、CI 步骤、计数锁 118→119 / 32→33，`80a0153e`），G3-21 / R3-18 的前置已清 |
 
 ---
 
@@ -601,7 +614,9 @@ export type SupportSampleV1 =
 | D3-09 | 道路审计链 | **保留 City 产品层** | 城市产品能力不是玩法 |
 | D3-10 | 出生凭据 | **仅上收通用合同，不搬迁派生算法** | 第二个游戏复用入场链，但不接管城市道路发布策略 |
 
-### 11.2 v1.1 待裁定项（代码复核新增；“起草建议”列未经评审）
+### 11.2 待裁定项（v1.1 代码复核新增；“起草建议”列未经评审）
+
+> **v1.2 状态**：D3-12 与 D3-16 已裁定并移入 §11.1。**D3-11 / D3-13 / D3-14 / D3-15 由用户未答复，实施按本表“起草建议”执行，待评审确认**（涉及处：§5.1 ⑤、§5.4、`runSupport.ts` 未开工故 D3-11 尚无代码落点）。
 
 | # | 决策 | 待裁定的问题 | 起草建议 | 依据 |
 |---|---|---|---|---|
@@ -619,7 +634,7 @@ export type SupportSampleV1 =
 | 项 | 内容 | 归属 |
 |---|---|---|
 | **VehicleProfileV1 / 声明式载具** | 飞机制造与车制造统一参数化；VTOL preset（指 Flight 的 `flightModel` 预设，不是驾驶包的飞车，F3-42） | 延后（D3-08），待两消费者验收完成 |
-| **飞车（VTOL 推进器）进入正式 Run**（v1.1 补记） | `thruster` 动作、空中碰撞通道、天花板、跨层落地查询、全种类面片高度的悬停地板；专项检查登记（G3-19…G3-21） | 待 D3-16；起草建议为后续 |
+| **飞车（VTOL 推进器）进入正式 Run** | `thruster` 动作（D3-15 起草：Space 让给 thruster）、空中碰撞通道（D3-12 路线 B 已通）、天花板、跨层落地查询、全种类面片高度的悬停地板（G3-19…G3-21；守门已登记） | **纳入本轮（D3-16，2026-12-11 用户裁定）**；随 W3-C / W3-G 实施 |
 | **Storage / 成绩档案** | 宿主 storage 端口 + 作用域语义 + `storage.game` 放行 | W3-F2（P1），独立任务 |
 | **Audio** | 宿主音频端口 + `audio.play.assets` 放行 | W3-F3（P2），延后 |
 | 道路开放图与审计的宿主面 | 生产最终护栏 / 关闭边界、最终重放证据生产者、密封发布 | City 产品面（RUN-02 引用的 S3 未闭合项） |
@@ -665,7 +680,23 @@ export type SupportSampleV1 =
 
 - 已完成：对 `feat/run02-closeout@7291eb1b` 与 `dev@1420bf6c` 的**静态**事实核验（§2.1，42 条带位置的事实 + provenance 标注；v1.0 在 `452be88e` / `78a90cbf` 上核验的 29 条已逐条复核）、缺口推导（§2.2，21 条）、目标架构与分层（§3）、复用裁决（§4）、合同（§5）、工作包与路线（§6）、不变量（§7）、实现清单（§8）、验收（§9）、决策裁定（§11）、风险（§13）。
 - 已裁定：D3-01…D3-10（2026-12-11 架构评审）。其中 D3-03 与 D3-04 的前提被 v1.1 的代码复核动摇，分别转入 D3-12、D3-15 复议。
-- v1.1 补记（飞车）：F3-38…F3-42 / G3-18…G3-21 记录驾驶包飞车的现状——物理在包内、入口是 City 会话入参、空中段依赖整世界、专项检查未登记；范围待 D3-16。
-- **未完成**：门禁 GATE-2…GATE-5；待裁定项 D3-11…D3-16；W3-A…W3-H 的实现；真机验收。
-- **下一步**：① `7291eb1b` 进入 `dev` → ② Flight 真机通关验收 → ③ 裁定 D3-11…D3-16 → ④ 锁定 baseline commit 并回填本文 → ⑤ 按 §6.2 路线启动 RUN-03.1。
+- v1.1 补记（飞车）：F3-38…F3-42 / G3-18…G3-21 记录驾驶包飞车的现状——物理在包内、入口是 City 会话入参、空中段依赖整世界、专项检查未登记；范围已由 D3-16 裁定**纳入本轮**。
+- **v1.2 已实施**（用户指令开工，`feat/run03-driving`）：飞车守卫登记（`80a0153e`）、W3-D（`09617355`）、W3-A（`f8278d93`）、W3-E（`6713ef12`）；证据与偏离记录见 §15。
+- **未完成**：门禁 GATE-2…GATE-4（GATE-3 真机验收、`7291eb1b`/`4f1d422a` 经 PR #82 进 dev）；D3-11 / D3-13 / D3-14 / D3-15 的评审确认；W3-B…W3-H 的实现；真机验收。
+- **下一步**：① W3-B / W3-C（支撑面合同与宿主注入，D3-11 起草口径）→ ② W3-F1 / W3-G（时钟、入口、飞车与 `thruster` 映射）→ ③ W3-H → ④ RUN-03.4 真机验收（含 A3-21）→ ⑤ baseline 锁定回填。
 - **发布定位**：RUN-03 **不阻塞首次 Alpha 发布**。产品发布主线仍是 RUN-02 → W00 → W06 / COMM-02 → Alpha；RUN-03 属平台演进主线，可在独立分支并行推进。
+
+---
+
+## 15. v1.2 实施记录（2026-12-11，用户指令开工）
+
+> 分支 `feat/run03-driving`（基点 `4f1d422a` = `7291eb1b` + RUN-02 SPEC 文档提交；代码与 SPEC v1.1 核验基线完全一致）。worktree 在 `.worktrees/run03`。**以下为静态与脚本验证结果，真机验收（GATE-3、RUN-03.4）未做。**
+
+| # | 提交 | 内容 | 验证 |
+|---|---|---|---|
+| 1 | `80a0153e` | G3-21 前置：`verify-city-driving-vtol` 登记进 verification-manifest、`game` 组、CI workflow；脚本头注释指向本文 F3-38…F3-42；计数锁 118→119、game 组 32→33 | `verify-city-verification`、vtol、entry 三守卫本机全过 |
+| 2 | `09617355` | W3-D：`resolveDrivingCollision` + `sweepBody`（`DrivingCollision` v7）逐字节迁入 SDK `surface/`，包侧 re-export 壳；`PhysicsAPIV1` 不动（D3-03 维持） | **GR-04 三段 digest 逐字节一致**；driving 包 15/15；app typecheck 0 错；SDK 套件 115 过 / 8 失败（与主树基线同一组，环境性） |
+| 3 | `f8278d93` | W3-A（路线 B）：`KernelCollisionPortV1` / `KernelCollisionProviderV1` 合同 + 宿主装配（同一次捕获同一索引，`world.read` 逐调用重查，`isCurrent` 暴露租约失效）；`citySolids` 单轨化（versioned 编译器 + 必填 revision）+ `mountableHeight` 透传（I3-03）；7 个守卫调用点带真实 revision | typecheck 0；driving 15/15；bridge-roll / expressway-piers / structure-surface / continuous-driving / audit-evidence / audit-planner / driving-mountable 全过；vtol + entry 过 |
+| 4 | `6713ef12` | W3-E（C3-12）：`src/units.ts` 唯一换算入口（`city-sdk/scale` 单源）+ `@oh-agent/city-sdk` 依赖与 lockfile（F3-27） | units 冒烟（比例 / 换算 / 往返）+ driving 15/15 |
+
+**环境备注（非本分支缺陷）**：`verify-city-collision` / `verify-city-road-obstructions` / `verify-city-road-terrain` 在本机（含主树、含未改动基线）因 `parkedVehicles` 加载崩溃——Windows 本机环境既有问题，CI（Linux）为准；SDK 套件的 8 个失败与 `build-artifact` 文件内的 3 个失败同样在主树复现。**GATE-2…GATE-4 未清即开工系用户指令**；`7291eb1b`/`4f1d422a` 仍待经 PR #82 进入 `dev` 后锁定 baseline（GATE-4）。
