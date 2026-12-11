@@ -11115,7 +11115,7 @@ var CarCamera = class {
   }
 };
 
-// node_modules/three/build/three.core.js
+// ../../../../games/miami-driving/node_modules/three/build/three.core.js
 var REVISION2 = "186";
 var PCFShadowMap2 = 1;
 var VSMShadowMap2 = 3;
@@ -27884,7 +27884,7 @@ if (typeof window !== "undefined") {
   }
 }
 
-// node_modules/three/build/three.module.js
+// ../../../../games/miami-driving/node_modules/three/build/three.module.js
 var alphahash_fragment2 = "#ifdef USE_ALPHAHASH\n	if ( diffuseColor.a < getAlphaHashThreshold( vPosition ) ) discard;\n#endif";
 var alphahash_pars_fragment2 = "#ifdef USE_ALPHAHASH\n	const float ALPHA_HASH_SCALE = 0.05;\n	float hash2D( vec2 value ) {\n		return fract( 1.0e4 * sin( 17.0 * value.x + 0.1 * value.y ) * ( 0.1 + abs( sin( 13.0 * value.y + value.x ) ) ) );\n	}\n	float hash3D( vec3 value ) {\n		return hash2D( vec2( hash2D( value.xy ), value.z ) );\n	}\n	float getAlphaHashThreshold( vec3 position ) {\n		float maxDeriv = max(\n			length( dFdx( position.xyz ) ),\n			length( dFdy( position.xyz ) )\n		);\n		float pixScale = 1.0 / ( ALPHA_HASH_SCALE * maxDeriv );\n		vec2 pixScales = vec2(\n			exp2( floor( log2( pixScale ) ) ),\n			exp2( ceil( log2( pixScale ) ) )\n		);\n		vec2 alpha = vec2(\n			hash3D( floor( pixScales.x * position.xyz ) ),\n			hash3D( floor( pixScales.y * position.xyz ) )\n		);\n		float lerpFactor = fract( log2( pixScale ) );\n		float x = ( 1.0 - lerpFactor ) * alpha.x + lerpFactor * alpha.y;\n		float a = min( lerpFactor, 1.0 - lerpFactor );\n		vec3 cases = vec3(\n			x * x / ( 2.0 * a * ( 1.0 - a ) ),\n			( x - 0.5 * a ) / ( 1.0 - a ),\n			1.0 - ( ( 1.0 - x ) * ( 1.0 - x ) / ( 2.0 * a * ( 1.0 - a ) ) )\n		);\n		float threshold = ( x < ( 1.0 - a ) )\n			? ( ( x < a ) ? cases.x : cases.y )\n			: cases.z;\n		return clamp( threshold , 1.0e-6, 1.0 );\n	}\n#endif";
 var alphamap_fragment2 = "#ifdef USE_ALPHAMAP\n	diffuseColor.a *= texture2D( alphaMap, vAlphaMapUv ).g;\n#endif";
@@ -29339,7 +29339,7 @@ function createMiamiStreetLights() {
   };
 }
 
-// node_modules/three/examples/jsm/utils/BufferGeometryUtils.js
+// ../../../../games/miami-driving/node_modules/three/examples/jsm/utils/BufferGeometryUtils.js
 function mergeGeometries(geometries, useGroups = false) {
   const isIndexed = geometries[0].index !== null;
   const attributesUsed = new Set(Object.keys(geometries[0].attributes));
@@ -30279,6 +30279,367 @@ function buildVersionedCollisionIndex(revision, solids, params) {
   }
 }
 
+// ../../packages/city-game-sdk/src/surface/DrivingCollision.ts
+var DRIVING_COLLISION_VERSION = 7;
+var DEFAULT_SWEEP_LIMITS = Object.freeze({ skin: 1e-4, timeTolerance: 1e-7, maxTests: 2e5, maxCandidates: 4096, maxIntervals: 4096, maxSourceSolids: 2e4, maxPolyVertices: 256, maxAxes: 1024 });
+var sub2 = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
+var dot2 = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+var cross2 = (a, b) => ({ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x });
+var length2 = (a) => Math.hypot(a.x, a.y, a.z);
+var scale = (a, s) => ({ x: a.x * s, y: a.y * s, z: a.z * s });
+function interpolateBody(a, b, t) {
+  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t, heading: a.heading + (b.heading - a.heading) * t, pitch: a.pitch + (b.pitch - a.pitch) * t, roll: a.roll + (b.roll - a.roll) * t };
+}
+function poly(p, d) {
+  const c = Math.cos(p.heading), s = Math.sin(p.heading), cp = Math.cos(p.pitch), sp = Math.sin(p.pitch), cr = Math.cos(p.roll), sr = Math.sin(p.roll);
+  return { ...boxPoly(p, [
+    scale({ x: c * cp, y: sp, z: s * cp }, d.halfLength),
+    scale({ x: -c * sp * cr + s * sr, y: cp * cr, z: -s * sp * cr - c * sr }, d.halfHeight),
+    scale({ x: c * sp * sr + s * cr, y: -cp * sr, z: s * sp * sr - c * cr }, d.halfWidth)
+  ]), center: p };
+}
+var Budget2 = class extends Error {
+};
+var solidTrees = /* @__PURE__ */ new WeakMap();
+function unionBounds(a, b) {
+  return { minX: Math.min(a.minX, b.minX), minY: Math.min(a.minY, b.minY), minZ: Math.min(a.minZ, b.minZ), maxX: Math.max(a.maxX, b.maxX), maxY: Math.max(a.maxY, b.maxY), maxZ: Math.max(a.maxZ, b.maxZ) };
+}
+function solidTree(solids, spend) {
+  if (solidTrees.has(solids)) return solidTrees.get(solids);
+  for (const s of solids) {
+    spend();
+    if (![s.minX, s.minY, s.minZ, s.maxX, s.maxY, s.maxZ].every(Number.isFinite) || s.minX > s.maxX || s.minY > s.maxY || s.minZ > s.maxZ || !isValidMountableHeight(s.mountableHeight)) throw new TypeError("invalid-solid-bounds");
+  }
+  const build2 = (items) => {
+    if (!items.length) return null;
+    let bounds2 = items[0];
+    for (let i = 1; i < items.length; i++) bounds2 = unionBounds(bounds2, items[i]);
+    if (items.length <= 8) return { ...bounds2, solids: Object.freeze(items.slice().sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)) };
+    const spans = [bounds2.maxX - bounds2.minX, bounds2.maxY - bounds2.minY, bounds2.maxZ - bounds2.minZ], axis = spans[0] >= spans[1] && spans[0] >= spans[2] ? "x" : spans[1] >= spans[2] ? "y" : "z";
+    const lo = axis === "x" ? "minX" : axis === "y" ? "minY" : "minZ", hi = axis === "x" ? "maxX" : axis === "y" ? "maxY" : "maxZ";
+    items.sort((a, b) => a[lo] + a[hi] - (b[lo] + b[hi]) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const mid = items.length >>> 1;
+    return { ...bounds2, left: build2(items.slice(0, mid)), right: build2(items.slice(mid)) };
+  };
+  const tree = build2(solids.slice());
+  solidTrees.set(solids, tree);
+  return tree;
+}
+function overlapsBounds(a, b) {
+  return a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY && a.minZ <= b.maxZ && a.maxZ >= b.minZ;
+}
+function sweepBody(solids, from, to, dimensions, options = {}) {
+  const p = { ...DEFAULT_SWEEP_LIMITS, ...options };
+  let tests = 0;
+  const result = (status, reason, contact = null) => Object.freeze({ status, reason, contact: contact ? Object.freeze({ ...contact, normal: Object.freeze({ ...contact.normal }) }) : null, tests });
+  const mountablePolicy = options.mountablePolicy ?? "disabled";
+  if (mountablePolicy !== "disabled" && mountablePolicy !== "gameplay" || ![from.x, from.y, from.z, from.heading, from.pitch, from.roll, to.x, to.y, to.z, to.heading, to.pitch, to.roll, dimensions.halfLength, dimensions.halfWidth, dimensions.halfHeight].every(Number.isFinite) || ![dimensions.halfLength, dimensions.halfWidth, dimensions.halfHeight, p.skin, p.timeTolerance].every((n) => Number.isFinite(n) && n > 0) || p.timeTolerance >= 1 || ![p.maxTests, p.maxCandidates, p.maxIntervals, p.maxSourceSolids, p.maxPolyVertices, p.maxAxes].every((n) => Number.isSafeInteger(n) && n > 0)) return result("unresolved", "invalid-input");
+  if (solids.length > p.maxSourceSolids) return result("unresolved", "budget");
+  const spend = () => {
+    if (++tests > p.maxTests) throw new Budget2();
+  };
+  const delta = sub2(to, from), radius = Math.hypot(dimensions.halfLength, dimensions.halfWidth, dimensions.halfHeight);
+  const magnitude = Math.max(1, ...[from.x, from.y, from.z, to.x, to.y, to.z].map(Math.abs));
+  const angleMagnitude = Math.max(1, Math.abs(from.heading), Math.abs(to.heading), Math.abs(from.pitch), Math.abs(to.pitch), Math.abs(from.roll), Math.abs(to.roll));
+  if (magnitude * 256 * Number.EPSILON > p.skin * 0.01 || angleMagnitude * radius * 256 * Number.EPSILON > p.skin * 0.01) return result("unresolved", "precision");
+  const movingAngles = from.heading !== to.heading || from.pitch !== to.pitch || from.roll !== to.roll;
+  const angleTravel = Math.abs(to.heading - from.heading) + Math.abs(to.pitch - from.pitch) + Math.abs(to.roll - from.roll);
+  const linearTravel = length2(delta), speed = linearTravel + radius * angleTravel;
+  const curvature = radius * angleTravel * angleTravel;
+  if (!Number.isFinite(speed)) return result("unresolved", "invalid-input");
+  const localFrom = { ...from, x: 0, y: 0, z: 0 }, localTo = { ...to, ...delta };
+  const poseAt = (t) => interpolateBody(localFrom, localTo, t);
+  const shape2 = poly(localFrom, dimensions);
+  const candidates = [];
+  try {
+    const query = {
+      minX: Math.min(from.x, to.x) - radius - p.skin,
+      minY: Math.min(from.y, to.y) - radius - p.skin,
+      minZ: Math.min(from.z, to.z) - radius - p.skin,
+      maxX: Math.max(from.x, to.x) + radius + p.skin,
+      maxY: Math.max(from.y, to.y) + radius + p.skin,
+      maxZ: Math.max(from.z, to.z) + radius + p.skin
+    };
+    const root = solidTree(solids, spend), stack = root ? [root] : [];
+    while (stack.length) {
+      spend();
+      const node = stack.pop();
+      if (!overlapsBounds(node, query)) continue;
+      if (node.solids) {
+        for (const solid of node.solids) {
+          spend();
+          if (!overlapsBounds(solid, query)) continue;
+          if (solid.poly.vertices.length > p.maxPolyVertices) throw new Budget2();
+          candidates.push(solid);
+          if (candidates.length > p.maxCandidates) throw new Budget2();
+        }
+      } else {
+        if (node.right) stack.push(node.right);
+        if (node.left) stack.push(node.left);
+      }
+    }
+    const verticalRadius = conservativeVehicleVerticalRadius(dimensions.halfLength, dimensions.halfWidth, dimensions.halfHeight, from.pitch, to.pitch, from.roll, to.roll);
+    const sweepBottom = Math.min(from.y, to.y) - verticalRadius;
+    const blocking = candidates.filter((solid) => !(mountablePolicy === "gameplay" && solid.mountableHeight !== void 0 && solid.maxY - sweepBottom <= solid.mountableHeight));
+    blocking.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    let best = null;
+    for (const solid of blocking) {
+      const axes = (a) => {
+        if (a.faces.length + solid.poly.faces.length + a.edges.length * solid.poly.edges.length > p.maxAxes) throw new Budget2();
+        return [...a.faces, ...solid.poly.faces, ...a.edges.flatMap((x) => solid.poly.edges.map((y) => cross2(x, y)))];
+      };
+      const projections = /* @__PURE__ */ new WeakMap();
+      const project = (vertices, n) => {
+        const key = `${n.x}:${n.y}:${n.z}`;
+        const cached = projections.get(vertices)?.get(key);
+        if (cached) return cached;
+        let lo = Infinity, hi = -Infinity;
+        for (const v of vertices) {
+          spend();
+          const x = dot2(sub2(v, from), n);
+          lo = Math.min(lo, x);
+          hi = Math.max(hi, x);
+        }
+        const projected = [lo, hi];
+        let axes2 = projections.get(vertices);
+        if (!axes2) {
+          axes2 = /* @__PURE__ */ new Map();
+          projections.set(vertices, axes2);
+        }
+        axes2.set(key, projected);
+        axes2.set(`${-n.x}:${-n.y}:${-n.z}`, [-hi, -lo]);
+        return projected;
+      };
+      const projectBody = (body2, n) => {
+        spend();
+        const center = dot2(body2.center, n);
+        let radius2 = 0;
+        for (const edge of body2.edges) {
+          spend();
+          radius2 += Math.abs(dot2(edge, n));
+        }
+        return [center - radius2, center + radius2];
+      };
+      const separation2 = (t) => {
+        const body2 = poly(poseAt(t), dimensions);
+        let gap = -Infinity, normal = { x: 1, y: 0, z: 0 };
+        for (const axis of axes(body2)) {
+          spend();
+          const len = length2(axis);
+          if (len < 1e-12) continue;
+          const n = scale(axis, 1 / len);
+          const a = projectBody(body2, n), b = project(solid.poly.vertices, n);
+          const left = a[0] - b[1], right = b[0] - a[1], roundoff = 64 * Number.EPSILON * Math.max(1, ...a.map(Math.abs), ...b.map(Math.abs));
+          const g = Math.max(left, right) - roundoff;
+          if (g > gap) {
+            gap = g;
+            normal = scale(n, left >= right ? 1 : -1);
+          }
+          if (gap > p.skin) return { gap, normal, body: body2 };
+        }
+        return { gap, normal, body: body2 };
+      };
+      const planeGap = (body2, n) => {
+        const a = projectBody(body2, n), b = project(solid.poly.vertices, n);
+        return a[0] - b[1] - 64 * Number.EPSILON * Math.max(1, ...a.map(Math.abs), ...b.map(Math.abs));
+      };
+      const rotatingPlaneClear = (a, b, body2) => {
+        const center = poseAt(a), end = poseAt(b), width = b - a;
+        const dh = to.heading - from.heading, dp = to.pitch - from.pitch, dr = to.roll - from.roll;
+        const forward = scale(body2.edges[0], 1 / dimensions.halfLength);
+        const angular = { x: -dp * Math.sin(center.heading) - dr * forward.x, y: -dh - dr * forward.y, z: dp * Math.cos(center.heading) - dr * forward.z };
+        if (![angular.x, angular.y, angular.z].every(Number.isFinite)) return false;
+        const extents = [dimensions.halfLength, dimensions.halfHeight, dimensions.halfWidth];
+        for (let axis = 0; axis < 3; axis++) for (const sign2 of [1, -1]) {
+          const n = scale(body2.edges[axis], sign2 / extents[axis]), derivative = cross2(angular, n);
+          let clear = true;
+          if (![n.x, n.y, n.z, derivative.x, derivative.y, derivative.z].every(Number.isFinite) || Math.abs(length2(n) - 1) > 32 * Number.EPSILON) continue;
+          for (const vertex of solid.poly.vertices) {
+            spend();
+            const localVertex = sub2(vertex, from), relative = sub2(center, localVertex), gap = dot2(relative, n) - extents[axis];
+            const distance = Math.max(length2(relative), length2(sub2(end, localVertex)));
+            const roundoff = 256 * Number.EPSILON * Math.max(distance, 1);
+            if (gap - roundoff <= p.skin) {
+              clear = false;
+              break;
+            }
+            const rate = dot2(delta, n) + dot2(relative, derivative);
+            const second = distance * angleTravel * angleTravel + 2 * linearTravel * angleTravel;
+            if (![gap, rate, second].every(Number.isFinite)) {
+              clear = false;
+              break;
+            }
+            if (gap + Math.min(0, rate * width - second * width * width / 2) - roundoff <= p.skin) {
+              clear = false;
+              break;
+            }
+          }
+          if (clear) return true;
+        }
+        return false;
+      };
+      let contact = null;
+      if (!movingAngles) {
+        let enter = 0, exit = 1, normal = { x: 1, y: 0, z: 0 }, initialGap = -Infinity, possible = true;
+        const startAxes = [];
+        for (const axis of axes(shape2)) {
+          spend();
+          const len = length2(axis);
+          if (len < 1e-12) continue;
+          const n = scale(axis, 1 / len), a = projectBody(shape2, n), b = project(solid.poly.vertices, n), v = dot2(delta, n);
+          const slack = 64 * Number.EPSILON * Math.max(1, ...a.map(Math.abs), ...b.map(Math.abs));
+          const gap = Math.max(a[0] - b[1], b[0] - a[1]);
+          startAxes.push({ gap, normal: scale(n, a[0] - b[1] >= b[0] - a[1] ? 1 : -1), slack });
+          if (gap > initialGap && enter === 0) normal = scale(n, a[0] - b[1] >= b[0] - a[1] ? 1 : -1);
+          initialGap = Math.max(initialGap, gap);
+          if (Math.abs(v) < 1e-15) {
+            if (gap >= p.skin - slack) {
+              possible = false;
+              break;
+            }
+            continue;
+          }
+          const t0 = (b[0] - p.skin - slack - a[1]) / v, t1 = (b[1] + p.skin + slack - a[0]) / v;
+          const lo = Math.min(t0, t1), hi = Math.max(t0, t1);
+          if (lo > enter) {
+            enter = lo;
+            normal = scale(n, v > 0 ? -1 : 1);
+          }
+          exit = Math.min(exit, hi);
+          if (enter > exit || exit < 0 || enter > 1) {
+            possible = false;
+            break;
+          }
+        }
+        if (possible && initialGap < -magnitude * 256 * Number.EPSILON) return result("unresolved", "initial-overlap");
+        if (possible && initialGap <= p.skin) {
+          const tolerance = Math.max(p.skin * 1e-6, 64 * Number.EPSILON * magnitude);
+          const nearest = startAxes.filter((x) => x.gap >= initialGap - tolerance);
+          if (nearest.length && nearest.every((x) => dot2(delta, x.normal) >= -1e-12 * Math.max(1, length2(delta)))) possible = false;
+        }
+        if (possible) {
+          if (exit <= p.timeTolerance && enter === 0) continue;
+          const time = Math.max(0, enter);
+          contact = { solidId: solid.id, time, timeUpper: time, normal, kind: "translation" };
+        }
+      } else {
+        const start = separation2(0);
+        if (start.gap < 0) return result("unresolved", "initial-overlap");
+        if (start.gap <= p.skin) return result("unresolved", "rotation-at-contact");
+        const endTime = best?.timeUpper ?? 1;
+        const intervals = [{ a: 0, b: endTime, left: start, right: separation2(endTime) }];
+        let count = 0;
+        while (intervals.length) {
+          spend();
+          if (++count > p.maxIntervals) throw new Budget2();
+          const interval = intervals.pop();
+          if (best && interval.a > best.timeUpper) continue;
+          const { left, right: end } = interval, width = interval.b - interval.a;
+          if (left.gap > p.skin + speed * width) continue;
+          const deviation = curvature * width * width / 8 * (1 + 256 * Number.EPSILON);
+          if (Math.min(left.gap, planeGap(end.body, left.normal)) - deviation > p.skin || Math.min(end.gap, planeGap(left.body, end.normal)) - deviation > p.skin) continue;
+          if ((left.gap + end.gap - speed * width) / 2 > p.skin) continue;
+          if (end.gap > p.skin && rotatingPlaneClear(interval.a, interval.b, left.body)) continue;
+          if (interval.b - interval.a <= p.timeTolerance && end.gap <= p.skin) {
+            contact = { solidId: solid.id, time: interval.a, timeUpper: interval.b, normal: end.normal, kind: "rotation" };
+            break;
+          }
+          if (interval.b - interval.a < p.timeTolerance * 1e-4) return result("unresolved", "rotation-grazing");
+          const mid = (interval.a + interval.b) / 2;
+          if (mid === interval.a || mid === interval.b) return result("unresolved", "precision");
+          const middle = separation2(mid);
+          intervals.push({ a: mid, b: interval.b, left: middle, right: end }, { a: interval.a, b: mid, left, right: middle });
+        }
+      }
+      if (contact && (!best || contact.time < best.time)) best = contact;
+    }
+    return best ? result("contact", "solid", best) : result("clear", "none");
+  } catch (error3) {
+    if (error3 instanceof Budget2) return result("unresolved", "budget");
+    if (error3 instanceof TypeError && error3.message === "invalid-solid-bounds") return result("unresolved", "invalid-input");
+    throw error3;
+  }
+}
+
+// ../../packages/city-game-sdk/src/surface/DrivingCollisionSolver.ts
+function resolveDrivingCollision(solids, world, from, to, dimensions, options = {}) {
+  const maxSlides = options.maxSlides ?? 4, contacts = [], path = [Object.freeze({ ...from })];
+  let current = path[0], goal = to, distance = 0, tests = 0, elapsed = 0;
+  let velocity = null, initialVelocityLength = 0;
+  const sweep = (a, b) => {
+    const value = sweepBody(solids, a, b, dimensions, { ...options, maxTests: Math.max(1, (options.maxTests ?? 2e5) - tests) });
+    tests += value.tests;
+    return value;
+  };
+  const requested = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
+  const finish = (status, reason) => Object.freeze({
+    status,
+    reason,
+    // Query uncertainty rolls back the whole transaction, never applies a prefix
+    // from one revision while leaving later unknown pieces unverified.
+    pose: status === "unresolved" ? from : current,
+    path: Object.freeze(status === "unresolved" ? [from] : path),
+    contacts: Object.freeze(contacts),
+    tests,
+    distance: status === "unresolved" ? 0 : distance,
+    speedFraction: status !== "moved" ? 0 : contacts.length ? initialVelocityLength > 0 && velocity ? Math.min(1, Math.hypot(velocity.x, velocity.y, velocity.z) / initialVelocityLength) : 0 : requested > 0 ? Math.min(1, distance / requested) : 1
+  });
+  if (!Number.isSafeInteger(maxSlides) || maxSlides < 0 || maxSlides > 16) return finish("unresolved", "invalid-slide-budget");
+  const accept = (pose) => {
+    distance += Math.hypot(pose.x - current.x, pose.y - current.y, pose.z - current.z);
+    current = Object.freeze({ ...pose });
+    path.push(current);
+  };
+  for (let iteration = 0; iteration <= maxSlides; iteration++) {
+    if (!world.isCurrent()) return finish("unresolved", "stale-world");
+    const projected = world.constrain(current, goal);
+    if (!world.isCurrent()) return finish("unresolved", "stale-world");
+    if (!projected.ok) return finish("stopped", projected.reason);
+    goal = projected.pose;
+    if (!velocity) {
+      velocity = { x: goal.x - current.x, y: goal.y - current.y, z: goal.z - current.z };
+      initialVelocityLength = Math.hypot(velocity.x, velocity.y, velocity.z);
+    }
+    const hit = sweep(world.body(current), world.body(goal));
+    if (!world.isCurrent()) return finish("unresolved", "stale-world");
+    if (hit.status === "unresolved") return finish("unresolved", hit.reason);
+    if (hit.status === "clear") {
+      accept(goal);
+      return finish("moved", contacts.length ? "slide" : "none");
+    }
+    const contact = hit.contact;
+    const inward = velocity.x * contact.normal.x + velocity.y * contact.normal.y + velocity.z * contact.normal.z;
+    if (inward < 0) velocity = { x: velocity.x - inward * contact.normal.x, y: velocity.y - inward * contact.normal.y, z: velocity.z - inward * contact.normal.z };
+    contacts.push(Object.freeze({ ...contact, time: elapsed + (1 - elapsed) * contact.time, timeUpper: elapsed + (1 - elapsed) * contact.timeUpper }));
+    const magnitude = Math.hypot(goal.x - current.x, goal.y - current.y, goal.z - current.z) + Math.hypot(dimensions.halfLength, dimensions.halfWidth, dimensions.halfHeight) * (Math.abs(goal.heading - current.heading) + Math.abs(goal.pitch - current.pitch) + Math.abs(goal.roll - current.roll));
+    const t = Math.max(0, contact.time - (options.skin ?? 1e-4) * 0.1 / Math.max(magnitude, 1e-12));
+    if (t > 0) {
+      const prefix = { ...interpolateBody(current, goal, t), surfaceId: current.surfaceId };
+      const support = world.constrain(current, prefix);
+      if (!world.isCurrent()) return finish("unresolved", "stale-world");
+      if (!support.ok) return finish("stopped", support.reason);
+      const checked = sweep(world.body(current), world.body(support.pose));
+      if (checked.status !== "clear") return finish("unresolved", `prefix:${checked.reason}`);
+      if (!world.isCurrent()) return finish("unresolved", "stale-world");
+      accept(support.pose);
+    }
+    elapsed += (1 - elapsed) * t;
+    if (iteration === maxSlides) return finish("stopped", "slide-limit");
+    let dx = goal.x - current.x, dy = goal.y - current.y, dz = goal.z - current.z;
+    for (const plane of contacts) {
+      const n = plane.normal, inward2 = dx * n.x + dy * n.y + dz * n.z;
+      if (inward2 < 0) {
+        dx -= inward2 * n.x;
+        dy -= inward2 * n.y;
+        dz -= inward2 * n.z;
+      }
+    }
+    if (Math.hypot(dx, dy, dz) < 1e-9) return finish("stopped", "contact");
+    goal = { ...current, x: current.x + dx, y: current.y + dy, z: current.z + dz };
+  }
+  return finish("stopped", "slide-limit");
+}
+
 // ../../packages/agent-vitals-city-sdk/src/scale.ts
 var METERS_PER_UNIT = 2;
 var m = (meters) => meters / METERS_PER_UNIT;
@@ -31091,6 +31452,413 @@ function build(snapshot, index, params) {
   });
 }
 
+// ../../packages/city-game-sdk/src/surface/supportSurface.ts
+var SUPPORT_ID_SEPARATOR = "#";
+var DEFAULT_SUPPORT_REGION_RADIUS_METERS = 20;
+var DEFAULT_SUPPORT_REGION_LIMIT = 32;
+var MAX_SUPPORT_REGION_LIMIT = 128;
+var MAX_SUPPORT_REGION_RADIUS_METERS = 512;
+var MAX_SUPPORT_REGION_SCAN_CELLS = 262144;
+var MAX_SUPPORT_FOOTPRINT_SEGMENTS = 4096;
+function supportIdOf(regionId, layerId) {
+  return `${regionId}${SUPPORT_ID_SEPARATOR}${layerId}`;
+}
+function parseSupportId(supportId) {
+  if (typeof supportId !== "string") return null;
+  const at = supportId.lastIndexOf(SUPPORT_ID_SEPARATOR);
+  if (at <= 0 || at === supportId.length - 1) return null;
+  return Object.freeze({ regionId: supportId.slice(0, at), layerId: supportId.slice(at + 1) });
+}
+var BLOCKED = Object.freeze({
+  "no-surface": Object.freeze({ status: "unsupported", reason: "no-surface" }),
+  sidewalk: Object.freeze({ status: "unsupported", reason: "not-drivable" }),
+  island: Object.freeze({ status: "unsupported", reason: "not-drivable" }),
+  "unresolved-patch": Object.freeze({ status: "unresolved", reason: "unresolved-patch" }),
+  "ambiguous-region": Object.freeze({ status: "unresolved", reason: "ambiguous-region" }),
+  "height-conflict": Object.freeze({ status: "unresolved", reason: "height-conflict" }),
+  "ambiguous-layer": Object.freeze({ status: "unresolved", reason: "ambiguous-layer" }),
+  budget: Object.freeze({ status: "unresolved", reason: "budget" }),
+  "invalid-input": Object.freeze({ status: "unresolved", reason: "invalid-input" })
+});
+var SEGMENT_CAUSE = Object.freeze({
+  "no-surface": "no-surface",
+  sidewalk: "not-drivable",
+  island: "not-drivable",
+  "unresolved-patch": "unresolved-patch",
+  "ambiguous-region": "ambiguous-region",
+  "height-conflict": "height-conflict",
+  "ambiguous-layer": "ambiguous-layer",
+  budget: "budget",
+  "invalid-input": "invalid-input"
+});
+var CAUSE_PRIORITY = Object.freeze([
+  "invalid-input",
+  "budget",
+  "height-conflict",
+  "ambiguous-region",
+  "ambiguous-layer",
+  "unresolved-patch",
+  "island",
+  "sidewalk",
+  "no-surface"
+]);
+var isFiniteNumber2 = (value) => typeof value === "number" && Number.isFinite(value);
+var clampUnit = (value) => Math.min(1, Math.max(-1, value));
+function compileSupportSurface(snapshot, options = {}) {
+  const revision = typeof snapshot?.revision === "string" ? snapshot.revision : "";
+  const index = buildSurfaceIndex(snapshot, options.indexBudget ?? DEFAULT_SURFACE_INDEX_BUDGET);
+  if (index.status !== "ready") {
+    return Object.freeze({
+      status: "unresolved",
+      revision,
+      reason: index.reason === "invalid-input" ? "invalid-input" : "budget"
+    });
+  }
+  const regions = buildSurfaceRegions(
+    snapshot,
+    index,
+    options.regionParams ?? DEFAULT_SURFACE_REGION_PARAMS
+  );
+  if (regions.status !== "ready") {
+    const reason = regions.reason === "invalid-input" ? "invalid-input" : regions.reason === "revision-mismatch" ? "revision-mismatch" : "budget";
+    return Object.freeze({ status: "unresolved", revision, reason });
+  }
+  const layerIds = [...new Set(regions.regions.flatMap((region) => region.layerIds))].sort();
+  return Object.freeze({ status: "ready", revision: regions.revision, regions, layerIds, index });
+}
+function createSupportSurfaceApi(compiled) {
+  if (compiled.status !== "ready") {
+    return createUnavailableSupportSurfaceApi(compiled.revision, compiled.reason);
+  }
+  const regions = compiled.regions;
+  const revision = compiled.revision;
+  const toleranceMeters = toMeters(regions.params.aliasTolerance);
+  const reportedHeights = /* @__PURE__ */ new Map();
+  const blockedResult = (state) => Object.freeze({ ...BLOCKED[state.cause] });
+  const pickBlocked = (states) => {
+    let best = null;
+    let bestRank = Number.POSITIVE_INFINITY;
+    for (const entry of states) {
+      if (entry.state.status !== "blocked") continue;
+      const rank = CAUSE_PRIORITY.indexOf(entry.state.cause);
+      if (rank < bestRank) {
+        bestRank = rank;
+        best = entry.state;
+      }
+    }
+    return best === null ? Object.freeze({ status: "unresolved", reason: "no-surface" }) : blockedResult(best);
+  };
+  const supportedSample = (state, layerId, referenceMeters, continuity, remember) => {
+    const heightMeters = toMeters(state.y);
+    const normal = state.normal;
+    const supportId = supportIdOf(state.regionId, layerId);
+    const heightDeltaMeters = referenceMeters === void 0 ? null : heightMeters - referenceMeters;
+    const continuous = continuity !== void 0 && continuity.known && continuity.layerId === layerId && heightDeltaMeters !== null && Math.abs(heightDeltaMeters) <= toleranceMeters;
+    if (remember) reportedHeights.set(supportId, heightMeters);
+    return Object.freeze({
+      status: "supported",
+      supportId,
+      layerId,
+      heightMeters,
+      slopeRadians: Math.acos(clampUnit(normal.y)),
+      normal: Object.freeze([normal.x, normal.y, normal.z]),
+      continuous,
+      heightDeltaMeters
+    });
+  };
+  const resolve = (query) => {
+    if (typeof query?.mode !== "string") {
+      return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+    }
+    if (query.mode !== "vehicle") {
+      return Object.freeze({ status: "unsupported", reason: "unsupported-mode" });
+    }
+    if (!isFiniteNumber2(query.x) || !isFiniteNumber2(query.z)) {
+      return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+    }
+    if (query.referenceHeightMeters !== void 0 && !isFiniteNumber2(query.referenceHeightMeters)) {
+      return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+    }
+    if (query.layerId !== void 0 && (typeof query.layerId !== "string" || !query.layerId)) {
+      return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+    }
+    if (query.previousSupportId !== void 0 && (typeof query.previousSupportId !== "string" || !query.previousSupportId)) {
+      return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+    }
+    const x = m(query.x);
+    const z = m(query.z);
+    let previous = null;
+    if (query.previousSupportId !== void 0) {
+      previous = parseSupportId(query.previousSupportId);
+      if (previous === null) {
+        return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+      }
+    }
+    const previousHeight = query.previousSupportId !== void 0 ? reportedHeights.get(query.previousSupportId) : void 0;
+    const referenceMeters = query.referenceHeightMeters !== void 0 ? query.referenceHeightMeters : previousHeight;
+    let candidates;
+    if (query.layerId !== void 0) candidates = [query.layerId];
+    else if (previous !== null) candidates = [previous.layerId];
+    else candidates = compiled.layerIds;
+    const states = candidates.map((layerId) => ({
+      layerId,
+      state: regions.classify(x, z, layerId)
+    }));
+    const drivable = [];
+    for (const entry of states) {
+      if (entry.state.status === "drivable") {
+        drivable.push({ layerId: entry.layerId, state: entry.state });
+      }
+    }
+    const continuity = previous !== null ? { layerId: previous.layerId, known: previousHeight !== void 0 } : void 0;
+    const finish = (entry) => supportedSample(entry.state, entry.layerId, referenceMeters, continuity, true);
+    if (query.layerId !== void 0 || previous !== null) {
+      const only = states[0];
+      if (!only) return Object.freeze({ status: "unsupported", reason: "no-surface" });
+      if (only.state.status !== "drivable") {
+        return blockedResult(only.state);
+      }
+      if (referenceMeters !== void 0 && Math.abs(toMeters(only.state.y) - referenceMeters) > toleranceMeters) {
+        return Object.freeze({ status: "unresolved", reason: "height-discontinuity" });
+      }
+      return finish({ layerId: only.layerId, state: only.state });
+    }
+    if (drivable.length === 0) return pickBlocked(states);
+    if (referenceMeters !== void 0) {
+      const within = drivable.filter(
+        (entry) => Math.abs(toMeters(entry.state.y) - referenceMeters) <= toleranceMeters
+      );
+      if (within.length === 0) {
+        return Object.freeze({ status: "unresolved", reason: "height-discontinuity" });
+      }
+      if (within.length > 1) {
+        return Object.freeze({ status: "unresolved", reason: "ambiguous-layer" });
+      }
+      return finish(within[0]);
+    }
+    if (drivable.length === 1) return finish(drivable[0]);
+    return Object.freeze({ status: "unresolved", reason: "ambiguous-layer" });
+  };
+  const regionOf = (regionId) => {
+    const region = regions.regionById(regionId);
+    if (!region) return null;
+    return Object.freeze({
+      id: region.id,
+      layerId: region.layerId,
+      layerIds: Object.freeze([...region.layerIds]),
+      patchIds: Object.freeze([...region.patchIds]),
+      boundarySegmentCount: region.boundarySegments
+    });
+  };
+  const queryRegions = (query) => {
+    if (typeof query?.mode !== "string") {
+      return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+    }
+    if (query.mode !== "vehicle") {
+      return Object.freeze({ status: "unsupported", reason: "unsupported-mode" });
+    }
+    if (!isFiniteNumber2(query.x) || !isFiniteNumber2(query.z)) {
+      return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+    }
+    const radiusMeters = query.radiusMeters === void 0 ? DEFAULT_SUPPORT_REGION_RADIUS_METERS : query.radiusMeters;
+    if (!isFiniteNumber2(radiusMeters) || radiusMeters <= 0) {
+      return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+    }
+    if (radiusMeters > MAX_SUPPORT_REGION_RADIUS_METERS) {
+      return Object.freeze({ status: "unresolved", reason: "budget" });
+    }
+    const limit2 = Math.min(
+      query.limit === void 0 ? DEFAULT_SUPPORT_REGION_LIMIT : query.limit,
+      MAX_SUPPORT_REGION_LIMIT
+    );
+    if (!Number.isSafeInteger(limit2) || limit2 <= 0) {
+      return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+    }
+    const cellSize = regions.params.segmentCellSize;
+    const minX = m(query.x - radiusMeters);
+    const maxX = m(query.x + radiusMeters);
+    const minZ = m(query.z - radiusMeters);
+    const maxZ = m(query.z + radiusMeters);
+    const cellsX = Math.floor(maxX / cellSize) - Math.floor(minX / cellSize) + 1;
+    const cellsZ = Math.floor(maxZ / cellSize) - Math.floor(minZ / cellSize) + 1;
+    const boxCells = cellsX * cellsZ;
+    if (!Number.isSafeInteger(boxCells) || boxCells > regions.params.maxSegmentCellsPerSegment) {
+      return Object.freeze({ status: "unresolved", reason: "budget" });
+    }
+    if (regions.regions.length * boxCells > MAX_SUPPORT_REGION_SCAN_CELLS) {
+      return Object.freeze({ status: "unresolved", reason: "budget" });
+    }
+    const found = /* @__PURE__ */ new Map();
+    const add2 = (regionId) => {
+      if (found.size >= limit2) return;
+      if (found.has(regionId)) return;
+      const region = regionOf(regionId);
+      if (region) found.set(regionId, region);
+    };
+    for (const layerId of compiled.layerIds) {
+      const state = regions.classify(m(query.x), m(query.z), layerId);
+      if (state.status === "drivable") add2(state.regionId);
+    }
+    for (const region of regions.regions) {
+      if (found.size >= limit2) break;
+      const box2 = regions.segmentsInBox(region.id, minX, minZ, maxX, maxZ, 64);
+      if (box2.status !== "ok") {
+        if (box2.status === "budget") {
+          add2(region.id);
+          continue;
+        }
+        return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+      }
+      if (box2.segments.length > 0) add2(region.id);
+    }
+    return Object.freeze({ status: "ok", items: Object.freeze([...found.values()]) });
+  };
+  const touchesFootprint = (segment, center, forward, right, halfLength, halfWidth) => {
+    const local = (x, z) => {
+      const dx = x - center.x;
+      const dz = z - center.z;
+      return Object.freeze({ u: dx * forward.x + dz * forward.z, v: dx * right.x + dz * right.z });
+    };
+    const p0 = local(segment.ax, segment.az);
+    const p1 = local(segment.bx, segment.bz);
+    const du = p1.u - p0.u;
+    const dv = p1.v - p0.v;
+    let t0 = 0;
+    let t1 = 1;
+    const slab = (p, d, limit2) => {
+      if (Math.abs(d) < 1e-12) return Math.abs(p) <= limit2;
+      const a = (-limit2 - p) / d;
+      const b = (limit2 - p) / d;
+      t0 = Math.max(t0, Math.min(a, b));
+      t1 = Math.min(t1, Math.max(a, b));
+      return t0 <= t1;
+    };
+    if (!slab(p0.u, du, halfLength)) return false;
+    if (!slab(p0.v, dv, halfWidth)) return false;
+    return t0 <= t1;
+  };
+  const queryFootprint = (query) => {
+    if (typeof query?.mode !== "string") {
+      return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+    }
+    if (query.mode !== "vehicle") {
+      return Object.freeze({ status: "unsupported", reason: "unsupported-mode" });
+    }
+    if (!isFiniteNumber2(query.x) || !isFiniteNumber2(query.z) || !isFiniteNumber2(query.heading) || !isFiniteNumber2(query.halfLength) || !isFiniteNumber2(query.halfWidth)) {
+      return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+    }
+    if (query.halfLength <= 0 || query.halfWidth <= 0) {
+      return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+    }
+    const support = resolve({
+      x: query.x,
+      z: query.z,
+      mode: query.mode,
+      ...query.referenceHeightMeters !== void 0 ? { referenceHeightMeters: query.referenceHeightMeters } : {},
+      ...query.previousSupportId !== void 0 ? { previousSupportId: query.previousSupportId } : {},
+      ...query.layerId !== void 0 ? { layerId: query.layerId } : {}
+    });
+    if (support.status !== "supported") {
+      return Object.freeze({ status: "unresolved", reason: support.reason });
+    }
+    const parsed = parseSupportId(support.supportId);
+    if (parsed === null) {
+      return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+    }
+    const center = Object.freeze({ x: m(query.x), z: m(query.z) });
+    const forward = Object.freeze({ x: Math.cos(query.heading), z: Math.sin(query.heading) });
+    const right = Object.freeze({ x: -forward.z, z: forward.x });
+    const halfLength = m(query.halfLength);
+    const halfWidth = m(query.halfWidth);
+    const extentX = Math.abs(forward.x) * halfLength + Math.abs(right.x) * halfWidth;
+    const extentZ = Math.abs(forward.z) * halfLength + Math.abs(right.z) * halfWidth;
+    const box2 = regions.segmentsInBox(
+      parsed.regionId,
+      center.x - extentX,
+      center.z - extentZ,
+      center.x + extentX,
+      center.z + extentZ,
+      MAX_SUPPORT_FOOTPRINT_SEGMENTS
+    );
+    if (box2.status !== "ok") {
+      return Object.freeze({
+        status: "unresolved",
+        reason: box2.status === "budget" ? "budget" : "invalid-input"
+      });
+    }
+    const items = [];
+    for (const segment of box2.segments) {
+      if (!touchesFootprint(segment, center, forward, right, halfLength, halfWidth)) continue;
+      items.push(
+        Object.freeze({
+          regionId: segment.regionId,
+          layerId: segment.layerId,
+          from: Object.freeze([
+            toMeters(segment.ax),
+            toMeters(segment.ya),
+            toMeters(segment.az)
+          ]),
+          to: Object.freeze([
+            toMeters(segment.bx),
+            toMeters(segment.yb),
+            toMeters(segment.bz)
+          ]),
+          label: segment.label,
+          cause: segment.cause === "step" ? "step" : SEGMENT_CAUSE[segment.cause]
+        })
+      );
+    }
+    return Object.freeze({ status: "ok", items: Object.freeze(items) });
+  };
+  const querySupports = (query) => {
+    if (typeof query?.mode !== "string") {
+      return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+    }
+    if (query.mode !== "vehicle") {
+      return Object.freeze({ status: "unsupported", reason: "unsupported-mode" });
+    }
+    if (!isFiniteNumber2(query.x) || !isFiniteNumber2(query.z)) {
+      return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+    }
+    if (query.minHeightMeters !== void 0 && !isFiniteNumber2(query.minHeightMeters) || query.maxHeightMeters !== void 0 && !isFiniteNumber2(query.maxHeightMeters)) {
+      return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+    }
+    const minHeight = query.minHeightMeters === void 0 ? -Infinity : query.minHeightMeters;
+    const maxHeight = query.maxHeightMeters === void 0 ? Infinity : query.maxHeightMeters;
+    if (minHeight > maxHeight) {
+      return Object.freeze({ status: "unresolved", reason: "invalid-input" });
+    }
+    const x = m(query.x);
+    const z = m(query.z);
+    const items = [];
+    for (const layerId of compiled.layerIds) {
+      const state = regions.classify(x, z, layerId);
+      if (state.status !== "drivable") continue;
+      const heightMeters = toMeters(state.y);
+      if (heightMeters < minHeight || heightMeters > maxHeight) continue;
+      items.push(supportedSample(state, layerId, void 0, void 0, false));
+    }
+    return Object.freeze({ status: "ok", items: Object.freeze(items) });
+  };
+  return Object.freeze({
+    revision,
+    resolve,
+    regions: queryRegions,
+    footprint: queryFootprint,
+    supports: querySupports
+  });
+}
+function createUnavailableSupportSurfaceApi(revision, reason) {
+  const unresolved = Object.freeze({ status: "unresolved", reason });
+  return Object.freeze({
+    revision,
+    resolve: () => unresolved,
+    regions: () => unresolved,
+    footprint: () => unresolved,
+    supports: () => unresolved
+  });
+}
+
 // src/driving/CollisionIndex.ts
 var DEFAULT_BODY_PARAMS = Object.freeze({ bottom: 0.1, top: 1.25 });
 function carBody(pose, support, halfLength, halfWidth, body2 = DEFAULT_BODY_PARAMS, grow = 0, lift = 0) {
@@ -31108,288 +31876,6 @@ function carBody(pose, support, halfLength, halfWidth, body2 = DEFAULT_BODY_PARA
   const center = { x: pose.x + u.x * mid, y: support.y + u.y * mid, z: pose.z + u.z * mid };
   const scale2 = (v, k) => ({ x: v.x * k, y: v.y * k, z: v.z * k });
   return boxPoly(center, [scale2(f, halfLength + grow), scale2(l, halfWidth + grow), scale2(u, hh)]);
-}
-
-// src/driving/DrivingCollision.ts
-var DRIVING_COLLISION_VERSION = 7;
-var DEFAULT_SWEEP_LIMITS = Object.freeze({ skin: 1e-4, timeTolerance: 1e-7, maxTests: 2e5, maxCandidates: 4096, maxIntervals: 4096, maxSourceSolids: 2e4, maxPolyVertices: 256, maxAxes: 1024 });
-var sub2 = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
-var dot2 = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
-var cross2 = (a, b) => ({ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x });
-var length2 = (a) => Math.hypot(a.x, a.y, a.z);
-var scale = (a, s) => ({ x: a.x * s, y: a.y * s, z: a.z * s });
-function interpolateBody(a, b, t) {
-  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t, heading: a.heading + (b.heading - a.heading) * t, pitch: a.pitch + (b.pitch - a.pitch) * t, roll: a.roll + (b.roll - a.roll) * t };
-}
-function poly(p, d) {
-  const c = Math.cos(p.heading), s = Math.sin(p.heading), cp = Math.cos(p.pitch), sp = Math.sin(p.pitch), cr = Math.cos(p.roll), sr = Math.sin(p.roll);
-  return { ...boxPoly(p, [
-    scale({ x: c * cp, y: sp, z: s * cp }, d.halfLength),
-    scale({ x: -c * sp * cr + s * sr, y: cp * cr, z: -s * sp * cr - c * sr }, d.halfHeight),
-    scale({ x: c * sp * sr + s * cr, y: -cp * sr, z: s * sp * sr - c * cr }, d.halfWidth)
-  ]), center: p };
-}
-var Budget2 = class extends Error {
-};
-var solidTrees = /* @__PURE__ */ new WeakMap();
-function unionBounds(a, b) {
-  return { minX: Math.min(a.minX, b.minX), minY: Math.min(a.minY, b.minY), minZ: Math.min(a.minZ, b.minZ), maxX: Math.max(a.maxX, b.maxX), maxY: Math.max(a.maxY, b.maxY), maxZ: Math.max(a.maxZ, b.maxZ) };
-}
-function solidTree(solids, spend) {
-  if (solidTrees.has(solids)) return solidTrees.get(solids);
-  for (const s of solids) {
-    spend();
-    if (![s.minX, s.minY, s.minZ, s.maxX, s.maxY, s.maxZ].every(Number.isFinite) || s.minX > s.maxX || s.minY > s.maxY || s.minZ > s.maxZ || !isValidMountableHeight(s.mountableHeight)) throw new TypeError("invalid-solid-bounds");
-  }
-  const build2 = (items) => {
-    if (!items.length) return null;
-    let bounds2 = items[0];
-    for (let i = 1; i < items.length; i++) bounds2 = unionBounds(bounds2, items[i]);
-    if (items.length <= 8) return { ...bounds2, solids: Object.freeze(items.slice().sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)) };
-    const spans = [bounds2.maxX - bounds2.minX, bounds2.maxY - bounds2.minY, bounds2.maxZ - bounds2.minZ], axis = spans[0] >= spans[1] && spans[0] >= spans[2] ? "x" : spans[1] >= spans[2] ? "y" : "z";
-    const lo = axis === "x" ? "minX" : axis === "y" ? "minY" : "minZ", hi = axis === "x" ? "maxX" : axis === "y" ? "maxY" : "maxZ";
-    items.sort((a, b) => a[lo] + a[hi] - (b[lo] + b[hi]) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    const mid = items.length >>> 1;
-    return { ...bounds2, left: build2(items.slice(0, mid)), right: build2(items.slice(mid)) };
-  };
-  const tree = build2(solids.slice());
-  solidTrees.set(solids, tree);
-  return tree;
-}
-function overlapsBounds(a, b) {
-  return a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY && a.minZ <= b.maxZ && a.maxZ >= b.minZ;
-}
-function sweepBody(solids, from, to, dimensions, options = {}) {
-  const p = { ...DEFAULT_SWEEP_LIMITS, ...options };
-  let tests = 0;
-  const result = (status, reason, contact = null) => Object.freeze({ status, reason, contact: contact ? Object.freeze({ ...contact, normal: Object.freeze({ ...contact.normal }) }) : null, tests });
-  const mountablePolicy = options.mountablePolicy ?? "disabled";
-  if (mountablePolicy !== "disabled" && mountablePolicy !== "gameplay" || ![from.x, from.y, from.z, from.heading, from.pitch, from.roll, to.x, to.y, to.z, to.heading, to.pitch, to.roll, dimensions.halfLength, dimensions.halfWidth, dimensions.halfHeight].every(Number.isFinite) || ![dimensions.halfLength, dimensions.halfWidth, dimensions.halfHeight, p.skin, p.timeTolerance].every((n) => Number.isFinite(n) && n > 0) || p.timeTolerance >= 1 || ![p.maxTests, p.maxCandidates, p.maxIntervals, p.maxSourceSolids, p.maxPolyVertices, p.maxAxes].every((n) => Number.isSafeInteger(n) && n > 0)) return result("unresolved", "invalid-input");
-  if (solids.length > p.maxSourceSolids) return result("unresolved", "budget");
-  const spend = () => {
-    if (++tests > p.maxTests) throw new Budget2();
-  };
-  const delta = sub2(to, from), radius = Math.hypot(dimensions.halfLength, dimensions.halfWidth, dimensions.halfHeight);
-  const magnitude = Math.max(1, ...[from.x, from.y, from.z, to.x, to.y, to.z].map(Math.abs));
-  const angleMagnitude = Math.max(1, Math.abs(from.heading), Math.abs(to.heading), Math.abs(from.pitch), Math.abs(to.pitch), Math.abs(from.roll), Math.abs(to.roll));
-  if (magnitude * 256 * Number.EPSILON > p.skin * 0.01 || angleMagnitude * radius * 256 * Number.EPSILON > p.skin * 0.01) return result("unresolved", "precision");
-  const movingAngles = from.heading !== to.heading || from.pitch !== to.pitch || from.roll !== to.roll;
-  const angleTravel = Math.abs(to.heading - from.heading) + Math.abs(to.pitch - from.pitch) + Math.abs(to.roll - from.roll);
-  const linearTravel = length2(delta), speed = linearTravel + radius * angleTravel;
-  const curvature = radius * angleTravel * angleTravel;
-  if (!Number.isFinite(speed)) return result("unresolved", "invalid-input");
-  const localFrom = { ...from, x: 0, y: 0, z: 0 }, localTo = { ...to, ...delta };
-  const poseAt = (t) => interpolateBody(localFrom, localTo, t);
-  const shape2 = poly(localFrom, dimensions);
-  const candidates = [];
-  try {
-    const query = {
-      minX: Math.min(from.x, to.x) - radius - p.skin,
-      minY: Math.min(from.y, to.y) - radius - p.skin,
-      minZ: Math.min(from.z, to.z) - radius - p.skin,
-      maxX: Math.max(from.x, to.x) + radius + p.skin,
-      maxY: Math.max(from.y, to.y) + radius + p.skin,
-      maxZ: Math.max(from.z, to.z) + radius + p.skin
-    };
-    const root = solidTree(solids, spend), stack = root ? [root] : [];
-    while (stack.length) {
-      spend();
-      const node = stack.pop();
-      if (!overlapsBounds(node, query)) continue;
-      if (node.solids) {
-        for (const solid of node.solids) {
-          spend();
-          if (!overlapsBounds(solid, query)) continue;
-          if (solid.poly.vertices.length > p.maxPolyVertices) throw new Budget2();
-          candidates.push(solid);
-          if (candidates.length > p.maxCandidates) throw new Budget2();
-        }
-      } else {
-        if (node.right) stack.push(node.right);
-        if (node.left) stack.push(node.left);
-      }
-    }
-    const verticalRadius = conservativeVehicleVerticalRadius(dimensions.halfLength, dimensions.halfWidth, dimensions.halfHeight, from.pitch, to.pitch, from.roll, to.roll);
-    const sweepBottom = Math.min(from.y, to.y) - verticalRadius;
-    const blocking = candidates.filter((solid) => !(mountablePolicy === "gameplay" && solid.mountableHeight !== void 0 && solid.maxY - sweepBottom <= solid.mountableHeight));
-    blocking.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-    let best = null;
-    for (const solid of blocking) {
-      const axes = (a) => {
-        if (a.faces.length + solid.poly.faces.length + a.edges.length * solid.poly.edges.length > p.maxAxes) throw new Budget2();
-        return [...a.faces, ...solid.poly.faces, ...a.edges.flatMap((x) => solid.poly.edges.map((y) => cross2(x, y)))];
-      };
-      const projections = /* @__PURE__ */ new WeakMap();
-      const project = (vertices, n) => {
-        const key = `${n.x}:${n.y}:${n.z}`;
-        const cached = projections.get(vertices)?.get(key);
-        if (cached) return cached;
-        let lo = Infinity, hi = -Infinity;
-        for (const v of vertices) {
-          spend();
-          const x = dot2(sub2(v, from), n);
-          lo = Math.min(lo, x);
-          hi = Math.max(hi, x);
-        }
-        const projected = [lo, hi];
-        let axes2 = projections.get(vertices);
-        if (!axes2) {
-          axes2 = /* @__PURE__ */ new Map();
-          projections.set(vertices, axes2);
-        }
-        axes2.set(key, projected);
-        axes2.set(`${-n.x}:${-n.y}:${-n.z}`, [-hi, -lo]);
-        return projected;
-      };
-      const projectBody = (body2, n) => {
-        spend();
-        const center = dot2(body2.center, n);
-        let radius2 = 0;
-        for (const edge of body2.edges) {
-          spend();
-          radius2 += Math.abs(dot2(edge, n));
-        }
-        return [center - radius2, center + radius2];
-      };
-      const separation2 = (t) => {
-        const body2 = poly(poseAt(t), dimensions);
-        let gap = -Infinity, normal = { x: 1, y: 0, z: 0 };
-        for (const axis of axes(body2)) {
-          spend();
-          const len = length2(axis);
-          if (len < 1e-12) continue;
-          const n = scale(axis, 1 / len);
-          const a = projectBody(body2, n), b = project(solid.poly.vertices, n);
-          const left = a[0] - b[1], right = b[0] - a[1], roundoff = 64 * Number.EPSILON * Math.max(1, ...a.map(Math.abs), ...b.map(Math.abs));
-          const g = Math.max(left, right) - roundoff;
-          if (g > gap) {
-            gap = g;
-            normal = scale(n, left >= right ? 1 : -1);
-          }
-          if (gap > p.skin) return { gap, normal, body: body2 };
-        }
-        return { gap, normal, body: body2 };
-      };
-      const planeGap = (body2, n) => {
-        const a = projectBody(body2, n), b = project(solid.poly.vertices, n);
-        return a[0] - b[1] - 64 * Number.EPSILON * Math.max(1, ...a.map(Math.abs), ...b.map(Math.abs));
-      };
-      const rotatingPlaneClear = (a, b, body2) => {
-        const center = poseAt(a), end = poseAt(b), width = b - a;
-        const dh = to.heading - from.heading, dp = to.pitch - from.pitch, dr = to.roll - from.roll;
-        const forward = scale(body2.edges[0], 1 / dimensions.halfLength);
-        const angular = { x: -dp * Math.sin(center.heading) - dr * forward.x, y: -dh - dr * forward.y, z: dp * Math.cos(center.heading) - dr * forward.z };
-        if (![angular.x, angular.y, angular.z].every(Number.isFinite)) return false;
-        const extents = [dimensions.halfLength, dimensions.halfHeight, dimensions.halfWidth];
-        for (let axis = 0; axis < 3; axis++) for (const sign2 of [1, -1]) {
-          const n = scale(body2.edges[axis], sign2 / extents[axis]), derivative = cross2(angular, n);
-          let clear = true;
-          if (![n.x, n.y, n.z, derivative.x, derivative.y, derivative.z].every(Number.isFinite) || Math.abs(length2(n) - 1) > 32 * Number.EPSILON) continue;
-          for (const vertex of solid.poly.vertices) {
-            spend();
-            const localVertex = sub2(vertex, from), relative = sub2(center, localVertex), gap = dot2(relative, n) - extents[axis];
-            const distance = Math.max(length2(relative), length2(sub2(end, localVertex)));
-            const roundoff = 256 * Number.EPSILON * Math.max(distance, 1);
-            if (gap - roundoff <= p.skin) {
-              clear = false;
-              break;
-            }
-            const rate = dot2(delta, n) + dot2(relative, derivative);
-            const second = distance * angleTravel * angleTravel + 2 * linearTravel * angleTravel;
-            if (![gap, rate, second].every(Number.isFinite)) {
-              clear = false;
-              break;
-            }
-            if (gap + Math.min(0, rate * width - second * width * width / 2) - roundoff <= p.skin) {
-              clear = false;
-              break;
-            }
-          }
-          if (clear) return true;
-        }
-        return false;
-      };
-      let contact = null;
-      if (!movingAngles) {
-        let enter = 0, exit = 1, normal = { x: 1, y: 0, z: 0 }, initialGap = -Infinity, possible = true;
-        const startAxes = [];
-        for (const axis of axes(shape2)) {
-          spend();
-          const len = length2(axis);
-          if (len < 1e-12) continue;
-          const n = scale(axis, 1 / len), a = projectBody(shape2, n), b = project(solid.poly.vertices, n), v = dot2(delta, n);
-          const slack = 64 * Number.EPSILON * Math.max(1, ...a.map(Math.abs), ...b.map(Math.abs));
-          const gap = Math.max(a[0] - b[1], b[0] - a[1]);
-          startAxes.push({ gap, normal: scale(n, a[0] - b[1] >= b[0] - a[1] ? 1 : -1), slack });
-          if (gap > initialGap && enter === 0) normal = scale(n, a[0] - b[1] >= b[0] - a[1] ? 1 : -1);
-          initialGap = Math.max(initialGap, gap);
-          if (Math.abs(v) < 1e-15) {
-            if (gap >= p.skin - slack) {
-              possible = false;
-              break;
-            }
-            continue;
-          }
-          const t0 = (b[0] - p.skin - slack - a[1]) / v, t1 = (b[1] + p.skin + slack - a[0]) / v;
-          const lo = Math.min(t0, t1), hi = Math.max(t0, t1);
-          if (lo > enter) {
-            enter = lo;
-            normal = scale(n, v > 0 ? -1 : 1);
-          }
-          exit = Math.min(exit, hi);
-          if (enter > exit || exit < 0 || enter > 1) {
-            possible = false;
-            break;
-          }
-        }
-        if (possible && initialGap < -magnitude * 256 * Number.EPSILON) return result("unresolved", "initial-overlap");
-        if (possible && initialGap <= p.skin) {
-          const tolerance = Math.max(p.skin * 1e-6, 64 * Number.EPSILON * magnitude);
-          const nearest = startAxes.filter((x) => x.gap >= initialGap - tolerance);
-          if (nearest.length && nearest.every((x) => dot2(delta, x.normal) >= -1e-12 * Math.max(1, length2(delta)))) possible = false;
-        }
-        if (possible) {
-          if (exit <= p.timeTolerance && enter === 0) continue;
-          const time = Math.max(0, enter);
-          contact = { solidId: solid.id, time, timeUpper: time, normal, kind: "translation" };
-        }
-      } else {
-        const start = separation2(0);
-        if (start.gap < 0) return result("unresolved", "initial-overlap");
-        if (start.gap <= p.skin) return result("unresolved", "rotation-at-contact");
-        const endTime = best?.timeUpper ?? 1;
-        const intervals = [{ a: 0, b: endTime, left: start, right: separation2(endTime) }];
-        let count = 0;
-        while (intervals.length) {
-          spend();
-          if (++count > p.maxIntervals) throw new Budget2();
-          const interval = intervals.pop();
-          if (best && interval.a > best.timeUpper) continue;
-          const { left, right: end } = interval, width = interval.b - interval.a;
-          if (left.gap > p.skin + speed * width) continue;
-          const deviation = curvature * width * width / 8 * (1 + 256 * Number.EPSILON);
-          if (Math.min(left.gap, planeGap(end.body, left.normal)) - deviation > p.skin || Math.min(end.gap, planeGap(left.body, end.normal)) - deviation > p.skin) continue;
-          if ((left.gap + end.gap - speed * width) / 2 > p.skin) continue;
-          if (end.gap > p.skin && rotatingPlaneClear(interval.a, interval.b, left.body)) continue;
-          if (interval.b - interval.a <= p.timeTolerance && end.gap <= p.skin) {
-            contact = { solidId: solid.id, time: interval.a, timeUpper: interval.b, normal: end.normal, kind: "rotation" };
-            break;
-          }
-          if (interval.b - interval.a < p.timeTolerance * 1e-4) return result("unresolved", "rotation-grazing");
-          const mid = (interval.a + interval.b) / 2;
-          if (mid === interval.a || mid === interval.b) return result("unresolved", "precision");
-          const middle = separation2(mid);
-          intervals.push({ a: mid, b: interval.b, left: middle, right: end }, { a: interval.a, b: mid, left, right: middle });
-        }
-      }
-      if (contact && (!best || contact.time < best.time)) best = contact;
-    }
-    return best ? result("contact", "solid", best) : result("clear", "none");
-  } catch (error3) {
-    if (error3 instanceof Budget2) return result("unresolved", "budget");
-    if (error3 instanceof TypeError && error3.message === "invalid-solid-bounds") return result("unresolved", "invalid-input");
-    throw error3;
-  }
 }
 
 // src/driving/surfaceFootprint.ts
@@ -31430,6 +31916,16 @@ var GAMEPLAY_FOOTPRINT_PARAMS = Object.freeze({
   lateralMargin: 0.05,
   longitudinalMargin: 0.05
 });
+function regionsDataSource(regions) {
+  if (regions.status !== "ready") return null;
+  return Object.freeze({
+    layerIdsOf: (regionId) => regions.regionById(regionId)?.layerIds ?? null,
+    supportAt: (x, z, regionId, nearY) => regions.supportAt(x, z, regionId, nearY),
+    segmentsInBox: (regionId, minX, minZ, maxX, maxZ, maxResults) => regions.segmentsInBox(regionId, minX, minZ, maxX, maxZ, maxResults),
+    classify: (x, z, layerId) => regions.classify(x, z, layerId)
+  });
+}
+var asSource = (regions) => "status" in regions ? regionsDataSource(regions) : regions;
 var failure = (reason, detail, witness = null) => Object.freeze({ ok: false, reason, detail, witness });
 function rectangle(pose, halfLength, halfWidth) {
   const fx = Math.cos(pose.heading);
@@ -31484,7 +31980,7 @@ function clipConvex(s, polygon) {
   return [t0, t1];
 }
 var planeAt = (plane, x, z) => plane.y - (plane.normal.x * (x - plane.x) + plane.normal.z * (z - plane.z)) / plane.normal.y;
-function concernsCar(regions, layerIds, segment, t0, t1, plane) {
+function concernsCar(source, layerIds, segment, t0, t1, plane) {
   for (const t of [t0, (t0 + t1) / 2, t1]) {
     const x = segment.ax + (segment.bx - segment.ax) * t;
     const z = segment.az + (segment.bz - segment.az) * t;
@@ -31493,15 +31989,14 @@ function concernsCar(regions, layerIds, segment, t0, t1, plane) {
     if (own > BOUNDARY_VERTICAL_REACH) continue;
     const nearer = layerIds.some((layerId) => {
       if (layerId === segment.layerId) return false;
-      const there = regions.classify(x, z, layerId);
+      const there = source.classify(x, z, layerId);
       return there.status === "drivable" && there.regionId === segment.regionId && Math.abs(there.y - h) < own;
     });
     if (!nearer) return true;
   }
   return false;
 }
-function mountableCurbside(regions, segment, mountable, plane) {
-  void regions;
+function mountableCurbside(segment, mountable, plane) {
   const mx = (segment.ax + segment.bx) / 2, mz = (segment.az + segment.bz) / 2;
   const ex = segment.bx - segment.ax, ez = segment.bz - segment.az;
   const len = Math.hypot(ex, ez) || 1;
@@ -31512,17 +32007,17 @@ function mountableCurbside(regions, segment, mountable, plane) {
   }
   return false;
 }
-function boundaryHit(regions, regionId, polygon, maxSegments, plane, mountable) {
-  const layerIds = regions.regionById(regionId)?.layerIds ?? [];
+function boundaryHit(source, regionId, polygon, maxSegments, plane, mountable) {
+  const layerIds = source.layerIdsOf(regionId) ?? [];
   const xs = polygon.map((p) => p.x);
   const zs = polygon.map((p) => p.z);
-  const box2 = regions.segmentsInBox(regionId, Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs), maxSegments);
+  const box2 = source.segmentsInBox(regionId, Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs), maxSegments);
   if (box2.status !== "ok") return box2.status === "budget" ? failure("query-budget", "boundary-segments") : failure("invalid-input", "boundary-box");
   for (const segment of box2.segments) {
     const clip = clipConvex(segment, polygon);
     if (!clip) continue;
-    if (layerIds.length > 1 && !concernsCar(regions, layerIds, segment, clip[0], clip[1], plane)) continue;
-    if (mountable && segment.cause === "island" && mountableCurbside(regions, segment, mountable, plane)) continue;
+    if (layerIds.length > 1 && !concernsCar(source, layerIds, segment, clip[0], clip[1], plane)) continue;
+    if (mountable && segment.cause === "island" && mountableCurbside(segment, mountable, plane)) continue;
     return failure("unsupported-footprint", `${segment.label}:${segment.cause}`, segment);
   }
   return null;
@@ -31532,12 +32027,12 @@ function validParams(f, p) {
   return [f.halfLength, f.halfWidth, f.wheelbase, f.track, p.maxSlope, p.maxWheelResidual, p.maxStepPerSample, p.maxAngleStep, p.maxSampleDistance].every((n) => Number.isFinite(n) && n > 0) && [p.lateralMargin, p.longitudinalMargin].every((n) => Number.isFinite(n) && n >= 0) && Number.isSafeInteger(p.maxSamples) && p.maxSamples > 0 && Number.isSafeInteger(p.maxSegmentsPerQuery) && p.maxSegmentsPerQuery > 0 && f.wheelbase / 2 <= f.halfLength && f.track / 2 <= f.halfWidth;
 }
 function footprintSupport(regions, pose, regionId, footprint = DRIVING_FOOTPRINT, params = DEFAULT_FOOTPRINT_PARAMS, collision, mountable) {
-  if (regions.status !== "ready") return failure("invalid-input", "regions-unresolved");
+  const source = asSource(regions);
+  if (!source) return failure("invalid-input", "regions-unresolved");
   if (![pose.x, pose.z, pose.heading].every(Number.isFinite) || !validParams(footprint, params)) return failure("invalid-input", "pose-or-params");
-  const region = regions.regionById(regionId);
-  if (!region) return failure("invalid-input", "unknown-region");
+  if (source.layerIdsOf(regionId) === null) return failure("invalid-input", "unknown-region");
   if (pose.y !== void 0 && !Number.isFinite(pose.y)) return failure("invalid-input", "pose-or-params");
-  const centerQuery = regions.supportAt(pose.x, pose.z, regionId, pose.y);
+  const centerQuery = source.supportAt(pose.x, pose.z, regionId, pose.y);
   let centerFused = false;
   let layerId;
   let center;
@@ -31555,14 +32050,14 @@ function footprintSupport(regions, pose, regionId, footprint = DRIVING_FOOTPRINT
   }
   const plane = { x: pose.x, y: center.y, z: pose.z, normal: center.normal };
   const body2 = rectangle(pose, footprint.halfLength + params.longitudinalMargin, footprint.halfWidth + params.lateralMargin);
-  const hit = boundaryHit(regions, regionId, body2, params.maxSegmentsPerQuery, plane, mountable);
+  const hit = boundaryHit(source, regionId, body2, params.maxSegmentsPerQuery, plane, mountable);
   if (hit) return hit;
   const contacts = rectangle(pose, footprint.wheelbase / 2, footprint.track / 2);
   const order = [contacts[2], contacts[1], contacts[3], contacts[0]];
   const heights = [];
   let wheelsFused = 0;
   for (const p of order) {
-    const state = regions.supportAt(p.x, p.z, regionId, planeAt(plane, p.x, p.z));
+    const state = source.supportAt(p.x, p.z, regionId, planeAt(plane, p.x, p.z));
     if (state.status === "drivable") {
       if (state.regionId !== regionId) return failure("unsupported-footprint", "wheel:region-change");
       heights.push(state.y);
@@ -31608,16 +32103,17 @@ function solidHit(collision, body2, mountablePolicy) {
 }
 function validateMotion(regions, from, to, regionId, footprint = DRIVING_FOOTPRINT, params = DEFAULT_FOOTPRINT_PARAMS, collision, mountable) {
   const fail = (f, fraction) => Object.freeze({ ...f, lastValidFraction: fraction });
+  const source = asSource(regions);
+  if (!source) return fail(failure("invalid-input", "regions-unresolved"), 0);
   if (![from.x, from.z, from.heading, to.x, to.z, to.heading].every(Number.isFinite)) return fail(failure("invalid-input", "pose"), 0);
   const turn = to.heading - from.heading;
   if (Math.abs(turn) > Math.PI) return fail(failure("invalid-input", "turn-exceeds-pi"), 0);
   const distance = Math.hypot(to.x - from.x, to.z - from.z);
   const n = Math.max(1, Math.ceil(Math.abs(turn) / params.maxAngleStep), Math.ceil(distance / params.maxSampleDistance));
   if (!Number.isSafeInteger(n) || n > params.maxSamples) return fail(failure("query-budget", "motion-samples"), 0);
-  let previous = footprintSupport(regions, from, regionId, footprint, params, collision, mountable);
+  let previous = footprintSupport(source, from, regionId, footprint, params, collision, mountable);
   if (!previous.ok) return fail(previous, 0);
   let mountBudget = 0;
-  if (regions.status !== "ready") return fail(failure("invalid-input", "regions-unresolved"), 0);
   const dTheta = Math.abs(turn) / n;
   const chord = distance / n;
   const halfL = footprint.halfLength + params.longitudinalMargin;
@@ -31630,9 +32126,9 @@ function validateMotion(regions, from, to, regionId, footprint = DRIVING_FOOTPRI
     const t1 = i / n;
     const at = (t) => ({ x: from.x + (to.x - from.x) * t, z: from.z + (to.z - from.z) * t, heading: from.heading + turn * t });
     const hull = convexHull([...rectangle(at(t0), halfL + inflate, halfW + inflate), ...rectangle(at(t1), halfL + inflate, halfW + inflate)]);
-    const hit = boundaryHit(regions, regionId, hull, params.maxSegmentsPerQuery, { x: at(t0).x, y: previous.y, z: at(t0).z, normal: previous.normal }, mountable);
+    const hit = boundaryHit(source, regionId, hull, params.maxSegmentsPerQuery, { x: at(t0).x, y: previous.y, z: at(t0).z, normal: previous.normal }, mountable);
     if (hit) return fail(hit, t0);
-    const next = footprintSupport(regions, { ...at(t1), y: previous.y }, regionId, footprint, params, collision, mountable);
+    const next = footprintSupport(source, { ...at(t1), y: previous.y }, regionId, footprint, params, collision, mountable);
     if (!next.ok) return fail(next, t0);
     if (mountable && mountBudget === 0) {
       const floor = Math.min(previous.y, next.y);
@@ -31654,85 +32150,6 @@ function validateMotion(regions, from, to, regionId, footprint = DRIVING_FOOTPRI
     previous = next;
   }
   return Object.freeze({ ok: true, support: previous, samples: n });
-}
-
-// src/driving/DrivingCollisionSolver.ts
-function resolveDrivingCollision(solids, world, from, to, dimensions, options = {}) {
-  const maxSlides = options.maxSlides ?? 4, contacts = [], path = [Object.freeze({ ...from })];
-  let current = path[0], goal = to, distance = 0, tests = 0, elapsed = 0;
-  let velocity = null, initialVelocityLength = 0;
-  const sweep = (a, b) => {
-    const value = sweepBody(solids, a, b, dimensions, { ...options, maxTests: Math.max(1, (options.maxTests ?? 2e5) - tests) });
-    tests += value.tests;
-    return value;
-  };
-  const requested = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
-  const finish = (status, reason) => Object.freeze({
-    status,
-    reason,
-    // Query uncertainty rolls back the whole transaction, never applies a prefix
-    // from one revision while leaving later unknown pieces unverified.
-    pose: status === "unresolved" ? from : current,
-    path: Object.freeze(status === "unresolved" ? [from] : path),
-    contacts: Object.freeze(contacts),
-    tests,
-    distance: status === "unresolved" ? 0 : distance,
-    speedFraction: status !== "moved" ? 0 : contacts.length ? initialVelocityLength > 0 && velocity ? Math.min(1, Math.hypot(velocity.x, velocity.y, velocity.z) / initialVelocityLength) : 0 : requested > 0 ? Math.min(1, distance / requested) : 1
-  });
-  if (!Number.isSafeInteger(maxSlides) || maxSlides < 0 || maxSlides > 16) return finish("unresolved", "invalid-slide-budget");
-  const accept = (pose) => {
-    distance += Math.hypot(pose.x - current.x, pose.y - current.y, pose.z - current.z);
-    current = Object.freeze({ ...pose });
-    path.push(current);
-  };
-  for (let iteration = 0; iteration <= maxSlides; iteration++) {
-    if (!world.isCurrent()) return finish("unresolved", "stale-world");
-    const projected = world.constrain(current, goal);
-    if (!world.isCurrent()) return finish("unresolved", "stale-world");
-    if (!projected.ok) return finish("stopped", projected.reason);
-    goal = projected.pose;
-    if (!velocity) {
-      velocity = { x: goal.x - current.x, y: goal.y - current.y, z: goal.z - current.z };
-      initialVelocityLength = Math.hypot(velocity.x, velocity.y, velocity.z);
-    }
-    const hit = sweep(world.body(current), world.body(goal));
-    if (!world.isCurrent()) return finish("unresolved", "stale-world");
-    if (hit.status === "unresolved") return finish("unresolved", hit.reason);
-    if (hit.status === "clear") {
-      accept(goal);
-      return finish("moved", contacts.length ? "slide" : "none");
-    }
-    const contact = hit.contact;
-    const inward = velocity.x * contact.normal.x + velocity.y * contact.normal.y + velocity.z * contact.normal.z;
-    if (inward < 0) velocity = { x: velocity.x - inward * contact.normal.x, y: velocity.y - inward * contact.normal.y, z: velocity.z - inward * contact.normal.z };
-    contacts.push(Object.freeze({ ...contact, time: elapsed + (1 - elapsed) * contact.time, timeUpper: elapsed + (1 - elapsed) * contact.timeUpper }));
-    const magnitude = Math.hypot(goal.x - current.x, goal.y - current.y, goal.z - current.z) + Math.hypot(dimensions.halfLength, dimensions.halfWidth, dimensions.halfHeight) * (Math.abs(goal.heading - current.heading) + Math.abs(goal.pitch - current.pitch) + Math.abs(goal.roll - current.roll));
-    const t = Math.max(0, contact.time - (options.skin ?? 1e-4) * 0.1 / Math.max(magnitude, 1e-12));
-    if (t > 0) {
-      const prefix = { ...interpolateBody(current, goal, t), surfaceId: current.surfaceId };
-      const support = world.constrain(current, prefix);
-      if (!world.isCurrent()) return finish("unresolved", "stale-world");
-      if (!support.ok) return finish("stopped", support.reason);
-      const checked = sweep(world.body(current), world.body(support.pose));
-      if (checked.status !== "clear") return finish("unresolved", `prefix:${checked.reason}`);
-      if (!world.isCurrent()) return finish("unresolved", "stale-world");
-      accept(support.pose);
-    }
-    elapsed += (1 - elapsed) * t;
-    if (iteration === maxSlides) return finish("stopped", "slide-limit");
-    let dx = goal.x - current.x, dy = goal.y - current.y, dz = goal.z - current.z;
-    for (const plane of contacts) {
-      const n = plane.normal, inward2 = dx * n.x + dy * n.y + dz * n.z;
-      if (inward2 < 0) {
-        dx -= inward2 * n.x;
-        dy -= inward2 * n.y;
-        dz -= inward2 * n.z;
-      }
-    }
-    if (Math.hypot(dx, dy, dz) < 1e-9) return finish("stopped", "contact");
-    goal = { ...current, x: current.x + dx, y: current.y + dy, z: current.z + dz };
-  }
-  return finish("stopped", "slide-limit");
 }
 
 // src/driving/ContinuousDrivingEnvironment.ts
@@ -32525,10 +32942,20 @@ var ContinuousWorldValidator = class {
 
 // src/driving/citySolids.ts
 function structureSolids(obstacles) {
-  return obstacles.map((o) => o.shape === "box" ? boxSolidFromCorners(`structure:${o.id}`, o.role, o.corners) : Object.freeze({ id: `structure:${o.id}`, role: o.role, kind: "prism", ring: o.ring, yMin: o.yMin, yMax: o.yMax }));
+  return obstacles.map((o) => o.shape === "box" ? o.mountableHeight === void 0 ? boxSolidFromCorners(`structure:${o.id}`, o.role, o.corners) : Object.freeze({ ...boxSolidFromCorners(`structure:${o.id}`, o.role, o.corners), mountableHeight: o.mountableHeight }) : Object.freeze({
+    id: `structure:${o.id}`,
+    role: o.role,
+    kind: "prism",
+    ring: o.ring,
+    yMin: o.yMin,
+    yMax: o.yMax,
+    ...o.mountableHeight === void 0 ? {} : { mountableHeight: o.mountableHeight }
+  }));
 }
-function cityCollisionIndex(obstacles, scene = []) {
-  return buildCollisionIndex([...structureSolids(obstacles), ...scene]);
+function cityCollisionIndex(obstacles, scene = [], revision) {
+  const built = buildVersionedCollisionIndex(revision, [...structureSolids(obstacles), ...scene]);
+  if (built.status !== "ready") throw new Error(`collision-index-${built.reason}`);
+  return built.index;
 }
 function solidsOnRoad(regions, collision, options = {}) {
   if (regions.status !== "ready") return [];
@@ -32611,6 +33038,285 @@ function createCameraCollisionQuery(index, mountablePolicy = "disabled") {
   };
 }
 
+// src/run.ts
+var GAMEPLAY_COLLIDER = Object.freeze({
+  halfLength: CAR_DIMENSIONS.length / 2 - 0.12,
+  halfWidth: CAR_DIMENSIONS.width / 2 - 0.12,
+  halfHeight: CAR_DIMENSIONS.height / 2
+});
+var COLLIDER_CENTER_HEIGHT = 0.55;
+var GOAL_RADIUS_METERS = 10;
+var RUN_TIMEOUT_MS = 18e4;
+var MAX_SPAWN_CANDIDATES = 24;
+var ALL_SURFACE_KINDS = ["carriageway", "junction", "bridge-deck", "ramp", "expressway-deck", "sidewalk", "island", "decor"];
+var down = (actions, key) => actions[key] === true;
+var semanticValue = (value) => typeof value === "number" ? value : value ? 1 : 0;
+function drivingInputFrom(actions) {
+  return {
+    forward: down(actions, "KeyW") || down(actions, "ArrowUp"),
+    backward: down(actions, "KeyS") || down(actions, "ArrowDown"),
+    left: down(actions, "KeyA") || down(actions, "ArrowLeft"),
+    right: down(actions, "KeyD") || down(actions, "ArrowRight")
+  };
+}
+function drivingInputFromActions(input) {
+  const legacy = drivingInputFrom(input.actions());
+  const read = input.action;
+  const probe = input.actionMapped;
+  const semantic = (name) => {
+    if (typeof read !== "function") return 0;
+    return semanticValue(read.call(input, name));
+  };
+  const mapped = (name) => {
+    if (typeof probe !== "function" || typeof read !== "function") return false;
+    try {
+      return probe.call(input, name) === true;
+    } catch {
+      return false;
+    }
+  };
+  const throttle = semantic("throttle");
+  const steer = semantic("steer");
+  const throttleMapped = mapped("throttle");
+  const steerMapped = mapped("steer");
+  return {
+    forward: throttle > 0 || !throttleMapped && throttle === 0 && legacy.forward,
+    backward: throttle < 0 || !throttleMapped && throttle === 0 && legacy.backward,
+    right: steer > 0 || !steerMapped && steer === 0 && legacy.right,
+    left: steer < 0 || !steerMapped && steer === 0 && legacy.left
+  };
+}
+function drivingThrusterFrom(actions) {
+  return down(actions, "Space");
+}
+function drivingEntityRotation(state) {
+  const yaw = -state.heading;
+  const pitch = state.pitch;
+  const roll = state.roll;
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const cr = Math.cos(roll), sr = Math.sin(roll);
+  const m00 = cy * cp, m01 = -cy * sp * cr + sy * sr, m02 = cy * sp * sr + sy * cr;
+  const m10 = sp, m11 = cp * cr, m12 = -cp * sr;
+  const m20 = sy * cp, m21 = -sy * sp * cr + cy * sr, m22 = sy * sp * sr + cy * cr;
+  const ry = Math.asin(Math.max(-1, Math.min(1, m02)));
+  if (Math.abs(m02) < 0.9999999) {
+    return [Math.atan2(-m12, m22), ry, Math.atan2(-m01, m00)];
+  }
+  return [Math.atan2(m21, m11), ry, 0];
+}
+function runDriving(context, vehicle) {
+  const kernelSupport = context.kernelSupport;
+  const kernelCollision = context.kernelCollision;
+  const fail = (reason2) => {
+    context.onStart(async () => {
+      context.finish("failure", reason2);
+    });
+  };
+  if (!kernelSupport) {
+    fail("driving-run:support-surface-unavailable");
+    return;
+  }
+  if (!kernelCollision) {
+    fail("driving-run:collision-surface-unavailable");
+    return;
+  }
+  const regions = kernelSupport.regions();
+  if (regions.status !== "ready") {
+    fail("driving-run:support-surface-unresolved");
+    return;
+  }
+  const index = kernelSupport.index();
+  if (index.status !== "ready") {
+    fail("driving-run:surface-index-unresolved");
+    return;
+  }
+  const binding = {
+    surfaceRevision: regions.revision,
+    worldRevision: kernelCollision.revision,
+    solidRevision: kernelCollision.revision,
+    solids: kernelCollision.solids(),
+    dimensions: GAMEPLAY_COLLIDER,
+    centerHeight: COLLIDER_CENTER_HEIGHT,
+    isCurrent: () => kernelSupport.isCurrent() && kernelCollision.isCurrent()
+  };
+  const floorAt = (x, z) => {
+    const query = index.query({ x, z, layerId: "ground", kinds: ALL_SURFACE_KINDS });
+    const surfaceHeight = query.status === "hit" ? query.hit.point.y : query.status === "ambiguous" ? Math.max(...query.candidates.map((candidate) => candidate.point.y)) : 0;
+    let terrainHeight = 0;
+    try {
+      const sample = context.world.terrainSample(toMeters(x), toMeters(z));
+      if (sample && Number.isFinite(sample.height)) terrainHeight = m(sample.height);
+    } catch {
+      terrainHeight = 0;
+    }
+    return Math.max(surfaceHeight, Number.isFinite(terrainHeight) ? terrainHeight : 0);
+  };
+  const environment = vehicle === "vtol" ? new VtolDrivingEnvironment(
+    regions,
+    binding,
+    GAMEPLAY_DRIVING_FOOTPRINT,
+    GAMEPLAY_FOOTPRINT_PARAMS,
+    {},
+    { boundarySlide: true, mountablePolicy: "gameplay" },
+    { floorAt }
+  ) : new ContinuousDrivingEnvironment(
+    regions,
+    binding,
+    GAMEPLAY_DRIVING_FOOTPRINT,
+    GAMEPLAY_FOOTPRINT_PARAMS,
+    {},
+    { boundarySlide: true, mountablePolicy: "gameplay" }
+  );
+  const stepFn = vehicle === "vtol" ? (previous, input, world) => stepVtolDriving(previous, input, world) : void 0;
+  const kernel = new DrivingKernel(environment, {
+    baseSnapshotHash: binding.worldRevision,
+    vehicleConfigHash: "miami-driving-gameplay-v1" + (vehicle === "vtol" ? "-vtol" : ""),
+    kernelBuildId: "miami-driving-run-v1" + (vehicle === "vtol" ? `-vtol-v${VTOL_PHYSICS_VERSION}` : ""),
+    physicsVersion: DRIVING_PHYSICS_VERSION,
+    collisionVersion: DRIVING_COLLISION_VERSION,
+    queryVersion: CONTINUOUS_DRIVING_QUERY_VERSION
+  }, stepFn);
+  const candidates = [];
+  for (const road of context.world.roads({ limit: 64 }).items) {
+    const line = road.centerline;
+    if (line.length < 2) continue;
+    const first = line[0];
+    const second = line[1];
+    const x = m(first[0]);
+    const z = m(first[2]);
+    const heading = Math.atan2(m(second[2]) - m(first[2]), m(second[0]) - m(first[0]));
+    candidates.push({ x, z, heading });
+    if (candidates.length >= MAX_SPAWN_CANDIDATES) break;
+  }
+  if (candidates.length === 0) {
+    fail("driving-run:no-roads-in-world");
+    return;
+  }
+  const layerIds = [...new Set(regions.regions.flatMap((region) => region.layerIds))];
+  const orderedLayers = layerIds.includes("ground") ? ["ground", ...layerIds.filter((layerId) => layerId !== "ground")] : layerIds;
+  let spawn = null;
+  for (let index2 = 0; index2 < candidates.length; index2 += 1) {
+    const candidate = candidates[index2];
+    for (const layerId of orderedLayers) {
+      const point = regions.classify(candidate.x, candidate.z, layerId);
+      if (point.status !== "drivable") continue;
+      const placed = environment.place(candidate.x, candidate.z, candidate.heading, point.regionId);
+      if (!placed) continue;
+      const state2 = vehicle === "vtol" ? { ...initialVtolState(candidate.x, candidate.z, candidate.heading, point.regionId), ...placed } : { ...initialDrivingState(candidate.x, candidate.z, candidate.heading, point.regionId), ...placed };
+      spawn = { state: state2, regionId: point.regionId, index: index2 };
+      break;
+    }
+    if (spawn) break;
+  }
+  if (!spawn) {
+    fail("driving-run:no-drivable-spawn");
+    return;
+  }
+  let goal = null;
+  let goalDistance = 0;
+  for (let index2 = 0; index2 < candidates.length; index2 += 1) {
+    if (index2 === spawn.index) continue;
+    const candidate = candidates[index2];
+    const distance = toMeters(Math.hypot(candidate.x - spawn.state.x, candidate.z - spawn.state.z));
+    if (distance < 40 || distance > 500) continue;
+    if (!goal || distance > goalDistance) {
+      goal = candidate;
+      goalDistance = distance;
+    }
+  }
+  if (!goal) {
+    fail("driving-run:no-goal-in-reach");
+    return;
+  }
+  const target = goal;
+  let state = spawn.state;
+  let finished = false;
+  let blocked = false;
+  let reason = null;
+  const car = context.entities.spawn("car", {
+    position: [state.x, state.y, state.z],
+    rotation: drivingEntityRotation(state),
+    scale: [1, 1, 1]
+  });
+  const hud = () => {
+    const altitude = vehicle === "vtol" ? toMeters(state.y) : null;
+    return {
+      game: "miami.driving",
+      mode: vehicle === "vtol" ? "fly" : "drive",
+      status: finished ? reason === "driving-run:target-reached" ? "finished" : "failed" : "running",
+      speedKmh: Math.round(toMeters(state.speed) * 3.6 * 10) / 10,
+      distanceMeters: Math.round(toMeters(state.distance)),
+      elapsedSeconds: Math.floor(context.clock.activeRunMs() / 1e3),
+      targetDistanceMeters: Math.round(toMeters(Math.hypot(state.x - target.x, state.z - target.z))),
+      blocked,
+      reason,
+      altitudeMeters: altitude === null ? null : Math.round(altitude * 10) / 10,
+      boost: vehicle === "vtol" ? Math.round(state.boost * 100) / 100 : null,
+      hint: vehicle === "vtol" ? "W/S throttle, A/D steer, Space thruster" : "W/S throttle, A/D steer"
+    };
+  };
+  context.ui.setHud(hud());
+  context.camera?.follow(car, { mode: "chase" });
+  context.onFixedUpdate(() => {
+    if (finished) return;
+    if (!kernelSupport.isCurrent() || !kernelCollision.isCurrent()) {
+      finished = true;
+      reason = "driving-run:world-revoked";
+      context.ui.setHud(hud());
+      context.finish("failure", reason);
+      return;
+    }
+    const actions = context.input.actions();
+    const input = drivingInputFromActions(context.input);
+    const thruster = vehicle === "vtol" ? drivingThrusterFrom(actions) : false;
+    try {
+      const step = kernel.step(state, vehicle === "vtol" ? { ...input, thruster } : input);
+      state = step.state;
+      blocked = step.motion.blocked;
+      reason = step.motion.reason ?? null;
+    } catch {
+      finished = true;
+      reason = "driving-run:kernel-error";
+      context.ui.setHud(hud());
+      context.finish("failure", reason);
+      return;
+    }
+    context.entities.update(car, {
+      position: [state.x, state.y, state.z],
+      rotation: drivingEntityRotation(state)
+    });
+    const remaining = toMeters(Math.hypot(state.x - target.x, state.z - target.z));
+    if (remaining <= GOAL_RADIUS_METERS) {
+      finished = true;
+      reason = "driving-run:target-reached";
+      context.ui.setHud(hud());
+      context.finish("success", reason);
+      return;
+    }
+    if (context.clock.activeRunMs() >= RUN_TIMEOUT_MS) {
+      finished = true;
+      reason = "driving-run:timeout";
+      context.ui.setHud(hud());
+      context.finish("failure", reason);
+      return;
+    }
+    context.ui.setHud(hud());
+  });
+  context.onDispose(() => {
+    context.camera?.release();
+    context.entities.destroy(car);
+  });
+}
+var drivingRun = defineGameV2({
+  id: "miami.driving",
+  setup: (context) => runDriving(context, "car")
+});
+var drivingVtolRun = defineGameV2({
+  id: "miami.driving",
+  setup: (context) => runDriving(context, "vtol")
+});
+
 // src/index.ts
 var index_default = defineGameV2({
   id: "miami.driving",
@@ -32646,6 +33352,8 @@ export {
   DEFAULT_COLLISION_LIMITS,
   DEFAULT_COLLISION_PARAMS,
   DEFAULT_FOOTPRINT_PARAMS,
+  DEFAULT_SUPPORT_REGION_LIMIT,
+  DEFAULT_SUPPORT_REGION_RADIUS_METERS,
   DEFAULT_SURFACE_INDEX_BUDGET,
   DEFAULT_SURFACE_REGION_PARAMS,
   DEFAULT_SWEEP_LIMITS,
@@ -32660,6 +33368,10 @@ export {
   GAMEPLAY_COLLISION_INSET,
   GAMEPLAY_DRIVING_FOOTPRINT,
   GAMEPLAY_FOOTPRINT_PARAMS,
+  MAX_SUPPORT_FOOTPRINT_SEGMENTS,
+  MAX_SUPPORT_REGION_LIMIT,
+  MAX_SUPPORT_REGION_RADIUS_METERS,
+  MAX_SUPPORT_REGION_SCAN_CELLS,
   MOUNTABLE_POLICY_VERSION,
   SAFE_RECOVERY_VERSION,
   SUPPORT_HEIGHT_TOLERANCE,
@@ -32686,14 +33398,23 @@ export {
   clearCarStreetLamps,
   combineCameraClearance,
   commitRecovery,
+  compileSupportSurface,
   conservativeVehicleVerticalRadius,
   createCameraCollisionQuery,
   createContinuousDrivingKernel,
   createMetersPhysicsApi,
   createMiamiStreetLights,
   createStructureCollisionBinding,
+  createSupportSurfaceApi,
   createUnavailablePhysicsApi,
+  createUnavailableSupportSurfaceApi,
   index_default as default,
+  drivingEntityRotation,
+  drivingInputFrom,
+  drivingInputFromActions,
+  drivingRun,
+  drivingThrusterFrom,
+  drivingVtolRun,
   findSafePose,
   footprintSupport,
   initialDrivingState,
@@ -32704,14 +33425,17 @@ export {
   lampWarmOutput,
   lampWarmth,
   mountableQueryOf,
+  parseSupportId,
   polylineProgress,
   polytopesIntersect,
+  regionsDataSource,
   resolveDrivingCollision,
   segmentTouchesConvex,
   solidsOnRoad,
   stepDriving,
   stepVtolDriving,
   structureSolids,
+  supportIdOf,
   sweepBody,
   updateCarStreetLamps,
   validDrivingState,

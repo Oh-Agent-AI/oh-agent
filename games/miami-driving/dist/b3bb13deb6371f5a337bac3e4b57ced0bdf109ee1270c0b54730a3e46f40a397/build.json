@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 2,
+  "kind": "code-game-build",
+  "buildId": "b3bb13deb6371f5a337bac3e4b57ced0bdf109ee1270c0b54730a3e46f40a397",
+  "gameId": "miami.driving",
+  "gameVersion": "0.1.0",
+  "manifestSchemaVersion": 2,
+  "sdk": {
+    "name": "@oh-agent/city-game-sdk",
+    "apiMajor": 2
+  },
+  "entry": "src/index.ts",
+  "bundle": "game.js",
+  "byteLength": 1446586,
+  "bundleDigest": "sha256:88af25c73edbd9b8da8105c56a5a3d9754020f65c063214b1cfa4b69ac3fc1d1",
+  "sourceMapDigest": "sha256:a70d3a798ecfc9a31f07e7e2bb3acadcb1341de30e1fac7033f8689db976b8ae",
+  "manifestDigest": "sha256:b9aeb6dae2cf0f5d6086a29762577bf2fe146e558cbd516ed8735e8c809c08e8",
+  "assetDigests": {
+    "assets/car.glb": "sha256:162673ea60aa15dde80ad16efdaa34d867f0339ff405e2c1c2e9a510e8492660"
+  },
+  "contentDigest": "sha256:364c3ffdf4ed5bab1f44f7b4347710cdd155f39a69c5569da9fff1b917ce0fdc",
+  "sourceRevision": "sha256:032e290ceba880bdde487f651d1d5692576d44dce70a2a63c7088e5709fb9d62",
+  "sdkVersion": "0.1.0",
+  "toolchainVersion": "esbuild@0.25.12;typescript@7.0.2;target=es2022;format=esm;platform=browser",
+  "bundler": "esbuild@0.25.12"
+}

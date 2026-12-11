@@ -1359,6 +1359,10 @@ function createTerrainProbe(world) {
 // src/courseSafety.ts
 var DEFAULT_LIFT_STEP = 12;
 var DEFAULT_MAX_LIFT = 400;
+var DEFAULT_TERRAIN_STEP = 8;
+var MAX_TERRAIN_SAMPLES = 512;
+var SAFETY_EPSILON = 1e-9;
+var U_TURN_RAD = Math.PI - 1e-6;
 var isFree = (outcome) => outcome.kind === "clear";
 var terrainClearance = (halfExtents) => halfExtents[1] * 2 + 8;
 function readTerrain(terrainHeight, x, z) {
@@ -1397,14 +1401,60 @@ function sweepLeg(sweep, from, to, halfExtents) {
     halfHeight: halfExtents[2]
   });
 }
+function terrainAlongLeg(input) {
+  if (!input.terrainHeight) return { blocked: false, unknown: false };
+  const dx = input.to[0] - input.from[0];
+  const dy = input.to[1] - input.from[1];
+  const dz = input.to[2] - input.from[2];
+  const length = Math.hypot(dx, dy, dz);
+  const count = Math.min(MAX_TERRAIN_SAMPLES, Math.ceil(length / input.step) + 1);
+  let blocked = false;
+  let unknown = false;
+  for (let index = 0; index < count; index += 1) {
+    const t = count === 1 ? 0 : index / (count - 1);
+    const x = input.from[0] + dx * t;
+    const z = input.from[2] + dz * t;
+    const y = input.from[1] + dy * t;
+    const verdict = readTerrain(input.terrainHeight, x, z);
+    if (verdict.kind === "unknown") {
+      unknown = true;
+      continue;
+    }
+    if (verdict.kind === "absent") continue;
+    if (y - verdict.height < input.clearance - SAFETY_EPSILON) blocked = true;
+  }
+  return { blocked, unknown };
+}
+function flightEnvelope(flight) {
+  if (!flight) return null;
+  const { climbRate, sinkRate, minSpeed, turnRate } = flight;
+  if (![climbRate, sinkRate, minSpeed, turnRate].every(Number.isFinite)) return null;
+  if (!(minSpeed > 0) || !(turnRate > 0)) return null;
+  return {
+    maxClimb: Math.atan2(climbRate, minSpeed),
+    maxDescent: Math.atan2(sinkRate, minSpeed),
+    minTurnRadius: minSpeed / turnRate
+  };
+}
+function groundTrack(from, to) {
+  const dx = to[0] - from[0];
+  const dz = to[2] - from[2];
+  const length = Math.hypot(dx, dz);
+  if (!(length > 1e-9)) return null;
+  return { x: dx / length, z: dz / length, length };
+}
 function checkCourseSafety(options) {
   const liftStep = Math.max(1, options.liftStep ?? DEFAULT_LIFT_STEP);
   const maxLift = options.maxLift ?? DEFAULT_MAX_LIFT;
+  const terrainStep = Math.max(1, options.terrainStep ?? DEFAULT_TERRAIN_STEP);
   const { overlap, halfExtents } = options;
   const clearance = terrainClearance(halfExtents);
   let unresolvedChecks = 0;
   const blockedRings = [];
   const blockedSegments = [];
+  const terrainBlockedSegments = [];
+  const unreachableLegs = [];
+  const unreachableTurns = [];
   const spawnTerrain = readTerrain(options.terrainHeight, options.start[0], options.start[2]);
   const spawnVerdict = resolveHeight({
     overlap,
@@ -1460,8 +1510,59 @@ function checkCourseSafety(options) {
     if (outcome.kind === "contact") blockedSegments.push(index);
     else if (!isFree(outcome)) unresolvedChecks += 1;
   });
-  const safe = blockedRings.length === 0 && blockedSegments.length === 0 && unresolvedChecks === 0;
-  return { safe, spawn, ringHeights, blockedRings, blockedSegments, unresolvedChecks };
+  legs.forEach((leg, index) => {
+    const verdict = terrainAlongLeg({
+      terrainHeight: options.terrainHeight,
+      from: leg.from,
+      to: leg.to,
+      clearance,
+      step: terrainStep
+    });
+    if (verdict.blocked) terrainBlockedSegments.push(index);
+    if (verdict.unknown) unresolvedChecks += 1;
+  });
+  const envelope = flightEnvelope(options.flight);
+  if (!envelope) {
+    unresolvedChecks += 1;
+  } else {
+    legs.forEach((leg, index) => {
+      const dy = leg.to[1] - leg.from[1];
+      const run = Math.hypot(leg.to[0] - leg.from[0], leg.to[2] - leg.from[2]);
+      const angle = Math.atan2(dy, run);
+      if (dy > 0 && angle > envelope.maxClimb + SAFETY_EPSILON) unreachableLegs.push(index);
+      else if (dy < 0 && -angle > envelope.maxDescent + SAFETY_EPSILON) unreachableLegs.push(index);
+    });
+    for (let index = 0; index + 1 < legs.length; index += 1) {
+      const incoming = groundTrack(legs[index].from, legs[index].to);
+      const outgoing = groundTrack(legs[index + 1].from, legs[index + 1].to);
+      if (!incoming || !outgoing) {
+        unresolvedChecks += 1;
+        continue;
+      }
+      const cosine = Math.max(-1, Math.min(1, incoming.x * outgoing.x + incoming.z * outgoing.z));
+      const theta = Math.acos(cosine);
+      if (theta >= U_TURN_RAD) {
+        unreachableTurns.push(index);
+        continue;
+      }
+      const required = envelope.minTurnRadius * Math.tan(theta / 2);
+      if (incoming.length < required - SAFETY_EPSILON || outgoing.length < required - SAFETY_EPSILON) {
+        unreachableTurns.push(index);
+      }
+    }
+  }
+  const safe = blockedRings.length === 0 && blockedSegments.length === 0 && terrainBlockedSegments.length === 0 && unreachableLegs.length === 0 && unreachableTurns.length === 0 && unresolvedChecks === 0;
+  return {
+    safe,
+    spawn,
+    ringHeights,
+    blockedRings,
+    blockedSegments,
+    terrainBlockedSegments,
+    unreachableLegs,
+    unreachableTurns,
+    unresolvedChecks
+  };
 }
 
 // src/run.ts
@@ -1484,16 +1585,29 @@ function flightInputFromActions(input) {
     if (typeof read !== "function") return 0;
     return semanticValue(read.call(input, name));
   };
+  const mapped = (name) => {
+    const probe = input.actionMapped;
+    const read = input.action;
+    if (typeof probe !== "function" || typeof read !== "function") return false;
+    try {
+      return probe.call(input, name) === true;
+    } catch {
+      return false;
+    }
+  };
   const throttle = semantic("throttle");
   const steer = semantic("steer");
   const pitch = semantic("pitch");
+  const throttleMapped = mapped("throttle");
+  const steerMapped = mapped("steer");
+  const pitchMapped = mapped("pitch");
   return {
-    throttleUp: throttle > 0 || throttle === 0 && legacy.throttleUp,
-    throttleDown: throttle < 0 || throttle === 0 && legacy.throttleDown,
-    turnLeft: steer < 0 || steer === 0 && legacy.turnLeft,
-    turnRight: steer > 0 || steer === 0 && legacy.turnRight,
-    pitchUp: pitch > 0 || pitch === 0 && legacy.pitchUp,
-    pitchDown: pitch < 0 || pitch === 0 && legacy.pitchDown
+    throttleUp: throttle > 0 || !throttleMapped && throttle === 0 && legacy.throttleUp,
+    throttleDown: throttle < 0 || !throttleMapped && throttle === 0 && legacy.throttleDown,
+    turnLeft: steer < 0 || !steerMapped && steer === 0 && legacy.turnLeft,
+    turnRight: steer > 0 || !steerMapped && steer === 0 && legacy.turnRight,
+    pitchUp: pitch > 0 || !pitchMapped && pitch === 0 && legacy.pitchUp,
+    pitchDown: pitch < 0 || !pitchMapped && pitch === 0 && legacy.pitchDown
   };
 }
 var flightRun = defineGameV2({
@@ -1536,7 +1650,18 @@ var flightRun = defineGameV2({
           // The corridor is swept, not sampled: a midpoint check cannot see
           // the wall standing between two checkpoints.
           sweep: collision,
-          terrainHeight: terrainProbe
+          terrainHeight: terrainProbe,
+          // The flight envelope: the climb / descent angles and the turn
+          // radii of the corridor are decided against the aircraft the
+          // kernel actually flies. Without it the safety pass cannot decide
+          // the corridor at all.
+          flight: {
+            climbRate: params.climbRate,
+            sinkRate: params.sinkRate,
+            minSpeed: params.minSpeed,
+            cruiseSpeed: params.cruiseSpeed,
+            turnRate: params.turnRate
+          }
         });
         if (!report.safe) {
           return { unsafe: report.unresolvedChecks > 0 ? "flight_trial_course_unresolved" : "flight_trial_course_unsafe" };
