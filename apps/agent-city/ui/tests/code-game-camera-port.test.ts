@@ -14,15 +14,19 @@
  *  6. `release()` 幂等；释放后宿主**不再驱动相机**（连隐式跟随也停），
  *     但 release **不是永久的**——之后再次 `follow()` 能重新拿到相机；
  *  7. `lookAt` 的边界语义：米制偏移、只给偏移时是**世界绝对点**、
- *     未知实体与释放后调用都**显式报错**、且**不夺走**跟随目标。
+ *     未知实体与释放后调用都**显式报错**、且**不夺走**跟随目标；
+ *  8. 净空扫掠**持续无法认证**时，超过阈值的 hold 降级为**未认证跟随**
+ *     （真机回归 2026-12-11：正式 Run 窗口里扫掠整场无法认证，相机冻在
+ *     锚点而飞机飞出画——fail-closed 是为瞬态遮挡设计的，不是为永久失效）；
+ *     显式 `collisionAvoidance: true` 例外，保持 hold 不降级。
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as THREE from "three";
 import { GameSdkError } from "@oh-agent/city-game-sdk/protocol";
-import { createThreeCodeGameRender } from "../src/game/codeGameHost/threeRenderPort";
+import { createThreeCodeGameRender, MAX_CAMERA_SWEEP_HOLDS } from "../src/game/codeGameHost/threeRenderPort";
 import type { CodeGameCameraPoseV1, CodeGameSceneLeaseV1 } from "../src/game/codeGameHost/codeGameSession";
-import type { CameraClearanceQuery } from "@oh-agent/city-game-sdk/surface";
+import type { CameraClearanceQuery, CameraClearanceResult } from "@oh-agent/city-game-sdk/surface";
 
 /** 记录相机位姿的最小场景租约。 */
 function fakeLease(poses: CodeGameCameraPoseV1[]): CodeGameSceneLeaseV1<THREE.Object3D> {
@@ -328,5 +332,69 @@ test("the implicit fallback follows the first spawned entity through the same ke
   render.port.spawn(entity("gate", [0, 0, 0]));
   render.port.update(entity("gate", [0, 0, 0]));
   assert.equal(poses.length, 0);
+  render.dispose();
+});
+
+/** 真机回归 2026-12-11：正式 Run 窗口里净空查询整场无法认证，内核每帧 hold，
+ * 相机冻在锚点而飞机飞出画。阈值内的 hold 是 fail-closed 的正确行为；越过
+ * MAX_CAMERA_SWEEP_HOLDS 后端口必须放弃「已认证」声明、降级为未认证跟随，
+ * 让相机重新动起来——绝不冒充已认证，也绝不冻死。 */
+test("a sweep that never certifies degrades to uncertified follow instead of freezing forever", async () => {
+  const poses: CodeGameCameraPoseV1[] = [];
+  const clock = fakeClock();
+  const render = await createThreeCodeGameRender(fakeLease(poses), {
+    assets: [],
+    assetBaseUrl: "http://localhost/",
+    nowMs: clock.now,
+  });
+  render.setCameraClearance?.((): CameraClearanceResult => Object.freeze({ status: "unresolved" as const }));
+  render.port.spawn(entity("plane", [10, 20, 30]));
+  render.camera!.follow("plane", { mode: "chase", damping: 0 });
+  render.port.update(entity("plane", [10, 20, 30]));
+  assert.equal(poses.length, 1);
+  const frozen = poses[0].position;
+
+  // 阈值内（hold 计数 1..MAX-1）：保持已认证位姿——瞬态遮挡的 fail-closed 照旧。
+  for (let index = 1; index < MAX_CAMERA_SWEEP_HOLDS; index += 1) {
+    clock.advance(16);
+    render.port.update(entity("plane", [10 + index, 20, 30]));
+  }
+  assert.equal(poses.length, MAX_CAMERA_SWEEP_HOLDS);
+  near(poses[poses.length - 1].position, frozen, 1e-9);
+
+  // 越过阈值：扫掠被弃用，相机恢复追赶（与无查询的 preview 同一契约：未认证运动，
+  // 从不冒充 clear）。
+  for (let index = 0; index < 30; index += 1) {
+    clock.advance(16);
+    render.port.update(entity("plane", [10 + MAX_CAMERA_SWEEP_HOLDS + index, 20, 30]));
+  }
+  assert.ok(poses.length > MAX_CAMERA_SWEEP_HOLDS + 5, "the degraded camera keeps publishing poses");
+  const last = poses[poses.length - 1].position;
+  assert.ok(Math.abs(last[0] - frozen[0]) > 1, `the camera moved off the frozen anchor: ${last}`);
+  render.dispose();
+});
+
+/** 显式 `collisionAvoidance: true` 是游戏点名要的认证：扫掠无法认证时保持 hold
+ * （响亮的能力缺口），绝不静默降级为未认证跟随。 */
+test("an explicit collisionAvoidance demand keeps holding rather than degrading", async () => {
+  const poses: CodeGameCameraPoseV1[] = [];
+  const clock = fakeClock();
+  const render = await createThreeCodeGameRender(fakeLease(poses), {
+    assets: [],
+    assetBaseUrl: "http://localhost/",
+    nowMs: clock.now,
+  });
+  render.setCameraClearance?.((): CameraClearanceResult => Object.freeze({ status: "unresolved" as const }));
+  render.port.spawn(entity("plane", [10, 20, 30]));
+  render.camera!.follow("plane", { mode: "chase", damping: 0, collisionAvoidance: true });
+  render.port.update(entity("plane", [10, 20, 30]));
+  const frozen = poses[0].position;
+
+  for (let index = 0; index < MAX_CAMERA_SWEEP_HOLDS + 60; index += 1) {
+    clock.advance(16);
+    render.port.update(entity("plane", [10 + index, 20, 30]));
+  }
+  assert.equal(poses.length, MAX_CAMERA_SWEEP_HOLDS + 61);
+  for (const pose of poses) near(pose.position, frozen, 1e-9);
   render.dispose();
 });

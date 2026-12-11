@@ -901,3 +901,18 @@ publish("code-game.state", { outcome, reason, … }) → 宿主核验并落 city
 2. **连续净空口径**：保持 fail-closed 不放宽 / 只采腿内部点 / 让课程生成器地形感知（后者属范围扩大，本轮指令禁止）。
 3. ~~**交付与推送**~~ **已定（2026-12-11）**：PR #81 已 MERGED 无法再推，故本轮改动提交为 `7291eb1b` 并推送到 `feat/run02-closeout`，新开 **PR #82**（Draft，`dev ← feat/run02-closeout`）等待复审。**未合并 dev**；合并需单独授权。
 4. **真机验收执行方式**：本轮只交付 CI 与测试 / 用户实机试玩 + 我负责构建安装与回执核对 / 我用 playtest 输入通道尝试自动通关。
+
+### 17.9 真机回归：正式 Run 相机冻结（2026-12-11，修复轮）
+
+**现象**（已安装 NSIS 包，官方 Run `game-runce21eca6…`）：竞速阶段相机冻在锚点（画面钉死在一号门附近）3 分钟以上，飞机以巡航直线飞出画；`city_run timing` 显示帧循环健康（fps 26→60，ratio≈1.0，无 pause），HUD 倒计时正常走（宿主 Run 时钟），终局自然超时结算、面板与四级证据回执**全部正确**（§17.3 / §17.4 在真机上验证通过）。自由练习（preview 路径）相机跟踪正常。
+
+**诊断**：preview 与正式 Run 用的是**同一个** `threeRenderPort`，差异只有一个——`codeGameSessionV2` 给正式 Run 注入了净空查询（W-D），preview 不注入。注入后内核 `VehicleChaseCamera.update` 的 `unresolved → hold` 分支每帧命中：hold 的 fail-closed 语义是为**瞬态遮挡**设计的（内核文档预期 1–2 帧自愈），当查询整场无法认证时它退化为**永久冻结**，而端口对 hold 无感知、也无降级路径。净空查询为何在正式 Run 窗口整场无法认证**尚未定位**（预算门恰好不触发：index limits 4096/1M 不大于相机合同 4096/1M；几何根因需要真机抓取真实 index 后诊断）——本修复不依赖该根因。
+
+**修复**（`threeRenderPort.ts` 端口级看门狗）：
+
+- 同一 follow 请求连续 hold ≥ `MAX_CAMERA_SWEEP_HOLDS`（90 帧 ≈ 1.5s @60fps）→ 端口弃用扫掠，**降级为未认证跟随**：与「宿主没注入查询」同一契约（内核自由运动、如实上报 `unresolved`、**从不冒充 clear**），与 preview 行为一致。
+- 显式 `collisionAvoidance: true` **不降级**：保持 hold——那是游戏点名要的认证，冻结是响亮的能力缺口而非静默谎言。
+- 新 `follow()` 重新武装认证扫掠；瞬态遮挡（1–2 帧 hold）行为完全不变。
+- 测试：`code-game-camera-port.test.ts` 9→**11 例**（新增「永 unresolved → 阈值内保持 hold、越阈恢复运动」「显式 true 全程 hold」两例）；UI typecheck 通过；相机/渲染/轮询/结算定向测试 37/37。
+
+**仍未做**：正式 Run 窗口净空查询整场无法认证的几何根因；真机重装验证本修复（下一轮）。

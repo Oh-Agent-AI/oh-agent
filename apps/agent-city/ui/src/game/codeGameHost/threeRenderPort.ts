@@ -56,6 +56,23 @@ const DEFAULT_CAMERA_ASPECT = 16 / 9;
 const SHADOW_CAMERA_FAR = 10_000;
 /** Longest frame step the camera accepts (seconds). */
 const MAX_FRAME_DT_SECONDS = 0.1;
+/**
+ * Consecutive kernel "held" frames tolerated before the port degrades this
+ * follow request to uncertified driving (RUN-02 真机回归 2026-12-11). The
+ * kernel holds its last certified pose whenever the clearance sweep cannot
+ * answer — that is fail-closed and right for a transient occlusion (the
+ * kernel's own docs expect 1–2 frame self-healing). But when the sweep
+ * cannot certify anything for the whole session — as observed in the formal
+ * City Game run window, where the camera froze on its anchor for minutes
+ * while the plane flew on — a held pose stops being a safety answer and
+ * becomes a dead camera. Past this budget the port stops claiming
+ * certification and drives the kernel without the sweep, exactly like the
+ * no-query preview path (uncertified motion, never a false "clear"). A new
+ * follow() re-arms certified sweeping; an explicit
+ * `collisionAvoidance: true` never degrades — its hold is the requested
+ * loud capability gap, not a silent one.
+ */
+export const MAX_CAMERA_SWEEP_HOLDS = 90;
 
 export type ThreeCodeGameRenderOptionsV1 = Readonly<{
   assets: readonly CodeGameAssetV1[];
@@ -185,6 +202,10 @@ export async function createThreeCodeGameRender(
   /** A look-at override: where the camera aims while it keeps following. */
   let lookOverride: LookOverride | null = null;
   let lastFrameMs: number | null = null;
+  /** Consecutive "held" frames of the current follow request (see MAX_CAMERA_SWEEP_HOLDS). */
+  let sweepHolds = 0;
+  /** True once this follow request stopped claiming certification (sweep dropped). */
+  let sweepDegraded = false;
 
   const snapshotOf = (entityId: string): EntitySnapshotV1 | undefined => snapshots.get(entityId);
 
@@ -307,7 +328,24 @@ export async function createThreeCodeGameRender(
       pendingReset = false;
     }
     const sweep = clearanceFor(cameraControl);
-    kernel.update(dt, target, sweep ? { cameraSweep: sweep } : undefined);
+    // Degrade (see MAX_CAMERA_SWEEP_HOLDS): after a sustained hold the sweep is
+    // dropped for this follow request, so the kernel runs uncertified — the
+    // same contract as a host that never injected a query. An explicit
+    // `collisionAvoidance: true` never degrades: its hold is the requested
+    // loud capability gap. The kernel still answers "unresolved" in degraded
+    // mode, which is honest — the port simply no longer sweeps.
+    const useSweep = sweep !== undefined && !sweepDegraded;
+    const safety = kernel.update(dt, target, useSweep ? { cameraSweep: sweep } : undefined);
+    if (useSweep) {
+      if (safety === "held") {
+        sweepHolds += 1;
+        if (sweepHolds >= MAX_CAMERA_SWEEP_HOLDS && cameraControl.collisionAvoidance !== true) {
+          sweepDegraded = true;
+        }
+      } else {
+        sweepHolds = 0;
+      }
+    }
     const position = shadowCamera.position.clone();
     // A look-at override only redirects the aim; the position stays the last
     // certified pose the kernel committed.
@@ -371,6 +409,10 @@ export async function createThreeCodeGameRender(
     cameraControl = control;
     lookOverride = null;
     lastPose = null;
+    // A new follow request re-arms certified sweeping: the previous request's
+    // degradation was about that request's sweep, not about the query itself.
+    sweepHolds = 0;
+    sweepDegraded = false;
     kernel?.dispose();
     kernel = new VehicleChaseCamera(shadowCamera, buildConfig(control), reducedMotion);
     pendingReset = true;
