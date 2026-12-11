@@ -108,7 +108,16 @@ export async function readCityGameRunBytes(path: string): Promise<Uint8Array> {
   return readChunkedBase64((path, offset) => hostCall("city.game.run.bytes", { path, offset }), path);
 }
 
-export type CityGameRunStatusV1 = Readonly<{ runId: string; status: string; expiresAtMs: number; installationId: string | null }>;
+export type CityGameRunStatusV1 = Readonly<{
+  runId: string;
+  status: string;
+  expiresAtMs: number;
+  installationId: string | null;
+  /** 宿主已落库的终态（completed / cancelled / revoked / expired）；未结算为 null。 */
+  terminal: string | null;
+  /** Run 行的终止原因（finalized / host_stop / revoked / runner_stop / expired）；运行中为 null。 */
+  stopReason: string | null;
+}>;
 
 export async function readCityGameRunStatus(): Promise<CityGameRunStatusV1 | null> {
   if (!desktopAvailable()) return null;
@@ -130,6 +139,23 @@ export async function stopRunnerRun(): Promise<void> {
 // 终态由宿主裁定：客户端只提交声明，宿主回一份结构化回执。回执缺失（宿主不可达 /
 // 方法未上线 / 形状异常）一律按「未结算」处理——绝不回退到客户端自己的胜负判定。
 
+/**
+ * 回执的四级证据（RUN-02 最终审核 P1-02）。**没有** `verified`：一个布尔量同时承担
+ * 「身份核验 / 结算落库 / 世界身份 / 规则判定」四种语义，会让消费方把「宿主接受了
+ * 客户端声明」误读成「宿主复算出了通关事实」。四个量各自只回答一个问题，并且**没有
+ * 任何一个等于「玩家真的完成了全部检查点」**——宿主不复算玩法。
+ */
+export type CityGameRunVerificationV1 = Readonly<{
+  /** 上报身份与宿主冻结记录逐项吻合（buildId / contentDigest / cityId / cityRevision / sceneDigest）。 */
+  identityVerified: boolean;
+  /** 库里确实存在这条 Run 的终态行（本次写入或此前已写入）。 */
+  settlementRecorded: boolean;
+  /** 宿主冻结过 sceneDigest 且上报吻合；宿主没冻结世界身份（无 overlay）时为 false。 */
+  worldVerified: boolean;
+  /** result 由宿主按规则判定得出——不是宿主复算出的通关事实。 */
+  rulesVerified: boolean;
+}>;
+
 /** 宿主结算回执（字段固定）。 */
 export type CityGameRunSettlementReceiptV1 = Readonly<{
   runId: string;
@@ -137,12 +163,20 @@ export type CityGameRunSettlementReceiptV1 = Readonly<{
   result: "win" | "loss" | "timeout" | "unverified" | null;
   outcome: "success" | "failure" | null;
   reason: string;
+  /** 本次调用是否**新写入**了终态行（重复结算为 false）。 */
   recorded: boolean;
-  verified: boolean;
+  verification: CityGameRunVerificationV1;
   code: string;
 }>;
 
-/** 结算声明：客户端只交声明，终态与结论由宿主裁定。 */
+/**
+ * 结算声明：客户端只交声明，终态与结论由宿主裁定。
+ *
+ * 身份是**完整**的（RUN-02 最终审核 P1-01）：宿主冻结过哪一项就必须声明哪一项，缺项
+ * （game_run_identity_incomplete）与非法值（game_run_mismatch）是两个可区分的码。
+ * sceneDigest 是 RUN-02A 冻结的世界身份，参与核验；snapshotDigest / collisionRevision
+ * 仍然只是上报遥测，不参与结算核验。
+ */
 export type CityGameRunFinalizePayloadV1 = Readonly<{
   outcome: "success" | "failure" | null;
   reason: string;
@@ -150,41 +184,66 @@ export type CityGameRunFinalizePayloadV1 = Readonly<{
   contentDigest: string | null;
   cityId: string | null;
   cityRevision: number | null;
+  sceneDigest: string | null;
 }>;
 
 const SETTLEMENT_TERMINALS: readonly string[] = ["completed", "cancelled", "revoked", "expired"];
 const SETTLEMENT_RESULTS: readonly string[] = ["win", "loss", "timeout", "unverified"];
 
-/** 回执形状复核：关键字段缺失或取值越界一律按无回执处理（不乐观解读未知形状）。 */
-export function readSettlementReceipt(value: unknown): CityGameRunSettlementReceiptV1 | null {
-  if (!value || typeof value !== "object") return null;
+const isBoolean = (value: unknown): value is boolean => typeof value === "boolean";
+
+/**
+ * 回执**严格**形状复核（RUN-02 最终审核 P1-01 / P1-05）：字段缺失、类型不对、取值越界、
+ * runId 与本 Run 不吻合——一律按「无回执」处理，绝不乐观解读未知形状，也绝不把字符串
+ * 强转成布尔或把缺失当 null 蒙混过去。
+ */
+export function readSettlementReceipt(value: unknown, expectedRunId?: string): CityGameRunSettlementReceiptV1 | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const receipt = value as Record<string, unknown>;
   if (typeof receipt.runId !== "string" || !receipt.runId) return null;
-  const terminal = typeof receipt.terminal === "string" ? receipt.terminal : "";
-  if (!SETTLEMENT_TERMINALS.includes(terminal)) return null;
-  const result = receipt.result === null || receipt.result === undefined ? null : String(receipt.result);
-  if (result !== null && !SETTLEMENT_RESULTS.includes(result)) return null;
-  const outcome = receipt.outcome === null || receipt.outcome === undefined ? null : String(receipt.outcome);
-  if (outcome !== null && outcome !== "success" && outcome !== "failure") return null;
+  // 回执必须是**本 Run** 的：runId 不吻合一律按无回执处理。
+  if (expectedRunId !== undefined && receipt.runId !== expectedRunId) return null;
+  const terminal = receipt.terminal;
+  if (typeof terminal !== "string" || !SETTLEMENT_TERMINALS.includes(terminal)) return null;
+  const result = receipt.result;
+  if (result !== null && (typeof result !== "string" || !SETTLEMENT_RESULTS.includes(result))) return null;
+  const outcome = receipt.outcome;
+  if (outcome !== null && (typeof outcome !== "string" || (outcome !== "success" && outcome !== "failure"))) return null;
+  if (typeof receipt.reason !== "string" || typeof receipt.code !== "string") return null;
+  if (!isBoolean(receipt.recorded)) return null;
+  const verification = receipt.verification;
+  if (!verification || typeof verification !== "object" || Array.isArray(verification)) return null;
+  const evidence = verification as Record<string, unknown>;
+  if (!isBoolean(evidence.identityVerified) || !isBoolean(evidence.settlementRecorded)
+    || !isBoolean(evidence.worldVerified) || !isBoolean(evidence.rulesVerified)) return null;
   return {
     runId: receipt.runId,
     terminal: terminal as CityGameRunSettlementReceiptV1["terminal"],
     result: result as CityGameRunSettlementReceiptV1["result"],
     outcome: outcome as CityGameRunSettlementReceiptV1["outcome"],
-    reason: typeof receipt.reason === "string" ? receipt.reason.slice(0, 120) : "",
-    recorded: receipt.recorded === true,
-    verified: receipt.verified === true,
-    code: typeof receipt.code === "string" ? receipt.code.slice(0, 64) : "",
+    reason: receipt.reason.slice(0, 120),
+    recorded: receipt.recorded,
+    verification: {
+      identityVerified: evidence.identityVerified,
+      settlementRecorded: evidence.settlementRecorded,
+      worldVerified: evidence.worldVerified,
+      rulesVerified: evidence.rulesVerified,
+    },
+    code: receipt.code.slice(0, 64),
   };
 }
 
 /**
  * 结算收尾：把声明交给宿主裁定终态并取回回执。
  * 宿主不可达 → 返回 null（未结算）；宿主回错 / 方法未上线 → 抛错（错误码由调用方展示）。
+ * expectedRunId 让回执身份与本 Run 绑定：别的 Run 的回执一律按无回执处理。
  */
-export async function finalizeCityGameRun(payload: CityGameRunFinalizePayloadV1): Promise<CityGameRunSettlementReceiptV1 | null> {
+export async function finalizeCityGameRun(
+  payload: CityGameRunFinalizePayloadV1,
+  expectedRunId?: string,
+): Promise<CityGameRunSettlementReceiptV1 | null> {
   if (!desktopAvailable()) return null;
-  return readSettlementReceipt(await hostCall<unknown>("city.game.run.finalize", { ...payload }));
+  return readSettlementReceipt(await hostCall<unknown>("city.game.run.finalize", { ...payload }), expectedRunId);
 }
 
 export type CityGameInstallRowV1 = Readonly<{

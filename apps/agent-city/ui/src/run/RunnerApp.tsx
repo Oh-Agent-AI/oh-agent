@@ -21,8 +21,8 @@ const PHASE_TITLE: Record<CodeGameRunPhase, string> = {
   preparing: "正在准备城市",
   starting: "正在启动游戏",
   running: "游戏运行中",
+  settling: "正在结算",
   finished: "游戏已结束",
-  revoked: "运行已撤销",
   error: "运行错误",
 };
 
@@ -44,7 +44,7 @@ export function RunnerApp() {
     </main>;
   }
   const source = boot.value.source;
-  const alert = run.phase === "error" || run.phase === "revoked";
+  const alert = run.phase === "error";
   // F37：结束面板按判定显示 挑战成功 / 坠毁 · 挑战失败 / 时间到 · 挑战失败。
   const finishedOutcome = run.phase === "finished" ? run.outcome : null;
   const finishedTitle = finishedOutcome?.title ?? null;

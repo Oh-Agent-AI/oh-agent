@@ -9,6 +9,7 @@ import { FixedStepClock } from "../runtime/FixedStepClock";
 import { RUN_SEMANTIC_ACTION_MAP_V1 } from "../input/semanticActionMap";
 import type { CodeGameActivityCoordinatorV1, CodeGameActivityLeaseV1, CodeGameRenderFactoryV1, CodeGameRenderV1, CodeGameSceneLeaseV1, CodeGameScenePortV1 } from "./codeGameSession";
 import { compileRunPhysics, readFrozenStaticWorld, type RunPhysicsReport } from "./runPhysics";
+import { createCameraCollisionQuery } from "../driving/cameraCollisionQuery";
 
 export type CodeGameTelemetryV2 = Omit<GameTelemetryV1, "status"> & { status: CodeGameHostStatusV2 };
 
@@ -258,6 +259,13 @@ export class CodeGameRunV2<Visual> {
         ? compileRunPhysics({ world: readFrozenStaticWorld(lease), solids: options.frozenPhysics.solids })
         : null);
       const physics = options.physics ?? physicsReport?.provider;
+      // The chase camera sweeps against the **same** collision index the run
+      // already uses: the frozen compiler's index, or the host-provided one.
+      // The camera never gets a second index (RUN-02 W-C / W-D).
+      const clearanceIndex = physicsReport?.status === "ready" && physicsReport.provider.status === "ready"
+        ? physicsReport.provider.index
+        : options.physics?.status === "ready" ? options.physics.index : null;
+      render.setCameraClearance?.(clearanceIndex ? createCameraCollisionQuery(clearanceIndex) : null);
       host = new CodeGameHostV2({
         manifest: options.manifest,
         world: options.world,

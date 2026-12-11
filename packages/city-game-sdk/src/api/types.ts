@@ -114,6 +114,13 @@ export interface InputAPIV1 {
    * the host did not map reads as "no input" (0 / false), never as a
    * fabricated value. */
   action(name: string): number | boolean;
+  /** Whether the host's action map has a binding for this action (RUN-02 最终审核
+   * P1-05). `action(name)` reads 0 both for "the host did not map this action"
+   * and for "mapped, and the player is holding it at neutral" — a game that
+   * falls back to raw keys on 0 cannot tell those apart and will fight a
+   * deliberately neutral stick. `actionMapped` answers only the mapping
+   * question; it reuses the `input.read` permission and adds no new one. */
+  actionMapped(name: string): boolean;
   /** Press/release edges relative to the previous fixed step: the handler runs
    * with `pressed === true` on the rising edge and `pressed === false` on
    * the falling edge, together with the value at that edge. */

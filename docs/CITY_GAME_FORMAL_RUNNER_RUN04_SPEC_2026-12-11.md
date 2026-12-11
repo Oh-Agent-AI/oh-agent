@@ -4,6 +4,7 @@
 > 状态：**方案草案。本轮只出规格，不开始实施**（评审指令：“不急于实施”）。
 > 评审：2026-12-11 架构提案《Mecha 游戏解耦架构方案（RUN-04）》。
 > 基线：同 RUN-03——远端 `dev` 当前为 `78a90cbf`；`be7d99f7` / `452be88e` 是 PR #81 分支 `feat/run02-closeout` 上的提交，**不是 dev**。本文事实核验在 `feat/run02-closeout@452be88e` 与当前工作树上做，并逐条标注 provenance（§2.1）。**RUN-04 的 baseline commit 待锁**（门禁见 §1.1）。
+> **基线更正（2026-12-11，RUN-02 最终审核修复轮）**：PR #81 已以 merge commit `1420bf6c` **合入 `dev`**，因此上面「远端 `dev` 当前为 `78a90cbf`」**已过时**。§2.1 的 provenance 列是**写作时**的事实记录，本轮**不回改**（回改等于伪造核验记录）；重新锁定 baseline commit 时须逐条复核。**文档边界**：本文与 RUN-03 SPEC 同处 `feat/run02-closeout` 分支，但**不属于 RUN-02 最终审核修复的评审与验收范围**，应作为独立评审范围处理。
 > 关联：[RUN-01 SPEC](CITY_GAME_FORMAL_RUNNER_RUN01_SPEC_2026-12-06.md)、[RUN-02 SPEC](CITY_GAME_FORMAL_RUNNER_RUN02_SPEC_2026-12-09.md)、[RUN-03 SPEC](CITY_GAME_FORMAL_RUNNER_RUN03_SPEC_2026-12-10.md)、[内置游戏 SDK 迁移 SPEC（PR-05）](CITY_BUILTIN_GAMES_SDK_MIGRATION_SPEC_2026-11-19.md)、[共享游戏基础设施 SPEC](CITY_SHARED_GAME_FOUNDATION_SPEC.md)、[Mecha v1.5 回合 SPEC](MECHA_V15_SEQUENTIAL_TURN_SPEC_2026_11_06.md)。
 > 编号约定：事实/缺口/约束/不变量/决策/风险一律带 `4` 后缀（F4-xx / G4-xx / C4-xx / I4-xx / D4-xx / R4-xx），工作包 `W4-x`。
 > 范围：RUN-01 建立可信运行机制；RUN-02 验证第一个独立游戏（Flight）；RUN-03 验证公共能力可复用性（Driving + 支撑面）；**RUN-04 验证复杂战斗类游戏范式**（多实体控制、回合规则、AI 行为、演出）。

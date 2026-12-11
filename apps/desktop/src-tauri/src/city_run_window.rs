@@ -396,13 +396,15 @@ fn run_plugin_request(registry: &CityRunRegistry, home: &Path, run_id: &str, met
         }
         // 宿主原子结算（RUN-02 Closeout P0-3 收口）：核验身份与授权 → 首个终态判定
         // → 结果落库 → Run 终止 → 活动槽释放，全在宿主的一个事务里。回执形状固定：
-        // {runId, terminal, result, outcome, reason, recorded, verified, code}。
-        // 身份字段是**客户端上报值**：声明了就必须与冻结记录逐项吻合，缺项不算冲突。
+        // {runId, terminal, result, outcome, reason, recorded, verification{…}, code}。
+        // 身份字段是**客户端上报值**：宿主冻结过哪一项，客户端就必须声明哪一项（缺项
+        // game_run_identity_incomplete / 非法 game_run_mismatch）。sceneDigest 是 RUN-02A
+        // 冻结的世界身份，参与核验；snapshotDigest / collisionRevision 仍只是上报遥测。
         "city.game.run.finalize" => {
             let object = payload.as_object().ok_or("game_argument_invalid")?;
             for key in object.keys() {
                 if !matches!(key.as_str(), "outcome" | "reason" | "buildId" | "contentDigest"
-                    | "cityId" | "cityRevision" | "runId") {
+                    | "cityId" | "cityRevision" | "sceneDigest" | "runId") {
                     return Err("game_argument_invalid");
                 }
             }
@@ -428,6 +430,7 @@ fn run_plugin_request(registry: &CityRunRegistry, home: &Path, run_id: &str, met
                     Some(Value::Number(value)) => value.as_u64(),
                     Some(_) => return Err("game_argument_invalid"),
                 },
+                scene_digest: reported_identity_field(&payload, "sceneDigest")?,
             };
             let instance = bound_instance(registry, run_id)?;
             crate::city_runtime::finalize_run_outcome(home, &instance, run_id, outcome, reason, &reported)
@@ -738,6 +741,14 @@ mod tests {
         run_request(run_id, "plugin_request", json!({"request":{"requestId":"req-finalize","method":"city.game.run.finalize","payload":payload}}))
     }
 
+    /// **完整身份**的结算声明（RUN-02 最终审核 P1-01）：宿主冻结过 buildId / contentDigest /
+    /// cityId / cityRevision，客户端就必须逐项声明。sceneDigest 只有宿主冻结过（真 overlay）
+    /// 才声明——这些用例的 world 是空的，宿主没冻结世界身份。
+    fn complete_identity_payload(run: &Value, outcome: &str, reason: &str) -> Value {
+        json!({"outcome":outcome,"reason":reason,"buildId":run["buildId"],"contentDigest":run["contentDigest"],
+            "cityId":run["cityId"],"cityRevision":run["cityRevision"]})
+    }
+
     /// 终态行（outcome, result, reason, terminal）。
     fn terminal_row(home: &Path, run_id: &str) -> Option<(String, String, String, Option<String>)> {
         let db = database(home).unwrap();
@@ -937,6 +948,7 @@ mod tests {
         let activated = activate_run(&home, &city, &installation, "city-instance", now);
         let run_id = activated.run()["runId"].as_str().unwrap().to_owned();
         let frozen_digest = activated.run()["contentDigest"].as_str().unwrap().to_owned();
+        let summary = activated.run().clone();
         let registry = CityRunRegistry::default();
         registry.insert(run_id.clone(), activated, empty_world(), now);
         let label = format!("city-run-{run_id}");
@@ -944,26 +956,43 @@ mod tests {
         let frozen_in_db: String = database(&home).unwrap().query_row(
             "SELECT content_digest FROM city_game_runs WHERE run_id=?1", [&run_id], |row| row.get(0)).unwrap();
         assert_eq!(frozen_in_db, frozen_digest);
-        // 伪造内容摘要 → 拒绝结算，不写结局。
-        let forged = handle_run_request(&registry, &home, &label, &finalize_request(&run_id,
-            json!({"outcome":"success","reason":"flight_trial_complete","contentDigest":"sha256:forged"}))).unwrap();
+        let complete = complete_identity_payload(&summary, "success", "flight_trial_complete");
+        // 身份完整但内容摘要**伪造**（非法值）→ 拒绝结算，不写结局。
+        let mut forged_payload = complete.clone();
+        forged_payload["contentDigest"] = json!("sha256:forged");
+        let forged = handle_run_request(&registry, &home, &label, &finalize_request(&run_id, forged_payload)).unwrap();
         assert_eq!(forged["ok"], true);
-        assert_eq!(forged["result"]["verified"], json!(false));
+        assert_eq!(forged["result"]["verification"]["identityVerified"], json!(false));
         assert_eq!(forged["result"]["code"], json!("game_run_mismatch"));
         assert_eq!(forged["result"]["recorded"], json!(false));
         assert_eq!(terminal_row(&home, &run_id), None);
-        // 伪造构建身份 → 同样拒绝。
-        let forged_build = handle_run_request(&registry, &home, &label, &finalize_request(&run_id,
-            json!({"outcome":"success","reason":"flight_trial_complete","buildId":"forged-build"}))).unwrap();
+        // 伪造构建身份 → 同样拒绝（非法值码）。
+        let mut forged_build_payload = complete.clone();
+        forged_build_payload["buildId"] = json!("forged-build");
+        let forged_build = handle_run_request(&registry, &home, &label, &finalize_request(&run_id, forged_build_payload)).unwrap();
         assert_eq!(forged_build["result"]["code"], json!("game_run_mismatch"));
-        assert_eq!(forged_build["result"]["verified"], json!(false));
+        assert_eq!(forged_build["result"]["verification"]["identityVerified"], json!(false));
         assert_eq!(terminal_row(&home, &run_id), None);
-        // 声明缺项不算冲突：只声明摘要也成立（其余身份不报＝不比对）。
+        // 声明**缺项**不再是「不算冲突」：正式结算要求完整身份，缺项是另一个码。
         let partial = handle_run_request(&registry, &home, &label, &finalize_request(&run_id,
             json!({"outcome":"success","reason":"flight_trial_complete","contentDigest":frozen_digest}))).unwrap();
-        assert_eq!(partial["result"]["verified"], json!(true));
-        assert_eq!(partial["result"]["terminal"], json!("completed"));
-        assert_eq!(partial["result"]["result"], json!("win"));
+        assert_eq!(partial["result"]["code"], json!("game_run_identity_incomplete"));
+        assert_eq!(partial["result"]["verification"]["identityVerified"], json!(false));
+        assert_eq!(terminal_row(&home, &run_id), None);
+        // 宿主没冻结过世界身份（空 world）→ 客户端声明 sceneDigest 即无从核验 → 拒绝。
+        let mut unverified_world = complete.clone();
+        unverified_world["sceneDigest"] = json!("sha256:0000000000000000000000000000000000000000000000000000000000000000");
+        let world_rejected = handle_run_request(&registry, &home, &label, &finalize_request(&run_id, unverified_world)).unwrap();
+        assert_eq!(world_rejected["result"]["code"], json!("game_run_mismatch"));
+        assert_eq!(terminal_row(&home, &run_id), None);
+        // 完整身份 → 结算成立；宿主没冻结世界身份时 worldVerified 必须显式为 false。
+        let settled = handle_run_request(&registry, &home, &label, &finalize_request(&run_id, complete)).unwrap();
+        assert_eq!(settled["result"]["verification"]["identityVerified"], json!(true));
+        assert_eq!(settled["result"]["verification"]["settlementRecorded"], json!(true));
+        assert_eq!(settled["result"]["verification"]["worldVerified"], json!(false));
+        assert_eq!(settled["result"]["verification"]["rulesVerified"], json!(true));
+        assert_eq!(settled["result"]["terminal"], json!("completed"));
+        assert_eq!(settled["result"]["result"], json!("win"));
         assert_eq!(terminal_row(&home, &run_id).unwrap().3, Some("completed".into()));
         std::fs::remove_dir_all(home).ok();
     }
@@ -979,7 +1008,7 @@ mod tests {
         let now = now_ms();
         let activated = activate_run(&home, &city, &installation, "city-instance", now);
         let run_id = activated.run()["runId"].as_str().unwrap().to_owned();
-        let frozen_digest = activated.run()["contentDigest"].as_str().unwrap().to_owned();
+        let summary = activated.run().clone();
         let registry = CityRunRegistry::default();
         registry.insert(run_id.clone(), activated, empty_world(), now);
         let label = format!("city-run-{run_id}");
@@ -992,12 +1021,15 @@ mod tests {
         assert_eq!(disabled["status"], "disabled");
         // 撤销之后的结算 → 终态 revoked（宿主判定），不得成为 win。
         let response = handle_run_request(&registry, &home, &label, &finalize_request(&run_id,
-            json!({"outcome":"success","reason":"flight_trial_complete","contentDigest":frozen_digest}))).unwrap();
+            complete_identity_payload(&summary, "success", "flight_trial_complete"))).unwrap();
         assert_eq!(response["ok"], true);
         assert_eq!(response["result"]["terminal"], json!("revoked"));
         assert_eq!(response["result"]["result"], json!(null));
         assert_eq!(response["result"]["recorded"], json!(true));
-        assert_eq!(response["result"]["verified"], json!(false));
+        // 身份核验通过、终态确实落库，但**没有**规则判定——撤销不是 win/loss。
+        assert_eq!(response["result"]["verification"]["identityVerified"], json!(true));
+        assert_eq!(response["result"]["verification"]["settlementRecorded"], json!(true));
+        assert_eq!(response["result"]["verification"]["rulesVerified"], json!(false));
         assert_eq!(response["result"]["code"], json!("game_run_cancelled"));
         assert_eq!(terminal_row(&home, &run_id),
             Some(("revoked".into(), "revoked".into(), "authorization_revoked".into(), Some("revoked".into()))));
@@ -1018,7 +1050,7 @@ mod tests {
         let now = now_ms();
         let activated = activate_run(&home, &city, &installation, "city-instance", now);
         let run_id = activated.run()["runId"].as_str().unwrap().to_owned();
-        let frozen_digest = activated.run()["contentDigest"].as_str().unwrap().to_owned();
+        let summary = activated.run().clone();
         let registry = CityRunRegistry::default();
         registry.insert(run_id.clone(), activated, empty_world(), now);
         let label = format!("city-run-{run_id}");
@@ -1029,12 +1061,14 @@ mod tests {
             Some(("cancelled".into(), "cancelled".into(), "host_stopped".into(), Some("cancelled".into()))));
         // Runner 随后交出的胜负不被接受（取消不是 win/loss）。
         let response = handle_run_request(&registry, &home, &label, &finalize_request(&run_id,
-            json!({"outcome":"success","reason":"flight_trial_complete","contentDigest":frozen_digest}))).unwrap();
+            complete_identity_payload(&summary, "success", "flight_trial_complete"))).unwrap();
         assert_eq!(response["ok"], true);
         assert_eq!(response["result"]["terminal"], json!("cancelled"));
         assert_eq!(response["result"]["result"], json!(null));
         assert_eq!(response["result"]["recorded"], json!(false));
-        assert_eq!(response["result"]["verified"], json!(false));
+        // 首个终态为准：本次没有新写，但库里确实已有终态行。
+        assert_eq!(response["result"]["verification"]["settlementRecorded"], json!(true));
+        assert_eq!(response["result"]["verification"]["rulesVerified"], json!(false));
         assert_eq!(response["result"]["code"], json!("game_run_cancelled"));
         assert_eq!(terminal_row(&home, &run_id).unwrap().3, Some("cancelled".into()));
         std::fs::remove_dir_all(home).ok();
@@ -1071,7 +1105,12 @@ mod tests {
         assert_eq!(receipt["outcome"], json!("success"));
         assert_eq!(receipt["reason"], json!("flight_trial_complete"));
         assert_eq!(receipt["recorded"], json!(true));
-        assert_eq!(receipt["verified"], json!(true));
+        // 四级证据各自只回答一个问题（RUN-02 最终审核 P1-02）；宿主没冻结世界身份 →
+        // worldVerified 显式为 false，不得冒充已验证。
+        assert_eq!(receipt["verification"]["identityVerified"], json!(true));
+        assert_eq!(receipt["verification"]["settlementRecorded"], json!(true));
+        assert_eq!(receipt["verification"]["worldVerified"], json!(false));
+        assert_eq!(receipt["verification"]["rulesVerified"], json!(true));
         assert_eq!(receipt["code"], json!("ok"));
         // Run 已终止：活动槽释放、status=finished、stop_reason 记终态来源。
         let (status, slot, stop_reason, finished) = run_row(&home, &run_id);
@@ -1102,11 +1141,12 @@ mod tests {
         let now = now_ms();
         let activated = activate_run(&home, &city, &installation, "city-instance", now);
         let run_id = activated.run()["runId"].as_str().unwrap().to_owned();
+        let summary = activated.run().clone();
         let registry = CityRunRegistry::default();
         registry.insert(run_id.clone(), activated, empty_world(), now);
         let label = format!("city-run-{run_id}");
         let response = handle_run_request(&registry, &home, &label, &finalize_request(&run_id,
-            json!({"outcome":"success","reason":"flight_trial_complete"}))).unwrap();
+            complete_identity_payload(&summary, "success", "flight_trial_complete"))).unwrap();
         assert_eq!(response["result"]["terminal"], json!("completed"));
         assert_eq!(response["result"]["result"], json!("win"));
         // 随后的取消不得覆盖成 cancelled。
@@ -1130,14 +1170,15 @@ mod tests {
         let now = now_ms();
         let activated = activate_run(&home, &city, &installation, "city-instance", now);
         let run_id = activated.run()["runId"].as_str().unwrap().to_owned();
+        let summary = activated.run().clone();
         let registry = CityRunRegistry::default();
         registry.insert(run_id.clone(), activated, empty_world(), now);
         let label = format!("city-run-{run_id}");
         let first = handle_run_request(&registry, &home, &label, &finalize_request(&run_id,
-            json!({"outcome":"success","reason":"flight_trial_complete"}))).unwrap();
+            complete_identity_payload(&summary, "success", "flight_trial_complete"))).unwrap();
         assert_eq!(first["result"]["recorded"], json!(true));
         let second = handle_run_request(&registry, &home, &label, &finalize_request(&run_id,
-            json!({"outcome":"failure","reason":"flight_trial_timeout"}))).unwrap();
+            complete_identity_payload(&summary, "failure", "flight_trial_timeout"))).unwrap();
         assert_eq!(second["result"]["recorded"], json!(false));
         assert_eq!(second["result"]["terminal"], json!("completed"));
         assert_eq!(second["result"]["result"], json!("win"));
@@ -1159,6 +1200,7 @@ mod tests {
         let now = now_ms();
         let activated = activate_run(&home, &city, &installation, "city-instance", now);
         let run_id = activated.run()["runId"].as_str().unwrap().to_owned();
+        let summary = activated.run().clone();
         let registry = CityRunRegistry::default();
         registry.insert(run_id.clone(), activated, empty_world(), now);
         let label = format!("city-run-{run_id}");
@@ -1168,11 +1210,43 @@ mod tests {
         assert_eq!(terminal_row(&home, &run_id), None);
         // 随后的结算仍成立。
         let response = handle_run_request(&registry, &home, &label, &finalize_request(&run_id,
-            json!({"outcome":"success","reason":"flight_trial_complete"}))).unwrap();
+            complete_identity_payload(&summary, "success", "flight_trial_complete"))).unwrap();
         assert_eq!(response["result"]["terminal"], json!("completed"));
         assert_eq!(response["result"]["result"], json!("win"));
         assert_eq!(response["result"]["recorded"], json!(true));
-        assert_eq!(response["result"]["verified"], json!(true));
+        assert_eq!(response["result"]["verification"]["identityVerified"], json!(true));
+        assert_eq!(response["result"]["verification"]["settlementRecorded"], json!(true));
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    /// RUN-02 最终审核 P0-03：状态轮询必须能区分「授权被撤销」与「Run 已正常结束」。
+    /// read_run 回包带终态（terminal）与终止原因（stopReason）——前端不再把任何非 active
+    /// 状态一律判成撤销，正常通关与撤销之间的竞态因此在数据面上可判。
+    #[test]
+    fn status_read_reports_the_terminal_so_a_finished_run_is_not_mistaken_for_a_revocation() {
+        let home = temp_home("city-run-status-terminal");
+        let build_id = write_build(&home, "community.runner-status", "1.0.0");
+        let city = create_install_city(&home, "Runner Status", "city-create");
+        let installation = install(&home, &build_id, &city, "status");
+        let now = now_ms();
+        let activated = activate_run(&home, &city, &installation, "city-instance", now);
+        let run_id = activated.run()["runId"].as_str().unwrap().to_owned();
+        let summary = activated.run().clone();
+        let registry = CityRunRegistry::default();
+        registry.insert(run_id.clone(), activated, empty_world(), now);
+        let label = format!("city-run-{run_id}");
+        // 运行中：没有终态、没有终止原因。
+        let active = handle_run_request(&registry, &home, &label, &status_request(&run_id)).unwrap();
+        assert_eq!(active["result"]["status"], json!("active"));
+        assert_eq!(active["result"]["terminal"], json!(null));
+        assert_eq!(active["result"]["stopReason"], json!(null));
+        // 正常通关结算后：status=finished、terminal=completed、stopReason=finalized。
+        handle_run_request(&registry, &home, &label, &finalize_request(&run_id,
+            complete_identity_payload(&summary, "success", "flight_trial_complete"))).unwrap();
+        let settled = handle_run_request(&registry, &home, &label, &status_request(&run_id)).unwrap();
+        assert_eq!(settled["result"]["status"], json!("finished"));
+        assert_eq!(settled["result"]["terminal"], json!("completed"));
+        assert_eq!(settled["result"]["stopReason"], json!("finalized"));
         std::fs::remove_dir_all(home).ok();
     }
 

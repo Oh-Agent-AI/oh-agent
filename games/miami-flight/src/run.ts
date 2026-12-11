@@ -56,6 +56,14 @@ const semanticValue = (value: number | boolean): number =>
  * the action yet — an action the host did not map reads as 0, never as a
  * fabricated value.
  *
+ * `actionMapped` tells the two apart. A host that **mapped** the action owns
+ * it: its value is the whole truth, so a semantic layer that reads 0 after
+ * the mapping means "no input" (the player let go) and never falls back to
+ * the raw key codes — otherwise a released control would be re-triggered by
+ * the key that is still held. A host that did not map the action (or exposes
+ * no `actionMapped` at all) keeps the legacy fallback: there is nothing to
+ * read but the keys.
+ *
  * `flightInputFrom` stays exported and unchanged (SPEC I-8 / R-9): the legacy
  * key semantics (ArrowUp is pitch, `thrust` is the W/Up alias) are still the
  * fallback whenever the semantic layer is silent.
@@ -63,6 +71,8 @@ const semanticValue = (value: number | boolean): number =>
 export function flightInputFromActions(input: {
   actions(): Readonly<Record<string, number | boolean>>;
   action?(name: string): number | boolean;
+  /** True when the host mapped this action onto a semantic name. */
+  actionMapped?(name: string): boolean;
 }): FlightInputState {
   const legacy = flightInputFrom(input.actions());
   // A host that exposes no semantic layer reads as "no input", never as a
@@ -72,16 +82,30 @@ export function flightInputFromActions(input: {
     if (typeof read !== "function") return 0;
     return semanticValue(read.call(input, name));
   };
+  // Mapped actions are authoritative; unmapped ones keep the legacy fallback.
+  const mapped = (name: string): boolean => {
+    const probe = input.actionMapped;
+    const read = input.action;
+    if (typeof probe !== "function" || typeof read !== "function") return false;
+    try {
+      return probe.call(input, name) === true;
+    } catch {
+      return false;
+    }
+  };
   const throttle = semantic("throttle");
   const steer = semantic("steer");
   const pitch = semantic("pitch");
+  const throttleMapped = mapped("throttle");
+  const steerMapped = mapped("steer");
+  const pitchMapped = mapped("pitch");
   return {
-    throttleUp: throttle > 0 || (throttle === 0 && legacy.throttleUp),
-    throttleDown: throttle < 0 || (throttle === 0 && legacy.throttleDown),
-    turnLeft: steer < 0 || (steer === 0 && legacy.turnLeft),
-    turnRight: steer > 0 || (steer === 0 && legacy.turnRight),
-    pitchUp: pitch > 0 || (pitch === 0 && legacy.pitchUp),
-    pitchDown: pitch < 0 || (pitch === 0 && legacy.pitchDown),
+    throttleUp: throttle > 0 || (!throttleMapped && throttle === 0 && legacy.throttleUp),
+    throttleDown: throttle < 0 || (!throttleMapped && throttle === 0 && legacy.throttleDown),
+    turnLeft: steer < 0 || (!steerMapped && steer === 0 && legacy.turnLeft),
+    turnRight: steer > 0 || (!steerMapped && steer === 0 && legacy.turnRight),
+    pitchUp: pitch > 0 || (!pitchMapped && pitch === 0 && legacy.pitchUp),
+    pitchDown: pitch < 0 || (!pitchMapped && pitch === 0 && legacy.pitchDown),
   };
 }
 
@@ -128,6 +152,17 @@ export const flightRun = defineGameV2({
           // the wall standing between two checkpoints.
           sweep: collision,
           terrainHeight: terrainProbe,
+          // The flight envelope: the climb / descent angles and the turn
+          // radii of the corridor are decided against the aircraft the
+          // kernel actually flies. Without it the safety pass cannot decide
+          // the corridor at all.
+          flight: {
+            climbRate: params.climbRate,
+            sinkRate: params.sinkRate,
+            minSpeed: params.minSpeed,
+            cruiseSpeed: params.cruiseSpeed,
+            turnRate: params.turnRate,
+          },
         });
         if (!report.safe) {
           return { unsafe: report.unresolvedChecks > 0 ? "flight_trial_course_unresolved" : "flight_trial_course_unsafe" };

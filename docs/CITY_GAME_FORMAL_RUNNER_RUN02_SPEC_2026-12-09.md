@@ -790,3 +790,112 @@ publish("code-game.state", { outcome, reason, … }) → 宿主核验并落 city
 - 📌 **合入状态**：PR #81 已于 2026-12-11 转 Ready for Review，CI 全绿后以 merge commit `1420bf6c` **合入 dev**（仓库惯例是 merge commit，非 squash）；分支 `feat/run02-closeout` 保留未删。
 - ⚠️ **一处对外部审查描述的更正**：审查称旧顺序会让宿主把正常通关记成 `cancelled` 并拒收结算；该具体机制在 65b5a05a 上不成立（Runner 自停不落终态，见 §16.1）。旧实现真正的问题是「UI 不等宿主结论」与「结算与 Run 终止不同事务」，这两条本轮已修。
 - ⚠️ **一处未变的诚实边界**：回执的 `result` 仍是宿主对**客户端声明**的规则判定，不是宿主复算出的通关事实（规则证据复算仍未做，§16.6）。因此「宿主已结算」≠「已验证通关」。
+
+---
+
+## 17. 第三轮收口：最终审核修复（2026-12-11）
+
+> 基线：`feat/run02-closeout`。PR #81 已以 merge commit `1420bf6c` 合入 `dev`（远端 `dev` 当前即 `1420bf6c`）。**本轮修复落在同一分支的后续提交上，不合并 dev**；PR #81 已 MERGED 无法再推，交付落点待裁决（§17.8）。
+> 范围：仅 P0-01 相机 / P0-02 赛道安全 / P0-03 结算竞态 + P1-01…P1-08 合同与文档边界。**未新增** Driving / Mecha / Audio / Storage / 存档 / VTOL / 声明式载具或任何新引擎能力。
+
+### 17.1 P0-01 相机：固定世界偏移 → 复用 `VehicleChaseCamera`
+
+旧实现（`threeRenderPort.ts:109–153`）是 `position = [x + distance, y + height, z + distance]` 的**固定世界对角线偏移**：不按航向、`mode`/`damping`/`collisionAvoidance` 全部静默忽略、`release()` 后 `follow`/`lookAt` 直接 return（永久不可重新获取）、`lookAt` 只给 `offset` 时目标归零 `[0,0,0]`。
+
+| 维度 | 本轮实现 |
+|---|---|
+| 内核 | 端口内建一个**不进场景**的 shadow `THREE.PerspectiveCamera`，直接 `new VehicleChaseCamera(shadowCamera, config, reducedMotion)`（`@agent-vitals/camera-runtime` 单源）。旧的固定偏移分支**整段删除**；SDK 面与隐式兜底跟随走同一个 `startFollow()`，只有一份相机实现 |
+| 航向 | 前向轴 = 模型局部 **+X**，用与渲染同一套欧拉约定 `forward = (1,0,0).applyEuler(Euler(rx,ry,rz,"XYZ"))`，`heading = atan2(forward.z, forward.x)`。`transform.rotation` 缺失 → **显式缺省 heading = 0** 并写进注释，不表现为静默忽略 |
+| 单位 | `distanceMeters`/`heightMeters` 经 `m()` 换到布局单位（20 m = 10 单位），缺省 20 / 14 米 |
+| 阻尼 | `damping` `undefined` → 内核缺省（position 4.2 / look 10）；`0` → 立即到位（1000/1000）；其余 `4.2/d` 与 `10/d` |
+| 驱动时机 | 由 `port.update(entity)` 驱动，dt 取端口单调时钟并夹到 `[0, 0.1]`；`follow()` 后首帧先 `kernel.reset(target)`，让第一帧认证位姿来自净空扫掠而不是未检锚点 |
+| 发布位姿 | 经 `lease.setCamera({position,target,up,fov})` 推出，`target = position + worldDirection * 10`（同 `CityEngine.presentDrivingCamera`） |
+| release（P1-06） | 幂等；释放后宿主不再驱动相机（连隐式兜底也停）；但**不是永久的**——之后再次 `follow()` 能重新拿到相机 |
+| lookAt（P1-04） | `offset` 单位是**米**。`entityId` + `offset` → 实体位置 + `m(offset)`；**只给 `offset` → 世界坐标绝对点**（绝不归零）；它是「注视覆盖」，持续生效到下一次 `follow()`/`release()`，**不夺走跟随目标**（位置始终由内核推进，是已认证位姿） |
+
+**显式拒绝（不再静默忽略）**
+
+| 情形 | 错误 |
+|---|---|
+| `follow(mode: "orbit" \| "first-person")` | `GameSdkError("game_world_capability_missing", …, "runtime")` |
+| `follow(collisionAvoidance: true)` 而宿主没有认证过的净空查询 | `GameSdkError("game_world_capability_missing", …, "runtime")` |
+| `lookAt()` 在 `release()` 之后 | `GameSdkError("game_argument_invalid", …, "runtime")` |
+| `lookAt({entityId})` 指向不存在的实体 | `GameSdkError("game_entity_unknown", …, "runtime")` |
+| `lookAt({})` 既无 entity 也无 offset | `GameSdkError("game_argument_invalid", …, "runtime")` |
+
+`collisionAvoidance: false` → 明确不跑扫掠（有查询也不调）；`undefined` → 有注入查询就用，没有就**按未认证运行**（内核返回 `unresolved`，端口不声称已认证）。
+
+**净空接缝**（`codeGameSession.ts` / `codeGameSessionV2.ts`）：`CodeGameRenderV1` 新增可选 `setCameraClearance?(query: CameraClearanceQuery | null)`；V2 会话在 `compileRunPhysics` **之后**立刻注入——索引就绪 → `createCameraCollisionQuery(index)`，否则 `null`。相机用的是**本局 physics 面同一份 `CollisionIndex`**，绝不为了相机再编译第二份索引。
+
+**宿主接线**：`codeGameRunV2` / `codeGamePreviewV2` / `useCodeGamePreview` 三处 `createRender` 传 `terrainHeight`（**布局单位**原样采样，与端口 shadowCamera 同坐标系；不经米制的 `createMetreTerrainSampler`）。采样失败**不吞**——地形面抛错就是真故障，与游戏侧 trial 的显式失败同一面，绝不把「采不到」读成「平地」。
+
+- 测试：`code-game-camera-port.test.ts` 由 3 例扩到 **9 例**；`code-game-three-render.test.ts` 改了 3 条相机断言（旧断言钉的正是被本次废除的「spawn 即摆位 / `target` == 实体位置」）。
+- ⚠️ **一处未接线的近似**：`cameraAspect` 缺省 16/9，而 Runner 窗口是 `inner_size(1100, 760)`（≈1.447）。差异只影响近平面包络半径（≈0.02 布局单位 ≈ 4 cm），远小于 2 米地面余量；本轮**未接真实宽高比**，如实记录。
+
+### 17.2 P0-02 赛道安全：连续地形净空 + 飞行包线可达性
+
+旧实现只在出生点与每个环做 `resolveHeight` + 走廊腿 `physics.sweep`：两环各自安全不等于中间没有山峰；静态实体扫掠也不能替代地形检查；抬升检查点后没有考虑爬升角与转弯半径。
+
+- `courseSafety.ts` 新增 `CourseFlightEnvelope` / `terrainStep?` / `flight?`；报告新增 `terrainBlockedSegments` / `unreachableLegs` / `unreachableTurns`；`safe` 改为**六项合取**。
+- 连续地形净空：沿整条腿按 `terrainStep` 采样（缺省 8 单位，`MAX_TERRAIN_SAMPLES = 512`，超出则放大步长而不是无界探针），要求全程高出地形一个净空。
+- 飞行包线：`maxClimb = atan2(climbRate, minSpeed)`、`maxDescent = atan2(sinkRate, minSpeed)`、`rMin = minSpeed / turnRate`（最坏情况取最低速）；转角用**水平航迹向量**计算，要求两条腿的水平长度都 `>= rMin * tan(θ/2)`；`θ > π - 1e-6`（U 形折返）直接不可达。
+- **fail-closed**：缺 `flight` 包线、或包线不可判定（非有限 / 非正速度或转速）→ `unresolvedChecks += 1` → `safe = false`。判不出安全**不是**安全赛道。
+- 测试：`course-safety.test.ts` **17 例**；`npm test --prefix games/miami-flight` → **44 tests / 44 pass / 0 fail**。
+- ⚠️ **本轮明确未重封** `games/miami-flight/dist`：入库封存产物 `fdd6b4bf…` 仍是旧赛道安全 + 旧输入语义，因此**已安装的桌面 app 跑不到本轮新代码**（§17.6 / §17.8）。同时，连续净空存在「真实起伏地形上的直线走廊在启动期被拒」的已知风险，本轮未放宽。
+
+### 17.3 P0-03 结算竞态：settling 阶段，回执是唯一终态来源
+
+旧实现里 finalize 把 Run 落成 `finished`，而 `runStatusPoller.ts` 对**任何**非 `active` 一律返回 `"revoked"` —— 正常通关到前端收到回执之间若恰好轮询，会被误显示为授权撤销，甚至触发重复停止。
+
+- `city_runtime.rs::read_run`：查询补 `stop_reason`，撤销分支同步写 `stop_reason='revoked'`；回包新增 `terminal`（取自 `city_game_run_outcomes.terminal`）与 `stopReason`。
+- `runStatusPoller.ts`：`RunPollerOutcome` 新增 `"ended"`；非 `active` 时**只有** `terminal === "revoked" || stopReason === "revoked"` 才判撤销，其余返回 `"ended"`。
+- `useCodeGameRun.ts`：`CodeGameRunPhase` 去掉 `revoked`、新增 `settling`；新增 `SETTLE_TIMEOUT_MS = 15_000` 与 `beginSettling(text)`；轮询分支改为**只 stop + beginSettling**，不再自行 `finish("revoked")`、不再重复 `stopRunnerRun()`；回执超时按 `describeUnsettledOutcome({error:"settlement_timeout"})` 中性收口。
+- `codeGameRunV2.ts`：`onStop` 先 `input.onSettling?.()` 再 finalize；finalize 带 `expectedRunId` 绑定。
+- `RunnerApp.tsx` / `run.css`：PHASE_TITLE 去 `revoked` 加 `settling: "正在结算"`；`alert` 只剩 `phase === "error"`；新增琥珀色 `.is-settling`。
+- 测试：Rust 新增 `status_read_reports_the_terminal_so_a_finished_run_is_not_mistaken_for_a_revocation`；TS 侧覆盖延迟 finalize、迟到回执驱动面板、轮询四态（active / ended / revoked / unconfirmed / 迟到 active 读数）。
+
+### 17.4 P1：回执合同与边界语义
+
+- **身份完整性（P1-01）**：宿主冻结过哪项就必须声明哪项。**缺失 → `game_run_identity_incomplete`**；**非法值或声明宿主没冻结过的 → `game_run_mismatch`** —— 两个可区分的码，不再都是「不匹配」。
+- **证据分级（P1-02）**：回执**删除 `verified`**，改为 `verification{identityVerified, settlementRecorded, worldVerified, rulesVerified}`。`rulesVerified` 的定义是「宿主按规则判定了**客户端声明**」，**不是**宿主复算出的通关事实。
+- **sceneDigest（P1-03）**：纳入正式结算身份。冻结 + 吻合 → `worldVerified = true`；冻结 + 缺项 → `game_run_identity_incomplete`；未冻结却声明 → `game_run_mismatch`；未冻结且未声明 → `worldVerified = false`（结算照落，UI 文案追加「宿主未冻结世界身份，本局世界未经核验」）。
+- **仍只是遥测**：`snapshotDigest` / `interactionRevision` / `collisionRevision` **未升级**为宿主核验字段，保持「仅客户端上报」的明确标记。
+- **严格回执校验**：`readSettlementReceipt(value, expectedRunId?)` 改为严格——runId 绑定、字段缺失 ≠ null、布尔必须是 `boolean`、`verification` 四项必须都是 `boolean`。`describeSettlementReceipt` 三道闸：`settlementRecorded === false` → 「结算未完成」；`completed` 但 `!(identityVerified && rulesVerified)` → 「完成未验证」；`worldVerified === false` → win 文案带未核验标注。
+- **语义输入（P1-05）**：`InputAPIV1` 新增**必填** `actionMapped(name: string): boolean`（只回答「宿主有没有映射这个动作」）。映射后主动归零 = **无输入**，绝不回退物理键；只有未映射才回退。实现侧复用 `input.read` 权限。
+- **过时注释（P1-07）**：`city_run_window.rs` 与 `codeGameRunV2.ts` 的结算/遥测注释已与实际事务、四级证据语义同步。
+
+### 17.5 P1-08：文档边界
+
+- RUN-03 / RUN-04 SPEC 文首各插入一条**基线更正 + 文档边界**声明：PR #81 已合入 `dev`，因此「远端 dev 当前为 78a90cbf」与 RUN-03 §1.1 的 GATE-1「⛔ 未合入」均已过时；§2.1 的 provenance 列是**写作时**的事实记录，本轮**不回改**（回改等于伪造核验记录），重新锁 baseline 时须逐条复核。两份文档与 Driving 重封产物同处本分支，但**不属于 RUN-02 最终审核修复的评审与验收范围**，应拆成独立评审范围。
+- 本节（§17）即 RUN-02 侧对本次修复的记录。
+
+### 17.6 本轮明确未做 / 未验证（不得当作已完成）
+
+- ⛔ **真机验收仍未做**：§9 的 A1–A13 一项未执行，本轮没有在可交互桌面完成一次完整穿环通关、撞击建筑、地形检测、相机避障与回执核对。
+- ⛔ **未重封 Flight**：`games/miami-flight/dist` 保持入库产物 `fdd6b4bf…`（旧赛道安全 + 旧输入语义）。因此**已安装的桌面 app 跑不到本轮的赛道安全与语义输入代码**；相机与结算在宿主侧，重建桌面 app 即可生效。
+- ⛔ **Rust lib 测试本机仍无法运行**：测试二进制启动即 `0xc0000139`（同 §15.5）。本轮新增/重写的 Rust 用例**本机未执行**，只能由 CI 的 Linux `cargo test --lib` 验证。
+- ⛔ **规则证据复算仍未做**（§5.5 / I-10）：`rulesVerified` 是宿主对客户端声明的规则判定，不是宿主复算出的通关事实。「宿主已结算」≠「已验证通关」。
+- ⛔ 存档与成绩档案（`storage.game`）、声明式载具 / VTOL、音效仍未做（按指令本轮不新增）。
+- ⛔ 浏览器 / vite 打包未跑（本轮只跑了 node 下的类型剥离运行 + `tsc`）。
+
+### 17.7 已执行的命令与结果
+
+| 命令 | 结果 |
+|---|---|
+| `cargo check --lib --tests`（`apps/desktop/src-tauri`） | **退出码 0** |
+| `cargo clippy --lib --tests --message-format short` | **退出码 0**；lib 10 条告警经核对均为既有（`city_runtime.rs:540/546/547` 的 `&run_id`、`city_run_window.rs:706` doc 后空行、`:1355` literal bool、`city_runtime.rs:492` `snapshot` dead-code——其唯一调用方在 `preset_games.rs` 的测试模块内，非本轮引入） |
+| `npm run typecheck --prefix apps/agent-city/ui` | **退出码 0**（pretypecheck 的 generator-identity `--check` 也通过） |
+| `node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/*.test.ts` | **1320 tests / 1306 passed / 13 failed / 1 skipped** —— 失败项与本轮改动前的基线（1306 / 1292 / 13 / 1）**完全同一批**（mecha 相关 4 项 + dream candidate + 合成城市布局 6 项），**未新增失败** |
+| `--test apps/agent-city/ui/tests/code-game-camera-port.test.ts` | **9 tests / 9 pass / 0 fail** |
+| `--test runner-settlement.test.ts code-run-status-poller.test.ts runner-outcome.test.ts` | **27 tests / 27 pass / 0 fail** |
+| `npm test --prefix games/miami-flight` | **44 tests / 44 pass / 0 fail** |
+| `npm run typecheck --prefix packages/city-game-sdk` | **退出码 0** |
+| `npm test --prefix packages/city-game-sdk` | **123 tests / 115 passed / 8 failed** —— 8 项为 **Windows 环境性失败**（`ERR_UNSUPPORTED_ESM_URL_SCHEME: Received protocol 'c:'`、`previewGame` 子进程 `Unexpected end of JSON input`），与本轮改动无关 |
+| `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib` | **本机仍无法运行**：测试二进制启动即 `0xc0000139`（同 §15.5） |
+
+### 17.8 待裁决（本轮不自行决定）
+
+1. **Flight 封存构建是否重封**：不重封则真机验收跑不到新赛道安全/语义输入代码；重封要换 buildId 并同步官方游戏注册表、桌面资源注册表与 preset selection，且新连续净空可能在启动期拒掉真实城市课程。
+2. **连续净空口径**：保持 fail-closed 不放宽 / 只采腿内部点 / 让课程生成器地形感知（后者属范围扩大，本轮指令禁止）。
+3. **交付与推送**：PR #81 已 MERGED，本轮改动需要新的交付落点（提交到 `feat/run02-closeout` 并开新 PR 到 dev / 只提交不推送 / 暂不提交）。
+4. **真机验收执行方式**：本轮只交付 CI 与测试 / 用户实机试玩 + 我负责构建安装与回执核对 / 我用 playtest 输入通道尝试自动通关。

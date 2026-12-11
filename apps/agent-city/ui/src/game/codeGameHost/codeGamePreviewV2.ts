@@ -61,6 +61,9 @@ export async function startCodeGamePreviewV2(input: CodeGamePreviewStartV2): Pro
   const world = createSnapshotWorldAPIV2(snapshot, {
     terrain: createMetreTerrainSampler(layout.terrain),
   });
+  // 相机贴地夹持读**布局单位**地形面（与上面公开世界面的米制采样器不是同一份）。
+  // 在闭包外取引用：`layout` 的 null 收窄不会带进 createRender 闭包。
+  const cameraTerrain = layout.terrain;
   const hostRun = await startCityGameRun({
     cityId: snapshot.header.cityId,
     gameId: input.manifest.gameId,
@@ -155,6 +158,8 @@ export async function startCodeGamePreviewV2(input: CodeGamePreviewStartV2): Pro
           assets: input.manifest.assets,
           assetBaseUrl: input.assetBaseUrl ?? new URL(".", location.href).href,
           ...(input.assetBytes ? { assetBytes: input.assetBytes } : {}),
+          // P0-01：与正式 Run 同一份贴地夹持（布局单位原样采样，失败不吞）。
+          terrainHeight: (x, z) => cameraTerrain.height(x, z),
         }),
         nowMs: input.nowMs ?? (() => performance.now()),
         onStop: (event) => {

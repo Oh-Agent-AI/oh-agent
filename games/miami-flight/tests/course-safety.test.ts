@@ -1,21 +1,31 @@
 /**
  * Course safety regression tests (Flight formal Run, P0 closeout).
  *
- * Four properties are pinned here, each of them a defect that let an
- * unverified course fly:
+ * The properties pinned here are each a defect that let an unverified course
+ * fly:
  *
  *  1. a blocked corridor leg makes the course unsafe;
  *  2. unknown terrain is never a safe course;
  *  3. the spawn point keeps its own verified height instead of the first
  *     checkpoint's height;
- *  4. the corridor is swept leg by leg, not sampled at its midpoint.
+ *  4. the corridor is swept leg by leg, not sampled at its midpoint;
+ *  5. the ground *between* two free checkpoints blocks the leg that crosses
+ *     it (a mountain between two rings);
+ *  6. ground the terrain face cannot answer leaves the leg undecided;
+ *  7. a leg steeper than the flight envelope is unreachable, and so is a
+ *     descent below it;
+ *  8. a turn the minimum turn radius cannot make is unreachable, and a
+ *     hairpin never is;
+ *  9. a course without a flight envelope is never reported safe;
+ * 10. a mapped semantic action that reads zero is "no input" and never falls
+ *     back to the raw key codes.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { CourseRing } from "../src/RaceCourse.ts";
 import type { FlightCollisionQuery } from "../src/collision.ts";
 import { checkCourseSafety } from "../src/courseSafety.ts";
-import { flightRun } from "../src/run.ts";
+import { flightInputFromActions, flightRun } from "../src/run.ts";
 
 const DT = 1 / 60;
 
@@ -24,6 +34,21 @@ const ring = (x: number, y: number, z: number): CourseRing => ({
 });
 
 const CLEAR = { kind: "clear" } as const;
+
+/**
+ * The kernel's own envelope for a 200-unit city (flightParamsFor(200)):
+ * climb 3.3, sink 2.7, minimum speed 2.4, cruise 6, turn rate 0.9 rad/s.
+ *
+ * Every course check needs it: without an envelope the climb angles and the
+ * turn radii cannot be decided, and the course stays undecided.
+ */
+const FLIGHT = {
+  climbRate: 3.3,
+  sinkRate: 2.7,
+  minSpeed: 2.4,
+  cruiseSpeed: 6,
+  turnRate: 0.9,
+};
 
 test("a corridor leg the sweep reports as blocked makes the course unsafe", () => {
   const rings = [ring(0, 40, 0), ring(100, 40, 0), ring(200, 40, 0)];
@@ -40,6 +65,7 @@ test("a corridor leg the sweep reports as blocked makes the course unsafe", () =
       }
       return CLEAR;
     },
+    flight: FLIGHT,
   });
 
   assert.equal(report.safe, false, "a blocked leg is a blocked course");
@@ -61,6 +87,7 @@ test("the corridor is swept leg by leg, from the spawn through the checkpoints",
       swept.push(query);
       return CLEAR;
     },
+    flight: FLIGHT,
   });
 
   assert.equal(report.safe, true);
@@ -87,6 +114,7 @@ test("unknown terrain is never a safe course", () => {
       overlap: () => CLEAR,
       sweep: () => CLEAR,
       terrainHeight: () => sample,
+      flight: FLIGHT,
     });
     assert.equal(report.safe, false, `sample=${String(sample)}`);
     assert.ok(report.unresolvedChecks > 0, `sample=${String(sample)}`);
@@ -101,10 +129,27 @@ test("a course that cannot be swept is never reported safe", () => {
     overlap: () => CLEAR,
     // No sweep probe: the corridor cannot be decided, and an undecided
     // corridor is never a safe corridor.
+    flight: FLIGHT,
   });
 
   assert.equal(report.safe, false);
   assert.ok(report.unresolvedChecks > 0);
+});
+
+test("a course without a flight envelope is never reported safe", () => {
+  const report = checkCourseSafety({
+    start: [0, 40, 0],
+    rings: [ring(100, 40, 0)],
+    halfExtents: [2, 2, 2],
+    overlap: () => CLEAR,
+    sweep: () => CLEAR,
+    // No envelope: the climb angles and the turn radii cannot be decided.
+  });
+
+  assert.equal(report.safe, false, "an undecidable envelope is not a flyable course");
+  assert.equal(report.unresolvedChecks, 1);
+  assert.deepEqual(report.unreachableLegs, []);
+  assert.deepEqual(report.unreachableTurns, []);
 });
 
 test("a blocked checkpoint is lifted into free air and the lifted height is checked again", () => {
@@ -122,6 +167,7 @@ test("a blocked checkpoint is lifted into free air and the lifted height is chec
     },
     sweep: () => CLEAR,
     liftStep: 12,
+    flight: FLIGHT,
   });
 
   assert.equal(report.safe, true);
@@ -132,7 +178,9 @@ test("a blocked checkpoint is lifted into free air and the lifted height is chec
 
 test("a checkpoint lifted over the ground is lifted further when that height is inside a solid", () => {
   const report = checkCourseSafety({
-    start: [0, 400, 0],
+    // The spawn stays inside the aircraft's descent envelope: the dive to the
+    // lifted checkpoint is 32 units over 100, well inside it.
+    start: [0, 240, 0],
     rings: [ring(100, 10, 0)],
     halfExtents: [2, 2, 2],
     // The ring's own height (10) is free, but the terrain clearance (100 + 12)
@@ -142,6 +190,7 @@ test("a checkpoint lifted over the ground is lifted further when that height is 
       : CLEAR),
     sweep: () => CLEAR,
     terrainHeight: () => 100,
+    flight: FLIGHT,
   });
 
   assert.equal(report.safe, true);
@@ -156,8 +205,11 @@ test("the spawn keeps its own verified height instead of the first checkpoint's"
     overlap: () => CLEAR,
     sweep: () => CLEAR,
     // The ground under the spawn is a hill the first checkpoint does not fly
-    // over: the spawn has to be lifted, and it keeps its own height.
-    terrainHeight: (_x, z) => (z < 0 ? 400 : 0),
+    // over: the spawn has to be lifted, and it keeps its own height. The hill
+    // is a spike right under the spawn, so the rest of the leg runs over flat
+    // ground and stays inside the clearance.
+    terrainHeight: (_x, z) => (z <= -28 ? 30 : 0),
+    flight: FLIGHT,
   });
 
   assert.equal(report.safe, true);
@@ -167,6 +219,129 @@ test("the spawn keeps its own verified height instead of the first checkpoint's"
   );
 });
 
+test("a mountain between two free checkpoints blocks the leg that crosses it", () => {
+  const report = checkCourseSafety({
+    start: [-100, 40, 0],
+    rings: [ring(0, 40, 0), ring(200, 40, 0)],
+    halfExtents: [2, 2, 2],
+    overlap: () => CLEAR,
+    sweep: () => CLEAR,
+    // Both checkpoints sit on flat ground; the peak stands between them.
+    terrainHeight: (x) => (x > 80 && x < 120 ? 100 : 0),
+    flight: FLIGHT,
+  });
+
+  assert.equal(report.safe, false, "a leg that flies into a mountain is not a safe course");
+  assert.deepEqual(report.terrainBlockedSegments, [1], "leg 1 is checkpoint 0 → checkpoint 1");
+  assert.deepEqual(report.blockedSegments, []);
+  assert.deepEqual(report.blockedRings, []);
+  assert.equal(report.unresolvedChecks, 0);
+});
+
+test("ground the terrain face cannot answer leaves the leg undecided", () => {
+  const samples: (number | null | undefined)[] = [null, undefined, Number.NaN];
+  for (const sample of samples) {
+    const report = checkCourseSafety({
+      start: [-100, 40, 0],
+      rings: [ring(0, 40, 0), ring(200, 40, 0)],
+      halfExtents: [2, 2, 2],
+      overlap: () => CLEAR,
+      sweep: () => CLEAR,
+      // The face exists but cannot answer in the middle of the leg.
+      terrainHeight: (x) => (x > 80 && x < 120 ? sample : 0),
+      flight: FLIGHT,
+    });
+    assert.equal(report.safe, false, `sample=${String(sample)}`);
+    assert.ok(report.unresolvedChecks > 0, `sample=${String(sample)}`);
+  }
+});
+
+test("a host without a terrain face puts no terrain constraint on the legs", () => {
+  const report = checkCourseSafety({
+    start: [-50, 40, 0],
+    rings: [ring(0, 40, 0), ring(100, 40, 0)],
+    halfExtents: [2, 2, 2],
+    overlap: () => CLEAR,
+    sweep: () => CLEAR,
+    // No terrainHeight at all: flat ground, no constraint.
+    flight: FLIGHT,
+  });
+
+  assert.equal(report.safe, true);
+  assert.deepEqual(report.terrainBlockedSegments, []);
+  assert.equal(report.unresolvedChecks, 0);
+});
+
+test("a leg steeper than the climb envelope cannot be flown", () => {
+  const report = checkCourseSafety({
+    start: [-50, 40, 0],
+    rings: [ring(0, 40, 0), ring(100, 240, 0)],
+    halfExtents: [2, 2, 2],
+    overlap: () => CLEAR,
+    sweep: () => CLEAR,
+    // A climb rate of 1 at the minimum speed caps the climb angle at ~23°;
+    // the leg asks for ~63°.
+    flight: { ...FLIGHT, climbRate: 1 },
+  });
+
+  assert.equal(report.safe, false);
+  assert.deepEqual(report.unreachableLegs, [1]);
+  assert.deepEqual(report.terrainBlockedSegments, []);
+  assert.deepEqual(report.blockedSegments, []);
+});
+
+test("a leg steeper than the descent envelope cannot be flown", () => {
+  const report = checkCourseSafety({
+    start: [-50, 40, 0],
+    rings: [ring(0, 40, 0), ring(100, -160, 0)],
+    halfExtents: [2, 2, 2],
+    overlap: () => CLEAR,
+    sweep: () => CLEAR,
+    // A sink rate of 1 at the minimum speed caps the descent angle at ~23°;
+    // the leg asks for ~63°.
+    flight: { ...FLIGHT, sinkRate: 1 },
+  });
+
+  assert.equal(report.safe, false);
+  assert.deepEqual(report.unreachableLegs, [1]);
+  assert.deepEqual(report.terrainBlockedSegments, []);
+  assert.deepEqual(report.blockedSegments, []);
+});
+
+test("a turn the minimum turn radius cannot make is unreachable", () => {
+  const report = checkCourseSafety({
+    start: [-40, 40, 0],
+    rings: [ring(0, 40, 0), ring(10, 40, 10)],
+    halfExtents: [2, 2, 2],
+    overlap: () => CLEAR,
+    sweep: () => CLEAR,
+    // A turn rate of 0.05 rad/s at the minimum speed means a 48-unit radius;
+    // the 14-unit leg after the turn cannot hold it.
+    flight: { ...FLIGHT, turnRate: 0.05 },
+  });
+
+  assert.equal(report.safe, false);
+  // The turn sits at checkpoint 0, where the spawn leg meets the first leg.
+  assert.deepEqual(report.unreachableTurns, [0]);
+  assert.deepEqual(report.unreachableLegs, []);
+});
+
+test("a hairpin turn is never flyable", () => {
+  const report = checkCourseSafety({
+    start: [-50, 40, 0],
+    // The second checkpoint is behind the first one: the aircraft would have
+    // to turn around on the spot.
+    rings: [ring(0, 40, 0), ring(-10, 40, 0)],
+    halfExtents: [2, 2, 2],
+    overlap: () => CLEAR,
+    sweep: () => CLEAR,
+    flight: FLIGHT,
+  });
+
+  assert.equal(report.safe, false);
+  assert.deepEqual(report.unreachableTurns, [0]);
+});
+
 test("the formal entry spawns the plane at the verified spawn height, not at the first checkpoint's", () => {
   const spawned: { prefabId: string; position: readonly number[] }[] = [];
   const finished: { outcome: string; reason?: string }[] = [];
@@ -174,10 +349,13 @@ test("the formal entry spawns the plane at the verified spawn height, not at the
     world: {
       header: () => ({ cityId: "city-spawn-height", seed: 21 }),
       anchors: () => ({ items: [{ id: "a1", kind: "route", position: [0, 0, 0] }] }),
-      // Metres. The ground under the spawn (negative z) is a hill; the first
-      // checkpoint sits at z = 0, on flat ground.
+      // Metres. The ground under the spawn (negative z) carries a hill; the
+      // first checkpoint sits on flat ground. The hill is a spike right under
+      // the spawn (the entry starts 28 layout units = 56 m before the first
+      // checkpoint), so the rest of the leg runs over flat ground and the
+      // corridor stays inside the terrain clearance.
       terrainSample: (_x: number, z: number) => ({
-        height: z < -1 ? 800 : 0,
+        height: z > -57 && z < -55 ? 30 : 0,
         normal: [0, 1, 0],
         walkable: true,
       }),
@@ -215,4 +393,30 @@ test("the formal entry spawns the plane at the verified spawn height, not at the
   );
   assert.notEqual(plane.position[1], gate.position[1]);
   assert.equal(finished.length, 0, JSON.stringify(finished));
+});
+
+test("a mapped semantic action that reads zero never falls back to the raw keys", () => {
+  // The host mapped "throttle" and reports it released: that is "no input",
+  // not a reason to read the key code that happens to be held.
+  const mapped = flightInputFromActions({
+    actions: () => ({ KeyW: true }),
+    action: () => 0,
+    actionMapped: (name: string) => name === "throttle",
+  });
+  assert.equal(mapped.throttleUp, false, "a mapped action owns its value");
+
+  // An action the host did not map keeps the legacy key fallback.
+  const unmapped = flightInputFromActions({
+    actions: () => ({ KeyW: true }),
+    action: () => 0,
+    actionMapped: () => false,
+  });
+  assert.equal(unmapped.throttleUp, true, "an unmapped action still reads the raw keys");
+
+  // A host without the mapping probe at all behaves exactly as before.
+  const legacyOnly = flightInputFromActions({
+    actions: () => ({ KeyW: true }),
+    action: () => 0,
+  });
+  assert.equal(legacyOnly.throttleUp, true);
 });

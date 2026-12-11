@@ -82,11 +82,23 @@ export function describeSettlementReceipt(receipt: CityGameRunSettlementReceiptV
   // 拒收（身份不吻合 / 城市 revision 漂移），是玩家该看见的诊断信息。
   const code = receipt.code && receipt.code !== "ok" && receipt.code !== "game_run_cancelled"
     ? `（宿主结算码：${receipt.code}）` : "";
+  const evidence = receipt.verification;
+  // 回执说「有终态」但宿主没确认终态行落库 → 这份回执支撑不了任何结论。
+  if (!evidence.settlementRecorded) {
+    return { kind: "unverified", title: "结算未完成", detail: `宿主回执未确认终态已落库，本局结果未经宿主核验。${code}`, reason: raw };
+  }
+  // 「挑战成功」只在身份核验通过、终态已落库、且 result 由宿主按规则判定时才显示。
+  // 宿主**没有**复算玩法——它核验身份、落库终态、按规则判定客户端交出的声明。
+  if (receipt.terminal === "completed" && !(evidence.identityVerified && evidence.rulesVerified)) {
+    return { kind: "unverified", title: "完成未验证", detail: `宿主记录了本局，但身份核验或规则判定未通过，不计入通关。${code}`, reason: raw };
+  }
+  // 宿主没冻结世界身份（无 Scene Overlay）→ 世界未核验：如实标注，不冒充已验证。
+  const world = evidence.worldVerified ? "" : "（宿主未冻结世界身份，本局世界未经核验）";
   switch (receipt.terminal) {
     case "completed":
       switch (receipt.result) {
         case "win":
-          return { kind: "win", title: "挑战成功", detail: "宿主已结算本局结果，你完成了本局目标。", reason: raw };
+          return { kind: "win", title: "挑战成功", detail: `宿主已结算本局结果，你完成了本局目标。${world}`, reason: raw };
         case "loss":
           return { kind: "loss", title: "挑战失败", detail: "宿主已结算本局结果，本局未达成目标。", reason: raw };
         case "timeout":

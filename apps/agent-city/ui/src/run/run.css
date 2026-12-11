@@ -6,6 +6,8 @@
 .city-run-badge { padding: 6px 12px; border-radius: 999px; font-size: 12px; background: rgba(15, 26, 48, 0.85); border: 1px solid rgba(120, 150, 200, 0.35); }
 .city-run-badge.is-running { color: #7ce2a7; border-color: rgba(124, 226, 167, 0.5); }
 .city-run-badge.is-error, .city-run-badge.is-revoked { color: #ff9d9d; border-color: rgba(255, 157, 157, 0.5); }
+.city-run-badge.is-settling { color: #ffd79d; border-color: rgba(255, 215, 157, 0.5); }
+.city-run-status.is-settling { border-color: rgba(255, 215, 157, 0.45); }
 .city-run-permissions { position: absolute; right: 16px; top: 72px; z-index: 5; background: rgba(15, 26, 48, 0.85); border: 1px solid rgba(120, 150, 200, 0.3); border-radius: 12px; padding: 10px 14px; max-width: 220px; }
 .city-run-permissions p { margin: 0 0 6px; font-size: 11px; color: #8fa3c8; }
 .city-run-permissions ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
