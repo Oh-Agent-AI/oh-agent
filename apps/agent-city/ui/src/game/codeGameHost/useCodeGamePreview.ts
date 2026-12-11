@@ -11,7 +11,7 @@ import { createCityEngineWorldSourceV1 } from "./cityEngineWorldSource";
 import { CodeGameRunV1 } from "./codeGameSession";
 import { CodeGameRunV2, type CodeGameTelemetryV2 } from "./codeGameSessionV2";
 import { canExportCitySnapshot, exportCitySnapshotOnce, startCodeGamePreviewV2 } from "./codeGamePreviewV2";
-import { createCitySnapshotV4, supportSurfaceCapabilities } from "./citySnapshot";
+import { createCitySnapshotV4 } from "./citySnapshot";
 import { previewSnapshotIdentity, type SnapshotBootV1 } from "./citySnapshotExport";
 import type { DialogueAPIV1 } from "@oh-agent/city-game-sdk";
 
@@ -220,8 +220,9 @@ export function useCodeGamePreview(options: Readonly<{
             ...snapshotIdentity,
             layout,
             view,
-            // RUN-03 W3-C：上报的快照与运行快照的能力集一致（同一条推导）。
-            extraCapabilities: supportSurfaceCapabilities(manifest),
+            // RUN-03 W3-C（C3-07）：V1 路径从不编译支撑面 → 绝不声明
+            // navigation.surface（能力声明绑定编译结果，不得先声明再失败）。
+            // V2 预览走 codeGamePreviewV2，同一条编译结果推导。
           }));
         }
         const world = createCityEngineWorldSourceV1({

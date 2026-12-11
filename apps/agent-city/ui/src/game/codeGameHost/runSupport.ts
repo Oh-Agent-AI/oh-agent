@@ -20,6 +20,34 @@ import { compileSupportSurface } from "@oh-agent/city-game-sdk/surface";
 import type { SupportProviderV1 } from "@oh-agent/city-game-sdk/host";
 import type { CityDrivingSnapshot, ReadyCitySurfaceCapture } from "../../engine/surface/citySurfacePort";
 
+/**
+ * manifest **要求**支撑面能力 → 捕获时携带路面并编译。
+ *
+ * 「要求」（请求捕获 / 编译）与「声明」（能力出现在快照与授权里）是两件事：
+ * 要求由 manifest 决定，声明由编译结果决定（§citySnapshot.supportSurfaceCapabilities）。
+ */
+export function needsSupportSurface(
+  manifest: Readonly<{ world: { requiredCapabilities: readonly string[] } }>,
+): boolean {
+  return manifest.world.requiredCapabilities.includes("navigation.surface");
+}
+
+/**
+ * 支撑面编译失败时给**启动前**的可读原因（A3-16）。
+ *
+ * manifest 要求支撑面能力但编译失败 → 能力不声明，且启动前必须给出人话原因；
+ * 不要求支撑面的 Run 不受支撑面编译结果影响（逐位不变）。
+ */
+export function supportSurfaceFailureReason(
+  manifest: Readonly<{ world: { requiredCapabilities: readonly string[] } }>,
+  report: RunSupportReport | null,
+): string | null {
+  if (!needsSupportSurface(manifest)) return null;
+  if (report?.status === "ready") return null;
+  const reason = report?.reason ?? "support-not-compiled";
+  return `支撑面不可用，本次运行不启动（${reason}）`;
+}
+
 /** 场景租约上可能携带的路面世界（selection.supportSurface 时的捕获产物）。 */
 export type RunSupportLease = Readonly<{
   snapshot?: Readonly<{

@@ -14,6 +14,8 @@
 //   9) 编译失败：非法几何 → unresolved，face 逐查询 unresolved（I3-05/06）；
 //  10) 宿主 runSupport：租约缺路面 / 租约失效 → 显式 unavailable；
 //      ready 时 revision = 路面 revision + 实体集 revision（D3-11 起草口径）。
+//  11) 能力声明绑定编译结果（§5.2 / C3-07 / I3-15 / A3-16）：只有编译成功才声明
+//      navigation.surface；编译失败**不声明**并给出启动前的可读原因。
 import assert from "node:assert/strict";
 import { loadCity } from "./city-kit/index.mjs";
 
@@ -41,7 +43,9 @@ const deck = patchOf("deck", "bridge-deck", "deck", 4, -6, 36, 6, 3);
 const walk = patchOf("walk", "sidewalk", "ground", 130, -4, 138, 4, 0.2);
 
 const k = await loadCity({
-  "game/codeGameHost/runSupport.ts": ["compileRunSupport"],
+  "game/codeGameHost/runSupport.ts": ["compileRunSupport", "needsSupportSurface", "supportSurfaceFailureReason"],
+  "game/codeGameHost/citySnapshot.ts": ["supportSurfaceCapabilities"],
+  "game/codeGameHost/runPreparation.ts": ["prepareCodeGameScene"],
 });
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} ~ ${b}`);
 const metres = (units) => units * 2;
@@ -136,4 +140,61 @@ assert.equal(ready.provider.status, "ready");
 assert.equal(k.compileRunSupport({ lease: leaseOf(), physicsRevision: null }).reason, "support-road-world-unavailable");
 assert.equal(k.compileRunSupport({ lease: leaseOf({ ...roadWorld, isLeaseCurrent: () => false }), physicsRevision: null }).status, "unavailable");
 assert.equal(k.compileRunSupport({ lease: null, physicsRevision: null }).status, "unavailable");
-console.log("Support surface (metres): compile, resolve/ambiguity/continuity, band landing query, footprint segments, bounded regions, mode slots, unresolved compile and host lease wrapping passed.");
+// 11) 能力声明绑定编译结果（§5.2 / C3-07 / I3-15 / A3-16）：编译成功才声明；
+//     编译失败**不声明**并给出启动前的可读原因。
+const requiring = { world: { requiredCapabilities: ["navigation.surface"] } };
+const notRequiring = { world: { requiredCapabilities: ["world.snapshot"] } };
+assert.equal(k.needsSupportSurface(requiring), true, "manifest 要求支撑面 → 请求捕获");
+assert.equal(k.needsSupportSurface(notRequiring), false, "manifest 不要求支撑面 → 不请求捕获");
+assert.deepEqual(k.supportSurfaceCapabilities({ status: "ready" }), ["navigation.surface"], "编译成功才声明能力");
+assert.deepEqual(k.supportSurfaceCapabilities({ status: "unavailable" }), [], "编译失败不得声明能力");
+assert.deepEqual(k.supportSurfaceCapabilities(null), [], "未编译不得声明能力");
+assert.equal(k.supportSurfaceFailureReason(requiring, { status: "ready", reason: null }), null);
+const failureReason = k.supportSurfaceFailureReason(requiring, { status: "unavailable", reason: "support-road-world-unavailable" });
+assert.ok(failureReason && failureReason.includes("支撑面不可用"), `启动前可读原因：${failureReason}`);
+assert.ok(failureReason.includes("support-road-world-unavailable"));
+assert.equal(k.supportSurfaceFailureReason(notRequiring, { status: "unavailable", reason: "x" }), null, "不要求支撑面的 Run 不受影响");
+// 11b) 准备阶段：同一次捕获 + 编译结果驱动声明。
+const fakeLease = (drivingWorld) => {
+  const state = { released: 0 };
+  return { state, lease: {
+    token: Symbol("guard-lease"),
+    snapshot: { staticWorld: { readWorld: () => null }, ...(drivingWorld ? { drivingWorld } : {}) },
+    isCurrent: () => true, setFrameHook: () => undefined, attach: () => undefined, detach: () => undefined,
+    release: () => { state.released += 1; },
+  } };
+};
+const fakeScene = (lease) => {
+  const state = { selections: [], acquired: 0 };
+  return { state, port: { acquireResult: async (selection) => {
+    state.selections.push(selection); state.acquired += 1;
+    return { status: "ready", lease };
+  } } };
+};
+const fakeCoordinator = () => {
+  const state = { released: 0 };
+  return { state, coordinator: { tryAcquire: () => ({ ok: true, lease: {
+    runId: 7, activate: () => true, release: () => { state.released += 1; },
+  } }) } };
+};
+const worldOf = (revision, value) => ({
+  revision, worldRevision: "w-1", isLeaseCurrent: () => true,
+  readWorld: () => ({ revision, surface: value, obstacles: [], renderedSolids: [], sceneSolids: [], obstacleCoverage: "structures-only", counts: {} }),
+});
+const readyLease = fakeLease(worldOf("cap-1", surface([ground, deck])));
+const readyScene = fakeScene(readyLease.lease);
+const readyActivity = fakeCoordinator();
+const readyPrepared = await k.prepareCodeGameScene({ manifest: requiring, scenePort: readyScene.port, coordinator: readyActivity.coordinator });
+assert.equal(readyPrepared.supportReport.status, "ready", "编译成功");
+assert.deepEqual(k.supportSurfaceCapabilities(readyPrepared.supportReport), ["navigation.surface"]);
+assert.deepEqual(readyScene.state.selections, [{ vehicle: "game", activity: "code", supportSurface: true }], "同一次捕获携带路面");
+readyPrepared.release();
+assert.equal(readyActivity.state.released, 1, "准备产物归还活动");
+const missingLease = fakeLease(undefined);
+const missingScene = fakeScene(missingLease.lease);
+const missingActivity = fakeCoordinator();
+const missingPrepared = await k.prepareCodeGameScene({ manifest: requiring, scenePort: missingScene.port, coordinator: missingActivity.coordinator });
+assert.equal(missingPrepared.supportReport.status, "unavailable", "编译失败显式不可用");
+assert.deepEqual(k.supportSurfaceCapabilities(missingPrepared.supportReport), [], "编译失败不得声明能力");
+missingPrepared.release();
+console.log("Support surface (metres): compile, resolve/ambiguity/continuity, band landing query, footprint segments, bounded regions, mode slots, unresolved compile, host lease wrapping and capability binding (declare only on a ready compile) passed.");

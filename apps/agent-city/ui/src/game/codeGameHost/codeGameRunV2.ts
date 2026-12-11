@@ -3,17 +3,27 @@
  * InteractionRouter，但授权语义不同——原样消费 Host 发放的 grant 与 run，绝不
  * 调用 city.game.run.start，也绝不自行拼装授权。runId / playerScope 不一致即
  * 拒绝启动（T-U4）。Story、storage 在 RUN-01 不接入（SPEC D-8 / P1-5）。
+ *
+ * RUN-03 W3-C 收口（SPEC §5.2 / C3-07 / I3-15）：**支撑面能力声明绑定编译
+ * 结果**，而编译必须发生在快照与授权发布**之前**。所以这里的顺序是：
+ *
+ *   场景准备（同一次捕获）→ 碰撞面 / 支撑面编译 → 按结果建能力集与授权
+ *   → 过启动门禁 → 会话接管已备好的场景
+ *
+ * 编译失败 → 能力**不声明**，且在启动前给出可读原因（A3-16）。
  */
 import type { Object3D } from "three";
 import type { CodeGameManifestV2 } from "@oh-agent/city-game-sdk/protocol";
-import { createGameAccessV1, type HostGrantV1 } from "@oh-agent/city-game-sdk/protocol";
+import { createGameAccessV1, GameSdkError, type HostGrantV1 } from "@oh-agent/city-game-sdk/protocol";
 import { createSnapshotWorldAPIV2 } from "@oh-agent/city-game-sdk/host";
 import { defineGameV2, type DialogueAPIV1 } from "@oh-agent/city-game-sdk";
 import type { PlayerScopeV1 } from "@oh-agent/city-sdk/contracts";
 import type { CodeGameTelemetryV2 } from "./codeGameSessionV2";
-import { CodeGameRunV2 } from "./codeGameSessionV2";
+import { CodeGameRunV2, launchIdentityV2 } from "./codeGameSessionV2";
 import { InstalledGameRegistryV1, InteractionRouter, type GameLaunchRequestV1 } from "@agent-vitals/city-game-runtime";
 import { createCitySnapshotV4, supportSurfaceCapabilities } from "./citySnapshot";
+import { prepareCodeGameScene, type CodeGameScenePreparationV2 } from "./runPreparation";
+import { supportSurfaceFailureReason } from "./runSupport";
 import { createThreeCodeGameRender } from "./threeRenderPort";
 import { createMetreTerrainSampler } from "./terrainSampler";
 import type { SolidInput } from "../../engine/surface/collisionIndex";
@@ -46,6 +56,10 @@ export type CodeGameRunStartV2 = Readonly<{
    * 与冻结记录比对——P1-03：世界身份参与正式结算核验，不再只是上报日志。
    */
   sceneDigest: string | null;
+  /**
+   * 准备阶段的时限（毫秒）：场景准备 + 渲染 + prepare 共享这一份预算。
+   */
+  preparationTimeoutMs?: number;
   /**
    * 结算**开始**（finalize 发出之前）通知 UI 进入 settling：终态展示只等宿主回执，
    * 状态轮询不得在此期间宣布撤销（P0-03）。
@@ -150,68 +164,58 @@ export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<Cod
   const view = input.engine.getCitySdkLayoutView();
   const layout = input.engine.currentLayout;
   if (!view || !layout) throw new Error("City layout is not ready.");
-  const snapshot = createCitySnapshotV4({
-    cityId: input.cityId, cityRevision: input.cityRevision, layout, view,
-    // RUN-03 W3-C（C3-07）：manifest 声明的支撑面能力进快照能力集；
-    // 捕获与编译按同一声明发生（codeGameSessionV2 needsSupportSurface）。
-    extraCapabilities: supportSurfaceCapabilities(input.manifest),
-  });
-  // 公开世界面一律米：地形采样器入参米、返回米（RUN-02 SPEC F-44 / C-11）。
-  // 换算只在 terrainSampler 这一个共用件里发生，正式 Run 与其它调用方共用它。
-  const world = createSnapshotWorldAPIV2(snapshot, { terrain: createMetreTerrainSampler(layout.terrain) });
-  // 相机贴地夹持读的是**布局单位**地形面（端口与 shadowCamera 的坐标系），与上面
-  // 公开世界面的米制采样器不是同一份。在闭包外取引用：`layout` 的 null 收窄不会
-  // 带进 createRender 闭包。
-  const cameraTerrain = layout.terrain;
   const grant = { ...input.claim.grant, status: "active" as const } as HostGrantV1<PlayerScopeV1>;
   const playerScope = grant.playerScope as PlayerScopeV1;
-  const registry = new InstalledGameRegistryV1();
-  registry.register({
-    installationId: grant.installationId,
-    gameId: input.manifest.gameId,
-    gameVersion: input.manifest.version,
-    kind: "code",
-    buildId: input.claim.run.buildId,
-    contentDigest: input.claim.contentDigest,
-    trustLevel: "local-trusted",
-    status: "installed",
-    entries: input.manifest.entries.map((candidate) => ({ id: candidate.id, presentations: candidate.presentation })),
-  });
-  let launched: CodeGameRunV2<Object3D> | null = null;
-  const router = new InteractionRouter(registry, {
-    declarative: { launch: start },
-    "legacy-runtime": { launch: start },
-    code: { launch: start },
-    revisions: () => ({
-      worldRevision: snapshot.header.revisions.worldRevision,
-      interactionRevision: snapshot.header.revisions.interactionRevision,
-    }),
-  });
-  const request: GameLaunchRequestV1 = {
-    launchId: grant.runId,
-    cityId: snapshot.header.cityId,
-    cityRevision: snapshot.header.cityRevision,
-    worldRevision: snapshot.header.revisions.worldRevision,
-    snapshotDigest: snapshot.header.snapshotDigest,
-    interactionRevision: snapshot.header.revisions.interactionRevision,
-    target: { kind: "world-object", id: "object:run" },
-    gameId: input.manifest.gameId,
-    entry: entry.id,
-    presentation: input.claim.run.presentation as "exclusive" | "overlay",
-    playerScope,
-  };
+  const launchId = grant.runId;
+  // 幂等重入：同一 launchId 的活跃运行直接复用（绝不二次捕获场景）。身份指纹
+  // 不含编译结果——此刻还没编译（`launchIdentityV2）。
+  const identity = launchIdentityV2({ manifest: input.manifest, seed: input.seed, grant });
+  const resumed = await CodeGameRunV2.activeRun(launchId, identity);
+  if (resumed) return resumed as CodeGameRunV2<Object3D>;
+  // 准备阶段的时限：场景准备 + 渲染 + prepare 共享这一份预算。
+  const budgetMs = input.preparationTimeoutMs ?? 30_000;
+  const deadline = Date.now() + budgetMs;
+  let preparation: CodeGameScenePreparationV2<Object3D> | null = null;
   try {
-    await router.launch(request, createGameAccessV1(input.manifest, snapshot.header.capabilities, grant), grant);
-    if (!launched) throw new Error("Code Game launch did not produce a run.");
-    return launched;
-  } catch (error) {
-    // 启动失败：Host 侧 Run 一并落停，不留半启动残留。
-    void stopRunnerRun();
-    throw error;
-  }
-
-  function start(request: GameLaunchRequestV1) {
-    return (async () => {
+    // RUN-03 W3-C 收口：场景与两份编译报告先备好（同一次捕获，绝不二次 acquire）。
+    const prepared = await prepareCodeGameScene({
+      manifest: input.manifest,
+      scenePort: input.engine.gameScenePort,
+      coordinator: input.coordinator,
+      // 冻结实体集：用本次场景捕获里的冻结静态世界编译（同一租约）。
+      frozenPhysics: { solids: input.physicsSolids ?? [] },
+      timeoutMs: budgetMs,
+    });
+    preparation = prepared;
+    // 支撑面编译失败 → 能力**不声明**，且在启动前给出可读原因（A3-16）。
+    const supportFailure = supportSurfaceFailureReason(input.manifest, prepared.supportReport);
+    if (supportFailure) throw new Error(supportFailure);
+    const snapshot = createCitySnapshotV4({
+      cityId: input.cityId, cityRevision: input.cityRevision, layout, view,
+      // RUN-03 W3-C（C3-07）：能力按**编译结果**进快照能力集——编译失败绝不声明。
+      extraCapabilities: supportSurfaceCapabilities(prepared.supportReport),
+    });
+    // 公开世界面一律米：地形采样器入参米、返回米（RUN-02 SPEC F-44 / C-11）。
+    // 换算只在 terrainSampler 这一个共用件里发生，正式 Run 与其它调用方共用它。
+    const world = createSnapshotWorldAPIV2(snapshot, { terrain: createMetreTerrainSampler(layout.terrain) });
+    // 相机贴地夹持读的是**布局单位**地形面（端口与 shadowCamera 的坐标系），与上面
+    // 公开世界面的米制采样器不是同一份。在闭包外取引用：`layout` 的 null 收窄不会
+    // 带进 createRender 闭包。
+    const cameraTerrain = layout.terrain;
+    const registry = new InstalledGameRegistryV1();
+    registry.register({
+      installationId: grant.installationId,
+      gameId: input.manifest.gameId,
+      gameVersion: input.manifest.version,
+      kind: "code",
+      buildId: input.claim.run.buildId,
+      contentDigest: input.claim.contentDigest,
+      trustLevel: "local-trusted",
+      status: "installed",
+      entries: input.manifest.entries.map((candidate) => ({ id: candidate.id, presentations: candidate.presentation })),
+    });
+    let launched: CodeGameRunV2<Object3D> | null = null;
+    const start = async (request: GameLaunchRequestV1) => {
       launched = await CodeGameRunV2.start({
         launchId: request.launchId,
         definition,
@@ -225,6 +229,10 @@ export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<Cod
         scenePort: input.engine.gameScenePort,
         // 冻结实体集：用本次场景捕获里的冻结静态世界编译（同一租约，绝不二次 acquire）。
         frozenPhysics: { solids: input.physicsSolids ?? [] },
+        // 已备好的场景：会话接管，不再二次 acquire（C3-11）。
+        preparation: prepared,
+        // 准备阶段的剩余预算：场景准备 + 渲染 + prepare 共享同一份时限。
+        preparationTimeoutMs: Math.max(1, deadline - Date.now()),
         coordinator: input.coordinator,
         createRender: (lease) => createThreeCodeGameRender(lease, {
           assets: input.manifest.assets,
@@ -297,6 +305,43 @@ export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<Cod
         entry: request.entry,
         presentation: request.presentation,
       };
-    })();
+    };
+    const router = new InteractionRouter(registry, {
+      declarative: { launch: start },
+      "legacy-runtime": { launch: start },
+      code: { launch: start },
+      revisions: () => ({
+        worldRevision: snapshot.header.revisions.worldRevision,
+        interactionRevision: snapshot.header.revisions.interactionRevision,
+      }),
+    });
+    const request: GameLaunchRequestV1 = {
+      launchId,
+      cityId: snapshot.header.cityId,
+      cityRevision: snapshot.header.cityRevision,
+      worldRevision: snapshot.header.revisions.worldRevision,
+      snapshotDigest: snapshot.header.snapshotDigest,
+      interactionRevision: snapshot.header.revisions.interactionRevision,
+      target: { kind: "world-object", id: "object:run" },
+      gameId: input.manifest.gameId,
+      entry: entry.id,
+      presentation: input.claim.run.presentation as "exclusive" | "overlay",
+      playerScope,
+    };
+    await router.launch(request, createGameAccessV1(input.manifest, snapshot.header.capabilities, grant), grant);
+    if (!launched) throw new Error("Code Game launch did not produce a run.");
+    return launched;
+  } catch (error) {
+    // 准备阶段的租约与活动归还（幂等：会话已接管时同样安全）。
+    preparation?.release();
+    // 同一 launchId 的并发重入：先到的那次赢了准备阶段 → 复用它的运行，
+    // 绝不把正在跑的那一局当成失败停掉。
+    if (error instanceof GameSdkError && error.code === "game_activity_busy") {
+      const concurrent = await CodeGameRunV2.activeRun(launchId, identity);
+      if (concurrent) return concurrent as CodeGameRunV2<Object3D>;
+    }
+    // 启动失败：Host 侧 Run 一并落停，不留半启动残留。
+    void stopRunnerRun();
+    throw error;
   }
 }

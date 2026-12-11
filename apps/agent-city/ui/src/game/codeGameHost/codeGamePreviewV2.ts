@@ -1,12 +1,14 @@
 import type { Object3D } from "three";
 import type { CodeGameManifestV2 } from "@oh-agent/city-game-sdk/protocol";
-import { createGameAccessV1, type HostGrantV1 } from "@oh-agent/city-game-sdk/protocol";
+import { createGameAccessV1, GameSdkError, type HostGrantV1 } from "@oh-agent/city-game-sdk/protocol";
 import { createSnapshotWorldAPIV2 } from "@oh-agent/city-game-sdk/host";
 import { defineGameV2, type DialogueAPIV1, type StoryEventAPIV1 } from "@oh-agent/city-game-sdk";
 import type { CodeGameTelemetryV2 } from "./codeGameSessionV2";
-import { CodeGameRunV2 } from "./codeGameSessionV2";
+import { CodeGameRunV2, launchIdentityV2 } from "./codeGameSessionV2";
 import { InstalledGameRegistryV1, InteractionRouter, type GameLaunchRequestV1 } from "@agent-vitals/city-game-runtime";
 import { createCitySnapshotV4, supportSurfaceCapabilities } from "./citySnapshot";
+import { prepareCodeGameScene, type CodeGameScenePreparationV2 } from "./runPreparation";
+import { supportSurfaceFailureReason } from "./runSupport";
 import { createMetreTerrainSampler } from "./terrainSampler";
 import { citySnapshotExportPayload, shouldExportCitySnapshot, type SnapshotBootV1 } from "./citySnapshotExport";
 import { createThreeCodeGameRender } from "./threeRenderPort";
@@ -32,6 +34,10 @@ export type CodeGamePreviewStartV2 = Readonly<{
    * 因此 Overlay 实体在预览里同样可撞（RUN-02 Closeout P1-9）。
    */
   physicsSolids?: readonly SolidInput[];
+  /**
+   * 准备阶段的时限（毫秒）：场景准备 + 渲染 + prepare 共享这一份预算。
+   */
+  preparationTimeoutMs?: number;
   nowMs?: () => number;
   dialogue?: DialogueAPIV1;
   onStop: (event: Readonly<{ reason: string; telemetry: CodeGameTelemetryV2 }>) => void;
@@ -45,42 +51,20 @@ export async function startCodeGamePreviewV2(input: CodeGamePreviewStartV2): Pro
   const view = input.engine.getCitySdkLayoutView();
   const layout = input.engine.currentLayout;
   if (!view || !layout) throw new Error("City layout is not ready.");
-  const snapshot = createCitySnapshotV4({
-    cityId: input.cityId ?? "city:live-preview",
-    cityRevision: input.cityRevision ?? layout.derivedNetworkVersion ?? 0,
-    layout,
-    view,
-    // RUN-03 W3-C（C3-07）：与正式 Run 同一条推导——Preview 少声明这一项，
-    // 声明了 navigation.surface 的包会在 Preview 启动前被 capability-unavailable
-    // 拒掉（I3-01：Preview 路径不退化）。
-    extraCapabilities: supportSurfaceCapabilities(input.manifest),
-  });
-  // PR05 渲染端导出（PR08 补齐）：真实 City 的独立 Preview 在快照物化后上报一份
-  // 给宿主缓存（code_preview_window 的 plugin_message 窄面 city.snapshot.export；
-  // 宿主做三重身份绑定后有界落盘）。身份取自注入的 boot source——绝不在这里自报
-  // cityRevision，宿主按 preview 请求源与权威 revision 复核。合成 fixture 与
-  // 主 City 窗口（无独立 previewId）不上报：主窗口的 plugin_message 面没有该
-  // 类型，宿主无法做 preview 配对。
-  exportCitySnapshotOnce(snapshot);
-  const world = createSnapshotWorldAPIV2(snapshot, {
-    terrain: createMetreTerrainSampler(layout.terrain),
-  });
-  // 相机贴地夹持读**布局单位**地形面（与上面公开世界面的米制采样器不是同一份）。
-  // 在闭包外取引用：`layout` 的 null 收窄不会带进 createRender 闭包。
-  const cameraTerrain = layout.terrain;
+  const previewCityId = input.cityId ?? "city:live-preview";
   const hostRun = await startCityGameRun({
-    cityId: snapshot.header.cityId,
+    cityId: previewCityId,
     gameId: input.manifest.gameId,
     ...(input.buildId ? { buildId: input.buildId } : {}),
   });
-  const playerScope = hostRun?.playerScope ?? { playerId: `preview-${snapshot.header.cityId}`, kind: "local-profile" as const };
+  const playerScope = hostRun?.playerScope ?? { playerId: `preview-${previewCityId}`, kind: "local-profile" as const };
   const launchId = hostRun?.runId ?? (input.buildId ? `launch-${input.buildId}` : crypto.randomUUID());
   const story: StoryEventAPIV1 | undefined = hostRun ? {
     resolveLocalTime: async ({ localDate, localTime }) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(localDate) || !/^\d{2}:\d{2}$/.test(localTime)) throw new Error("game_argument_invalid");
       const atUtcMs = Date.parse(`${localDate}T${localTime}:00.000Z`);
       if (!Number.isFinite(atUtcMs) || new Date(atUtcMs).toISOString().slice(0, 16) !== `${localDate}T${localTime}`) throw new Error("game_argument_invalid");
-      const clock = await readCityTime(snapshot.header.cityId);
+      const clock = await readCityTime(previewCityId);
       if (!clock) throw new Error("city_time_unavailable");
       return { atUtcMs, clockRevision: clock.clockRevision };
     },
@@ -107,40 +91,53 @@ export async function startCodeGamePreviewV2(input: CodeGamePreviewStartV2): Pro
     status: "installed",
     entries: input.manifest.entries.map((entry) => ({ id: entry.id, presentations: entry.presentation })),
   });
-  let launched: CodeGameRunV2<Object3D> | null = null;
-  const router = new InteractionRouter(registry, {
-    declarative: { launch: start },
-    "legacy-runtime": { launch: start },
-    code: { launch: start },
-    revisions: () => ({
-      worldRevision: snapshot.header.revisions.worldRevision,
-      interactionRevision: snapshot.header.revisions.interactionRevision,
-    }),
-  });
-  const request: GameLaunchRequestV1 = {
-    launchId,
-    cityId: snapshot.header.cityId,
-    cityRevision: snapshot.header.cityRevision,
-    worldRevision: snapshot.header.revisions.worldRevision,
-    snapshotDigest: snapshot.header.snapshotDigest,
-    interactionRevision: snapshot.header.revisions.interactionRevision,
-    target: { kind: "world-object", id: "object:preview" },
-    gameId: input.manifest.gameId,
-    entry: entry.id,
-    presentation: input.manifest.presentation.default,
-    playerScope,
-  };
-  try {
-    await router.launch(request, createGameAccessV1(input.manifest, snapshot.header.capabilities, grant), grant);
-    if (!launched) throw new Error("Code Game launch did not produce a run.");
-    return launched;
-  } catch (error) {
+  // RUN-03 W3-C 收口（§5.2 / C3-07）：Preview 与正式 Run 同一条推导——能力按
+  // **编译结果**声明，编译在快照与授权发布之前。
+  const identity = launchIdentityV2({ manifest: input.manifest, seed: input.seed ?? 0, grant });
+  const resumed = await CodeGameRunV2.activeRun(launchId, identity);
+  if (resumed) {
     if (hostRun) await stopCityGameRun(hostRun.runId).catch(() => undefined);
-    throw error;
+    return resumed as CodeGameRunV2<Object3D>;
   }
-
-  function start(request: GameLaunchRequestV1) {
-    return (async () => {
+  const budgetMs = input.preparationTimeoutMs ?? 30_000;
+  const deadline = Date.now() + budgetMs;
+  let preparation: CodeGameScenePreparationV2<Object3D> | null = null;
+  try {
+    const prepared = await prepareCodeGameScene({
+      manifest: input.manifest,
+      scenePort: input.engine.gameScenePort,
+      coordinator: input.coordinator,
+      frozenPhysics: { solids: input.physicsSolids ?? [] },
+      timeoutMs: budgetMs,
+    });
+    preparation = prepared;
+    // 支撑面编译失败 → 能力**不声明**，且在启动前给出可读原因（A3-16）。
+    const supportFailure = supportSurfaceFailureReason(input.manifest, prepared.supportReport);
+    if (supportFailure) throw new Error(supportFailure);
+    const snapshot = createCitySnapshotV4({
+      cityId: previewCityId,
+      cityRevision: input.cityRevision ?? layout.derivedNetworkVersion ?? 0,
+      layout,
+      view,
+      // RUN-03 W3-C（C3-07）：与正式 Run 同一条推导——能力按编译结果声明；
+      // 编译失败绝不声明（先声明再失败是本轮要收口的偏差）。
+      extraCapabilities: supportSurfaceCapabilities(prepared.supportReport),
+    });
+    // PR05 渲染端导出（PR08 补齐）：真实 City 的独立 Preview 在快照物化后上报一份
+    // 给宿主缓存（code_preview_window 的 plugin_message 窄面 city.snapshot.export；
+    // 宿主做三重身份绑定后有界落盘）。身份取自注入的 boot source——绝不在这里自报
+    // cityRevision，宿主按 preview 请求源与权威 revision 复核。合成 fixture 与
+    // 主 City 窗口（无独立 previewId）不上报：主窗口的 plugin_message 面没有该
+    // 类型，宿主无法做 preview 配对。
+    exportCitySnapshotOnce(snapshot);
+    const world = createSnapshotWorldAPIV2(snapshot, {
+      terrain: createMetreTerrainSampler(layout.terrain),
+    });
+    // 相机贴地夹持读**布局单位**地形面（与上面公开世界面的米制采样器不是同一份）。
+    // 在闭包外取引用：`layout` 的 null 收窄不会带进 createRender 闭包。
+    const cameraTerrain = layout.terrain;
+    let launched: CodeGameRunV2<Object3D> | null = null;
+    const start = async (request: GameLaunchRequestV1) => {
       launched = await CodeGameRunV2.start({
         launchId: request.launchId,
         definition,
@@ -158,6 +155,10 @@ export async function startCodeGamePreviewV2(input: CodeGamePreviewStartV2): Pro
         // 冻结世界），不再自带一套碰撞系统；Preview 的验收标准与正式 Run 不同：
         // 它的结束结论必须带降级标记，绝不可当成可信通关（RUN-02 Closeout P1-9）。
         frozenPhysics: { solids: input.physicsSolids ?? [] },
+        // 已备好的场景：会话接管，不再二次 acquire（C3-11）。
+        preparation: prepared,
+        // 准备阶段的剩余预算：场景准备 + 渲染 + prepare 共享同一份时限。
+        preparationTimeoutMs: Math.max(1, deadline - Date.now()),
         createRender: (lease) => createThreeCodeGameRender(lease, {
           assets: input.manifest.assets,
           assetBaseUrl: input.assetBaseUrl ?? new URL(".", location.href).href,
@@ -179,7 +180,37 @@ export async function startCodeGamePreviewV2(input: CodeGamePreviewStartV2): Pro
         entry: request.entry,
         presentation: request.presentation,
       };
-    })();
+    };
+    const router = new InteractionRouter(registry, {
+      declarative: { launch: start },
+      "legacy-runtime": { launch: start },
+      code: { launch: start },
+      revisions: () => ({
+        worldRevision: snapshot.header.revisions.worldRevision,
+        interactionRevision: snapshot.header.revisions.interactionRevision,
+      }),
+    });
+    const request: GameLaunchRequestV1 = {
+      launchId,
+      cityId: snapshot.header.cityId,
+      cityRevision: snapshot.header.cityRevision,
+      worldRevision: snapshot.header.revisions.worldRevision,
+      snapshotDigest: snapshot.header.snapshotDigest,
+      interactionRevision: snapshot.header.revisions.interactionRevision,
+      target: { kind: "world-object", id: "object:preview" },
+      gameId: input.manifest.gameId,
+      entry: entry.id,
+      presentation: input.manifest.presentation.default,
+      playerScope,
+    };
+    await router.launch(request, createGameAccessV1(input.manifest, snapshot.header.capabilities, grant), grant);
+    if (!launched) throw new Error("Code Game launch did not produce a run.");
+    return launched;
+  } catch (error) {
+    // 准备阶段的租约与活动归还（幂等）。
+    preparation?.release();
+    if (hostRun) await stopCityGameRun(hostRun.runId).catch(() => undefined);
+    throw error;
   }
 }
 

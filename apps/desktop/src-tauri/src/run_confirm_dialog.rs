@@ -134,7 +134,8 @@ pub(crate) fn permission_line(permission: &str) -> String {
         "ui.hud" => "show a HUD inside the game window",
         "entities.write.owned" => "create, move and remove the game's own objects in its run window (not City buildings or saved data)",
         "camera.control" => "move the game window's camera to follow the game's own objects",
-        "terrain.sample" => "read the terrain height under the flight path",
+        "terrain.sample" => "read the terrain height at a position in the City",
+        "navigation.query" => "read which road surfaces in this City a vehicle may drive on",
         _ => return permission.to_owned(),
     };
     format!("{permission} — {label}")
@@ -178,6 +179,18 @@ mod tests {
         assert!(super::permission_line("entities.write.owned").contains("own objects"));
         assert!(super::permission_line("entities.write.owned").contains("not City buildings"));
         assert_eq!(super::permission_line("storage.game"), "storage.game");
+    }
+
+    /// RUN-03 W3-C：navigation.query 放行后必须有人话说明（§5.6）；terrain.sample
+    /// 的文案必须是通用表述——Flight 专属的 "under the flight path" 已改（F3-37）。
+    #[test]
+    fn navigation_permission_has_a_plain_language_line() {
+        let line = super::permission_line("navigation.query");
+        assert!(line.starts_with("navigation.query — "), "{line}");
+        assert!(line.contains("road surface"), "{line}");
+        let terrain = super::permission_line("terrain.sample");
+        assert!(terrain.contains("terrain height"), "{terrain}");
+        assert!(!terrain.contains("flight path"), "{terrain}");
     }
 
     /// F17 回归：Linux 不得再走 rfd → zenity（缺 zenity 时会被静默当成 No）。

@@ -17,26 +17,29 @@ export type CitySnapshotOptionsV1 = Readonly<{
   renderRevision?: string;
   clockRevision?: string;
   content?: Readonly<{ places?: readonly CityPlaceV1[]; residents?: readonly CityResidentV1[] }>;
-  /** RUN-03 W3-C（C3-07）：按 manifest 要求追加的世界能力（如 `navigation.surface`）。
-   *  只追加调用方显式给出的能力，缺省快照行为逐位不变。 */
+  /** RUN-03 W3-C（C3-07）：追加的世界能力（如 `navigation.surface`）。
+   *  只追加调用方显式给出的能力，缺省快照行为逐位不变；支撑面那一项由
+   *  §supportSurfaceCapabilities 按**编译结果**给出——编译失败绝不声明。 */
   extraCapabilities?: readonly CityWorldSnapshotV4["header"]["capabilities"][number][];
 }>;
 
 /**
- * The support-surface capability a run may claim (RUN-03 W3-C, C3-07).
+ * The support-surface capability a run may declare (RUN-03 W3-C, C3-07 / I3-15).
  *
- * Only a manifest that declares `navigation.surface` gets it. The formal
- * run AND the Studio preview must derive it the SAME way: a preview that
+ * The declaration is bound to the **compile result**, never to the manifest:
+ * the snapshot capability set must not advertise `navigation.surface` before
+ * the support surface actually compiled (SPEC §5.2 forbids "declare first,
+ * fail later"). A failed compile declares nothing and the face answers
+ * explicitly unavailable.
+ *
+ * The formal run AND the Studio preview derive it the SAME way: a preview that
  * omitted it would refuse such a package with `capability-unavailable`
  * before the game ever starts (I3-01: the preview path must not degrade).
  */
 export function supportSurfaceCapabilities(
-  manifest: Readonly<{ world: { requiredCapabilities: readonly string[] } }>,
+  support: Readonly<{ status: "ready" | "unavailable" }> | null,
 ): readonly CityWorldSnapshotV4["header"]["capabilities"][number][] {
-  return manifest.world.requiredCapabilities.filter(
-    (capability): capability is CityWorldSnapshotV4["header"]["capabilities"][number] =>
-      capability === "navigation.surface",
-  );
+  return support?.status === "ready" ? ["navigation.surface"] : [];
 }
 
 export function createCitySnapshotV4(options: CitySnapshotOptionsV1): CityWorldSnapshotV4 {
