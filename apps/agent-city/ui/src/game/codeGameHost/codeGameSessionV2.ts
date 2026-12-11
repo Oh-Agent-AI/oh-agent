@@ -1,7 +1,7 @@
 import type { GameDefinitionV2, SemanticActionMapV1 } from "@oh-agent/city-game-sdk";
 import type { PlayerScopeV1 } from "@oh-agent/city-sdk/contracts";
 import { CodeGameHostV2 } from "@oh-agent/city-game-sdk/host";
-import type { CodeGameHostOptionsV2, CodeGameHostStatusV2, KernelCollisionProviderV1, PhysicsProviderV1 } from "@oh-agent/city-game-sdk/host";
+import type { CodeGameHostOptionsV2, CodeGameHostStatusV2, KernelCollisionProviderV1, PhysicsProviderV1, RunClockV1 } from "@oh-agent/city-game-sdk/host";
 import type { GameTelemetryV1 } from "@oh-agent/city-game-sdk/host";
 import { GameSdkError, asGameSdkError, validGameInvocationIdentity } from "@oh-agent/city-game-sdk/protocol";
 import type { SolidInput } from "../../engine/surface/collisionIndex";
@@ -18,6 +18,14 @@ export type CodeGameTelemetryV2 = Omit<GameTelemetryV1, "status"> & { status: Co
  *  路面捕获与支撑面编译；「要求」（请求捕获）与「声明」（能力进快照）是两件事，
  *  声明由编译结果决定（`supportSurfaceCapabilities）。 */
 export { needsSupportSurface } from "./runPreparation";
+
+/** RUN-03 W3-F1（D3-14 起草口径，待评审确认）：会话缺省时间源——以调用时刻为
+ *  锚的真实墙间隔（单调；暂停 / 挂起期间继续推进，即 D-4）。宿主可用
+ *  `options.runClock` 覆盖以实现自己的策略，但那属于 RUN-02 的合同变更。 */
+export function sessionRunClock(now: () => number = () => performance.now()): RunClockV1 {
+  const startedAtMs = now();
+  return Object.freeze({ elapsedMs: () => Math.max(0, now() - startedAtMs) });
+}
 
 export type CodeGameRunOptionsV2<Visual> = Readonly<{
   launchId: string;
@@ -65,6 +73,12 @@ export type CodeGameRunOptionsV2<Visual> = Readonly<{
   fixedDtSeconds?: number;
   preparationTimeoutMs?: number;
   nowMs?: () => number;
+  /**
+   * RUN-03 W3-F1（D3-14 起草口径，待评审确认）：宿主拥有的运行钟。省略 → 会话
+   * 注入缺省时间源（以准备起点为锚的真实墙间隔；按 D-4 暂停期间继续走），
+   * `activeRunMs()` 由宿主策略决定而不是 SDK 墙钟推导。
+   */
+  runClock?: RunClockV1;
   /**
    * W-F：宿主拥有的语义动作表。省略 → 用宿主默认表
    * （`game/input/semanticActionMap.ts`），游戏只读动作名，不读物理键码。
@@ -376,6 +390,10 @@ export class CodeGameRunV2<Visual> {
         render: render.port as CodeGameHostOptionsV2["render"],
         ...(options.fixedDtSeconds !== undefined ? { fixedDtSeconds: options.fixedDtSeconds } : {}),
         ...(options.nowMs !== undefined ? { nowMs: options.nowMs } : {}),
+        // RUN-03 W3-F1（D3-14 起草口径，待评审确认）：正式 Run 注入宿主运行钟，
+        // 只换时间源、明确保持 D-4（按真实墙间隔推进、暂停期间继续走）；
+        // `activeRunMs()` 不再回落 SDK 墙钟推导（F3-18 关闭）。
+        runClock: options.runClock ?? sessionRunClock(),
       });
       await Promise.race([host.prepare(options.definition), renderTimeout]);
       if (!validGameInvocationIdentity({ runId: options.launchId, playerScope: options.playerScope }, options.access, options.grant)
