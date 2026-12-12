@@ -13,8 +13,10 @@ const playHook = fs.readFileSync(path.resolve("apps/agent-city/ui/src/game/useCi
 const cityApp = fs.readFileSync(path.resolve("apps/agent-city/ui/src/CityApp.tsx"), "utf8");
 assert.match(drivingHook, /resolveFormalSpawn\(confirmationStore, currentOptions\.spawnBinding, currentOptions\.spawn\)/,
   "the real useCityDriving formal path must use the tested confirmation gate");
-assert.match(drivingHook, /createCityCarSession\(host, runtime, \{ \.\.\.request, x: confirmedSpawn!/,
+assert.match(drivingHook, /createCityCarSession\(host, runtime, \{ \.\.\.request, x: [^,]*confirmedSpawn!\.pose\.x/,
   "formal session coordinates must come from the confirmed sealed credential");
+assert.match(drivingHook, /import \{ m \} from "\.\.\/engine\/worldScale"/,
+  "the credential pose is published in metres, so the session converts through the app's single scale entry");
 assert.match(drivingHook, /mode === "free-drive" \? await createCityCarFreeDriveSession/,
   "the player entry must use the bounded free-drive spawn path");
 assert.match(playHook, /enterFreeDrive\(\{ vtol: fly \}\)/, "the normal City driving control enters free drive");
