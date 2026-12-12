@@ -1,7 +1,7 @@
 # City Game 正式玩法第四阶段（RUN-04）实施 SPEC
 
-> 版本：v0.4（§15 切片实现记录 + §14 状态更新）· 2026-12-12（v0.3 §11 裁定落表 + 门禁回填 + baseline 锁定 · 2026-12-12；v0.2 按代码现状复核的事实修订 · 2026-12-11；v0.1 草案 · 2026-12-11）
-> 状态：**启动门禁已全部裁定（GATE-4-A～D，见 §1.1 / §11.1）；切片玩法已实现并封存（RUN-04.1～04.3 + 收口的一部分，见 §15），真机验收（RUN-04.4）未做**。D4-03 为暂定裁定（按 SPEC 建议候选 C，评审可复议）。
+> 版本：v0.5（合入后记录 §15.10 + D4-12 事实更正）· 2026-12-12（v0.4 §15 切片实现记录 + §14 状态更新 · 2026-12-12；v0.3 §11 裁定落表 + 门禁回填 + baseline 锁定 · 2026-12-12；v0.2 按代码现状复核的事实修订 · 2026-12-11；v0.1 草案 · 2026-12-11）
+> 状态：**启动门禁已全部裁定（GATE-4-A～D，见 §1.1 / §11.1）；切片玩法已实现并封存（RUN-04.1～04.3 + 收口的一部分，见 §15）并已合入 `dev`（`70713a1e`），真机验收（RUN-04.4）未做**。D4-03 为暂定裁定（按 SPEC 建议候选 C，评审可复议）。
 > 评审：2026-12-11 架构提案《Mecha 游戏解耦架构方案（RUN-04）》。
 > 基线：已合入部分以 `dev@1420bf6c` 为准（PR #81 merge commit，2026-12-10 合入；本文 v0.1 已随 #81 进入 `dev`）。v0.2 的事实核验在 `feat/run02-closeout@7291eb1b` 上逐条重做——它等于 `dev@1420bf6c` 加两个尚未进入 dev 的提交：`2b1128ad`（文档）与 `7291eb1b`（RUN-02 第三轮修复）。§2.1 provenance 列：`dev` = `dev@1420bf6c` 上成立；`包` = `games/miami-mecha` 内成立且与 dev 一致；`第三轮` = 只在 `7291eb1b` 上成立、与 dev 不同。**所有行号均为 `7291eb1b` 的行号。** RUN-04 baseline 已锁：`dev@f7d86d49`（PR #82 merge commit，含 RUN-02 第三轮修复 `7291eb1b` 与相机真机修复 `e7ee819b`）。
 > **修订记录**：v0.1 的基线描述（远端 `dev` 为 `78a90cbf`、#81 未合入、SPEC 只在 `feat/run02-closeout` 分支上）已过时。v0.2 完成逐条复核并回改 §0.1、§1.1、§2.1、§2.2，明细见 §0.4。**文档边界**：本文与 RUN-03 SPEC 已随 #81 进入 `dev`，但**不属于 RUN-02 的评审与验收范围**，应作为独立评审范围处理。
@@ -68,7 +68,7 @@
 
 | # | 门禁 | 现状 |
 |---|---|---|
-| GATE-4-A | RUN-03 合入 `dev`，其 SupportSurface / 公共碰撞 / 运行时合同稳定 —— **按 D4-12 改写口径** | ✅ RUN-03 实现已开工（`feat/run03-driving`，W3-A/D/E 已提交，未合入）；干跑合并 dev **0 冲突**，四个合同文件改动区域正交，例行 dev 同步（拿相机修复 `e7ee819b`）即消解 |
+| GATE-4-A | RUN-03 合入 `dev`，其 SupportSurface / 公共碰撞 / 运行时合同稳定 —— **按 D4-12 改写口径** | ✅ RUN-03 实现已开工（`feat/run03-driving`，W3-A/D/E 已提交，未合入）；干跑合并 dev **0 冲突**，四个合同文件改动区域正交，例行 dev 同步（拿相机修复 `e7ee819b`）即消解。**v0.5 更正**：前句只在做干跑时成立（dev 当时没有 RUN-04 的改动）；RUN-04 合入后 `feat/run03-driving` 对 dev 有 9 个文件冲突，见 §11.1 的 D4-12 与 §15.10 |
 | GATE-4-B | 明确 **Battle Site 派生的世界读取面**（宿主给游戏什么） | ✅ 裁定 D4-03 = **候选 C**（暂定，按 SPEC 建议；宿主注入已派生战场候选，建筑体量/路面查询延后） |
 | GATE-4-C | 裁定本轮**最小新增公共能力**（§5 的 4 条） | ✅ §11 已裁定（2026-12-12）：D4-02 = **A′**；其余按建议通过；明细见 §11.1 |
 | GATE-4-D | 锁定 RUN-04 baseline commit 并回填本文 | ✅ baseline = `dev@f7d86d49`（PR #82 merge，含 `7291eb1b` / `e7ee819b`） |
@@ -518,7 +518,7 @@ export interface EntityQueryV1 {
 | D4-09 | 按建议：City 侧既有 Mecha 双轨不动 | |
 | D4-10 | 按建议：切片关键路径（入口/拾取/回合/结算）补进 CI | |
 | D4-11 | 按建议：声明式机甲延后 | |
-| D4-12 | **改写口径**：RUN-03 已合入，或两边改动合同文件不冲突 | 事实依据：`merge-tree` 干跑 dev × feat/run03-driving = **0 冲突**；run03 对 `threeRenderPort` 的 76 行 diff 纯属未同步相机修复（`e7ee819b`），例行 dev 同步即消解 |
+| D4-12 | **改写口径**：RUN-03 已合入，或两边改动合同文件不冲突 | 事实依据：`merge-tree` 干跑 dev × feat/run03-driving = **0 冲突**；run03 对 `threeRenderPort` 的 76 行 diff 纯属未同步相机修复（`e7ee819b`），例行 dev 同步即消解。**合入后更正（2026-12-12，§15.10）**：该干跑做于 dev 尚无 RUN-04 改动之时；RUN-04 合入后同一干跑冲突 9 个文件 / 17 处，「例行同步即消解」不再成立，`feat/run03-driving` 需人工解决冲突后才能开 PR |
 | D4-13 | 按建议：机甲/怪兽各导出代理 GLB 并登记 | 随 D4-02 = A′ |
 
 裁定方式：评审人确认 D4-02 = A′、D4-12 = 改写、其余按建议；D4-03 未逐项确认，按 SPEC 建议暂定候选 C。GATE-4-D 的 baseline 前置（`7291eb1b` 进入 dev）已由 PR #82 合入（`dev@f7d86d49`）满足。
@@ -567,15 +567,16 @@ export interface EntityQueryV1 {
 
 - 已完成（规格）：对 `feat/run02-closeout@7291eb1b` 与 `dev@1420bf6c` 的**静态**核验（§2.1，42 条带位置的事实 + provenance；v0.1 的 39 条已逐条复核）、缺口推导（§2.2，12 条）、四层数据架构（§3.1）、能力演进与归属裁定（§4）、最小新增公共能力（§5.2）、合同草案（§6）、工作包与路线（§7/§8）、MVP Gate（§9）、不变量（§10）、决策点（§11）、风险（§13）。
 - 已完成（实现，§15）：RUN-04.1 四条公共能力及其宿主接线；RUN-04.2 战场通道与 `mecha-run` 入口；RUN-04.3 交互玩法（选战场 → 点选 → 移动 / 攻击 → 敌方回合 → 规则层判定 → 结算）；收口的一部分（H4 层守卫、CI 接线、封存与注册表）。硬门 H1（权限）、H2（GR-04 digest 未动）、H3（世界身份绑定，SDK 在 `prepare()` 核验）、H4（包不反向依赖宿主）在自动化层面成立。
+- **已合入（2026-12-12）**：PR #84 以合并提交 `70713a1e` 进入 `dev`。合并结果与 CI 测过的头 `d9a7bd5b` 逐字节相同，`dev@70713a1e` 上的 Verify 通过（§15.10）。合入的是「切片已实现、**未做真机验收**」的状态；预置选择未改，桌面包里没有 Mecha，玩家侧没有任何可见变化。
 - **未完成**：§2.3 列出的审计；**真机验收（RUN-04.4，MVP 1～11 尚无任何真机证据）**；I4-12 的入口单一来源机制（§15.9）。
-- **下一步**：① 裁决 §15.9 的三项（I4-12、预置选择、真机验收路径）；② 按裁决做 RUN-04.4 真机验收并把证据入账；③ `feat/run03-driving` 例行同步 dev（拿相机修复 `e7ee819b`，干跑 0 冲突）；④ D4-03 候选 C 如需复议，随时可提。
+- **下一步**：① 裁决 §15.9 的三项（I4-12、预置选择、真机验收路径）；② 按裁决做 RUN-04.4 真机验收并把证据入账；③ `feat/run03-driving` 同步 dev——RUN-04 合入后需人工解决 9 个文件的冲突（§15.10），不再是例行同步；④ D4-03 候选 C 如需复议，随时可提。
 - **发布定位**：RUN-04 **不阻塞首次 Alpha 发布**；产品发布主线仍是 RUN-02 → W00 → W06 / COMM-02 → Alpha。
 
 ---
 
 ## 15. 切片实现记录（2026-12-12）
 
-> 实现方式：子代理按文件所有权分任务实现（互不重叠、不提交），集成者统一审核、修复、跑检查后分组提交。本节如实记录，**包括对已推送的前序提交的更正**。分支 `feat/run04-mecha`（PR #84），基线 `dev@f7d86d49`。
+> 实现方式：子代理按文件所有权分任务实现（互不重叠、不提交），集成者统一审核、修复、跑检查后分组提交。本节如实记录，**包括对已推送的前序提交的更正**。分支 `feat/run04-mecha`（PR #84），基线 `dev@f7d86d49`；**已合入 `dev`**（合并提交 `70713a1e`，2026-12-12，见 §15.10）。
 
 ### 15.1 对前序提交的更正（`6bd8271a` / `bf961e86`）
 
@@ -670,4 +671,36 @@ export interface EntityQueryV1 {
 
 1. **I4-12 双入口**：`mecha-run` 一旦对玩家可选，City 侧既有 Mecha（工具栏入口）与包入口就同时可见。今天没有任何开关机制。候选：切片期不把 Mecha 放进预置选择（玩家只见 City 侧，I4-12 自然成立）；或进预置选择并在有可启动的正式入口时隐藏 City 侧入口（切片期玩家会失去功能完整的 City 侧 Mecha，与 D4-09 的精神相悖）；或在注册表加 per-game 开关（动宿主注册表 schema，属 RUN-04 范围之外的基础设施）。
 2. **Mecha 是否进桌面预置选择**（`apps/desktop/preset-games.selection.json` + `builtin-game-resources/`）：这是发布层面的决定，且会让首次启动把它装到玩家城市里。
-3. **真机验收路径**：不改预置选择也可以在本机验收——把封存件直接封进桌面 app 的内容库，经 Creator Studio → Library 安装到某个城市，再从 City 的已安装游戏架启动。副作用：预置安装规则是「本机任何城市存在同一 gameId 的安装行（哪怕已卸载）即跳过」，测试安装之后这台机器不会被自动装上预置的 Mecha，需手工删行。另一条路是改预置选择并重新打包安装（会替换本机已安装的 app）。
+3. **真机验收路径**：不改预置选择也可以在本机验收——先把封存件放进桌面 app 的内容库，再经 Creator Studio → Library（Game Build 页签）→「安装到 City…」装到某个城市，从 City 的已安装游戏架启动（入口按约定选中 `mecha-run`）。v0.5 按源码核实后补充两点：
+   - 桌面安装包只带预置选择里的游戏（`scripts/prepare-builtin-game-resources.mjs`），所以「放进内容库」是本机的一次操作，不是安装包自带。没有纯 UI 的做法——安装只走 Studio UI 授权链，MCP 面刻意不提供安装工具（`crates/agent-vitals-mcp/src/mcp/creator_code.rs`）。内容库指 `<数据根>/code-games/builds/<buildId>/` 加上 Library 读取的 `<数据根>/state/creator/code-games/index.json`。放进去有两种做法：
+     - 用构建命令直接封进内容库（在 `games/miami-mecha` 下执行）：`node --experimental-transform-types --import ../../scripts/mecha-ts-register.mjs ../../packages/city-game-sdk/scripts/buildGame.ts --workspace . --out <数据根>/code-games/builds --data-home <数据根>`。**但这样得到的 buildId 不是注册表里的那一个**：source map 的 `sources` 是相对输出目录的路径，换一个 `--out` 就换了 `sourceMapDigest` 与 `contentDigest`（2026-12-12 实测：`game.js`、`manifest.json` 与两个 GLB 逐字节相同，buildId 却从 `802fba8d…` 变成 `95fda526…`）。封存的确定性只在输出目录相同时成立。
+     - 要验收注册表里的那一个封存件：把 `games/miami-mecha/dist/802fba8d…/` 原样复制到 `<数据根>/code-games/builds/802fba8d…/`，再按 `buildGame.ts` 里 `writeBuildRecord` 的形状写 `state/creator/code-games/builds/802fba8d….json`（`build.json` 加 `createdAtMs`）和 `index.json`（记录加 `displayName`）。宿主每次读取都会重新校验内容库里的字节。
+   - 副作用：预置安装规则是「本机任何城市存在同一 gameId 的安装行（哪怕已卸载）即跳过」（`apps/desktop/src-tauri/src/preset_games.rs` 的 `user_installed` 不带状态过滤，卸载只把行置为 `uninstalled`）。在真实数据根里做过测试安装，这台机器之后不会被自动装上预置的 Mecha，需手工删行。规避办法是用隔离的数据根：以 `AGENT_VITALS_HOME=<临时目录>` 启动 app，宿主的权威库、内容库、状态文件与日志全部落在该目录（`overview::data_home()`）；不受它隔离的只有工作台主窗口的 WebView2 配置目录。
+
+   另一条路是改预置选择并重新打包安装——那是发布层面的决定（第 2 项），且会替换本机已安装的 app。
+
+### 15.10 合入后记录（2026-12-12）
+
+- **合入**：PR #84 由评审人转正并合并，合并提交 `70713a1e`（第一父 `4851d6b8` = 合并前的 dev，含 PR #83；第二父 `d9a7bd5b` = 分支头）。分支已包含 PR #83 的裁定提交 `ce87691b`，所以 `git diff d9a7bd5b 70713a1e` 为空：合入 dev 的内容与 CI 测过的分支头逐字节相同。
+- **CI**：`064e6d36` 与 `d9a7bd5b` 上 Verify 均为 15 success / 1 skipped（City heavy guard 按例跳过）/ 0 失败，桌面打包（Linux deb/AppImage、Windows NSIS）均通过；`dev@70713a1e` 上的 Verify（run 48973644376）通过。UI 全量 `tests/*` 不在 CI 的快速守卫里（§15.8）。
+- **合入不改变玩家可见行为**：预置选择未改，仍只有 `miami.flight`；桌面包只带预置选择里的游戏，安装包里没有 Mecha 的封存件。City 侧 Mecha 入口与包入口不会同时可见——I4-12 仍然只是「因预置选择里没有 Mecha 而没有发生」，不是有机制保证。
+- **合入的是「切片已实现、真机验收未做」的状态**：RUN-04.4（MVP 1～11）仍无任何真机证据；§15.9 的三项仍待裁决；封存件过期仍无自动守卫。
+- **真机验收的准备（2026-12-12；只做了准备，验收本身没有开始）**：没有安装、没有启动 app，也没有触碰真实数据根。
+  - 安装包：合并后代码的 CI 产物 `desktop-windows-x86_64`（run 48970475305，`oh-agent-1.0.0-beta.4-windows-x86_64-setup.exe`，63,798,576 B，sha256 `88bff8bc…320b2`）已下载备用。本机 C 盘只剩约 12 GB，不做本地全量打包。
+  - 内容库：在一个临时数据根里发布了注册表中的封存件 `802fba8d…`（做法见 §15.9 第 3 项）。`verifySealedBuild` 校验通过，buildId 与各项摘要同注册表的 `miami.mecha` 条目逐项一致，`index.json` 恰好列出这一条，入口为 `mecha-preview` 与 `mecha-run`。
+  - 隔离数据根的做法（`AGENT_VITALS_HOME`）只做了源码层面的确认，还没有在真实窗口上跑过。
+- **D4-12 事实更正**：§11.1 记录的「`merge-tree` 干跑 dev × feat/run03-driving = 0 冲突」做于 dev 尚无 RUN-04 改动之时。RUN-04 合入后，同一命令（`git merge-tree --write-tree origin/feat/run03-driving origin/dev`，不触碰任何工作树）的结果：
+
+| 文件 | 冲突处数 |
+|---|---|
+| `packages/city-game-sdk/src/api/v2.ts` | 1 |
+| `packages/city-game-sdk/src/host/codeGameHost.ts` | 1 |
+| `packages/city-game-sdk/src/host/codeGameHostV2.ts` | 2 |
+| `apps/agent-city/ui/src/game/codeGameHost/codeGameRunV2.ts` | 2 |
+| `apps/agent-city/ui/src/game/codeGameHost/codeGameSessionV2.ts` | 2 |
+| `apps/agent-city/ui/src/game/runtime/builtin-games.json` | 2 |
+| `apps/agent-city/ui/src/game/runtime/builtinGamesRegistry.generated.ts` | 2 |
+| `.github/workflows/verify.yml` | 1 |
+| `docs/CITY_GAME_FORMAL_RUNNER_RUN04_SPEC_2026-12-11.md` | 4 |
+
+  合计 9 个文件、17 处。对照：对 `dev@f7d86d49` 的同一干跑为 0 冲突；对 `dev@4851d6b8`（只多了 PR #83）只有本文 1 个文件 4 处。即其余 8 个文件的冲突都来自 RUN-04 的合入——§1.1 点名的四个共享文件里只有 `codeGameHost.ts` 冲突，但实际的冲突面不止那四个文件。`feat/run03-driving` 开 PR 之前需要先合入 dev 并人工解决这些冲突；注册表两个文件须以「重封受影响游戏 + 只重算受影响条目」解决，不能跑全量封存脚本（§15.7 所列的既有不一致）。
