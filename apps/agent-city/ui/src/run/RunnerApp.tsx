@@ -39,12 +39,13 @@ export function RunnerApp() {
     boot: boot.ok ? boot.value : null,
     setWorldSceneCandidate,
     // RUN-04 W4-A(D4-03 候选 C):mecha 正式 Run 的战场候选由宿主(本 Runner)
-    // 用 City 选址管线派生;其他游戏不派生(ctx.battle 缺席,游戏显式失败)。
+    // 用 City 选址管线派生——在 startCodeGameRunV2 冻结进快照的那份布局上
+    // (H3/I4-08 同源绑定);其他游戏不派生(ctx.battle 缺席,游戏显式失败)。
     deriveBattleSites: boot.ok && boot.value.gameId === "miami.mecha"
-      ? () => {
+      ? (frozen) => {
           const engine = engineRef.current;
-          if (!engine) return Promise.resolve([]);
-          return deriveMechaBattleSites(engine);
+          if (!engine) throw new Error("mecha_battle_site_engine_missing");
+          return deriveMechaBattleSites(engine, frozen);
         }
       : undefined,
   });

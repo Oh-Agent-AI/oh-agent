@@ -11,6 +11,8 @@ export type {
 } from "./actions";
 export type {
   AudioAPIV1,
+  BattleSiteCandidateV1,
+  BattleWorldIdentityV1,
   CameraAPIV1,
   CameraFollowModeV1,
   CameraFollowOptionsV1,

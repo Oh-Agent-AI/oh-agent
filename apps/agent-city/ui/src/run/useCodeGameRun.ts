@@ -14,7 +14,7 @@ import type { CityActivityCoordinator } from "../game/activity/CityActivityCoord
 import {
   claimCityGameRun, readCityGameRunBytes, readCityGameRunStatus, stopRunnerRun, type CityGameRunClaimV1,
 } from "../game/codeGameHost/cityRuntimeCalls";
-import { resolveEntryExport, startCodeGameRunV2, validateRunBootPairing } from "../game/codeGameHost/codeGameRunV2";
+import { resolveEntryExport, startCodeGameRunV2, validateRunBootPairing, type DeriveBattleSitesV1 } from "../game/codeGameHost/codeGameRunV2";
 import {
   compileOverlaySceneSolids, overlayEntitySetIsCurrent, overlayPhysicsSolids,
 } from "../game/codeGameHost/compileOverlaySceneSolids";
@@ -24,7 +24,6 @@ import { createRunStatusPoller } from "./runStatusPoller";
 import { createRunnerKeyboard } from "./runnerKeyboard";
 import { describeSettlementOutcome, describeUnsettledOutcome, type RunOutcomeView } from "./runOutcome";
 import type { WorldSceneCandidateProps } from "@oh-agent/city-sdk/scene-runtime";
-import type { BattleSiteCandidateV1 } from "@oh-agent/city-game-sdk";
 
 /**
  * `settling` 是 RUN-02 最终审核 P0-03 新增的阶段：本局已停、结算在途。从进入它的
@@ -53,9 +52,12 @@ export function useCodeGameRun(options: Readonly<{
   boot: CodeRunBoot | null;
   /** RUN-02A：把冻结 overlay 交给 CityViewport 的 W05 层；无 overlay 传 undefined。 */
   setWorldSceneCandidate?: (candidate: WorldSceneCandidateProps | undefined) => void;
-  /** RUN-04 W4-A(D4-03 候选 C):宿主侧战场候选派生(miami.mecha 专属)。
-   *  返回空表 = 无候选,ctx.battle 缺席,游戏显式失败(I4-06)。 */
-  deriveBattleSites?: () => Promise<BattleSiteCandidateV1[]>;
+  /** RUN-04 W4-A(D4-03 候选 C):宿主侧战场候选派生(miami.mecha 专属)。这里
+   *  只转发、不吞错:派生在 startCodeGameRunV2 内对着**冻结进快照的布局**执行
+   *  (H3/I4-08 同源绑定),失败 = Run 显式失败(mecha_battle_site_derivation_
+   *  failed,原因进宿主日志与面板);返回空表 = 无候选,ctx.battle 缺席,游戏
+   *  显式失败(I4-06)。 */
+  deriveBattleSites?: DeriveBattleSitesV1;
 }>) {
   const { engineRef, coordinator, deriveBattleSites } = options;
   const [phase, setPhase] = useState<CodeGameRunPhase>("claiming");
@@ -126,12 +128,10 @@ export function useCodeGameRun(options: Readonly<{
         }
         if (!active) return;
         if (!ready) throw new Error("city_layout_not_ready");
-        // RUN-04 W4-A(D4-03 候选 C):引擎与城市布局就绪后,派生战场候选注入
-        // 给游戏。派生失败 = 无候选(显式空表),绝不假装有战场。
-        let battleSites: BattleSiteCandidateV1[] | undefined;
-        if (deriveBattleSites) {
-          battleSites = await deriveBattleSites().catch(() => []);
-        }
+        // RUN-04 W4-A(D4-03 候选 C):候选派生移入 startCodeGameRunV2——只在冻结
+        // 进快照的那一份布局上派生并把身份绑到快照头(H3/I4-08)。这里只转发回
+        // 调,绝不 .catch(() => []):派生失败必须显式终止 Run,绝不静默降级成
+        // 「没有候选」(I4-06);空候选表仍由派生函数返回,是合法的显式结果。
         // RUN-02A：挂载启动时冻结的 Scene Overlay；无 overlay 旧 City 直接继续。
         // 损坏 / 身份不一致 fail-closed（不降级到空世界冒充成功）。
         const frozen = await loadRunnerFrozenWorld(options.boot);
@@ -202,7 +202,7 @@ export function useCodeGameRun(options: Readonly<{
         const run = await startCodeGameRunV2({
           definition, manifest, claim, engine: engineRef.current!, coordinator,
           seed: options.seed, cityId: claim.run.cityId, cityRevision: claim.run.cityRevision, assetBytes,
-          battleSites,
+          deriveBattleSites,
           // W-C：Overlay 显式 collider（索引空间 = 布局单位）并入 sceneSolids 代理通道。
           physicsSolids: overlaySolids,
           // P1-03：冻结的世界身份参与正式结算核验（宿主冻结过就必须声明）。

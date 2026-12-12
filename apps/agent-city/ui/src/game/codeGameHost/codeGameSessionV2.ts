@@ -1,7 +1,7 @@
 import type { GameDefinitionV2, SemanticActionMapV1 } from "@oh-agent/city-game-sdk";
 import type { PlayerScopeV1 } from "@oh-agent/city-sdk/contracts";
 import { CodeGameHostV2 } from "@oh-agent/city-game-sdk/host";
-import type { BattleSiteCandidateV1 } from "@oh-agent/city-game-sdk";
+import type { BattleSiteBatchV1 } from "@oh-agent/city-game-sdk";
 import type { CodeGameHostOptionsV2, CodeGameHostStatusV2, PhysicsProviderV1 } from "@oh-agent/city-game-sdk/host";
 import type { GameTelemetryV1 } from "@oh-agent/city-game-sdk/host";
 import { GameSdkError, asGameSdkError, validGameInvocationIdentity } from "@oh-agent/city-game-sdk/protocol";
@@ -41,9 +41,10 @@ export type CodeGameRunOptionsV2<Visual> = Readonly<{
   frozenPhysics?: Readonly<{ solids?: readonly SolidInput[] }>;
   scenePort: CodeGameScenePortV1<Visual>;
   coordinator: CodeGameActivityCoordinatorV1;
-  /** 已派生的战场候选(RUN-04 W4-A/D4-03 候选 C):宿主侧派生,游戏经
-   *  ctx.battle.sites() 只读消费。缺省 = 无候选(ctx.battle 缺席)。 */
-  battleSites?: readonly BattleSiteCandidateV1[];
+  /** 已派生的战场候选批次(RUN-04 W4-A/D4-03 候选 C):宿主侧派生并绑定冻结
+   *  世界身份(宿主在 prepare() 里核验,H3/I4-08),游戏经 ctx.battle.sites() /
+   *  ctx.battle.worldIdentity() 只读消费。缺省 = 无候选(ctx.battle 缺席)。 */
+  battleSites?: BattleSiteBatchV1;
   createRender: CodeGameRenderFactoryV1<Visual>;
   fixedDtSeconds?: number;
   preparationTimeoutMs?: number;

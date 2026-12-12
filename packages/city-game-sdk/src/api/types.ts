@@ -116,6 +116,12 @@ export type PickResultV1 = Readonly<{
   kind: PickResultKindV1;
 }>;
 
+/** 候选批次绑定的冻结世界身份(RUN-04 H3 / I4-08):候选必须派生自本 Run 冻结
+ *  的那一座城。宿主在 prepare() 阶段把它与交给游戏的世界头(world.header() 的
+ *  cityId / cityRevision / snapshotDigest)逐字段比对,不一致即显式拒绝——绝不
+ *  把「别的城派生的候选」当成这一座城的战场。 */
+export type BattleWorldIdentityV1 = Readonly<{ cityId: string; cityRevision: number; snapshotDigest: string }>;
+
 /** 宿主注入的已派生战场候选(RUN-04 W4-A,D4-03 候选 C):宿主在启动时把
  *  「这块区域能不能当战场」的判断做掉,游戏只做选择。payload 形状由宿主与
  *  游戏约定,SDK 不解释——与 D4-06 动作 id 同一纪律:SDK 只限形状与预算
