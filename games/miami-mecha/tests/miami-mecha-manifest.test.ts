@@ -20,9 +20,19 @@ test("game manifest passes the host V2 validator", () => {
 
 test("the manifest declares the mecha permission surface without remote escape hatches", () => {
   const manifest = JSON.parse(readFileSync(manifestUrl, "utf8")) as { permissions: string[]; assets: unknown[] };
-  // storage.game 是 §6.3 的既定权限；mecha 远程对战保持宿主内（R1），manifest
-  // 不声明任何远程会话权限——外置口子随单独 RFC 落地后再进 manifest。
-  assert.deepEqual([...manifest.permissions].sort(), ["input.read", "storage.game", "ui.hud", "world.read"]);
-  // R4 定案：预览 build 不携带 GLB；模型资产在打包期（PR-08）以安装资产声明。
-  assert.deepEqual(manifest.assets, []);
+  // RUN-04 W4-B(D4-08/D4-02=A′):storage.game 移除(W4-I 独立立项),实体写入/
+  // 相机/地形采样为切片所需;不声明任何远程会话权限(R1)。
+  assert.deepEqual([...manifest.permissions].sort(), [
+    "camera.control",
+    "entities.write.owned",
+    "input.read",
+    "terrain.sample",
+    "ui.hud",
+    "world.read",
+  ]);
+  // D4-02=A′ / D4-13:切片代理 GLB 进 manifest assets[](正式模型迁移 W4-E 后替换)。
+  assert.deepEqual(manifest.assets, [
+    { id: "mecha", path: "assets/mecha.glb", type: "model/glb" },
+    { id: "kaiju", path: "assets/kaiju.glb", type: "model/glb" },
+  ]);
 });

@@ -5,13 +5,70 @@
   "displayName": "Miami Mecha",
   "version": "0.1.0",
   "entry": "src/index.ts",
-  "sdk": { "name": "@oh-agent/city-game-sdk", "apiMajor": 2 },
-  "citySdk": { "name": "@oh-agent/city-sdk", "schemaMajor": 2 },
-  "world": { "requiredCapabilities": ["world.snapshot"], "binding": "capability-based" },
-  "render": { "compatibleProfiles": ["city-render-v1"] },
-  "presentation": { "supported": ["exclusive", "overlay"], "default": "exclusive" },
-  "permissions": ["world.read", "input.read", "ui.hud", "storage.game"],
-  "entries": [{ "id": "mecha-preview", "export": "default", "presentation": ["exclusive"] }],
-  "limits": { "maxEntities": 1, "maxProjectiles": 0 },
-  "assets": []
+  "sdk": {
+    "name": "@oh-agent/city-game-sdk",
+    "apiMajor": 2
+  },
+  "citySdk": {
+    "name": "@oh-agent/city-sdk",
+    "schemaMajor": 2
+  },
+  "world": {
+    "requiredCapabilities": [
+      "world.snapshot"
+    ],
+    "binding": "capability-based"
+  },
+  "render": {
+    "compatibleProfiles": [
+      "city-render-v1"
+    ]
+  },
+  "presentation": {
+    "supported": [
+      "exclusive",
+      "overlay"
+    ],
+    "default": "exclusive"
+  },
+  "permissions": [
+    "world.read",
+    "input.read",
+    "ui.hud",
+    "entities.write.owned",
+    "camera.control",
+    "terrain.sample"
+  ],
+  "entries": [
+    {
+      "id": "mecha-preview",
+      "export": "default",
+      "presentation": [
+        "exclusive"
+      ]
+    },
+    {
+      "id": "mecha-run",
+      "export": "mechaRun",
+      "presentation": [
+        "exclusive"
+      ]
+    }
+  ],
+  "limits": {
+    "maxEntities": 8,
+    "maxProjectiles": 0
+  },
+  "assets": [
+    {
+      "id": "mecha",
+      "path": "assets/mecha.glb",
+      "type": "model/glb"
+    },
+    {
+      "id": "kaiju",
+      "path": "assets/kaiju.glb",
+      "type": "model/glb"
+    }
+  ]
 }

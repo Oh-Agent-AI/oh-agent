@@ -22,7 +22,7 @@ test("the GLB inventory is internally consistent", () => {
     ids.add(asset.id);
     paths.add(asset.path);
   }
-  assert.equal(MIAMI_MECHA_GLB_MANIFEST_V1.length, 7);
+  assert.equal(MIAMI_MECHA_GLB_MANIFEST_V1.length, 9);
   assert.equal(MIAMI_MECHA_GLB_TOTAL_BYTES, MIAMI_MECHA_GLB_MANIFEST_V1.reduce((total, asset) => total + asset.bytes, 0));
 });
 

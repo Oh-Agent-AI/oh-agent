@@ -12,6 +12,7 @@ import { defineGameV2, type DialogueAPIV1 } from "@oh-agent/city-game-sdk";
 import type { PlayerScopeV1 } from "@oh-agent/city-sdk/contracts";
 import type { CodeGameTelemetryV2 } from "./codeGameSessionV2";
 import { CodeGameRunV2 } from "./codeGameSessionV2";
+import type { BattleSiteCandidateV1 } from "@oh-agent/city-game-sdk";
 import { InstalledGameRegistryV1, InteractionRouter, type GameLaunchRequestV1 } from "@agent-vitals/city-game-runtime";
 import { createCitySnapshotV4 } from "./citySnapshot";
 import { createThreeCodeGameRender } from "./threeRenderPort";
@@ -46,6 +47,9 @@ export type CodeGameRunStartV2 = Readonly<{
    * 与冻结记录比对——P1-03：世界身份参与正式结算核验，不再只是上报日志。
    */
   sceneDigest: string | null;
+  /** RUN-04 W4-A(D4-03 候选 C):宿主派生的战场候选,经会话注入 ctx.battle。
+   *  缺省 = 无候选(ctx.battle 缺席,游戏显式失败)。 */
+  battleSites?: readonly BattleSiteCandidateV1[];
   /**
    * 结算**开始**（finalize 发出之前）通知 UI 进入 settling：终态展示只等宿主回执，
    * 状态轮询不得在此期间宣布撤销（P0-03）。
@@ -208,6 +212,7 @@ export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<Cod
   function start(request: GameLaunchRequestV1) {
     return (async () => {
       launched = await CodeGameRunV2.start({
+        ...(input.battleSites ? { battleSites: input.battleSites } : {}),
         launchId: request.launchId,
         definition,
         manifest: input.manifest,

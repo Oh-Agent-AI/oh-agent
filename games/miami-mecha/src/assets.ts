@@ -37,6 +37,10 @@ export const MIAMI_MECHA_GLB_MANIFEST_V1: readonly MechaGlbAssetV1[] = [
   { id: "mech-assault-trial", path: "models/assault-trial.glb", sha256: "bf15a24a4bf8e72162a669300fa547372434ec1c449ae93e81265e88fa61562c", bytes: 826_144 },
   { id: "mech-assault-gait-preview", path: "models/assault-gait-preview.glb", sha256: "a5db03e0508d472848f82ae5a8484b49ea5640d933951cd91a9cf34e0e83d6ef", bytes: 407_536 },
   { id: "mech-assault-lift-preview", path: "models/assault-lift-preview.glb", sha256: "a491ac0e064cd15c582c0c539fd0201fb0336e8409b465bda93f4305780122f5", bytes: 931_328 },
+  // RUN-04 切片代理(D4-02=A′ / D4-13):scripts/build-proxy-glb.mjs 生成的纯色
+  // 盒体,mecha-run 入口的单位实体消费;正式模型迁移(W4-E)后替换退役。
+  { id: "mecha-proxy", path: "assets/mecha.glb", sha256: "0ec97e99fa137e7f196923832f977af57dfb21dddcb95f64d559e7ea5af78b95", bytes: 1_588 },
+  { id: "kaiju-proxy", path: "assets/kaiju.glb", sha256: "1bdc9fc89ecb4d7b195ebdfbd14b1f6f52326c755986054455c04bc432300859", bytes: 1_580 },
 ] as const;
 
 export const MIAMI_MECHA_GLB_TOTAL_BYTES = MIAMI_MECHA_GLB_MANIFEST_V1.reduce((total, asset) => total + asset.bytes, 0);

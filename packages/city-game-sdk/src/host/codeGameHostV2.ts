@@ -3,13 +3,15 @@ import type {
   RoadEdgeDtoV2,
 } from "@oh-agent/city-sdk/contracts";
 import { defineGameV2, type DialogueAPIV1, type GameAbortSignalV1, type GameContextV2, type GameDefinitionV2, type GameStorageAPIV1, type StoryEventAPIV1, type WorldAPIV2 } from "../api/v2";
-import type { GameContextV1, GameEventMapV1, GameEventTypeV1, WorldAnchorV1, WorldBoundsV1 } from "../api/types";
+import type { BattleSiteCandidateV1, GameContextV1, GameEventMapV1, GameEventTypeV1, WorldAnchorV1, WorldBoundsV1 } from "../api/types";
 import { evaluateGameInvocation, type GameAccessV1, type HostGrantV1 } from "../protocol/access";
 import { GameSdkError } from "../protocol/errors";
 import type { GamePermissionV2 } from "../protocol/permissions";
 import { validateCodeGameManifestV2, type CodeGameManifestV2 } from "../protocol/manifestV2";
+import { cloneJson } from "./json";
 import { CodeGameHostV1, createCodeGameHostV1 } from "./codeGameHost";
 import type { CameraPortV1, CodeGameHostOptionsV1, GameTelemetryV1, PhysicsProviderV1, RunClockV1 } from "./types";
+import { MAX_BATTLE_SITE_BYTES, type BattleAPIV2 } from "../api/v2";
 import type { SemanticActionMapV1 } from "../api/actions";
 
 export type CodeGameHostStatusV2 =
@@ -26,6 +28,10 @@ export type CodeGameHostOptionsV2 = Readonly<{
   playerScope?: PlayerScopeV1;
   fixedDtSeconds?: number;
   nowMs?: () => number;
+  /** 已派生的战场候选(RUN-04 W4-A/D4-03 候选 C):宿主在启动时派生,游戏经
+   *  ctx.battle.sites() 只读消费。缺省/空表 → ctx.battle 缺席,游戏必须
+   *  feature-detect(I4-06:不可用即显式)。 */
+  battleSites?: readonly BattleSiteCandidateV1[];
   render?: CodeGameHostOptionsV1["render"];
   hudByteLimit?: number;
   cleanupTimeoutMs?: number;
@@ -212,6 +218,18 @@ export class CodeGameHostV2 {
     return this.cleanupPromise;
   }
 
+  /** 已派生的战场候选(RUN-04 W4-A/D4-03 候选 C)。每次调用返回深拷贝:
+   *  游戏不得原地改宿主数据(与 setHud 同一纪律)。 */
+  private battleSites(): readonly BattleSiteCandidateV1[] {
+    const candidates = this.options.battleSites ?? [];
+    return Object.freeze(candidates.map((candidate) => cloneJson(
+      candidate,
+      `battle site "${candidate.id}"`,
+      MAX_BATTLE_SITE_BYTES,
+      "game_runtime_fault",
+    )));
+  }
+
   private createContext(): GameContextV2 {
     const legacy = this.inner.api;
     const world = grantCheckedWorld(this.options.world, (permission) => this.checkPermission(permission, "world"));
@@ -269,10 +287,18 @@ export class CodeGameHostV2 {
         return story.list();
       },
     } : undefined;
+    const battleSites = this.battleSites();
+    const battle: BattleAPIV2 | undefined = battleSites.length > 0
+      ? { sites: () => {
+          this.checkPermission("world.read", "battle");
+          return battleSites;
+        } }
+      : undefined;
     return Object.freeze({
       ...legacy,
       ...(this.inner.physics ? { physics: this.inner.physics } : {}),
       world,
+      ...(battle ? { battle } : {}),
       signal: this.controller.signal,
       onStart: (handler: (context: { signal: GameAbortSignalV1 }) => Promise<void>) => {
         if (this.startHandler) throw new GameSdkError("game_argument_invalid", "A V2 game can register only one onStart handler.", "prepare");

@@ -116,6 +116,20 @@ export type PickResultV1 = Readonly<{
   kind: PickResultKindV1;
 }>;
 
+/** 宿主注入的已派生战场候选(RUN-04 W4-A,D4-03 候选 C):宿主在启动时把
+ *  「这块区域能不能当战场」的判断做掉,游戏只做选择。payload 形状由宿主与
+ *  游戏约定,SDK 不解释——与 D4-06 动作 id 同一纪律:SDK 只限形状与预算
+ *  (候选 ≤ 5 份,每份 ≤ 32 KB)。玩法形状(如 CityMechaSite)留在游戏包内,
+ *  不进 SDK(I4-03)。 */
+export type BattleSiteCandidateV1 = Readonly<{
+  /** 候选身份(游戏据此选择/引用)。 */
+  id: string;
+  /** 候选类别(如战场形状:flat / shore / ridge / alley)。 */
+  kind: string;
+  /** 宿主派生的候选数据(不透明 JSON;游戏侧自行校验关键字段)。 */
+  payload: Readonly<Record<string, unknown>>;
+}>;
+
 export type GameEventMapV1 = Readonly<{
   "entity.clicked": Readonly<{ entityId: EntityIdV1 }>;
   "zone.entered": Readonly<{ zoneId: string; entityId: EntityIdV1 }>;

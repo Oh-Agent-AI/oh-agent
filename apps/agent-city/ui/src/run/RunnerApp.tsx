@@ -12,6 +12,7 @@ import { invokeHost } from "../host";
 import { stopRunnerRun } from "../game/codeGameHost/cityRuntimeCalls";
 import { readCodeRunBoot } from "./boot";
 import { useCodeGameRun, type CodeGameRunPhase } from "./useCodeGameRun";
+import { deriveMechaBattleSites } from "./mechaBattleSites";
 import "./run.css";
 import { AcceptanceOverlayHud } from "../acceptance/AcceptanceOverlayHud";
 import { acceptanceEnabled, pickFocusEntity } from "../acceptance/acceptanceOverlayView";
@@ -37,6 +38,15 @@ export function RunnerApp() {
     seed: boot.ok ? boot.value.source.seed : 0,
     boot: boot.ok ? boot.value : null,
     setWorldSceneCandidate,
+    // RUN-04 W4-A(D4-03 候选 C):mecha 正式 Run 的战场候选由宿主(本 Runner)
+    // 用 City 选址管线派生;其他游戏不派生(ctx.battle 缺席,游戏显式失败)。
+    deriveBattleSites: boot.ok && boot.value.gameId === "miami.mecha"
+      ? () => {
+          const engine = engineRef.current;
+          if (!engine) return Promise.resolve([]);
+          return deriveMechaBattleSites(engine);
+        }
+      : undefined,
   });
   if (!boot.ok) {
     return <main className="city-run city-run--unavailable">
