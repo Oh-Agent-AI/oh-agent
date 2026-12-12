@@ -625,7 +625,7 @@ export interface EntityQueryV1 {
 
 - **H4 / I4-09**：`scripts/verify-mecha-layers.ts` 新增包边界守卫——`games/miami-mecha` 的 `src` 与 `tests` 里，相对 import 逃出包根即违规（覆盖 `apps/**`、`packages/**` 与绕开 SDK 的相对路径），裸包名只放行 `@oh-agent/city-game-sdk`（含子路径）与 `node:` 内建；带匹配器自测，枚举不到文件时失败。
 - 顺带修复：该脚本在 win32 上用 `dir + "/"` 比较反斜杠路径，`inside()` 恒假——9 个既有用例里 2 个直接失败，其余 7 个里的包含性检查是空转通过（假绿）。归一化后全部为真检查且全绿；POSIX（CI）上归一化是无操作，行为不变。
-- **D4-10**：`mecha_guards` job 新增「正式 Mecha 运行入口」（`npm test`，含入口 / 拾取 / 回合 / 封存件测试）；`city_game_sdk` job 的三条枚举列表补入 `game-pick-classify`、`mecha-battle-sites`、`mecha-asset-budget`。SDK 的 `battle-sites.test.ts` 由既有的 glob 覆盖。工作流已机器解析校验；**尚未在真实 CI 上运行过**（本机无法复现 `npm ci`）。
+- **D4-10**：`mecha_guards` job 新增「正式 Mecha 运行入口」（`npm test`，含入口 / 拾取 / 回合 / 封存件测试）；`city_game_sdk` job 的三条枚举列表补入 `game-pick-classify`、`mecha-battle-sites`、`mecha-asset-budget`。SDK 的 `battle-sites.test.ts` 由既有的 glob 覆盖。工作流已机器解析校验，并已在真实 CI 上运行通过——提交 `064e6d36` 上 `Verify` 全绿（15 success / 1 skipped / 0 失败，见 §15.8），「正式 Mecha 运行入口」步骤在 Linux 上真实执行。
 
 ### 15.6 封存与注册表
 
@@ -657,11 +657,13 @@ export interface EntityQueryV1 {
 | `scripts/verify-mecha-layers.ts` | 11 / 11 |
 | `scripts/tests/preset-selection-release.test.mjs`（权限词表一致性） | 3 / 3 |
 | UI 定向：battle-sites、session-v2、grant、boot、pick-classify、asset-budget、preset-shelf | 52 / 52 |
+| CI `Verify`（run 48967690704，提交 `064e6d36`） | **15 success / 1 skipped（City heavy guard 按例跳过）/ 0 失败**；含本分支新增步骤的 `Mecha 战棋守卫`（「正式 Mecha 运行入口」）、`City game SDK`、`City 快速守卫` 均通过 |
+| CI `Windows and Linux desktop packages`（run 48967690538，提交 `064e6d36`） | **Linux deb/AppImage + Windows NSIS 全绿** |
 | UI 全量 `tests/*.test.ts` + `*.test.mjs` | 见下 |
 
 已知基线失败（与本轮无关）：
 
-- SDK 9 例：Windows 上子进程把 `C:\` 路径交给 ESM 加载器（`ERR_UNSUPPORTED_ESM_URL_SCHEME`）8 例，诊断里的路径分隔符 `src\index.ts` 与断言不符 1 例；主检出同样 9 例。
+- SDK 9 例：Windows 上子进程把 `C:\` 路径交给 ESM 加载器（`ERR_UNSUPPORTED_ESM_URL_SCHEME`）8 例，诊断里的路径分隔符 `src\index.ts` 与断言不符 1 例；主检出同样 9 例。**Linux CI 上 `City game SDK` job 通过**，确认这 9 例是 Windows 本地环境问题。
 - UI 全量（`tests/*.test.ts` + `*.test.mjs`）：工作树 1349 例，1319 过、29 败、1 跳过；主检出基线（`ca9c370a`）1336 例，1305 过、30 败、1 跳过。失败集合逐条对比：工作树的 29 个里 26 个在基线上同样失败（注册表字节锁 2 例、Windows 下 MCP 测试 `spawn` 路径 ENOENT 12 例、`remote-city-display-projection` 7 例，其余是需要 DOM / 资源加载器 / 完整 TS 转换才能加载的文件）；另外 3 个是工作树未安装 playwright 的浏览器测试文件，加载即失败、不会执行到任何代码（它们在基线上对应的 4 个子测试本来就失败）。**本分支没有新增失败。**
 
 ### 15.9 待裁决（本轮不自行决定）
