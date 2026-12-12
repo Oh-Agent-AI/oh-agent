@@ -5,6 +5,7 @@ import type {
   CameraLookAtTargetV1,
   CitySnapshotV1,
   EntityAPIV1,
+  EntityQueryV1,
   EntityPatchV1,
   EntitySnapshotV1,
   EntityTransformV1,
@@ -17,6 +18,7 @@ import type {
   PhysicsAPIV1,
   RouteV1,
   UiAPIV1,
+  UiActionV1,
   UnsubscribeV1,
   Vec3V1,
   WorldAnchorV1,
@@ -39,6 +41,7 @@ import { SemanticActionTrackerV1 } from "./inputActions";
 import { cloneJson, isPlainRecord, readBounds } from "./json";
 import { SeededRandomV1, normalizeSeed } from "./random";
 import { createMetersPhysicsApi, createUnavailablePhysicsApi } from "../surface/metersAdapter";
+import { m } from "@oh-agent/city-sdk/scale";
 import type {
   CameraPortV1,
   CodeGameHostOptionsV1,
@@ -52,12 +55,16 @@ import type {
 
 type EventHandlerV1 = (payload: unknown) => void;
 
-const EVENT_TYPES: readonly GameEventTypeV1[] = ["entity.clicked", "zone.entered", "ui.action"];
+const EVENT_TYPES: readonly GameEventTypeV1[] = ["entity.clicked", "zone.entered", "ui.action", "pick"];
 const isEventType = (value: unknown): value is GameEventTypeV1 =>
   typeof value === "string" && (EVENT_TYPES as readonly string[]).includes(value);
 
 const OBJECT_QUERY_LIMIT = 64;
 const MAX_INPUT_KEYS = 32;
+/** HUD 动作表上限与字段长度(W4-P3/D4-06):宿主只限形状,不解释 id。 */
+const MAX_UI_ACTIONS = 8;
+const MAX_UI_ACTION_ID_LENGTH = 64;
+const MAX_UI_ACTION_LABEL_LENGTH = 64;
 const MAX_AUDIO_KEYS = 16;
 
 /**
@@ -139,6 +146,8 @@ export class CodeGameHostV1 {
   private outcomeValue: GameOutcomeV1 | null = null;
   private reasonValue: string | null = null;
   private hudValue: Readonly<Record<string, unknown>> | null = null;
+  /** 当前声明的 HUD 动作表(W4-P3/D4-06);null = 游戏从未声明。整表替换语义。 */
+  private actionsValue: readonly UiActionV1[] | null = null;
   private inputValue: Readonly<Record<string, number | boolean>> = Object.freeze({});
   private finalDisposer: (() => void) | null = null;
   private disposed = false;
@@ -315,6 +324,7 @@ export class CodeGameHostV1 {
       reason: this.reasonValue,
       entities: this.entities.size,
       hud: this.hudValue,
+      actions: this.actionsValue ?? [],
       counters: Object.freeze({ ...this.counters }),
       diagnostics: this.diagnosticsList.length,
     });
@@ -322,6 +332,12 @@ export class CodeGameHostV1 {
 
   hud(): Readonly<Record<string, unknown>> | null {
     return this.hudValue;
+  }
+
+  /** 当前声明的 HUD 动作表(W4-P3);宿主渲染层据此绘制按钮,点击经
+   * `ui.action` 事件回投。未声明时为空表。 */
+  actions(): readonly UiActionV1[] {
+    return this.actionsValue ?? [];
   }
 
   diagnostics(): readonly GameDiagnosticV1[] {
@@ -414,6 +430,30 @@ export class CodeGameHostV1 {
         this.require("camera.control", "camera");
         port.lookAt(validateCameraLookAt(target));
       },
+      /** 战术俯视(RUN-04 W4-P2/D4-04):只表达「看这块区域」,不做自由接管
+       * (I4-05)。视图以**米**表达,端口换算到自己的场景空间;后续 follow()
+       * 会把相机从战术视图拿回去。 */
+      setTactical: (view: Readonly<{ centerMeters: Vec3V1; radiusMeters: number; pitchRadians?: number }>) => {
+        this.require("camera.control", "camera");
+        if (!isPlainRecord(view)) {
+          throw new GameSdkError("game_argument_invalid", "setTactical() expects a view object.");
+        }
+        const { centerMeters, radiusMeters, pitchRadians } = view as Record<string, unknown>;
+        if (!Array.isArray(centerMeters) || centerMeters.length !== 3 || !centerMeters.every((v) => typeof v === "number" && Number.isFinite(v))) {
+          throw new GameSdkError("game_argument_invalid", "setTactical() centerMeters must be a finite [x, y, z].");
+        }
+        if (typeof radiusMeters !== "number" || !Number.isFinite(radiusMeters) || radiusMeters <= 0) {
+          throw new GameSdkError("game_argument_invalid", "setTactical() radiusMeters must be a positive finite number.");
+        }
+        if (pitchRadians !== undefined && (typeof pitchRadians !== "number" || !Number.isFinite(pitchRadians) || pitchRadians <= 0 || pitchRadians >= Math.PI / 2)) {
+          throw new GameSdkError("game_argument_invalid", "setTactical() pitchRadians must be a finite number in (0, π/2).");
+        }
+        port.setTactical({
+          centerMeters: Object.freeze([centerMeters[0], centerMeters[1], centerMeters[2]]) as unknown as Vec3V1,
+          radiusMeters,
+          ...(pitchRadians !== undefined ? { pitchRadians } : {}),
+        });
+      },
     });
   }
 
@@ -483,6 +523,7 @@ export class CodeGameHostV1 {
 
     const ui: UiAPIV1 = Object.freeze({
       setHud: (snapshot: Readonly<Record<string, unknown>>) => this.setHud(snapshot),
+      setActions: (actions: readonly UiActionV1[]) => this.setActions(actions),
     });
 
     const audio: AudioAPIV1 = Object.freeze({
@@ -679,9 +720,10 @@ export class CodeGameHostV1 {
     return this.entities.get(entityId);
   }
 
-  private queryEntities(filter?: Readonly<{ prefabId?: string }>): readonly EntitySnapshotV1[] {
+  private queryEntities(filter?: EntityQueryV1): readonly EntitySnapshotV1[] {
     this.require("entities.write.owned");
     let prefabId: string | undefined;
+    let within: { center: Vec3V1; radiusUnits: number } | undefined;
     if (filter !== undefined) {
       if (!isPlainRecord(filter)) {
         throw new GameSdkError("game_argument_invalid", "query() filter must be an object.");
@@ -690,8 +732,34 @@ export class CodeGameHostV1 {
         throw new GameSdkError("game_argument_invalid", "query() prefabId must be a string.");
       }
       prefabId = filter.prefabId;
+      // 范围过滤(RUN-04 W4-P4):withinMeters 以**米**表达(公共边界单位),
+      // 实体表存的是场景布局单位,换算只在宿主这一处发生——与 physics 面同一
+      // 单位纪律。只做有界距离过滤,不引入格子语义(I4-03)。
+      const range = (filter as EntityQueryV1).withinMeters;
+      if (range !== undefined) {
+        if (!isPlainRecord(range)) {
+          throw new GameSdkError("game_argument_invalid", "query() withinMeters must be an object.");
+        }
+        const { center, radius } = range as Record<string, unknown>;
+        if (!Array.isArray(center) || center.length !== 3 || !center.every((v) => typeof v === "number" && Number.isFinite(v))) {
+          throw new GameSdkError("game_argument_invalid", "query() withinMeters.center must be a finite [x, y, z] in meters.");
+        }
+        if (typeof radius !== "number" || !Number.isFinite(radius) || radius < 0) {
+          throw new GameSdkError("game_argument_invalid", "query() withinMeters.radius must be a finite non-negative number in meters.");
+        }
+        within = { center: [m(center[0] as number), m(center[1] as number), m(center[2] as number)], radiusUnits: m(radius) };
+      }
     }
-    return this.entities.query(prefabId);
+    const found = this.entities.query(prefabId);
+    if (within === undefined) return found;
+    const maxDistanceSq = within.radiusUnits * within.radiusUnits;
+    return found.filter((entity) => {
+      const [x, y, z] = entity.transform.position;
+      const dx = x - within.center[0];
+      const dy = y - within.center[1];
+      const dz = z - within.center[2];
+      return dx * dx + dy * dy + dz * dz <= maxDistanceSq;
+    });
   }
 
   private destroyEntity(entityId: string): boolean {
@@ -716,6 +784,48 @@ export class CodeGameHostV1 {
     const previous = this.hudValue === null ? "" : JSON.stringify(this.hudValue);
     if (previous === JSON.stringify(next)) return;
     this.hudValue = next;
+    this.counters.hudUpdates += 1;
+  }
+
+  /**
+   * Declares the clickable HUD actions (RUN-04 W4-P3, D4-06). Whole-table
+   * replacement: every call overwrites the previous table, an empty table
+   * clears it. The **ids are game-defined** — the host cannot predefine
+   * gameplay verbs — so the host constrains only the shape: at most eight
+   * actions, ids and labels of 1..64 characters, `enabled` a boolean when
+   * present. Clicks come back as `ui.action` events carrying the id
+   * verbatim; the host never interprets them. Reuses the `ui.hud` gate —
+   * no new permission.
+   */
+  private setActions(actions: readonly UiActionV1[]): void {
+    this.require("ui.hud");
+    if (!Array.isArray(actions)) {
+      throw new GameSdkError("game_argument_invalid", "setActions() expects an array.");
+    }
+    if (actions.length > MAX_UI_ACTIONS) {
+      throw new GameSdkError("game_argument_invalid", `setActions() accepts at most ${MAX_UI_ACTIONS} actions.`);
+    }
+    const next: UiActionV1[] = [];
+    for (const action of actions) {
+      if (!isPlainRecord(action)) {
+        throw new GameSdkError("game_argument_invalid", "setActions() expects plain action objects.");
+      }
+      const { id, label, enabled } = action as Record<string, unknown>;
+      if (typeof id !== "string" || id.length === 0 || id.length > MAX_UI_ACTION_ID_LENGTH) {
+        throw new GameSdkError("game_argument_invalid", `setActions() ids must be strings of 1..${MAX_UI_ACTION_ID_LENGTH} characters.`);
+      }
+      if (typeof label !== "string" || label.length === 0 || label.length > MAX_UI_ACTION_LABEL_LENGTH) {
+        throw new GameSdkError("game_argument_invalid", `setActions() labels must be strings of 1..${MAX_UI_ACTION_LABEL_LENGTH} characters.`);
+      }
+      if (enabled !== undefined && typeof enabled !== "boolean") {
+        throw new GameSdkError("game_argument_invalid", "setActions() enabled must be a boolean when present.");
+      }
+      next.push(Object.freeze({ id, label, ...(enabled !== undefined ? { enabled } : {}) }));
+    }
+    const previous = this.actionsValue === null ? "" : JSON.stringify(this.actionsValue);
+    const nextValue = Object.freeze(next);
+    if (previous === JSON.stringify(nextValue)) return;
+    this.actionsValue = nextValue;
     this.counters.hudUpdates += 1;
   }
 
