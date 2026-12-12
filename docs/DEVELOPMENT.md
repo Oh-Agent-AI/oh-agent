@@ -76,6 +76,7 @@ Pick the checks relevant to the change. The CI workflows cover platform and pack
 | Studio UI | `npm run typecheck --prefix apps/creator-studio/ui` and `npm test --prefix apps/creator-studio/ui` |
 | City UI | `npm run typecheck --prefix apps/agent-city/ui`. See [City guards](../.github/workflows/verify.yml) for the affected gameplay and projection checks. |
 | SDK contracts | Run `npm test` and `npm run typecheck` in the affected package. For changes to the embedded City validator, also use `node apps/desktop/src-tauri/embedded_city_sdk/build.mjs --check`. |
+| Builtin game packages | `npm test` in the affected package under `games/`. The sealed `dist/` directory of a package that ships a formal entry is tracked and byte-verified, so after changing its sources or manifest run `npm run build` there, replace the old sealed directory with the new one and update that game's entry in `apps/agent-city/ui/src/game/runtime/builtin-games.json` (both it and its generated TypeScript twin). Nothing else detects a stale seal. |
 | Relay | In `apps/agent-city/relay`, run `npm ci`, `npm test` and `npm run typecheck`. |
 | Python and output contracts | `python3 -m unittest discover tests -v` and `python3 tests/golden_runner.py --diff` |
 | Rust/Python parity | After building the Rust CLI, run `AGENT_VITALS_BIN="$PWD/target/release/agent-vitals" python3 tests/golden_runner.py --diff`. |
