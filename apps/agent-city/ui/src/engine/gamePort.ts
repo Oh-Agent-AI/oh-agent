@@ -102,6 +102,16 @@ export type HostCaptureResult<Snapshot> =
   | Readonly<{ status: "cancelled" | "unavailable"; reason?: string }>;
 export type HostAvailability = true | false | Readonly<{ status: "busy" | "unavailable"; reason: string }>;
 export type HostReturnState = unknown;
+
+/** 一次游戏侧指针拾取的命中(RUN-04 W4-P1,D4-05 投递为准)。世界坐标由
+ *  引擎转换为**米**(公共边界单位);kind 与 SDK 的 PickResultV1 对齐。 */
+export type GamePickHitV1 = Readonly<{
+  entityId?: string;
+  worldPosition: readonly [number, number, number];
+  surfaceId?: string;
+  kind: "entity" | "ground" | "obstacle";
+}>;
+
 export type HostGameScenePortOptions<Snapshot, VisualObject> = Readonly<{
   epoch(): number;
   isAlive(): boolean;
@@ -111,6 +121,9 @@ export type HostGameScenePortOptions<Snapshot, VisualObject> = Readonly<{
   takeOwnership(token: symbol): boolean;
   restoreReturnState(token: symbol, state: HostReturnState): void;
   setFrameHook(token: symbol, hook: ((dt: number) => void) | null): void;
+  /** 注册游戏侧拾取出口(RUN-04 W4-P1):引擎在指针释放且射线命中场景时把
+   *  命中交给 sink;null = 清除。同一时刻只有一个 sink(游戏独占指针)。 */
+  setPickSink(token: symbol, sink: ((hit: GamePickHitV1) => void) | null): void;
   attach(token: symbol, objects: readonly VisualObject[]): void;
   detach(token: symbol, objects: readonly VisualObject[]): void;
   setCamera(token: symbol, pose: CameraPose): void;
@@ -239,6 +252,10 @@ export class HostGameScenePort<Snapshot, VisualObject> implements GameScenePort<
         if (hook === null) { if (this.active === state && !state.released) host.setFrameHook(state.token, null); return; }
         requireCurrent(); host.setFrameHook(state.token, (dt) => { if (isCurrent()) hook(dt); });
       },
+      setPickSink: (sink: ((hit: GamePickHitV1) => void) | null) => {
+        if (sink === null) { if (this.active === state && !state.released) host.setPickSink(state.token, null); return; }
+        requireCurrent(); host.setPickSink(state.token, (hit) => { if (isCurrent()) sink(hit); });
+      },
       attach: (objects: readonly VisualObject[]) => {
         requireCurrent();
         objects.forEach((object) => state.attached.add(object));
@@ -276,6 +293,7 @@ export class HostGameScenePort<Snapshot, VisualObject> implements GameScenePort<
     if (ownsSlot) this.active = null;
     if (ownsSlot) {
       try { this.host.setFrameHook(state.token, null); } catch { /* continue cleanup */ }
+      try { this.host.setPickSink(state.token, null); } catch { /* continue cleanup */ }
       if (state.attached.size) { try { this.host.detach(state.token, [...state.attached]); } catch { /* continue cleanup */ } state.attached.clear(); }
       try { this.host.onReleased?.(state.token); } catch { /* continue cleanup */ }
       if (state.tookOwnership) { try { this.host.restoreReturnState(state.token, state.returned); } catch { /* continue cleanup */ } }

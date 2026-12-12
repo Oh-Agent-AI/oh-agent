@@ -3,7 +3,7 @@ import type {
   RoadEdgeDtoV2,
 } from "@oh-agent/city-sdk/contracts";
 import { defineGameV2, type DialogueAPIV1, type GameAbortSignalV1, type GameContextV2, type GameDefinitionV2, type GameStorageAPIV1, type StoryEventAPIV1, type WorldAPIV2 } from "../api/v2";
-import type { GameContextV1, WorldAnchorV1, WorldBoundsV1 } from "../api/types";
+import type { GameContextV1, GameEventMapV1, GameEventTypeV1, WorldAnchorV1, WorldBoundsV1 } from "../api/types";
 import { evaluateGameInvocation, type GameAccessV1, type HostGrantV1 } from "../protocol/access";
 import { GameSdkError } from "../protocol/errors";
 import type { GamePermissionV2 } from "../protocol/permissions";
@@ -170,6 +170,15 @@ export class CodeGameHostV2 {
    * snapshot through ctx.input.actions() and can never mutate it. */
   setInput(next: Readonly<Record<string, number | boolean>>): void {
     this.inner.setInput(next);
+  }
+
+  /** Host-side event injection (RUN-04 W4-P1/D4-05): the engine's pointer
+   * picks and the runner-rendered HUD action clicks enter the game through
+   * this gate. Only the session that owns this run may call it; the game
+   * reads the payloads through ctx.events.on() and can never emit into
+   * itself. */
+  emit<K extends GameEventTypeV1>(type: K, payload: GameEventMapV1[K]): void {
+    this.inner.emit(type, payload);
   }
 
   private checkPermission(permission: GamePermissionV2, surface = "capability"): void {

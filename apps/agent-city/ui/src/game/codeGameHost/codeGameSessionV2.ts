@@ -110,6 +110,15 @@ export class CodeGameRunV2<Visual> {
     this.host.setInput(actions);
   }
 
+  /** Runner 渲染的 HUD 动作按钮点击经此回投（RUN-04 W4-P3/D4-06）：宿主把
+   * `ui.action` 事件投给游戏，动作 id 由游戏定义、原样回传（宿主不解释）。
+   * run 已停止时静默忽略；授权被撤销时按撤销路径停。 */
+  dispatchUiAction(id: string): void {
+    if (this.disposed) return;
+    if (!this.authorizationValid()) { void this.stop("authorization_revoked"); return; }
+    this.host.emit("ui.action", { action: id });
+  }
+
   stop(reason = "stopped"): Promise<void> {
     if (this.stopPromise) return this.stopPromise;
     this.stopPromise = this.stopInternal(reason);
@@ -324,6 +333,20 @@ export class CodeGameRunV2<Visual> {
     );
     try {
       lease.setFrameHook((frameSeconds) => run.onFrame(frameSeconds));
+      // Picking(RUN-04 W4-P1/D4-05):引擎在指针释放且射线命中场景时把命中交给
+      // 这里,会话再经 host.emit("pick") 推给游戏——游戏不读 DOM(I4-04),屏幕
+      // 坐标只存在于引擎侧;命中坐标已是米(引擎在边界处换算)。测试替身没有
+      // 这个面,可选链跳过。
+      lease.setPickSink?.((hit) => {
+        try {
+          host.emit("pick", {
+            ...(hit.entityId !== undefined ? { entityId: hit.entityId } : {}),
+            worldPosition: [hit.worldPosition[0], hit.worldPosition[1], hit.worldPosition[2]],
+            ...(hit.surfaceId !== undefined ? { surfaceId: hit.surfaceId } : {}),
+            kind: hit.kind,
+          });
+        } catch { /* 拾取投递不得影响运行 */ }
+      });
       void host.start().then(() => {
         if (host.status !== "running" && host.status !== "paused") void run.stop("game_finished");
       }).catch(() => run.stop("error"));

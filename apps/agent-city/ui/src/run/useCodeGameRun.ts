@@ -58,6 +58,9 @@ export function useCodeGameRun(options: Readonly<{
   const [message, setMessage] = useState<string | null>(null);
   const [granted, setGranted] = useState<readonly string[]>([]);
   const [hud, setHud] = useState<string | null>(null);
+  /** 游戏声明的 HUD 动作表(RUN-04 W4-P3/D4-06):宿主渲染为按钮,点击经
+   *  dispatchUiAction 把 ui.action 事件回投给游戏(动作 id 由游戏定义)。 */
+  const [uiActions, setUiActions] = useState<readonly { id: string; label: string; enabled?: boolean }[]>([]);
   const [outcome, setOutcome] = useState<RunOutcomeView | null>(null);
   const runRef = useRef<import("../game/codeGameHost/codeGameSessionV2").CodeGameRunV2<Object3D> | null>(null);
   const stoppedRef = useRef(false);
@@ -276,14 +279,20 @@ export function useCodeGameRun(options: Readonly<{
   useEffect(() => {
     if (phase !== "running" || !granted.includes("ui.hud")) { setHud(null); return; }
     const read = () => {
-      const value = runRef.current?.telemetry().hud;
+      const run = runRef.current;
+      const value = run?.telemetry().hud;
       const next = value ? JSON.stringify(value, null, 2) : null;
       setHud(previous => previous === next ? previous : next);
+      const actions = run?.telemetry().actions ?? [];
+      setUiActions(previous => (previous.length === actions.length && previous.every((a, i) => a.id === actions[i]?.id && a.enabled === actions[i]?.enabled) ? previous : actions));
     };
     read();
     const timer = window.setInterval(read, 100);
     return () => window.clearInterval(timer);
   }, [phase, granted]);
 
-  return { phase, message, granted, hud, outcome };
+  const dispatchUiAction = useCallback((id: string): void => {
+    runRef.current?.dispatchUiAction(id);
+  }, []);
+  return { phase, message, granted, hud, uiActions, dispatchUiAction, outcome };
 }

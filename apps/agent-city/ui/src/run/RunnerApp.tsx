@@ -73,6 +73,10 @@ export function RunnerApp() {
     </aside>
     {run.hud && <aside className="city-run-hud" aria-label="游戏信息"><dl>{Object.entries(JSON.parse(run.hud) as Record<string, unknown>).map(([key, value]) =>
       <div key={key}><dt>{key}</dt><dd>{typeof value === "string" ? value : JSON.stringify(value)}</dd></div>)}</dl></aside>}
+    {run.phase === "running" && run.uiActions.length > 0 && <aside className="city-run-actions" aria-label="操作">
+      {run.uiActions.map((action) => <button key={action.id} type="button" disabled={action.enabled === false}
+        onClick={() => run.dispatchUiAction(action.id)}>{action.label}</button>)}
+    </aside>}
     {run.phase !== "running" && <section className={`city-run-status is-${run.phase}${outcomeClass}`} role={alert ? "alert" : "status"} aria-live="polite">
       <strong>{finishedTitle ?? PHASE_TITLE[run.phase]}</strong>
       {run.message && <p>{run.message}</p>}
