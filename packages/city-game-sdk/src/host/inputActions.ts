@@ -37,6 +37,13 @@ export class SemanticActionTrackerV1 {
     return resolveSemanticAction(this.map, this.snapshot(), name);
   }
 
+  /** Whether the host's map binds this action at all (RUN-02 最终审核 P1-05).
+   * `action()` cannot answer it: an unmapped action and a mapped action held at
+   * neutral both read 0. */
+  actionMapped(name: string): boolean {
+    return typeof name === "string" && Object.prototype.hasOwnProperty.call(this.map, name);
+  }
+
   /** Registers a press/release edge handler. */
   onAction(name: string, handler: SemanticActionHandlerV1): UnsubscribeV1 {
     if (typeof name !== "string" || name.length === 0 || name.length > 64) {

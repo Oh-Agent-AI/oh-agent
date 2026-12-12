@@ -237,6 +237,8 @@ export function useCodeGamePreview(options: Readonly<{
               assets: manifest.assets,
               assetBaseUrl: input.assetBaseUrl ?? new URL(".", location.href).href,
               ...(input.assetBytes ? { assetBytes: input.assetBytes } : {}),
+              // P0-01：与正式 Run 同一份贴地夹持（布局单位原样采样，失败不吞）。
+              terrainHeight: (x, z) => layout.terrain.height(x, z),
             }),
           nowMs: input.nowMs ?? (() => performance.now()),
           onStop: ({ reason, telemetry }) => {

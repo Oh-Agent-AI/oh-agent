@@ -22,10 +22,18 @@ import type { CodeRunBoot } from "./boot";
 import { loadRunnerFrozenWorld } from "./runnerFrozenWorld";
 import { createRunStatusPoller } from "./runStatusPoller";
 import { createRunnerKeyboard } from "./runnerKeyboard";
-import { describeSettlementOutcome, type RunOutcomeView } from "./runOutcome";
+import { describeSettlementOutcome, describeUnsettledOutcome, type RunOutcomeView } from "./runOutcome";
 import type { WorldSceneCandidateProps } from "@oh-agent/city-sdk/scene-runtime";
 
-export type CodeGameRunPhase = "claiming" | "preparing" | "starting" | "running" | "finished" | "revoked" | "error";
+/**
+ * `settling` 是 RUN-02 最终审核 P0-03 新增的阶段：本局已停、结算在途。从进入它的
+ * 那一刻起，终态**只**由宿主回执决定——轮询、撤销与超时都不得自己宣布终态。没有
+ * `revoked` 阶段：撤销是回执的一种终态（`RunResultKind`），不是 UI 自己能判的阶段。
+ */
+export type CodeGameRunPhase = "claiming" | "preparing" | "starting" | "running" | "settling" | "finished" | "error";
+
+/** 回执迟迟不到的上限：超过它按「结算未完成」展示（中性文案），绝不按客户端判定显示成功。 */
+const SETTLE_TIMEOUT_MS = 15_000;
 
 /** 冻结 bundle 的模块命名空间；入口导出由 Host 绑定的 entryExport 选择（F20）。 */
 async function importGameModule(bundleText: string): Promise<unknown> {
@@ -72,11 +80,28 @@ export function useCodeGameRun(options: Readonly<{
   useEffect(() => {
     let active = true;
     let pollTimer = 0;
+    let settleTimer = 0;
     const finish = (next: CodeGameRunPhase, text: string | null): void => {
       if (!active) return;
       stoppedRef.current = true;
       setPhase(next);
       setMessage(text);
+    };
+    /**
+     * P0-03：进入 settling。轮询与结算序列共用这一个入口——它只把面板切到「正在结算」，
+     * 并给回执设一个上限；终态展示留给 onStop 里的回执。
+     */
+    const beginSettling = (text: string): void => {
+      if (!active) return;
+      setPhase("settling");
+      setMessage(text);
+      if (settleTimer) return;
+      settleTimer = window.setTimeout(() => {
+        if (!active) return;
+        const view = describeUnsettledOutcome({ error: "settlement_timeout" });
+        setOutcome(view);
+        finish("finished", view.detail);
+      }, SETTLE_TIMEOUT_MS);
     };
     void (async () => {
       try {
@@ -166,8 +191,13 @@ export function useCodeGameRun(options: Readonly<{
           seed: options.seed, cityId: claim.run.cityId, cityRevision: claim.run.cityRevision, assetBytes,
           // W-C：Overlay 显式 collider（索引空间 = 布局单位）并入 sceneSolids 代理通道。
           physicsSolids: overlaySolids,
+          // P1-03：冻结的世界身份参与正式结算核验（宿主冻结过就必须声明）。
+          sceneDigest: frozen.sceneDigest,
+          // P0-03：finalize 发出之前先进 settling。
+          onSettling: () => beginSettling("本局已结束，正在向宿主确认终态…"),
           onStop: ({ reason, receipt, finalizeError }) => {
             if (!active) return;
+            window.clearTimeout(settleTimer);
             // C-14：overlay 变更导致的 fail-closed 优先于结局展示——实体集已过期，
             // 这不是「挑战失败」，不能被结局面板盖掉。
             const failClosed = overlayFailClosedRef.current;
@@ -187,8 +217,15 @@ export function useCodeGameRun(options: Readonly<{
         pollTimer = window.setInterval(() => {
           void poller.tick().then((outcome) => {
             if (!active || stoppedRef.current) return;
-            if (outcome === "revoked") { stop("authorization_revoked"); void stopRunnerRun(); finish("revoked", "运行已撤销。"); }
-            if (outcome === "unconfirmed") { stop("authorization_unknown"); finish("error", "无法确认运行状态，已停止。"); }
+            if (outcome === "active") return;
+            if (outcome === "unconfirmed") { stop("authorization_unknown"); finish("error", "无法确认运行状态，已停止。"); return; }
+            // P0-03：轮询只让本局停下并进入 settling。撤销 / 结束 / 过期的展示一律等宿主
+            // 回执——旧口径会把正常通关（finalize 落成 finished）误判成撤销并触发重复停止。
+            // 收尾由 run.stop() 的结算序列负责，这里不再重复调用 stopRunnerRun。
+            stop(outcome === "revoked" ? "authorization_revoked" : "host_run_ended");
+            beginSettling(outcome === "revoked"
+              ? "运行授权已被撤销，正在向宿主确认终态…"
+              : "运行已结束，正在向宿主确认终态…");
           });
         }, 1_000);
       } catch (error) {
@@ -201,6 +238,7 @@ export function useCodeGameRun(options: Readonly<{
     return () => {
       active = false;
       window.clearInterval(pollTimer);
+      window.clearTimeout(settleTimer);
       window.removeEventListener("pagehide", onHide);
       stop("unmounted");
       void stopRunnerRun();

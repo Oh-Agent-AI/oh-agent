@@ -46,6 +46,17 @@ function createLease(): {
   };
 }
 
+/** 逐分量比较（相机内核走三角函数，允许浮点尾差）。 */
+const near = (actual: readonly number[], expected: readonly number[], epsilon = 1e-9): void => {
+  assert.equal(actual.length, expected.length);
+  for (let index = 0; index < expected.length; index += 1) {
+    assert.ok(
+      Math.abs(actual[index] - expected[index]) <= epsilon,
+      `component ${index}: ${actual[index]} is not within ${epsilon} of ${expected[index]}`,
+    );
+  }
+};
+
 const cubeLoader = (loaded: string[]) => async (url: string): Promise<THREE.Object3D> => {
   loaded.push(url);
   const group = new THREE.Group();
@@ -56,10 +67,12 @@ const cubeLoader = (loaded: string[]) => async (url: string): Promise<THREE.Obje
 test("declared GLB assets are preloaded and cloned per entity", async () => {
   const { lease, attached, cameras } = createLease();
   const loaded: string[] = [];
+  let now = 0;
   const render = await createThreeCodeGameRender(lease, {
     assets: [{ id: "cube", path: "assets/cube.glb", type: "model/glb" }],
     assetBaseUrl: "https://example.test/code-games/",
     loadModel: cubeLoader(loaded),
+    nowMs: () => now,
   });
   assert.deepEqual(loaded, ["https://example.test/code-games/assets/cube.glb"]);
   assert.equal(attached.length, 1);
@@ -77,12 +90,19 @@ test("declared GLB assets are preloaded and cloned per entity", async () => {
   assert.notEqual(firstMesh, secondMesh, "each entity gets its own clone");
   assert.equal(firstMesh.geometry, secondMesh.geometry, "clones share template geometry");
 
+  // 相机由实体的 update 驱动（内核追尾），spawn 不再摆位。
+  assert.equal(cameras.length, 0, "spawn does not place the camera; entity updates drive it");
+  render.port.update(entity("e1", [1, 2, 3]));
   assert.equal(cameras.length, 1, "the camera follows the first run-owned entity");
-  assert.deepEqual(cameras[0]?.target, [1, 2, 3]);
+  // 内核追尾几何：后方 10 单位（20 m）、上方 7 单位（14 m），航向取自实体姿态（缺省 0）。
+  near(cameras[0].position, [-9, 9, 3]);
 
+  now += 100;
   render.port.update(entity("e1", [7, 8, 9]));
   assert.equal(first.position.x, 7);
-  assert.deepEqual(cameras[cameras.length - 1]?.target, [7, 8, 9], "the camera follows the moving entity");
+  assert.equal(cameras.length, 2, "the camera is driven again for the moved entity");
+  const chased = cameras[cameras.length - 1].position;
+  assert.ok(chased[0] > -9 && chased[0] < -3, `the camera chases the moved entity: ${chased[0]}`);
 
   render.port.destroy("e1");
   assert.equal(group.children.length, 1);

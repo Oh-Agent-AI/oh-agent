@@ -470,6 +470,10 @@ export class CodeGameHostV1 {
         this.require("input.read");
         return this.actionTracker.action(name);
       },
+      actionMapped: (name: string) => {
+        this.require("input.read");
+        return this.actionTracker.actionMapped(name);
+      },
       onAction: (name: string, handler: (pressed: boolean, value: number) => void) => {
         this.require("input.read");
         if (this.disposed || this.disposing) return () => {};

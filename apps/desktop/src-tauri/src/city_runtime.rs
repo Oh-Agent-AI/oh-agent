@@ -524,9 +524,9 @@ pub(crate) fn read_run(home: &Path, city_instance: &str, payload: &Value) -> Res
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_| "creator_store_unavailable")?;
     let now = now_ms();
     expire_runs(&tx, now)?;
-    let (mut status, expires_at, installation_id): (String, u64, Option<String>) = tx.query_row(
-        "SELECT status,expires_at_ms,installation_id FROM city_game_runs WHERE run_id=?1 AND city_instance_id=?2",
-        params![run_id,city_instance], |row| Ok((row.get(0)?,row.get::<_,u64>(1)?,row.get(2)?)),
+    let (mut status, expires_at, installation_id, mut stop_reason): (String, u64, Option<String>, Option<String>) = tx.query_row(
+        "SELECT status,expires_at_ms,installation_id,stop_reason FROM city_game_runs WHERE run_id=?1 AND city_instance_id=?2",
+        params![run_id,city_instance], |row| Ok((row.get(0)?,row.get::<_,u64>(1)?,row.get(2)?,row.get(3)?)),
     ).optional().map_err(|_| "creator_store_unavailable")?.ok_or("game_run_not_found")?;
     if status == "active" && installation_id.is_some() {
         match active_installed_run(&tx, city_instance, run_id, now) {
@@ -535,6 +535,7 @@ pub(crate) fn read_run(home: &Path, city_instance: &str, payload: &Value) -> Res
                 tx.execute("UPDATE city_game_runs SET status='stopped',active_slot=NULL,stop_reason='revoked',finished_at_ms=?2 WHERE run_id=?1",
                     params![run_id,now]).map_err(|_| "creator_store_unavailable")?;
                 status = "stopped".to_owned();
+                stop_reason = Some("revoked".to_owned());
                 // 授权撤销 → 终态记 revoked（不是 win/loss）。
                 let _ = write_host_terminal_state(&tx, &run_id, true, now);
             }
@@ -545,9 +546,14 @@ pub(crate) fn read_run(home: &Path, city_instance: &str, payload: &Value) -> Res
     if installation_id.is_some() && installation_revoked(&tx, &run_id)? {
         let _ = write_host_terminal_state(&tx, &run_id, true, now);
     }
+    // 终态与终止原因一并回给轮询方（RUN-02 最终审核 P0-03）：前端必须能区分「授权被
+    // 撤销」与「Run 已结束」，否则正常通关会被状态轮询误判成撤销。terminal 取自
+    // city_game_run_outcomes（首个终态为准）；历史行与尚未结算的 Run 为 null。
+    let terminal: Option<String> = tx.query_row("SELECT terminal FROM city_game_run_outcomes WHERE run_id=?1", [run_id],
+        |row| row.get::<_, Option<String>>(0)).optional().map_err(|_| "creator_store_unavailable")?.flatten();
     tx.commit().map_err(|_| "creator_store_unavailable")?;
     Ok(json!({"runId":run_id,"status":status,"expiresAtMs":expires_at,
-        "installationId":installation_id}))
+        "installationId":installation_id,"terminal":terminal,"stopReason":stop_reason}))
 }
 
 /// No client-readable byte channel until an approved run grant and a
@@ -828,14 +834,20 @@ fn insert_run_outcome(db: &Connection, run_id: &str, outcome: &str, result: &str
 
 /// 客户端上报的 Run 身份——**待核验的声明**，不是宿主已验证的事实。
 ///
-/// 结算时宿主拿它与冻结记录逐项比对：声明了就必须吻合；宿主没冻结过的身份不许
-/// 被声明（无从核验）。声明缺项不算冲突（Runner 可以不回显）。
+/// 结算时宿主拿它与冻结记录逐项比对（RUN-02 最终审核 P1-01 / P1-03）：宿主冻结过
+/// 哪一项，客户端就**必须**声明哪一项——缺项是「缺失」，取值不吻合是「非法」，两者
+/// 是可区分的两个码。宿主没冻结过的身份不许被声明（无从核验）。
+///
+/// `scene_digest` 是 RUN-02A 启动时冻结的 Scene Overlay 身份（无 overlay 时宿主
+/// 没冻结过，客户端也不许声明）。`snapshotDigest` / `collisionRevision` 仍然只是
+/// code-game.state 里的**上报遥测**，不参与结算核验——它们没有宿主冻结值可比对。
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct ReportedRunIdentity {
     pub(crate) build_id: Option<String>,
     pub(crate) content_digest: Option<String>,
     pub(crate) city_id: Option<String>,
     pub(crate) city_revision: Option<u64>,
+    pub(crate) scene_digest: Option<String>,
 }
 
 /// Run 的四个互斥终态（RUN-02 Closeout P0-3）：落库到 city_game_run_outcomes.terminal。
@@ -850,6 +862,25 @@ pub(crate) const TERMINAL_CANCELLED: &str = "cancelled";
 pub(crate) const TERMINAL_REVOKED: &str = "revoked";
 pub(crate) const TERMINAL_EXPIRED: &str = "expired";
 
+/// 回执的四级证据（RUN-02 最终审核 P1-02）。
+///
+/// 旧的单个 `verified` 同时承担「身份核验通过 / 结算已落库 / 世界身份吻合 / 规则判定」
+/// 四种语义，消费方会把「宿主接受了客户端声明」误读成「宿主复算出了通关事实」。四个
+/// 布尔量各自只回答一个问题；没有任何一个等于「玩家真的完成了全部检查点」——宿主不
+/// 复算玩法，只核验身份、落库终态并按规则判定客户端交出的声明。
+#[derive(Debug, Clone, Copy)]
+struct RunVerification {
+    /// 上报身份与宿主冻结记录逐项吻合（buildId / contentDigest / cityId / cityRevision / sceneDigest）。
+    identity_verified: bool,
+    /// 库里确实存在这条 Run 的终态行（本次写入或此前已写入）。
+    settlement_recorded: bool,
+    /// 宿主冻结过 sceneDigest 且上报值与之吻合。宿主没冻结世界身份（无 overlay）时为
+    /// false——「未验证」必须显式标记，不得冒充已验证。
+    world_verified: bool,
+    /// 终态的 result 由宿主按 classify_run_result 规则判定得出（不是宿主复算出的通关事实）。
+    rules_verified: bool,
+}
+
 /// 结算回执的内部表示：宿主核验结论 + 已落库的终态。
 struct RunSettlement {
     terminal: String,
@@ -857,16 +888,22 @@ struct RunSettlement {
     outcome: Option<String>,
     reason: String,
     recorded: bool,
-    verified: bool,
+    verification: RunVerification,
     code: &'static str,
 }
 
 impl RunSettlement {
     /// 回执形状固定（前端按这个契约消费）：runId / terminal / result / outcome /
-    /// reason / recorded / verified / code。
+    /// reason / recorded / verification{identityVerified,settlementRecorded,worldVerified,
+    /// rulesVerified} / code。**没有** `verified` 字段——它已被拆成四级证据。
     fn receipt(&self, run_id: &str) -> Value {
         json!({"runId":run_id,"terminal":self.terminal,"result":self.result,"outcome":self.outcome,
-            "reason":self.reason,"recorded":self.recorded,"verified":self.verified,"code":self.code})
+            "reason":self.reason,"recorded":self.recorded,
+            "verification":{"identityVerified":self.verification.identity_verified,
+                "settlementRecorded":self.verification.settlement_recorded,
+                "worldVerified":self.verification.world_verified,
+                "rulesVerified":self.verification.rules_verified},
+            "code":self.code})
     }
 }
 
@@ -882,33 +919,55 @@ struct SettlementRunRow {
     expires_at_ms: u64,
     installation_id: Option<String>,
     stop_reason: Option<String>,
+    /// RUN-02A 启动时冻结的 Scene Overlay 身份（无 overlay / 记录失败为 None）。
+    scene_digest: Option<String>,
 }
 
 fn settlement_run_row(db: &Connection, run_id: &str) -> Result<SettlementRunRow, &'static str> {
-    db.query_row("SELECT city_instance_id,city_id,game_id,build_id,content_digest,city_revision,status,expires_at_ms,installation_id,stop_reason
+    db.query_row("SELECT city_instance_id,city_id,game_id,build_id,content_digest,city_revision,status,expires_at_ms,installation_id,stop_reason,scene_digest
         FROM city_game_runs WHERE run_id=?1", [run_id], |row| Ok(SettlementRunRow {
             city_instance_id: row.get(0)?, city_id: row.get(1)?, game_id: row.get(2)?,
             build_id: row.get(3)?, content_digest: row.get(4)?, city_revision: row.get(5)?,
             status: row.get(6)?, expires_at_ms: row.get(7)?, installation_id: row.get(8)?, stop_reason: row.get(9)?,
+            scene_digest: row.get(10)?,
         })).optional().map_err(|_| "creator_store_unavailable")?.ok_or("game_run_not_found")
 }
 
-/// 上报身份逐项比对：声明了就必须与冻结记录吻合。声明缺项不算冲突（Runner 可以
-/// 不回显）；宿主没冻结过的身份被声明 → 无从核验 → 拒绝。
-fn verify_reported_identity(run: &SettlementRunRow, reported: &ReportedRunIdentity) -> Result<(), &'static str> {
-    if let Some(reported_build) = reported.build_id.as_deref() {
-        if run.build_id.as_deref() != Some(reported_build) { return Err("game_run_mismatch"); }
+/// 上报身份核验（RUN-02 最终审核 P1-01 / P1-03）。
+///
+/// 正式结算要求**完整**身份：宿主冻结过哪一项，客户端就必须声明哪一项。缺项与非法值
+/// 是两个可区分的码——缺失 `game_run_identity_incomplete`，取值不吻合 / 声明宿主没冻结
+/// 过的身份 `game_run_mismatch`。
+///
+/// 返回值 = 世界身份（sceneDigest）是否**真的**被核验过：宿主冻结过且上报吻合才为 true；
+/// 宿主没有冻结世界身份（无 Scene Overlay）时为 false——未验证必须显式标记。
+fn verify_reported_identity(run: &SettlementRunRow, reported: &ReportedRunIdentity) -> Result<bool, &'static str> {
+    let Some(reported_city) = reported.city_id.as_deref() else { return Err("game_run_identity_incomplete"); };
+    if run.city_id != reported_city { return Err("game_run_mismatch"); }
+    match (run.build_id.as_deref(), reported.build_id.as_deref()) {
+        (Some(frozen), Some(claimed)) => { if frozen != claimed { return Err("game_run_mismatch"); } }
+        (Some(_), None) => return Err("game_run_identity_incomplete"),
+        (None, Some(_)) => return Err("game_run_mismatch"),
+        (None, None) => {}
     }
-    if let Some(reported_digest) = reported.content_digest.as_deref() {
-        if run.content_digest.as_deref() != Some(reported_digest) { return Err("game_run_mismatch"); }
+    match (run.content_digest.as_deref(), reported.content_digest.as_deref()) {
+        (Some(frozen), Some(claimed)) => { if frozen != claimed { return Err("game_run_mismatch"); } }
+        (Some(_), None) => return Err("game_run_identity_incomplete"),
+        (None, Some(_)) => return Err("game_run_mismatch"),
+        (None, None) => {}
     }
-    if let Some(reported_city) = reported.city_id.as_deref() {
-        if run.city_id != reported_city { return Err("game_run_mismatch"); }
+    match (run.city_revision, reported.city_revision) {
+        (Some(frozen), Some(claimed)) => { if frozen != claimed { return Err("game_run_mismatch"); } }
+        (Some(_), None) => return Err("game_run_identity_incomplete"),
+        (None, Some(_)) => return Err("game_run_mismatch"),
+        (None, None) => {}
     }
-    if let Some(reported_revision) = reported.city_revision {
-        if run.city_revision != Some(reported_revision) { return Err("game_run_mismatch"); }
-    }
-    Ok(())
+    Ok(match (run.scene_digest.as_deref(), reported.scene_digest.as_deref()) {
+        (Some(frozen), Some(claimed)) => { if frozen != claimed { return Err("game_run_mismatch"); } true }
+        (Some(_), None) => return Err("game_run_identity_incomplete"),
+        (None, Some(_)) => return Err("game_run_mismatch"),
+        (None, None) => false,
+    })
 }
 
 /// 已落库的终态行：outcome / result / reason / terminal（terminal 为 NULL 是历史行）。
@@ -941,15 +1000,22 @@ fn receipt_outcome(outcome: &str) -> Option<String> {
     match outcome { "success" | "failure" => Some(outcome.to_owned()), _ => None }
 }
 
+/// 判定日志里的布尔措辞（避免在 format! 里散落 if）。
+fn flag(value: bool) -> &'static str { if value { "yes" } else { "no" } }
+
 /// 核验失败：不写结局，回执带错误码。terminal 报告已存在的终态（没有则按 fail
 /// closed 记 cancelled——recorded=false 表示本次没有落库）。
-fn rejected_settlement(code: &'static str, reason: &str, existing: Option<&SettlementRow>) -> RunSettlement {
+fn rejected_settlement(code: &'static str, reason: &str, existing: Option<&SettlementRow>,
+    identity_verified: bool, world_verified: bool) -> RunSettlement {
     let terminal = match existing {
         Some((_, result, _, terminal)) => terminal.clone().unwrap_or_else(|| derive_terminal(result).to_owned()),
         None => TERMINAL_CANCELLED.to_owned(),
     };
     RunSettlement { terminal, result: None, outcome: None, reason: reason.to_owned(),
-        recorded: false, verified: false, code }
+        recorded: false,
+        verification: RunVerification { identity_verified, settlement_recorded: existing.is_some(),
+            world_verified, rules_verified: false },
+        code }
 }
 
 /// 终止 Run：status / finished_at_ms / stop_reason 与活动槽释放（active_slot=NULL）
@@ -969,11 +1035,14 @@ fn terminate_run(db: &Connection, run_id: &str, terminal: &str, now: u64) -> Res
 
 /// 宿主判定的终态（撤销 / 过期 / 宿主关闭）：宿主说的，不是客户端上报的胜负。
 fn host_terminal_settlement(db: &Connection, run_id: &str, terminal: &str, reason: &str,
-    now: u64) -> Result<RunSettlement, &'static str> {
+    now: u64, identity_verified: bool, world_verified: bool) -> Result<RunSettlement, &'static str> {
     let recorded = insert_run_outcome(db, run_id, terminal, terminal, reason, terminal, now)?;
     terminate_run(db, run_id, terminal, now)?;
     Ok(RunSettlement { terminal: terminal.to_owned(), result: None, outcome: None, reason: reason.to_owned(),
-        recorded, verified: false, code: "game_run_cancelled" })
+        recorded,
+        verification: RunVerification { identity_verified, settlement_recorded: true,
+            world_verified, rules_verified: false },
+        code: "game_run_cancelled" })
 }
 
 /// 结算声明：客户端上报的值 + 宿主按规则算出的结果（落库前的全部输入）。
@@ -1010,10 +1079,11 @@ pub(crate) fn finalize_run_outcome(home: &Path, city_instance: &str, run_id: &st
     let claim = SettlementClaim { outcome, result: claimed, reason: &reason, reported };
     let settlement = settle_in_transaction(&tx, city_instance, run_id, &claim, now)?;
     tx.commit().map_err(|_| "creator_store_unavailable")?;
-    log_city_run(format!("decision run={run_id} terminal={} result={} outcome={} recorded={} verified={} code={}",
+    log_city_run(format!("decision run={run_id} terminal={} result={} outcome={} recorded={} identity={} settlement={} world={} rules={} code={}",
         settlement.terminal, settlement.result.as_deref().unwrap_or("none"),
         settlement.outcome.as_deref().unwrap_or("none"), settlement.recorded,
-        if settlement.verified { "host:passed" } else { "host:failed" }, settlement.code));
+        flag(settlement.verification.identity_verified), flag(settlement.verification.settlement_recorded),
+        flag(settlement.verification.world_verified), flag(settlement.verification.rules_verified), settlement.code));
     Ok(settlement.receipt(run_id))
 }
 
@@ -1023,19 +1093,26 @@ fn settle_in_transaction(tx: &Connection, city_instance: &str, run_id: &str,
     let run = settlement_run_row(tx, run_id)?;
     if run.city_instance_id != city_instance { return Err("game_run_mismatch"); }
     let existing = existing_settlement_row(tx, run_id)?;
-    // 1) 身份核验：声明了就必须与冻结记录吻合（声明缺项不算冲突）。
-    if let Err(code) = verify_reported_identity(&run, claim.reported) {
-        return Ok(rejected_settlement(code, claim.reason, existing.as_ref()));
-    }
+    // 1) 身份核验：宿主冻结过哪一项，客户端就必须声明哪一项（缺项 / 非法值分码）。
+    let world_verified = match verify_reported_identity(&run, claim.reported) {
+        Ok(value) => value,
+        Err(code) => return Ok(rejected_settlement(code, claim.reason, existing.as_ref(), false, false)),
+    };
     // 2) 首个终态为准：已有终态不覆盖，回执报告已存在的那个终态。
     if let Some((row_outcome, row_result, row_reason, row_terminal)) = existing {
         let terminal = row_terminal.clone().unwrap_or_else(|| derive_terminal(&row_result).to_owned());
         if terminal == TERMINAL_COMPLETED {
             return Ok(RunSettlement { terminal, result: receipt_result(&row_result), outcome: receipt_outcome(&row_outcome),
-                reason: row_reason, recorded: false, verified: true, code: "ok" });
+                reason: row_reason, recorded: false,
+                verification: RunVerification { identity_verified: true, settlement_recorded: true,
+                    world_verified, rules_verified: true },
+                code: "ok" });
         }
         return Ok(RunSettlement { terminal, result: None, outcome: None, reason: row_reason,
-            recorded: false, verified: false, code: "game_run_cancelled" });
+            recorded: false,
+            verification: RunVerification { identity_verified: true, settlement_recorded: true,
+                world_verified, rules_verified: false },
+            code: "game_run_cancelled" });
     }
     // 3) 授权仍然有效：安装未撤销（停用 / 卸载 / 绑定不吻合），城市 revision 未漂移。
     if let Some(installation_id) = run.installation_id.as_deref() {
@@ -1049,24 +1126,24 @@ fn settle_in_transaction(tx: &Connection, city_instance: &str, run_id: &str,
         };
         // 授权先失效（撤销 / 绑定不吻合）→ 终态 revoked：授权没了，胜负无从谈起。
         if revoked || run.city_revision.is_none() {
-            return host_terminal_settlement(tx, run_id, TERMINAL_REVOKED, "authorization_revoked", now);
+            return host_terminal_settlement(tx, run_id, TERMINAL_REVOKED, "authorization_revoked", now, true, world_verified);
         }
         // 城市 revision 必须仍是冻结时那一版，否则冻结的世界已失效。
         let city_revision = run.city_revision.unwrap_or_default();
         if crate::city_game_install::current_city_revision(tx, &run.city_id)? != city_revision {
-            return Ok(rejected_settlement("creator_city_revision_conflict", claim.reason, None));
+            return Ok(rejected_settlement("creator_city_revision_conflict", claim.reason, None, true, world_verified));
         }
     }
     // 4) TTL 过期：宿主判定的终态，不是 win/loss。
     if run.expires_at_ms <= now || run.status == "expired" {
-        return host_terminal_settlement(tx, run_id, TERMINAL_EXPIRED, "ttl_expired", now);
+        return host_terminal_settlement(tx, run_id, TERMINAL_EXPIRED, "ttl_expired", now, true, world_verified);
     }
     // 5) 还可结算？活跃，或 Runner 自己停的（stop_reason=runner_stop——它的终态由
     //    随后的结算行决定）。宿主停的（host_stop / revoked / expired）不可结算。
     let settleable = run.status == "active"
         || (run.status == "stopped" && run.stop_reason.as_deref() == Some("runner_stop"));
     if !settleable {
-        return host_terminal_settlement(tx, run_id, TERMINAL_CANCELLED, "host_stopped", now);
+        return host_terminal_settlement(tx, run_id, TERMINAL_CANCELLED, "host_stopped", now, true, world_verified);
     }
     // 6) 落终态：outcome 为空 = 无胜负的停止 → cancelled；否则 completed（result 取
     //    classify_run_result 的规则判定）。
@@ -1079,7 +1156,10 @@ fn settle_in_transaction(tx: &Connection, city_instance: &str, run_id: &str,
     let recorded = insert_run_outcome(tx, run_id, outcome_text, result_text, claim.reason, terminal, now)?;
     terminate_run(tx, run_id, terminal, now)?;
     Ok(RunSettlement { terminal: terminal.to_owned(), result, outcome: reported_outcome, reason: claim.reason.to_owned(),
-        recorded, verified: true, code: "ok" })
+        recorded,
+        verification: RunVerification { identity_verified: true, settlement_recorded: true,
+            world_verified, rules_verified: claim.result.is_some() },
+        code: "ok" })
 }
 
 pub(crate) fn stop_preview_runs(home: &Path, preview_id: &str) -> Result<u64, &'static str> {
@@ -1358,30 +1438,40 @@ mod tests {
         let now = now_ms();
         let run = start_run_at(&home, "city-instance", &json!({"cityId":"city:one","gameId":"game.romance"}), now).unwrap();
         let run_id = run["runId"].as_str().unwrap().to_owned();
-        let no_report = ReportedRunIdentity::default();
-        // 自由 Run 没有冻结构建身份：客户端声明一个构建即无从核验 → 拒绝，不写结局。
-        let forged = ReportedRunIdentity { build_id: Some("forged-build".to_owned()), ..Default::default() };
+        // 自由 Run 只冻结了城市身份：完整身份 = 声明 cityId，其余宿主没冻结过。
+        let complete = ReportedRunIdentity { city_id: Some("city:one".to_owned()), ..Default::default() };
+        // 缺项（连 cityId 都不声明）→ **缺失**码，与非法值可区分（RUN-02 最终审核 P1-01）。
+        let missing = finalize_run_outcome(&home, "city-instance", &run_id, Some("success"), "x", &ReportedRunIdentity::default()).unwrap();
+        assert_eq!(missing["code"], json!("game_run_identity_incomplete"));
+        assert_eq!(missing["verification"]["identityVerified"], json!(false));
+        assert_eq!(settlement_row(&home, &run_id), None);
+        // 自由 Run 没有冻结构建身份：客户端声明一个构建即无从核验 → **非法值**码，不写结局。
+        let forged = ReportedRunIdentity { build_id: Some("forged-build".to_owned()), ..complete.clone() };
         let rejected = finalize_run_outcome(&home, "city-instance", &run_id, Some("success"), "x", &forged).unwrap();
-        assert_eq!(rejected["verified"], json!(false));
+        assert_eq!(rejected["verification"]["identityVerified"], json!(false));
         assert_eq!(rejected["code"], json!("game_run_mismatch"));
         assert_eq!(rejected["recorded"], json!(false));
         assert_eq!(settlement_row(&home, &run_id), None);
         // 合法结算落一次；重复结算不覆盖首个终态。
-        let receipt = finalize_run_outcome(&home, "city-instance", &run_id, Some("success"), "flight_trial_complete", &no_report).unwrap();
+        let receipt = finalize_run_outcome(&home, "city-instance", &run_id, Some("success"), "flight_trial_complete", &complete).unwrap();
         assert_eq!(receipt["terminal"], json!(TERMINAL_COMPLETED));
         assert_eq!(receipt["result"], json!("win"));
         assert_eq!(receipt["outcome"], json!("success"));
         assert_eq!(receipt["recorded"], json!(true));
-        assert_eq!(receipt["verified"], json!(true));
+        assert_eq!(receipt["verification"]["identityVerified"], json!(true));
+        assert_eq!(receipt["verification"]["settlementRecorded"], json!(true));
+        // 宿主没冻结世界身份 → worldVerified 必须显式为 false，不得冒充已验证。
+        assert_eq!(receipt["verification"]["worldVerified"], json!(false));
+        assert_eq!(receipt["verification"]["rulesVerified"], json!(true));
         assert_eq!(receipt["code"], json!("ok"));
-        let again = finalize_run_outcome(&home, "city-instance", &run_id, Some("success"), "flight_trial_complete", &no_report).unwrap();
+        let again = finalize_run_outcome(&home, "city-instance", &run_id, Some("success"), "flight_trial_complete", &complete).unwrap();
         assert_eq!(again["recorded"], json!(false));
         assert_eq!(again["terminal"], json!(TERMINAL_COMPLETED));
         assert_eq!(again["result"], json!("win"));
         // 不存在的 Run → 拒绝，不写结局。
-        assert_eq!(finalize_run_outcome(&home, "city-instance", "game-run-none", Some("success"), "x", &no_report).unwrap_err(), "game_run_not_found");
+        assert_eq!(finalize_run_outcome(&home, "city-instance", "game-run-none", Some("success"), "x", &complete).unwrap_err(), "game_run_not_found");
         // 非法 outcome → 拒绝。
-        assert_eq!(finalize_run_outcome(&home, "city-instance", &run_id, Some("draw"), "x", &no_report).unwrap_err(), "game_argument_invalid");
+        assert_eq!(finalize_run_outcome(&home, "city-instance", &run_id, Some("draw"), "x", &complete).unwrap_err(), "game_argument_invalid");
         std::fs::remove_dir_all(home).ok();
     }
 

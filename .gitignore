@@ -69,3 +69,9 @@ docs/ATTRIBUTABLE_WASTE_副本.md
 
 # Packaged Code Game builder resources are generated per platform.
 apps/desktop/src-tauri/code-game/
+
+# Vite 在仓库根目录留下的依赖预构建临时目录（deps_temp_*）：构建残留，不入库。
+/.vite/
+
+# 本地 git worktree（如 baseline-run02 基线对比）：4.8G 的嵌套完整检出，绝不入库。
+/.worktrees/

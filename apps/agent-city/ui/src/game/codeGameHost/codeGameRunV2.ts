@@ -41,6 +41,16 @@ export type CodeGameRunStartV2 = Readonly<{
    * 本包不实现 Overlay 编译本身——这里只留接缝（索引空间 = 布局单位）。
    */
   physicsSolids?: readonly SolidInput[];
+  /**
+   * RUN-02A 冻结的世界身份（Scene Overlay 摘要；无 overlay 为 null）。结算时交给宿主
+   * 与冻结记录比对——P1-03：世界身份参与正式结算核验，不再只是上报日志。
+   */
+  sceneDigest: string | null;
+  /**
+   * 结算**开始**（finalize 发出之前）通知 UI 进入 settling：终态展示只等宿主回执，
+   * 状态轮询不得在此期间宣布撤销（P0-03）。
+   */
+  onSettling?: () => void;
   onStop: (event: Readonly<{
     reason: string;
     telemetry: CodeGameTelemetryV2;
@@ -105,7 +115,7 @@ export function selectAuthorizedEntry(manifest: CodeGameManifestV2, run: CityGam
 export async function settleRunWithHost(input: Readonly<{
   outcome: "success" | "failure" | null;
   reason: string;
-  identity: Readonly<{ buildId: string | null; contentDigest: string | null; cityId: string | null; cityRevision: number | null }>;
+  identity: Readonly<{ buildId: string | null; contentDigest: string | null; cityId: string | null; cityRevision: number | null; sceneDigest: string | null }>;
   finalize: (payload: CityGameRunFinalizePayloadV1) => Promise<CityGameRunSettlementReceiptV1 | null>;
   teardown: () => Promise<void>;
 }>): Promise<Readonly<{ receipt: CityGameRunSettlementReceiptV1 | null; finalizeError: string | null }>> {
@@ -119,6 +129,7 @@ export async function settleRunWithHost(input: Readonly<{
       contentDigest: input.identity.contentDigest,
       cityId: input.identity.cityId,
       cityRevision: input.identity.cityRevision,
+      sceneDigest: input.identity.sceneDigest,
     });
     if (!receipt) finalizeError = "settlement_receipt_missing";
   } catch (error) {
@@ -143,6 +154,10 @@ export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<Cod
   // 公开世界面一律米：地形采样器入参米、返回米（RUN-02 SPEC F-44 / C-11）。
   // 换算只在 terrainSampler 这一个共用件里发生，正式 Run 与其它调用方共用它。
   const world = createSnapshotWorldAPIV2(snapshot, { terrain: createMetreTerrainSampler(layout.terrain) });
+  // 相机贴地夹持读的是**布局单位**地形面（端口与 shadowCamera 的坐标系），与上面
+  // 公开世界面的米制采样器不是同一份。在闭包外取引用：`layout` 的 null 收窄不会
+  // 带进 createRender 闭包。
+  const cameraTerrain = layout.terrain;
   const grant = { ...input.claim.grant, status: "active" as const } as HostGrantV1<PlayerScopeV1>;
   const playerScope = grant.playerScope as PlayerScopeV1;
   const registry = new InstalledGameRegistryV1();
@@ -210,6 +225,12 @@ export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<Cod
           assets: input.manifest.assets,
           assetBaseUrl: new URL(".", location.href).href,
           assetBytes: input.assetBytes,
+          // P0-01：追尾相机的贴地夹持读宿主地形面。端口与它的 shadowCamera 都在
+          // **布局单位**里工作（米经 worldScale 的 m() 换算），所以这里给原样的
+          // 布局单位采样，不经 createMetreTerrainSampler（那是公开世界面的米制面）。
+          // 采样失败**不吞**：地形面抛错就是真故障，与游戏侧 trial 的显式失败同一面，
+          // 绝不把「采不到」读成「平地」。
+          terrainHeight: (x, z) => cameraTerrain.height(x, z),
         }),
         nowMs: () => performance.now(),
         // F23：Runner 帧率/时钟比经窄面 plugin_message 进宿主 app.log（city_run timing）。
@@ -223,6 +244,9 @@ export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<Cod
           // 因此可复算：同一条结论对应哪一份世界、哪一份构建、哪一张碰撞索引。
           const outcome = event.telemetry.outcome ?? null;
           const reason = event.reason.slice(0, 120);
+          // P0-03：结算开始前先进 settling——从这一刻起 UI 的终态只等宿主回执，
+          // 状态轮询不再宣布撤销。
+          input.onSettling?.();
           void (async () => {
             const { receipt, finalizeError } = await settleRunWithHost({
               outcome,
@@ -232,8 +256,10 @@ export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<Cod
                 contentDigest: input.claim.contentDigest,
                 cityId: snapshot.header.cityId,
                 cityRevision: snapshot.header.cityRevision,
+                sceneDigest: input.sceneDigest,
               },
-              finalize: finalizeCityGameRun,
+              // 回执身份绑定本 Run：别的 Run 的回执一律按无回执处理（P1-01）。
+              finalize: (payload) => finalizeCityGameRun(payload, grant.runId),
               teardown: async () => {
                 await stopRunnerRun();
                 await publish("code-game.state", {

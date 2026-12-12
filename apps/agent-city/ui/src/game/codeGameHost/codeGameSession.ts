@@ -8,6 +8,7 @@ import type {
 } from "@oh-agent/city-game-sdk/host";
 import type { CodeGameManifestV1 } from "@oh-agent/city-game-sdk/protocol";
 import { GameSdkError, asGameSdkError } from "@oh-agent/city-game-sdk/protocol";
+import type { CameraClearanceQuery } from "@oh-agent/city-game-sdk/surface";
 import type { GameSceneSnapshot } from "../../engine/gamePort";
 import { FixedStepClock } from "../runtime/FixedStepClock";
 
@@ -93,6 +94,15 @@ export type CodeGameRenderV1<Visual> = Readonly<{
    * and the game must feature-detect it.
    */
   camera?: CameraPortV1;
+  /**
+   * Optional seam (RUN-02 W-D): the host injects the certified clearance query
+   * the chase camera sweeps against. It is built over the **same** collision
+   * index the physics surface uses — the camera never compiles a second one.
+   * `null` means "no certified clearance": the camera then runs unauthenticated
+   * unless the game demands `collisionAvoidance: true`, which the port
+   * rejects explicitly.
+   */
+  setCameraClearance?(query: CameraClearanceQuery | null): void;
   dispose(): void;
 }>;
 
