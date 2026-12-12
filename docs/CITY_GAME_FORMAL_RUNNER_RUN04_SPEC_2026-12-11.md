@@ -672,7 +672,9 @@ export interface EntityQueryV1 {
 1. **I4-12 双入口**：`mecha-run` 一旦对玩家可选，City 侧既有 Mecha（工具栏入口）与包入口就同时可见。今天没有任何开关机制。候选：切片期不把 Mecha 放进预置选择（玩家只见 City 侧，I4-12 自然成立）；或进预置选择并在有可启动的正式入口时隐藏 City 侧入口（切片期玩家会失去功能完整的 City 侧 Mecha，与 D4-09 的精神相悖）；或在注册表加 per-game 开关（动宿主注册表 schema，属 RUN-04 范围之外的基础设施）。
 2. **Mecha 是否进桌面预置选择**（`apps/desktop/preset-games.selection.json` + `builtin-game-resources/`）：这是发布层面的决定，且会让首次启动把它装到玩家城市里。
 3. **真机验收路径**：不改预置选择也可以在本机验收——先把封存件放进桌面 app 的内容库，再经 Creator Studio → Library（Game Build 页签）→「安装到 City…」装到某个城市，从 City 的已安装游戏架启动（入口按约定选中 `mecha-run`）。v0.5 按源码核实后补充两点：
-   - 桌面安装包只带预置选择里的游戏（`scripts/prepare-builtin-game-resources.mjs`），所以「放进内容库」是本机的一次构建命令，不是安装包自带：`node packages/city-game-sdk/scripts/buildGame.ts --workspace games/miami-mecha --out <数据根>/code-games/builds --data-home <数据根>`，它写入 `<数据根>/code-games/builds/<buildId>/` 与 Library 读取的 `state/creator/code-games/index.json`。没有纯 UI 的做法——安装只走 Studio UI 授权链，MCP 面刻意不提供安装工具（`crates/agent-vitals-mcp/src/mcp/creator_code.rs`）。
+   - 桌面安装包只带预置选择里的游戏（`scripts/prepare-builtin-game-resources.mjs`），所以「放进内容库」是本机的一次操作，不是安装包自带。没有纯 UI 的做法——安装只走 Studio UI 授权链，MCP 面刻意不提供安装工具（`crates/agent-vitals-mcp/src/mcp/creator_code.rs`）。内容库指 `<数据根>/code-games/builds/<buildId>/` 加上 Library 读取的 `<数据根>/state/creator/code-games/index.json`。放进去有两种做法：
+     - 用构建命令直接封进内容库（在 `games/miami-mecha` 下执行）：`node --experimental-transform-types --import ../../scripts/mecha-ts-register.mjs ../../packages/city-game-sdk/scripts/buildGame.ts --workspace . --out <数据根>/code-games/builds --data-home <数据根>`。**但这样得到的 buildId 不是注册表里的那一个**：source map 的 `sources` 是相对输出目录的路径，换一个 `--out` 就换了 `sourceMapDigest` 与 `contentDigest`（2026-12-12 实测：`game.js`、`manifest.json` 与两个 GLB 逐字节相同，buildId 却从 `802fba8d…` 变成 `95fda526…`）。封存的确定性只在输出目录相同时成立。
+     - 要验收注册表里的那一个封存件：把 `games/miami-mecha/dist/802fba8d…/` 原样复制到 `<数据根>/code-games/builds/802fba8d…/`，再按 `buildGame.ts` 里 `writeBuildRecord` 的形状写 `state/creator/code-games/builds/802fba8d….json`（`build.json` 加 `createdAtMs`）和 `index.json`（记录加 `displayName`）。宿主每次读取都会重新校验内容库里的字节。
    - 副作用：预置安装规则是「本机任何城市存在同一 gameId 的安装行（哪怕已卸载）即跳过」（`apps/desktop/src-tauri/src/preset_games.rs` 的 `user_installed` 不带状态过滤，卸载只把行置为 `uninstalled`）。在真实数据根里做过测试安装，这台机器之后不会被自动装上预置的 Mecha，需手工删行。规避办法是用隔离的数据根：以 `AGENT_VITALS_HOME=<临时目录>` 启动 app，宿主的权威库、内容库、状态文件与日志全部落在该目录（`overview::data_home()`）；不受它隔离的只有工作台主窗口的 WebView2 配置目录。
 
    另一条路是改预置选择并重新打包安装——那是发布层面的决定（第 2 项），且会替换本机已安装的 app。
@@ -683,6 +685,10 @@ export interface EntityQueryV1 {
 - **CI**：`064e6d36` 与 `d9a7bd5b` 上 Verify 均为 15 success / 1 skipped（City heavy guard 按例跳过）/ 0 失败，桌面打包（Linux deb/AppImage、Windows NSIS）均通过；`dev@70713a1e` 上的 Verify（run 48973644376）通过。UI 全量 `tests/*` 不在 CI 的快速守卫里（§15.8）。
 - **合入不改变玩家可见行为**：预置选择未改，仍只有 `miami.flight`；桌面包只带预置选择里的游戏，安装包里没有 Mecha 的封存件。City 侧 Mecha 入口与包入口不会同时可见——I4-12 仍然只是「因预置选择里没有 Mecha 而没有发生」，不是有机制保证。
 - **合入的是「切片已实现、真机验收未做」的状态**：RUN-04.4（MVP 1～11）仍无任何真机证据；§15.9 的三项仍待裁决；封存件过期仍无自动守卫。
+- **真机验收的准备（2026-12-12；只做了准备，验收本身没有开始）**：没有安装、没有启动 app，也没有触碰真实数据根。
+  - 安装包：合并后代码的 CI 产物 `desktop-windows-x86_64`（run 48970475305，`oh-agent-1.0.0-beta.4-windows-x86_64-setup.exe`，63,798,576 B，sha256 `88bff8bc…320b2`）已下载备用。本机 C 盘只剩约 12 GB，不做本地全量打包。
+  - 内容库：在一个临时数据根里发布了注册表中的封存件 `802fba8d…`（做法见 §15.9 第 3 项）。`verifySealedBuild` 校验通过，buildId 与各项摘要同注册表的 `miami.mecha` 条目逐项一致，`index.json` 恰好列出这一条，入口为 `mecha-preview` 与 `mecha-run`。
+  - 隔离数据根的做法（`AGENT_VITALS_HOME`）只做了源码层面的确认，还没有在真实窗口上跑过。
 - **D4-12 事实更正**：§11.1 记录的「`merge-tree` 干跑 dev × feat/run03-driving = 0 冲突」做于 dev 尚无 RUN-04 改动之时。RUN-04 合入后，同一命令（`git merge-tree --write-tree origin/feat/run03-driving origin/dev`，不触碰任何工作树）的结果：
 
 | 文件 | 冲突处数 |
