@@ -1,6 +1,7 @@
 import type { GameDefinitionV2, SemanticActionMapV1 } from "@oh-agent/city-game-sdk";
 import type { PlayerScopeV1 } from "@oh-agent/city-sdk/contracts";
 import { CodeGameHostV2 } from "@oh-agent/city-game-sdk/host";
+import type { BattleSiteBatchV1 } from "@oh-agent/city-game-sdk";
 import type { CodeGameHostOptionsV2, CodeGameHostStatusV2, PhysicsProviderV1 } from "@oh-agent/city-game-sdk/host";
 import type { GameTelemetryV1 } from "@oh-agent/city-game-sdk/host";
 import { GameSdkError, asGameSdkError, validGameInvocationIdentity } from "@oh-agent/city-game-sdk/protocol";
@@ -40,6 +41,10 @@ export type CodeGameRunOptionsV2<Visual> = Readonly<{
   frozenPhysics?: Readonly<{ solids?: readonly SolidInput[] }>;
   scenePort: CodeGameScenePortV1<Visual>;
   coordinator: CodeGameActivityCoordinatorV1;
+  /** 已派生的战场候选批次(RUN-04 W4-A/D4-03 候选 C):宿主侧派生并绑定冻结
+   *  世界身份(宿主在 prepare() 里核验,H3/I4-08),游戏经 ctx.battle.sites() /
+   *  ctx.battle.worldIdentity() 只读消费。缺省 = 无候选(ctx.battle 缺席)。 */
+  battleSites?: BattleSiteBatchV1;
   createRender: CodeGameRenderFactoryV1<Visual>;
   fixedDtSeconds?: number;
   preparationTimeoutMs?: number;
@@ -108,6 +113,15 @@ export class CodeGameRunV2<Visual> {
     if (this.disposed) return;
     if (!this.authorizationValid()) { void this.stop("authorization_revoked"); return; }
     this.host.setInput(actions);
+  }
+
+  /** Runner 渲染的 HUD 动作按钮点击经此回投（RUN-04 W4-P3/D4-06）：宿主把
+   * `ui.action` 事件投给游戏，动作 id 由游戏定义、原样回传（宿主不解释）。
+   * run 已停止时静默忽略；授权被撤销时按撤销路径停。 */
+  dispatchUiAction(id: string): void {
+    if (this.disposed) return;
+    if (!this.authorizationValid()) { void this.stop("authorization_revoked"); return; }
+    this.host.emit("ui.action", { action: id });
   }
 
   stop(reason = "stopped"): Promise<void> {
@@ -278,6 +292,7 @@ export class CodeGameRunV2<Visual> {
         ...(options.dialogue ? { dialogue: options.dialogue } : {}),
         ...(options.storage ? { storage: options.storage } : {}),
         ...(physics ? { physics } : {}),
+        ...(options.battleSites ? { battleSites: options.battleSites } : {}),
         // W-D：渲染后端能驱动 City 相机时，把 SDK 相机面交给游戏；
         // 没有相机端口的游戏必须 feature-detect `context.camera`。
         ...(render.camera ? { camera: render.camera } : {}),
@@ -324,6 +339,20 @@ export class CodeGameRunV2<Visual> {
     );
     try {
       lease.setFrameHook((frameSeconds) => run.onFrame(frameSeconds));
+      // Picking(RUN-04 W4-P1/D4-05):引擎在指针释放且射线命中场景时把命中交给
+      // 这里,会话再经 host.emit("pick") 推给游戏——游戏不读 DOM(I4-04),屏幕
+      // 坐标只存在于引擎侧;命中坐标已是米(引擎在边界处换算)。测试替身没有
+      // 这个面,可选链跳过。
+      lease.setPickSink?.((hit) => {
+        try {
+          host.emit("pick", {
+            ...(hit.entityId !== undefined ? { entityId: hit.entityId } : {}),
+            worldPosition: [hit.worldPosition[0], hit.worldPosition[1], hit.worldPosition[2]],
+            ...(hit.surfaceId !== undefined ? { surfaceId: hit.surfaceId } : {}),
+            kind: hit.kind,
+          });
+        } catch { /* 拾取投递不得影响运行 */ }
+      });
       void host.start().then(() => {
         if (host.status !== "running" && host.status !== "paused") void run.stop("game_finished");
       }).catch(() => run.stop("error"));

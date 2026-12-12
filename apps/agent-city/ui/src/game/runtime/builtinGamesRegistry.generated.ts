@@ -7,7 +7,7 @@ export const BUILTIN_GAME_REGISTRY_JSON = {
   "kind": "builtin-games-registry",
   "generatedBy": "scripts/build-builtin-games-registry.mjs",
   "digestFormat": "city-sdk canonical sha256 (packages/city-game-sdk/scripts/buildArtifact.ts: canonicalJson + sha256:<hex>)",
-  "registryDigest": "sha256:87c9436a3346f969fb2b0ccd76c14736ead24ad0907fa980e8d44f1db1f38a0a",
+  "registryDigest": "sha256:3d741673115cc96a0dd6b92331e6077abe9c70d125983536b91f7130ebe14987",
   "entries": [
     {
       "gameId": "community.hello-city",
@@ -379,7 +379,18 @@ export const BUILTIN_GAME_REGISTRY_JSON = {
       "displayName": "Miami Mecha",
       "packageDir": "games/miami-mecha",
       "manifest": {
-        "assets": [],
+        "assets": [
+          {
+            "id": "mecha",
+            "path": "assets/mecha.glb",
+            "type": "model/glb"
+          },
+          {
+            "id": "kaiju",
+            "path": "assets/kaiju.glb",
+            "type": "model/glb"
+          }
+        ],
         "citySdk": {
           "name": "@oh-agent/city-sdk",
           "schemaMajor": 2
@@ -392,20 +403,27 @@ export const BUILTIN_GAME_REGISTRY_JSON = {
             "presentation": [
               "exclusive"
             ]
+          },
+          {
+            "export": "mechaRun",
+            "id": "mecha-run",
+            "presentation": [
+              "exclusive"
+            ]
           }
         ],
         "entry": "src/index.ts",
         "gameId": "miami.mecha",
         "kind": "code-game",
         "limits": {
-          "maxEntities": 1,
+          "maxEntities": 8,
           "maxProjectiles": 0
         },
         "permissions": [
           "world.read",
-          "input.read",
           "ui.hud",
-          "storage.game"
+          "entities.write.owned",
+          "camera.control"
         ],
         "presentation": {
           "default": "exclusive",
@@ -432,15 +450,18 @@ export const BUILTIN_GAME_REGISTRY_JSON = {
           ]
         }
       },
-      "buildId": "3cd30cddfdf6ed0b9904502f6886ca1f90b6207223685e90e42d4ab82590edf7",
-      "bundlePath": "games/miami-mecha/dist/3cd30cddfdf6ed0b9904502f6886ca1f90b6207223685e90e42d4ab82590edf7/game.js",
-      "bundleDigest": "sha256:6570c6331c67234f815e4acfcbaf2674e323203e85c56f68a26f0999a34e0514",
-      "sourceMapDigest": "sha256:3797f63736b2fd8f868c5bedb38b270c5d572abf53770d8dcf7de36a245b96f5",
-      "manifestDigest": "sha256:231e1488baca7fea2fc4dca2e84ff3a4e7cbbad6817699503bb763253009e196",
-      "contentDigest": "sha256:b5670d7953b697553eb292bd908a3b8b671b5b400cbb0b7a63fcda5c2284fa61",
-      "assetDigests": {},
-      "byteLength": 266435,
-      "sourceRevision": "sha256:41160c9a67f77176844568990e34a552a8bb8a30b5ec0c9a17820f9575df9b61",
+      "buildId": "802fba8dcf63a810def2454e9439decd2ad19a889f36e6586612e331d362f806",
+      "bundlePath": "games/miami-mecha/dist/802fba8dcf63a810def2454e9439decd2ad19a889f36e6586612e331d362f806/game.js",
+      "bundleDigest": "sha256:14ca917778ef3cbd9cfccccd38b5077d70a1c12c661dec3f03fc758edb07b36e",
+      "sourceMapDigest": "sha256:35fdd030203a91925fd04ed133a915f0bac775b7735858e275cd0aa6aef0b040",
+      "manifestDigest": "sha256:7138563260ef8c02e033a5fdeed10ad702b755502e7e466ec204acc3641b2da6",
+      "contentDigest": "sha256:fdab4fb5a895e20baf3c3249faad38004ee736e162f8d3a685c1d79389328294",
+      "assetDigests": {
+        "assets/kaiju.glb": "sha256:1bdc9fc89ecb4d7b195ebdfbd14b1f6f52326c755986054455c04bc432300859",
+        "assets/mecha.glb": "sha256:0ec97e99fa137e7f196923832f977af57dfb21dddcb95f64d559e7ea5af78b95"
+      },
+      "byteLength": 290429,
+      "sourceRevision": "sha256:aa536fd043d4d3ca399a18598fabb6ca208b47ae5acc6a3485e7a4e62fd7e446",
       "sdkVersion": "0.1.0",
       "toolchainVersion": "esbuild@0.25.12;typescript@7.0.2;target=es2022;format=esm;platform=browser",
       "sealed": true,

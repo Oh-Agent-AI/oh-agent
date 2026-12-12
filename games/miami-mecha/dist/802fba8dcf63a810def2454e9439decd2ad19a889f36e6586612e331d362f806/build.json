@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 2,
+  "kind": "code-game-build",
+  "buildId": "802fba8dcf63a810def2454e9439decd2ad19a889f36e6586612e331d362f806",
+  "gameId": "miami.mecha",
+  "gameVersion": "0.1.0",
+  "manifestSchemaVersion": 2,
+  "sdk": {
+    "name": "@oh-agent/city-game-sdk",
+    "apiMajor": 2
+  },
+  "entry": "src/index.ts",
+  "bundle": "game.js",
+  "byteLength": 290429,
+  "bundleDigest": "sha256:14ca917778ef3cbd9cfccccd38b5077d70a1c12c661dec3f03fc758edb07b36e",
+  "sourceMapDigest": "sha256:35fdd030203a91925fd04ed133a915f0bac775b7735858e275cd0aa6aef0b040",
+  "manifestDigest": "sha256:7138563260ef8c02e033a5fdeed10ad702b755502e7e466ec204acc3641b2da6",
+  "assetDigests": {
+    "assets/kaiju.glb": "sha256:1bdc9fc89ecb4d7b195ebdfbd14b1f6f52326c755986054455c04bc432300859",
+    "assets/mecha.glb": "sha256:0ec97e99fa137e7f196923832f977af57dfb21dddcb95f64d559e7ea5af78b95"
+  },
+  "contentDigest": "sha256:fdab4fb5a895e20baf3c3249faad38004ee736e162f8d3a685c1d79389328294",
+  "sourceRevision": "sha256:aa536fd043d4d3ca399a18598fabb6ca208b47ae5acc6a3485e7a4e62fd7e446",
+  "sdkVersion": "0.1.0",
+  "toolchainVersion": "esbuild@0.25.12;typescript@7.0.2;target=es2022;format=esm;platform=browser",
+  "bundler": "esbuild@0.25.12"
+}

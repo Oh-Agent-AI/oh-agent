@@ -41,6 +41,19 @@ export const MIAMI_MECHA_GLB_MANIFEST_V1: readonly MechaGlbAssetV1[] = [
 
 export const MIAMI_MECHA_GLB_TOTAL_BYTES = MIAMI_MECHA_GLB_MANIFEST_V1.reduce((total, asset) => total + asset.bytes, 0);
 
+/**
+ * RUN-04 切片代理资产(D4-02=A′ / D4-13):`scripts/build-proxy-glb.mjs` 生成的
+ * 纯色盒体,登记在切片 manifest 的 `assets[]`,由 `mecha-run` 入口当作单位实体。
+ * 与上面的 R4 清单分开:它们不是按需安装的正式模型,也不参与预览预算的定案
+ * (R4 的总量与结论只针对那七件正式 GLB)。正式模型迁移(W4-E)后替换退役。
+ */
+export const MIAMI_MECHA_PROXY_ASSETS_V1: readonly MechaGlbAssetV1[] = [
+  { id: "mecha", path: "assets/mecha.glb", sha256: "0ec97e99fa137e7f196923832f977af57dfb21dddcb95f64d559e7ea5af78b95", bytes: 1_588 },
+  { id: "kaiju", path: "assets/kaiju.glb", sha256: "1bdc9fc89ecb4d7b195ebdfbd14b1f6f52326c755986054455c04bc432300859", bytes: 1_580 },
+] as const;
+
+export const MIAMI_MECHA_PROXY_TOTAL_BYTES = MIAMI_MECHA_PROXY_ASSETS_V1.reduce((total, asset) => total + asset.bytes, 0);
+
 /** R4 decision record: preview stays code-only; GLBs are install-time on-demand assets. */
 export const MIAMI_MECHA_ASSET_DECISION_V1 = {
   decisionId: "miami-mecha-asset-budget:v1",

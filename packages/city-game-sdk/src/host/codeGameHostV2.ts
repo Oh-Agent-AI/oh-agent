@@ -3,13 +3,15 @@ import type {
   RoadEdgeDtoV2,
 } from "@oh-agent/city-sdk/contracts";
 import { defineGameV2, type DialogueAPIV1, type GameAbortSignalV1, type GameContextV2, type GameDefinitionV2, type GameStorageAPIV1, type StoryEventAPIV1, type WorldAPIV2 } from "../api/v2";
-import type { GameContextV1, WorldAnchorV1, WorldBoundsV1 } from "../api/types";
+import type { BattleWorldIdentityV1, GameContextV1, GameEventMapV1, GameEventTypeV1, WorldAnchorV1, WorldBoundsV1 } from "../api/types";
 import { evaluateGameInvocation, type GameAccessV1, type HostGrantV1 } from "../protocol/access";
 import { GameSdkError } from "../protocol/errors";
 import type { GamePermissionV2 } from "../protocol/permissions";
 import { validateCodeGameManifestV2, type CodeGameManifestV2 } from "../protocol/manifestV2";
+import { assertJsonSafe, cloneJson, utf8Length } from "./json";
 import { CodeGameHostV1, createCodeGameHostV1 } from "./codeGameHost";
 import type { CameraPortV1, CodeGameHostOptionsV1, GameTelemetryV1, PhysicsProviderV1, RunClockV1 } from "./types";
+import { MAX_BATTLE_SITE_BYTES, MAX_BATTLE_SITES, type BattleAPIV2, type BattleSiteBatchV1 } from "../api/v2";
 import type { SemanticActionMapV1 } from "../api/actions";
 
 export type CodeGameHostStatusV2 =
@@ -26,6 +28,11 @@ export type CodeGameHostOptionsV2 = Readonly<{
   playerScope?: PlayerScopeV1;
   fixedDtSeconds?: number;
   nowMs?: () => number;
+  /** 已派生的战场候选批次(RUN-04 W4-A/D4-03 候选 C):候选连同其派生自的冻结
+   *  世界身份一起交给宿主;宿主在 prepare() 里把 world 与本 Run 冻结世界头
+   *  逐字段比对(H3/I4-08),不一致即在游戏 setup 之前显式拒绝。缺省/空表 →
+   *  ctx.battle 缺席,游戏必须 feature-detect(I4-06:不可用即显式)。 */
+  battleSites?: BattleSiteBatchV1;
   render?: CodeGameHostOptionsV1["render"];
   hudByteLimit?: number;
   cleanupTimeoutMs?: number;
@@ -94,6 +101,9 @@ export class CodeGameHostV2 {
     if (this.statusValue !== "created") throw new GameSdkError("game_argument_invalid", "prepare() requires a new V2 host.", "prepare");
     const checked = defineGameV2(definition);
     if (checked.id !== this.manifest.gameId) throw new GameSdkError("game_entry_invalid", "The V2 bundle id does not match the manifest.", "prepare");
+    // H3 / I4-08:候选批次的身份与预算核验先于游戏 setup——不一致的候选绝不
+    // 能进到游戏面前才被发现。与其余前置检查同一位置:拒绝时宿主仍停在 created。
+    this.assertBattleSiteBatch();
     this.statusValue = "preparing";
     const context = this.createContext();
     await this.inner.prepare({
@@ -172,6 +182,15 @@ export class CodeGameHostV2 {
     this.inner.setInput(next);
   }
 
+  /** Host-side event injection (RUN-04 W4-P1/D4-05): the engine's pointer
+   * picks and the runner-rendered HUD action clicks enter the game through
+   * this gate. Only the session that owns this run may call it; the game
+   * reads the payloads through ctx.events.on() and can never emit into
+   * itself. */
+  emit<K extends GameEventTypeV1>(type: K, payload: GameEventMapV1[K]): void {
+    this.inner.emit(type, payload);
+  }
+
   private checkPermission(permission: GamePermissionV2, surface = "capability"): void {
     if (this.controller.signal.aborted) throw new GameSdkError("game_run_cancelled", "The V2 run is cancelled.", "runtime");
     if (!this.manifest.permissions.includes(permission)) {
@@ -201,6 +220,67 @@ export class CodeGameHostV2 {
       this.inner.dispose();
     })();
     return this.cleanupPromise;
+  }
+
+  /**
+   * H3 / I4-08 世界身份绑定 + 候选预算(RUN-04 W4-A/D4-03 候选 C)。宿主在
+   * prepare() 里、游戏 setup 之前核验候选批次:
+   *  - 预算不变:候选 ≤ MAX_BATTLE_SITES 份,每份 JSON ≤ MAX_BATTLE_SITE_BYTES;
+   *  - 批次声明的 world 身份逐字段比对**交给本 Run 的那座冻结世界**
+   *    (`world.header()` 的 cityId / cityRevision / snapshotDigest)。任何可比对
+   *    字段不一致都显式拒绝(`game_world_revision_conflict`,P0 §9.2 的稳定码),
+   *    绝不把别的城派生的候选当成这一座城的战场。批次自己缺身份字段 = 形状不
+   *    合格,显式拒绝;冻结头供不出某个身份字段时不臆造:该字段不比对,其余
+   *    字段照常核验,一个字段都比不了同样拒绝(核验不了就不算绑定)。
+   */
+  private assertBattleSiteBatch(): void {
+    const batch = this.options.battleSites;
+    if (!batch) return;
+    if (batch.sites.length > MAX_BATTLE_SITES) {
+      throw new GameSdkError("game_ui_budget_exceeded",
+        `Battle site batch carries ${batch.sites.length} candidates; at most ${MAX_BATTLE_SITES} are allowed.`, "prepare");
+    }
+    for (const candidate of batch.sites) {
+      const label = `battle site "${candidate.id}"`;
+      assertJsonSafe(candidate, label);
+      let text: string;
+      try { text = JSON.stringify(candidate); } catch {
+        throw new GameSdkError("game_argument_invalid", `${label} is not serializable.`, "prepare");
+      }
+      if (utf8Length(text) > MAX_BATTLE_SITE_BYTES) {
+        throw new GameSdkError("game_runtime_fault", `${label} exceeds the ${MAX_BATTLE_SITE_BYTES} byte budget.`, "prepare");
+      }
+    }
+    // 同一个 WorldAPIV2 实例就是经权限包装交给游戏的那个世界:宿主从这里读
+    // 冻结头,与批次身份比对。
+    const header = this.options.world.header();
+    const skipped: string[] = [];
+    let compared = 0;
+    const mismatch = (field: string, declared: unknown, frozen: unknown, reason: string): GameSdkError =>
+      new GameSdkError("game_world_revision_conflict",
+        `Battle site batch was not derived from the frozen world: ${field} ${JSON.stringify(declared)} != frozen ${JSON.stringify(frozen)}${reason ? ` (${reason})` : ""}.`,
+        "prepare");
+    for (const [field, declared, frozen] of [
+      ["cityId", batch.world.cityId, header.cityId],
+      ["cityRevision", batch.world.cityRevision, header.cityRevision],
+      ["snapshotDigest", batch.world.snapshotDigest, header.snapshotDigest],
+    ] as const) {
+      if (declared === undefined) {
+        throw new GameSdkError("game_argument_invalid",
+          `Battle site batch world identity is missing "${field}"; candidates must be bound to the frozen world.`, "prepare");
+      }
+      if (frozen === undefined) {
+        // 冻结头供不出这个字段就不比对、不臆造;如实留痕,其余字段照常核验。
+        skipped.push(field);
+        continue;
+      }
+      compared += 1;
+      if (declared !== frozen) throw mismatch(field, declared, frozen, skipped.length ? `also unverifiable here: ${skipped.join(", ")}` : "");
+    }
+    if (compared === 0) {
+      throw new GameSdkError("game_world_revision_conflict",
+        `Battle site batch world identity could not be verified against the frozen world (unavailable: ${skipped.join(", ")}).`, "prepare");
+    }
   }
 
   private createContext(): GameContextV2 {
@@ -260,10 +340,32 @@ export class CodeGameHostV2 {
         return story.list();
       },
     } : undefined;
+    // 已派生的战场候选(RUN-04 W4-A/D4-03 候选 C)。身份已在 prepare() 核验;
+    // 每次 sites() 调用返回深拷贝:游戏不得原地改宿主数据(与 setHud 同一纪律)。
+    const batch = this.options.battleSites;
+    const battle: BattleAPIV2 | undefined = batch && batch.sites.length > 0
+      ? {
+          sites: () => {
+            this.checkPermission("world.read", "battle");
+            return Object.freeze(batch.sites.map((candidate) => cloneJson(
+              candidate,
+              `battle site "${candidate.id}"`,
+              MAX_BATTLE_SITE_BYTES,
+              "game_runtime_fault",
+            )));
+          },
+          worldIdentity: (): BattleWorldIdentityV1 => ({
+            cityId: batch.world.cityId,
+            cityRevision: batch.world.cityRevision,
+            snapshotDigest: batch.world.snapshotDigest,
+          }),
+        }
+      : undefined;
     return Object.freeze({
       ...legacy,
       ...(this.inner.physics ? { physics: this.inner.physics } : {}),
       world,
+      ...(battle ? { battle } : {}),
       signal: this.controller.signal,
       onStart: (handler: (context: { signal: GameAbortSignalV1 }) => Promise<void>) => {
         if (this.startHandler) throw new GameSdkError("game_argument_invalid", "A V2 game can register only one onStart handler.", "prepare");

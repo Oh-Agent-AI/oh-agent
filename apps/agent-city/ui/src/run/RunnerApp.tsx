@@ -12,6 +12,7 @@ import { invokeHost } from "../host";
 import { stopRunnerRun } from "../game/codeGameHost/cityRuntimeCalls";
 import { readCodeRunBoot } from "./boot";
 import { useCodeGameRun, type CodeGameRunPhase } from "./useCodeGameRun";
+import { deriveMechaBattleSites } from "./mechaBattleSites";
 import "./run.css";
 import { AcceptanceOverlayHud } from "../acceptance/AcceptanceOverlayHud";
 import { acceptanceEnabled, pickFocusEntity } from "../acceptance/acceptanceOverlayView";
@@ -37,6 +38,16 @@ export function RunnerApp() {
     seed: boot.ok ? boot.value.source.seed : 0,
     boot: boot.ok ? boot.value : null,
     setWorldSceneCandidate,
+    // RUN-04 W4-A(D4-03 候选 C):mecha 正式 Run 的战场候选由宿主(本 Runner)
+    // 用 City 选址管线派生——在 startCodeGameRunV2 冻结进快照的那份布局上
+    // (H3/I4-08 同源绑定);其他游戏不派生(ctx.battle 缺席,游戏显式失败)。
+    deriveBattleSites: boot.ok && boot.value.gameId === "miami.mecha"
+      ? (frozen) => {
+          const engine = engineRef.current;
+          if (!engine) throw new Error("mecha_battle_site_engine_missing");
+          return deriveMechaBattleSites(engine, frozen);
+        }
+      : undefined,
   });
   if (!boot.ok) {
     return <main className="city-run city-run--unavailable">
@@ -73,6 +84,10 @@ export function RunnerApp() {
     </aside>
     {run.hud && <aside className="city-run-hud" aria-label="游戏信息"><dl>{Object.entries(JSON.parse(run.hud) as Record<string, unknown>).map(([key, value]) =>
       <div key={key}><dt>{key}</dt><dd>{typeof value === "string" ? value : JSON.stringify(value)}</dd></div>)}</dl></aside>}
+    {run.phase === "running" && run.uiActions.length > 0 && <aside className="city-run-actions" aria-label="操作">
+      {run.uiActions.map((action) => <button key={action.id} type="button" disabled={action.enabled === false}
+        onClick={() => run.dispatchUiAction(action.id)}>{action.label}</button>)}
+    </aside>}
     {run.phase !== "running" && <section className={`city-run-status is-${run.phase}${outcomeClass}`} role={alert ? "alert" : "status"} aria-live="polite">
       <strong>{finishedTitle ?? PHASE_TITLE[run.phase]}</strong>
       {run.message && <p>{run.message}</p>}

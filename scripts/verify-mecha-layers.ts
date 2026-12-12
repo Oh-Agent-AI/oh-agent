@@ -8,6 +8,9 @@ import { fileURLToPath } from "node:url";
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), "../apps/agent-city/ui/src");
 /** 迁移 SPEC PR-05 后规则内核的真实实现（同 core 名单，同相对结构）。 */
 const PKG = resolve(dirname(fileURLToPath(import.meta.url)), "../games/miami-mecha/src");
+/** 包根与其 tests 目录（SPEC RUN04 H4/I4-09 的守卫范围：src 与 tests）。 */
+const PKG_ROOT = dirname(PKG);
+const PKG_TESTS = join(PKG_ROOT, "tests");
 
 function walk(dir: string): string[] {
   if (!existsSync(dir)) return [];
@@ -33,7 +36,11 @@ function importsOf(file: string): Import[] {
 }
 
 const where = (i: Import) => `${relative(resolve(SRC, "../../../.."), i.file)}:${i.line} imports "${i.spec}"`;
-const inside = (path: string | null, dir: string) => path !== null && (path === dir || path.startsWith(dir + "/"));
+// win32 的 resolve/join/relative 产出反斜杠路径；前缀比较前统一成正斜杠，
+// 否则 inside 在 Windows 上永远 false（守卫要么误报要么形同虚设）。POSIX 上零变化。
+const norm = (path: string) => path.replace(/\\/g, "/");
+const inside = (path: string | null, dir: string) =>
+  path !== null && (norm(path) === norm(dir) || norm(path).startsWith(norm(dir) + "/"));
 const stem = (path: string) => path.replace(/\.(ts|tsx|mts)$/, "");
 
 function check(files: string[], forbidden: (i: Import) => boolean): string[] {
@@ -73,7 +80,8 @@ const LEGACY_ENGINE_GAME_IMPORTS = new Set([
   "engine/surface/renderedSolidObstacles.ts -> ../../game/driving/CollisionIndex",
   "engine/surface/sceneSolids.ts -> ../../game/driving/CollisionIndex",
 ]);
-const legacyKey = (i: Import) => `${relative(SRC, i.file)} -> ${i.spec}`;
+// 棘轮键与 LEGACY 名单（正斜杠）在同一形态下比较；win32 relative 产出需归一。
+const legacyKey = (i: Import) => `${norm(relative(SRC, i.file))} -> ${i.spec}`;
 
 test("engine/** never imports game/mecha/** or any new game/** module", () => {
   const imports = walk(join(SRC, "engine")).flatMap(importsOf).filter((i) => inside(i.resolved, join(SRC, "game")));
@@ -102,6 +110,57 @@ test("rules core (including pure skill primitives) imports only itself", () => {
   expectNone(check(shimFiles, (i) =>
     !(i.resolved === null && i.spec.startsWith(SPEC) && pkgCore.has(join(PKG, i.spec.slice(SPEC.length))))
     && !(i.resolved !== null && appCore.has(stem(i.resolved)))));
+});
+
+// SPEC RUN04 §9 H4 / §10 I4-09：包不反向依赖宿主。games/miami-mecha 的任何
+// .ts（src 与 tests）都适用：
+//   - 相对 import 必须解析回包根内。逃出包根即违规——不管落在 apps/**（H4 的字面禁令）、
+//     packages/**（宿主私有包目录）还是仓库其它目录；SDK 也必须走声明的裸包名，
+//     不许相对路径绕进 packages/city-game-sdk。
+//   - 裸说明符（无 paths 别名：ui tsconfig 没有 paths，mecha-ts-hook.mjs 只补 .ts
+//     后缀，所以"alias 式宿主 import"的现实形态就是裸包名）只放行两类：
+//       @oh-agent/city-game-sdk 及其子路径——package.json dependencies 里唯一的声明依赖
+//         （src/index.ts、src/run.ts 合法使用；tests 还用 ./host、./protocol 子路径）；
+//       node: 内建（tests 的 node:test/assert/fs/crypto；内建不触宿主）。
+//     其余裸名一律违规：宿主包 @oh-agent/city-sdk、@agent-vitals/*、@oh-agent/narrative-sdk，
+//     以及 three / three.js（包依赖边界禁 three；现有 test 3 只覆盖 app 侧四个文件）。
+const GAME_SDK = "@oh-agent/city-game-sdk";
+function pkgBoundaryViolation(i: Import): boolean {
+  if (i.resolved !== null) return !inside(i.resolved, PKG_ROOT);
+  return !(i.spec === GAME_SDK || i.spec.startsWith(`${GAME_SDK}/`) || i.spec.startsWith("node:"));
+}
+
+test("games/miami-mecha (src + tests) imports neither apps/**, host modules nor three", () => {
+  // fail closed：枚举不出包源码（目录缺失/为空/哨兵丢失）必须红，不允许零文件静默通过。
+  const srcFiles = walk(PKG);
+  const testFiles = walk(PKG_TESTS);
+  assert.ok(srcFiles.some((f) => f.endsWith("index.ts")), "package entry index.ts must be enumerable");
+  assert.ok(srcFiles.some((f) => f.endsWith("rules.ts")), "rules kernel must be enumerable");
+  assert.ok(testFiles.length >= 1, "package tests directory must be enumerable");
+  expectNone(check([...srcFiles, ...testFiles], pkgBoundaryViolation));
+});
+
+test("the package boundary matcher itself catches host imports", () => {
+  // 自测：合成 import 走真守卫用的同一个 matcher（pkgBoundaryViolation），
+  // 与上面 test 2 的 core 纯度、以及真实枚举互不替代。
+  const sample = join(PKG, "__virtual__.ts");
+  const rel = (spec: string): Import => ({ file: sample, line: 1, spec, resolved: resolve(dirname(sample), spec) });
+  const bare = (spec: string): Import => ({ file: sample, line: 1, spec, resolved: null });
+  // (a) 相对路径逃出包根、落进 apps/**；逃进 packages/** 的宿主包目录同样违规
+  assert.equal(pkgBoundaryViolation(rel("../../../apps/agent-city/ui/src/game/mecha/rules")), true);
+  assert.equal(pkgBoundaryViolation(rel("../../../packages/city-sdk/index.ts")), true);
+  // (b) 裸包名 = 无别名仓库里的 alias 式宿主 import
+  assert.equal(pkgBoundaryViolation(bare("@oh-agent/city-sdk")), true);
+  assert.equal(pkgBoundaryViolation(bare("@agent-vitals/city-game-runtime")), true);
+  // (c) three / three.js 及其子路径
+  assert.equal(pkgBoundaryViolation(bare("three")), true);
+  assert.equal(pkgBoundaryViolation(bare("three/examples/jsm/controls/OrbitControls.js")), true);
+  // (d) 包内相对 import、唯一声明依赖 SDK（含子路径）与 node: 内建不违规
+  assert.equal(pkgBoundaryViolation(rel("./board")), false);
+  assert.equal(pkgBoundaryViolation(rel("../tests/run-entry.test.ts")), false);
+  assert.equal(pkgBoundaryViolation(bare("@oh-agent/city-game-sdk")), false);
+  assert.equal(pkgBoundaryViolation(bare("@oh-agent/city-game-sdk/host")), false);
+  assert.equal(pkgBoundaryViolation(bare("node:test")), false);
 });
 
 test("controllers, AI and match adapters import no react, three or engine", () => {

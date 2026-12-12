@@ -314,6 +314,41 @@ test("lookAt keeps the follow target and never folds an offset-only target to th
   render.dispose();
 });
 
+/** 战术俯视(RUN-04 W4-P2/D4-04):固定俯视位,视图以米表达;棋盘是静态的,
+ *  实体更新不再驱动相机;follow() 把相机拿回去;release() 归还宿主。 */
+test("setTactical frames the centre once, entity updates never move it, and follow takes the camera back", async () => {
+  const poses: CodeGameCameraPoseV1[] = [];
+  const render = await createThreeCodeGameRender(fakeLease(poses), {
+    assets: [],
+    assetBaseUrl: "http://localhost/",
+  });
+  render.port.spawn(entity("plane", [10, 20, 30]));
+  // 中心 (20,0,0) 米 = 布局 (10,0,0);半径 30 米 = 15 单位;高度 = 2×15 = 30;
+  // 后撤 = 30 / tan(0.9)(缺省俯角 0.9 rad),不超过 6×高度的上限。
+  render.camera!.setTactical({ centerMeters: [20, 0, 0], radiusMeters: 30 });
+  assert.equal(poses.length, 1);
+  const back = 30 / Math.tan(0.9);
+  near(poses[0].position, [10, 30, back], 1e-6);
+  near(poses[0].target, [10, 0, 0], 1e-6);
+
+  // 棋盘是静态的:实体更新不再驱动战术相机(对比追尾:每帧发布新位姿)。
+  render.port.update(entity("plane", [40, 20, 30]));
+  assert.equal(poses.length, 1);
+
+  // follow() 把相机拿回去:战术视图清除,追尾几何恢复。
+  render.camera!.follow("plane", { mode: "chase", damping: 0 });
+  render.port.update(entity("plane", [40, 20, 30]));
+  assert.equal(poses.length, 2);
+  near(poses[1].position, [30, 27, 30], 1e-6);
+
+  // release() 归还宿主后,实体更新不发布位姿。
+  render.camera!.release();
+  poses.length = 0;
+  render.port.update(entity("plane", [40, 20, 30]));
+  assert.equal(poses.length, 0);
+  render.dispose();
+});
+
 test("the implicit fallback follows the first spawned entity through the same kernel", async () => {
   const poses: CodeGameCameraPoseV1[] = [];
   const render = await createThreeCodeGameRender(fakeLease(poses), {

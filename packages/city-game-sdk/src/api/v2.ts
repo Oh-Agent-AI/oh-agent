@@ -15,7 +15,7 @@ import type {
   WorldCapabilityV2,
   WorldQueryV1,
 } from "@oh-agent/city-sdk/contracts";
-import type { CameraAPIV1, GameContextV1, GameOutcomeV1, PhysicsAPIV1, UnsubscribeV1 } from "./types";
+import type { BattleSiteCandidateV1, BattleWorldIdentityV1, CameraAPIV1, GameContextV1, GameOutcomeV1, PhysicsAPIV1, UnsubscribeV1 } from "./types";
 
 export type GameLaunchContextV1 = Readonly<{
   launchId: string;
@@ -133,9 +133,35 @@ export interface GameAbortSignalV1 {
   addEventListener(type: "abort", listener: () => void, options?: { once?: boolean }): void;
 }
 
+/** 宿主注入的一批战场候选(RUN-04 W4-A/D4-03 候选 C):候选连同其派生自的
+ *  冻结世界身份一起交给宿主。宿主在 prepare() 阶段把 `world` 与本 Run 冻结
+ *  世界头逐字段比对(H3/I4-08),不一致即显式拒绝;为空/缺省时 `ctx.battle`
+ *  缺席——游戏必须 feature-detect 并显式失败(I4-06),绝不把缺失当成
+ *  「没有候选也能打」。 */
+export type BattleSiteBatchV1 = Readonly<{ world: BattleWorldIdentityV1; sites: readonly BattleSiteCandidateV1[] }>;
+
+/** 战场候选读取面(RUN-04 W4-A/D4-03 候选 C):宿主在启动时把「这块区域能不能
+ *  当战场」的判断做掉并注入候选,游戏只做选择。payload 形状由宿主与游戏约定,
+ *  SDK 不解释;候选 ≤ 5 份、每份 ≤ 32 KB。`worldIdentity` 是候选绑定的冻结
+ *  世界身份(宿主已核验与本 Run 一致,H3/I4-08)。缺省/为空时 `ctx.battle`
+ *  缺席——游戏必须 feature-detect 并显式失败(I4-06),绝不把缺失当成
+ *  「没有候选也能打」。 */
+export interface BattleAPIV2 {
+  /** 只读候选列表(每次调用返回深拷贝)。 */
+  sites(): readonly BattleSiteCandidateV1[];
+  /** 候选绑定的冻结世界身份(宿主已在 prepare() 核验与 `world.header()` 一致)。 */
+  worldIdentity(): BattleWorldIdentityV1;
+}
+
+export const MAX_BATTLE_SITE_BYTES = 32 * 1024;
+export const MAX_BATTLE_SITES = 5;
+
 export interface GameContextV2 extends Omit<GameContextV1, "world" | "onDispose"> {
   readonly world: WorldAPIV2;
   readonly signal: GameAbortSignalV1;
+  /** 宿主注入的战场候选(D4-03 候选 C)。缺席 = 宿主没有派生候选:游戏必须
+   *  feature-detect 并显式失败(I4-06)。 */
+  readonly battle?: BattleAPIV2;
   onStart(handler: (context: { signal: GameAbortSignalV1 }) => Promise<void>): void;
   onDispose(handler: () => void | Promise<void>): UnsubscribeV1;
   readonly launch?: GameLaunchContextV1;

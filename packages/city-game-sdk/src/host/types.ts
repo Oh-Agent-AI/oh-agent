@@ -7,6 +7,8 @@ import type {
   PhysicsUnavailableReasonV1,
   RouteV1,
   TerrainSampleV1,
+  UiActionV1,
+  Vec3V1,
   WorldAnchorV1,
   WorldBoundsV1,
   WorldObjectV1,
@@ -83,11 +85,26 @@ export type PhysicsProviderV1 =
  *
  * `release()` must be idempotent: the host calls it once more when the run
  * ends, so a port may be released after the game already gave it back.
+ *
+ * `setTactical` (RUN-04 W4-P2/D4-04) is the board-game view: a fixed look-at
+ * over a centre with a visibility radius, no pan/zoom/rotate. It is a
+ * separate method, never a `follow` mode — the chase port rejects modes it
+ * does not implement, and a tactical view is not a chase. The view is in
+ * **metres** (the public boundary unit); the port converts to its scene
+ * space. A later `follow()` takes the camera back from the tactical view.
  */
 export type CameraPortV1 = Readonly<{
   follow(entityId: string, options: Readonly<CameraFollowOptionsV1>): void;
   release(): void;
   lookAt(target: Readonly<CameraLookAtTargetV1>): void;
+  setTactical(view: Readonly<{
+    /** 场景中心(米)。 */
+    centerMeters: Vec3V1;
+    /** 可视半径(米):宿主据此摆放相机距离与视锥,保证整块战场可见。 */
+    radiusMeters: number;
+    /** 俯角(弧度,可选):0 = 水平看向中心;缺省由宿主选择俯视角度。 */
+    pitchRadians?: number;
+  }>): void;
 }>;
 
 /**
@@ -141,6 +158,9 @@ export type GameTelemetryV1 = Readonly<{
   reason: string | null;
   entities: number;
   hud: Readonly<Record<string, unknown>> | null;
+  /** 当前声明的 HUD 动作表(RUN-04 W4-P3/D4-06);未声明为空表。宿主渲染层
+   * 据此绘制按钮,点击经 `ui.action` 事件回投。 */
+  actions: readonly UiActionV1[];
   counters: Readonly<{
     spawns: number;
     destroys: number;

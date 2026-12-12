@@ -6,6 +6,7 @@ import { createSnapshotWorldAPIV2 } from "@oh-agent/city-game-sdk/host";
 import { createGameAccessV1, type HostGrantV1 } from "@oh-agent/city-game-sdk/protocol";
 import { validateCodeGameManifestV2 } from "@oh-agent/city-game-sdk/protocol";
 import { CodeGameRunV2 } from "../src/game/codeGameHost/codeGameSessionV2";
+import type { GamePickHitV1 } from "../src/engine/gamePort";
 import type { CodeGameActivityCoordinatorV1, CodeGameRenderFactoryV1, CodeGameSceneLeaseV1, CodeGameScenePortV1 } from "../src/game/codeGameHost/codeGameSession";
 
 type Visual = Readonly<{ kind: string }>;
@@ -38,10 +39,12 @@ function scene() {
   const state = { acquired: 0, released: 0, attached: 0, detached: 0 };
   let current = true;
   let hook: ((seconds: number) => void) | null = null;
+  let pickSink: ((hit: GamePickHitV1) => void) | null = null;
   const lease: CodeGameSceneLeaseV1<Visual> = {
     token: Symbol("scene-v2"),
     isCurrent: () => current,
     setFrameHook: (next) => { hook = next; },
+    setPickSink: (sink) => { pickSink = sink; },
     attach: (objects) => { state.attached += objects.length; },
     detach: (objects) => { state.detached += objects.length; },
     release: () => { state.released += 1; },
@@ -55,6 +58,7 @@ function scene() {
       },
     } satisfies CodeGameScenePortV1<Visual>,
     frame: (seconds: number) => hook?.(seconds),
+    pick: (hit: GamePickHitV1) => pickSink?.(hit),
     invalidate: () => { current = false; },
   };
 }
@@ -142,6 +146,40 @@ test("V2 session supports fixed-step gameplay and cleans all leases on finish", 
   assert.equal(sceneFake.state.released, 1);
   assert.equal(activity.state.released, 1);
   assert.equal(render.state.disposed, 1);
+});
+
+test("RUN-04.1: engine pick hits and HUD action clicks reach the game as events", async () => {
+  const sceneFake = scene();
+  const activity = coordinator();
+  const render = renderer();
+  const picked: Array<Record<string, unknown>> = [];
+  const actions: string[] = [];
+  const run = await CodeGameRunV2.start({
+    ...options(),
+    definition: defineGameV2({
+      id: "test.session-v2",
+      setup: (ctx) => {
+        ctx.events.on("pick", (payload) => picked.push({ ...payload }));
+        ctx.events.on("ui.action", (payload) => actions.push(payload.action));
+      },
+    }),
+    scenePort: sceneFake.port,
+    coordinator: activity.coordinator,
+    createRender: render.factory,
+  });
+  // 引擎拾取(D4-05 投递为准)与 Runner 按钮点击(D4-06)都以事件到达游戏:
+  // 命中带米制世界坐标;动作 id 由游戏定义、原样回传(宿主不解释)。
+  sceneFake.pick({ worldPosition: [2, 0, 4], kind: "ground" });
+  run.dispatchUiAction("end-turn");
+  run.dispatchUiAction("end-turn");
+  assert.deepEqual(picked, [{ worldPosition: [2, 0, 4], kind: "ground" }]);
+  assert.deepEqual(actions, ["end-turn", "end-turn"]);
+  // run 停止后:拾取出口随租约拆除,点击静默忽略——绝不再投递。
+  await run.stop("game_finished");
+  sceneFake.pick({ worldPosition: [9, 9, 9], kind: "entity", entityId: "e1" });
+  run.dispatchUiAction("end-turn");
+  assert.equal(picked.length, 1);
+  assert.equal(actions.length, 2);
 });
 
 test("a V2 preview that finishes during onStart reports its outcome and releases leases", async () => {

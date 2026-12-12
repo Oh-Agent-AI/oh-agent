@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { CameraFollowOptionsV1, CameraLookAtTargetV1, EntitySnapshotV1 } from "@oh-agent/city-game-sdk";
+import type { CameraFollowOptionsV1, CameraLookAtTargetV1, EntitySnapshotV1, Vec3V1 } from "@oh-agent/city-game-sdk";
 import type { CameraPortV1, RenderPortV1 } from "@oh-agent/city-game-sdk/host";
 import type { CameraClearanceQuery } from "@oh-agent/city-game-sdk/surface";
 import { m } from "@oh-agent/city-sdk/scale";
@@ -73,6 +73,8 @@ const MAX_FRAME_DT_SECONDS = 0.1;
  * loud capability gap, not a silent one.
  */
 export const MAX_CAMERA_SWEEP_HOLDS = 90;
+/** 战术俯视的最大水平后撤系数(高度 × 该值):俯角很小时防止相机飘得太远。 */
+const MAX_TACTICAL_TAN = 6;
 
 export type ThreeCodeGameRenderOptionsV1 = Readonly<{
   assets: readonly CodeGameAssetV1[];
@@ -202,6 +204,10 @@ export async function createThreeCodeGameRender(
   /** A look-at override: where the camera aims while it keeps following. */
   let lookOverride: LookOverride | null = null;
   let lastFrameMs: number | null = null;
+  /** 战术俯视(RUN-04 W4-P2/D4-04):非 null 时相机锁定在该固定视图,实体更新
+   *  不再驱动追尾;follow() / release() 清除。position/target 已在 setTactical
+   *  里一次性发布。 */
+  let tactical: { center: THREE.Vector3; radius: number; pitch: number } | null = null;
   /** Consecutive "held" frames of the current follow request (see MAX_CAMERA_SWEEP_HOLDS). */
   let sweepHolds = 0;
   /** True once this follow request stopped claiming certification (sweep dropped). */
@@ -409,6 +415,8 @@ export async function createThreeCodeGameRender(
     cameraControl = control;
     lookOverride = null;
     lastPose = null;
+    // A new follow request takes the camera back from a tactical view (W4-P2).
+    tactical = null;
     // A new follow request re-arms certified sweeping: the previous request's
     // degradation was about that request's sweep, not about the query itself.
     sweepHolds = 0;
@@ -417,6 +425,30 @@ export async function createThreeCodeGameRender(
     kernel = new VehicleChaseCamera(shadowCamera, buildConfig(control), reducedMotion);
     pendingReset = true;
     lastFrameMs = null;
+  };
+
+  /** 战术俯视(W4-P2/D4-04):把相机摆到「中心 + 可视半径」的固定俯视位。
+   *  视图以米表达(公共边界单位),这里换到布局单位;几何:高度 = 2×半径
+   *  (俯角越大越高),水平后撤 = 高度 / tan(俯角),fov 用基础 55°——在这个
+   *  距离上俯角 0.35~1.45 rad 都能把半径完整放进视锥并留出余量。一次性发布
+   *  位姿;视图固定,实体更新不再驱动它(棋盘是静态的)。follow() 把相机
+   *  拿回去;release() 归还宿主。 */
+  const publishTactical = (): void => {
+    if (!tactical || !lease.setCamera) return;
+    const height = tactical.radius * 2;
+    const back = Math.min(MAX_TACTICAL_TAN * height, height / Math.max(0.1, Math.tan(tactical.pitch)));
+    const position = new THREE.Vector3(tactical.center.x, tactical.center.y + height, tactical.center.z + back);
+    shadowCamera.position.copy(position);
+    shadowCamera.up.set(0, 1, 0);
+    shadowCamera.lookAt(tactical.center);
+    const pose = {
+      position: position.toArray() as [number, number, number],
+      target: tactical.center.toArray() as [number, number, number],
+      up: shadowCamera.up.toArray() as [number, number, number],
+      fov: shadowCamera.fov,
+    };
+    lease.setCamera(pose);
+    lastPose = { position: pose.position, fov: pose.fov };
   };
 
   const camera: CameraPortV1 = Object.freeze({
@@ -433,6 +465,7 @@ export async function createThreeCodeGameRender(
       cameraControl = null;
       lookOverride = null;
       lastPose = null;
+      tactical = null;
       pendingReset = false;
       kernel?.dispose();
       kernel = null;
@@ -487,6 +520,22 @@ export async function createThreeCodeGameRender(
         });
       }
     },
+    /** 战术俯视(RUN-04 W4-P2/D4-04):固定俯视位,视图以米表达。后续的
+     *  follow() 把相机拿回去;release() 归还宿主。 */
+    setTactical(view: Readonly<{ centerMeters: Vec3V1; radiusMeters: number; pitchRadians?: number }>) {
+      if (disposed || cameraReleased) return;
+      const center = new THREE.Vector3(m(view.centerMeters[0]), m(view.centerMeters[1]), m(view.centerMeters[2]));
+      const pitch = view.pitchRadians ?? 0.9;
+      tactical = { center, radius: m(view.radiusMeters), pitch: Math.max(0.1, Math.min(1.45, pitch)) };
+      // 战术视图取代跟随:追尾内核退场,实体更新不再驱动相机(棋盘是静态的)。
+      kernel?.dispose();
+      kernel = null;
+      cameraControl = null;
+      lookOverride = null;
+      pendingReset = false;
+      lastFrameMs = null;
+      publishTactical();
+    },
   });
 
   const apply = (object: THREE.Object3D, entity: EntitySnapshotV1): void => {
@@ -521,6 +570,9 @@ export async function createThreeCodeGameRender(
       // A released camera is not driven any more — neither by an explicit
       // follow nor by the implicit fallback.
       if (cameraReleased) return;
+      // A tactical view is fixed: entity updates never drive it (the board is
+      // static; W4-P2/D4-04).
+      if (tactical) return;
       const control = cameraControl;
       if (!control || control.entityId !== entity.id) return;
       driveCamera(entity, nextDt());

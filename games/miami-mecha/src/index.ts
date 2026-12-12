@@ -62,6 +62,10 @@ export {
 } from "./assets";
 export type { MechaGlbAssetV1 } from "./assets";
 
+// ── 正式对局入口（manifest entries "mecha-run"）────────────────────────────
+// RUN-04 W4-B：候选选择、点选指令、回合推进与演出的正式切片在 ./run。
+export { mechaRun } from "./run";
+
 // ── Sealed build 预览入口（manifest entries "mecha-preview"）─────────────────
 // 战棋对局 UI 与宿主活动入口按 PR-08 接线（README 剩余接线项 5）。这里只提供
 // 诚实的最小预览壳（miami-cinema 同款先例）：start 即收束，不冒充对局行为，

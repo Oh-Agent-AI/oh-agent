@@ -50,7 +50,8 @@ import { RainbowArch, RainOverlay } from "./cityWeather";
 import { CityEnvironment, type CityEnvironmentSnapshot } from "./environment/CityEnvironment";
 import { createRenderCanvas, renderContext2D, type RenderCanvas } from "@oh-agent/asset-runtime";
 import { buildingFrame, isSelectionGesture } from "./cityCameraInteraction";
-import type { ReturnCameraView } from "./gamePort";
+import type { ReturnCameraView, GamePickHitV1 } from "./gamePort";
+import { toMeters } from "@oh-agent/city-sdk/scale";
 import { CitySurfacePort, type CitySurfaceCapture, type ReadyCitySurfaceCapture, type CitySurfaceSource } from "./surface/citySurfacePort";
 import { CityStaticWorldPort, type ReadyCityStaticWorldCapture } from "./surface/cityStaticWorldPort";
 import { HostGameScenePort } from "./gamePort";
@@ -64,6 +65,7 @@ import { createSdkViewForCityLayout, type CityLayoutSdkViewV1 } from "./sdk/city
 import { buildSurfaceIndex } from "./surface/SurfaceIndex";
 import { buildSurfaceRegions } from "./surface/surfaceRegions";
 import { markPreviewEntityObject, previewEntityMetadata, PreviewDecorRegistry, PreviewEntityRegistry, type PreviewEntityScene } from "./previewEntityRegistry";
+import { classifyGamePickHit, isGamePickHitEligible, isGroundSurface } from "./gamePick";
 
 import type { CityEntitySelection } from "@oh-agent/city-sdk/scene-runtime";
 export type { CityEntitySelection } from "@oh-agent/city-sdk/scene-runtime";
@@ -351,6 +353,13 @@ export class CityEngine {
   // tween/拾取，唯一的相机更新来自 gameFrame 回调（由 GameModeController 侧注册）。
   private cameraOwner: CameraOwner = "orbit";
   private gameFrame: ((dt: number) => void) | null = null;
+  /** 游戏侧拾取出口（RUN-04 W4-P1/D4-05）：游戏持有场景时，指针释放且射线
+   *  命中场景的命中经此推给游戏；游戏不读 DOM（I4-04），屏幕坐标只在引擎侧。 */
+  private gamePickSink: ((hit: GamePickHitV1) => void) | null = null;
+  /** 当前场景租约 attach 进场景的游戏根（attach/detach 对象簿记，release 清空）。
+   *  拾取分类按它认实体（gamePick.classifyGamePickHit），不再按 "code-game" 组名
+   *  查场景——组改名不再把实体命中静默降级成地面。 */
+  private readonly gameSceneRoots = new Set<THREE.Object3D>();
   /** W05.4：世界 Scene 候选的帧观察者。每帧 tick 行为，draw 成功后才 presented。 */
   private readonly worldPreviewSessions = new Set<WorldPreviewSession>();
   private worldPreviewFrameRequested = false;
@@ -408,6 +417,9 @@ export class CityEngine {
       if (this.modeLeases.busy) return false;
       if (!this.setCameraOwner("game")) return false;
       this.gameSceneToken = token;
+      // 新场景 token 从空簿记开始：上一份租约若在 release 时 detach 半途失败
+      // （宿主回调抛错被吞），残留的游戏根不许泄漏进新租约的实体判定。
+      this.gameSceneRoots.clear();
       this.camera.near = 0.15;
       this.camera.updateProjectionMatrix();
       return true;
@@ -415,6 +427,8 @@ export class CityEngine {
     restoreReturnState: (token, value) => {
       if (this.gameSceneToken !== token) return;
       this.gameSceneToken = null;
+      // 场景归还：清空游戏根簿记（attach 过的对象已由 release 的 detach 逐出）。
+      this.gameSceneRoots.clear();
       const state = value as { view: ReturnCameraView; cameraNear: number; controlsEnabled: boolean; autoRotate: boolean; ambientCarsVisible: boolean };
       if (!this.disposed) {
         this.restoreReturnView(state.view);
@@ -430,8 +444,22 @@ export class CityEngine {
       if (this.gameSceneToken !== token) throw new Error("stale-game-scene");
       this.gameFrame = hook;
     },
-    attach: (token, objects) => { if (this.gameSceneToken !== token) throw new Error("stale-game-scene"); this.scene.add(...objects); },
-    detach: (token, objects) => { if (this.gameSceneToken === token) this.scene.remove(...objects); },
+    setPickSink: (token, sink) => {
+      if (this.gameSceneToken !== token) throw new Error("stale-game-scene");
+      this.gamePickSink = sink;
+    },
+    attach: (token, objects) => {
+      if (this.gameSceneToken !== token) throw new Error("stale-game-scene");
+      this.scene.add(...objects);
+      // RUN-04 游戏拾取：attach 进来的对象按簿记登记为游戏根（release 清空），
+      // 分类不再按 "code-game" 组名查场景。
+      objects.forEach((object) => this.gameSceneRoots.add(object));
+    },
+    detach: (token, objects) => {
+      if (this.gameSceneToken !== token) return;
+      this.scene.remove(...objects);
+      objects.forEach((object) => this.gameSceneRoots.delete(object));
+    },
     setCamera: (token, pose: CameraPose) => {
       this.applyGameCameraPose(token, pose);
     },
@@ -551,7 +579,12 @@ export class CityEngine {
       this.noteActivity();
       if (!down || down.id !== event.pointerId) return;
       // 模式持有画布时，短点击由模式自己的拾取器处理；不能穿透为选楼或飞镜头。
-      if (this.cameraOwner === "game" || this.modeLeases.busy) return;
+      if (this.cameraOwner === "game" || this.modeLeases.busy) {
+        // RUN-04 W4-P1：游戏持有场景且有拾取出口时，这次「像点选」的释放换算成
+        // 世界命中推给游戏（D4-05 投递为准；游戏不读 DOM，I4-04）。
+        this.dispatchGamePick(event, down);
+        return;
+      }
       const moved = Math.max(down.moved, Math.hypot(event.clientX - down.x, event.clientY - down.y));
       if (event.ctrlKey || event.metaKey || event.shiftKey) return;
       if (!isSelectionGesture(event.button, event.isPrimary, moved, performance.now() - down.at)) return;
@@ -2036,6 +2069,40 @@ export class CityEngine {
     if (upLength < 1e-8 || directionLength < 1e-8 || Math.hypot(...cross) <= upLength * directionLength * 1e-8) throw new Error("invalid-camera-pose");
     this.camera.position.fromArray(pose.position); this.camera.up.fromArray(pose.up); this.controls.target.fromArray(pose.target);
     this.camera.fov = pose.fov; this.camera.updateProjectionMatrix(); this.camera.lookAt(this.controls.target);
+  }
+
+  /**
+   * 游戏侧指针拾取（RUN-04 W4-P1，D4-05 投递为准）：游戏持有场景时，把一次
+   * 「像点选」的指针释放换算成世界命中并推给拾取出口。射线取第一个**合格**命中
+   * （mesh 类对象，且命中对象与全部祖先都可见——Raycaster 会命中雨幕等
+   * Points/Sprite、也不跳过隐藏对象，须在这里补查）再分类：当前租约 attach 的
+   * 游戏根的直接子节点 → 实体（name = 实体 id）；建城现场打标的地形高度场与
+   * 贴地路面 → 地面；其余一律障碍（楼面/道具/桥面/水面/天穹等——遮挡物若误报
+   * 成地面，游戏会把遮挡面上的 XZ 误映射进棋盘格）。射线落空（指到天空）不
+   * 投递——结果总带具体世界坐标。世界坐标以**米**表达（公共边界单位，toMeters
+   * 在引擎侧换算）。分类与资格判定拆在 gamePick.ts（纯逻辑，无 WebGL 可测）。
+   */
+  private dispatchGamePick(event: PointerEvent, down: { id: number; x: number; y: number; at: number; moved: number }): void {
+    if (!this.gamePickSink || !this.gameSceneToken) return;
+    const moved = Math.max(down.moved, Math.hypot(event.clientX - down.x, event.clientY - down.y));
+    if (!isSelectionGesture(event.button, event.isPrimary, moved, performance.now() - down.at)) return;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const ndc = new THREE.Vector2(
+      ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      -((event.clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, this.camera);
+    const hit = ray.intersectObject(this.scene, true).find((candidate) => isGamePickHitEligible(candidate.object, this.scene));
+    if (!hit) return;
+    const { kind, entityId } = classifyGamePickHit(hit.object, this.gameSceneRoots, isGroundSurface);
+    const worldHit: GamePickHitV1 = {
+      ...(entityId !== undefined ? { entityId } : {}),
+      worldPosition: [toMeters(hit.point.x), toMeters(hit.point.y), toMeters(hit.point.z)],
+      kind,
+    };
+    this.gamePickSink(worldHit);
   }
 
   /** 撞击反馈入口（由驾驶 present 回调在 blocked 上升沿调用）：触发短暂相机抖动。 */

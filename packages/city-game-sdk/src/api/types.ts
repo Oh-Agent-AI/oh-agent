@@ -74,6 +74,15 @@ export type EntityPatchV1 = Readonly<{
   props?: Readonly<Record<string, unknown>>;
 }>;
 
+/** 追加给 `EntityAPIV1.query` 的过滤器(RUN-04 W4-P4,SPEC §5.2/§6.4)。
+ * 只做范围过滤,不引入格子语义(I4-03):棋盘坐标与邻接仍是玩法层概念。
+ * `withinMeters` 以**米**表达,与 physics 面同一单位边界;宿主做有界过滤,
+ * 返回上限仍受 manifest `limits.maxEntities` 约束。 */
+export type EntityQueryV1 = Readonly<{
+  prefabId?: string;
+  withinMeters?: Readonly<{ center: Vec3V1; radius: number }>;
+}>;
+
 export interface EntityAPIV1 {
   /** Creates a run-owned temporary entity. The prefab must be declared in the
    * manifest as a `model/glb` asset; budgets are enforced by the host. */
@@ -84,16 +93,55 @@ export interface EntityAPIV1 {
   ): EntityIdV1;
   update(entityId: EntityIdV1, patch: EntityPatchV1): EntitySnapshotV1;
   get(entityId: EntityIdV1): EntitySnapshotV1;
-  query(filter?: Readonly<{ prefabId?: string }>): readonly EntitySnapshotV1[];
+  query(filter?: EntityQueryV1): readonly EntitySnapshotV1[];
   /** Idempotent. Returns false for an unknown or already-destroyed id so a
    * cleanup loop can run twice without inventing a second failure mode. */
   destroy(entityId: EntityIdV1): boolean;
 }
 
+/** 一次指针拾取的结果(RUN-04 W4-P1,SPEC §5.2/§6.1)。宿主在指针释放时对
+ * 场景做 raycast,经 `pick` 事件把结果**推**给游戏(D4-05:投递为准)——游戏
+ * 不读 DOM(I4-04),屏幕坐标只存在于宿主侧。射线未命中任何场景内容(指到
+ * 天空)时宿主不投递事件,因此本结果总是携带一个具体的世界坐标。 */
+export type PickResultKindV1 = "entity" | "ground" | "obstacle";
+
+export type PickResultV1 = Readonly<{
+  /** 命中的 run 实体身份;未命中已登记实体时缺省。 */
+  entityId?: EntityIdV1;
+  /** 命中点的世界坐标(米)。 */
+  worldPosition: Vec3V1;
+  /** 命中点所在支撑面/区域 ID;宿主无支撑面时缺省。 */
+  surfaceId?: string;
+  /** 命中类别,供游戏决定行为(实体/地面/障碍)。 */
+  kind: PickResultKindV1;
+}>;
+
+/** 候选批次绑定的冻结世界身份(RUN-04 H3 / I4-08):候选必须派生自本 Run 冻结
+ *  的那一座城。宿主在 prepare() 阶段把它与交给游戏的世界头(world.header() 的
+ *  cityId / cityRevision / snapshotDigest)逐字段比对,不一致即显式拒绝——绝不
+ *  把「别的城派生的候选」当成这一座城的战场。 */
+export type BattleWorldIdentityV1 = Readonly<{ cityId: string; cityRevision: number; snapshotDigest: string }>;
+
+/** 宿主注入的已派生战场候选(RUN-04 W4-A,D4-03 候选 C):宿主在启动时把
+ *  「这块区域能不能当战场」的判断做掉,游戏只做选择。payload 形状由宿主与
+ *  游戏约定,SDK 不解释——与 D4-06 动作 id 同一纪律:SDK 只限形状与预算
+ *  (候选 ≤ 5 份,每份 ≤ 32 KB)。玩法形状(如 CityMechaSite)留在游戏包内,
+ *  不进 SDK(I4-03)。 */
+export type BattleSiteCandidateV1 = Readonly<{
+  /** 候选身份(游戏据此选择/引用)。 */
+  id: string;
+  /** 候选类别(如战场形状:flat / shore / ridge / alley)。 */
+  kind: string;
+  /** 宿主派生的候选数据(不透明 JSON;游戏侧自行校验关键字段)。 */
+  payload: Readonly<Record<string, unknown>>;
+}>;
+
 export type GameEventMapV1 = Readonly<{
   "entity.clicked": Readonly<{ entityId: EntityIdV1 }>;
   "zone.entered": Readonly<{ zoneId: string; entityId: EntityIdV1 }>;
   "ui.action": Readonly<{ action: string; value?: number | string | boolean }>;
+  /** 宿主指针拾取(RUN-04 W4-P1/D4-05):指针释放且射线命中场景时投递。 */
+  "pick": PickResultV1;
 }>;
 
 export type GameEventTypeV1 = keyof GameEventMapV1;
@@ -127,10 +175,27 @@ export interface InputAPIV1 {
   onAction(name: string, handler: (pressed: boolean, value: number) => void): UnsubscribeV1;
 }
 
+/** 一个可点击的 HUD 动作(RUN-04 W4-P3,SPEC §5.2/§6.3)。**动作 id 由游戏
+ * 自定义**(D4-06 裁定:玩法专属 id 宿主无法预置);宿主只约束形状、数量与
+ * 长度,渲染为按钮,点击经 `ui.action` 事件把 `id` 回投给游戏。不开放任意
+ * DOM / HTML / 脚本。 */
+export type UiActionV1 = Readonly<{
+  /** 游戏自定义的动作 id;点击时原样经 `ui.action` 事件回投。 */
+  id: string;
+  /** 按钮文案。 */
+  label: string;
+  /** 缺省 true。禁用按钮仍渲染,但不可点击、不投递事件。 */
+  enabled?: boolean;
+}>;
+
 export interface UiAPIV1 {
   /** Host-rendered HUD state. P0 deliberately does not allow DOM access; the
    * host diffs and throttles this snapshot before rendering. */
   setHud(snapshot: Readonly<Record<string, unknown>>): void;
+  /** 声明可点击动作(RUN-04 W4-P3/D4-06)。整表替换:每次调用覆盖上一张
+   * 动作表;传入空表即清空。宿主把点击经 `ui.action` 事件回投(携带动作
+   * `id`),复用 `ui.hud` 权限面,不新增权限。 */
+  setActions(actions: readonly UiActionV1[]): void;
 }
 
 export interface AudioAPIV1 {
@@ -259,6 +324,14 @@ export interface CameraAPIV1 {
   /** Point the camera at an entity or a fixed offset. Limited on purpose:
    * this is not a free-camera takeover. */
   lookAt(target: CameraLookAtTargetV1): void;
+  /** 战术俯视(RUN-04 W4-P2/D4-04):把相机摆到「中心 + 可视半径」的固定
+   * 俯视位,不做 pan/zoom/rotate,不是自由接管(I4-05)。每次调用过
+   * `camera.control` 权限门;后续 `follow()` 会把相机拿回跟随。 */
+  setTactical(view: Readonly<{
+    centerMeters: Vec3V1;
+    radiusMeters: number;
+    pitchRadians?: number;
+  }>): void;
 }
 
 /**

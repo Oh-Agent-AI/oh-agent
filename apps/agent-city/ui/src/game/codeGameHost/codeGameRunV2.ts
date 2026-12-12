@@ -9,9 +9,12 @@ import type { CodeGameManifestV2 } from "@oh-agent/city-game-sdk/protocol";
 import { createGameAccessV1, type HostGrantV1 } from "@oh-agent/city-game-sdk/protocol";
 import { createSnapshotWorldAPIV2 } from "@oh-agent/city-game-sdk/host";
 import { defineGameV2, type DialogueAPIV1 } from "@oh-agent/city-game-sdk";
-import type { PlayerScopeV1 } from "@oh-agent/city-sdk/contracts";
+import type { PlayerScopeV1, CityWorldHeaderV1 } from "@oh-agent/city-sdk/contracts";
 import type { CodeGameTelemetryV2 } from "./codeGameSessionV2";
 import { CodeGameRunV2 } from "./codeGameSessionV2";
+import type { BattleSiteBatchV1, BattleSiteCandidateV1 } from "@oh-agent/city-game-sdk";
+import type { CityLayout } from "../../engine/cityLayout";
+import type { CityLayoutSdkViewV1 } from "../../engine/sdk/cityLayoutAdapter";
 import { InstalledGameRegistryV1, InteractionRouter, type GameLaunchRequestV1 } from "@agent-vitals/city-game-runtime";
 import { createCitySnapshotV4 } from "./citySnapshot";
 import { createThreeCodeGameRender } from "./threeRenderPort";
@@ -24,6 +27,13 @@ import {
   finalizeCityGameRun, stopRunnerRun, type CityGameRunClaimV1, type CityGameRunFinalizePayloadV1,
   type CityGameRunSettlementReceiptV1,
 } from "./cityRuntimeCalls";
+
+/** RUN-04 W4-A(D4-03 候选 C)宿主侧候选派生回调:入参是冻结进本 Run 快照的
+ *  那一份布局与其 SDK 视图(派生与冻结同源,H3/I4-08 的世界身份绑定由此成立)。 */
+export type DeriveBattleSitesV1 = (frozen: Readonly<{
+  layout: CityLayout;
+  view: CityLayoutSdkViewV1;
+}>) => Promise<readonly BattleSiteCandidateV1[]>;
 
 export type CodeGameRunStartV2 = Readonly<{
   definition: unknown;
@@ -46,6 +56,13 @@ export type CodeGameRunStartV2 = Readonly<{
    * 与冻结记录比对——P1-03：世界身份参与正式结算核验，不再只是上报日志。
    */
   sceneDigest: string | null;
+  /** RUN-04 W4-A(D4-03 候选 C):宿主侧战场候选派生。回调拿到的是**已冻结进
+   *  本 Run 快照的那一份布局**(H3/I4-08:派生与冻结同源,宿主再把派生出的
+   *  候选批次与快照头身份绑定后交给 SDK 核验);返回空表 = 无候选
+   *  (ctx.battle 缺席,游戏显式失败,合法结果)。回调失败 = Run 显式失败
+   *  (mecha_battle_site_derivation_failed,原因入宿主日志),绝不降级成
+   *  「没有候选」。 */
+  deriveBattleSites?: DeriveBattleSitesV1;
   /**
    * 结算**开始**（finalize 发出之前）通知 UI 进入 settling：终态展示只等宿主回执，
    * 状态轮询不得在此期间宣布撤销（P0-03）。
@@ -140,6 +157,53 @@ export async function settleRunWithHost(input: Readonly<{
   return { receipt, finalizeError };
 }
 
+/**
+ * RUN-04 W4-A(D4-03 候选 C)+ H3/I4-08:在**冻结进本 Run 快照的那一份布局**上
+ * 派生战场候选,并把派生身份绑到快照头上,交给 SDK 在 prepare() 里核验。
+ *  - 回调失败 = 显式失败(`mecha_battle_site_derivation_failed:<有界原因>`),
+ *    原因同时经 code-game.state 窄面进宿主日志(与 timing/state 同一纪律)——
+ *    绝不把派生故障静默降级成「没有候选」;
+ *  - 派生是异步的:回调返回时引擎的当前布局若已不是冻结的那一份,显式失败,
+ *    绝不静默复用过期候选;
+ *  - 空候选表 = 这座城 genuinely 没有战场:返回 undefined(ctx.battle 缺席),
+ *    这是合法的显式结果,不是故障。
+ */
+export async function deriveBattleSiteBatchV1(input: Readonly<{
+  header: CityWorldHeaderV1;
+  layout: CityLayout;
+  view: CityLayoutSdkViewV1;
+  engine: Readonly<{ currentLayout: CityLayout | null }>;
+  derive: DeriveBattleSitesV1;
+}>): Promise<BattleSiteBatchV1 | undefined> {
+  let sites: readonly BattleSiteCandidateV1[];
+  try {
+    sites = await input.derive({ layout: input.layout, view: input.view });
+  } catch (cause) {
+    throw battleSiteDerivationFailure(cause);
+  }
+  if (input.engine.currentLayout !== input.layout) throw new Error("mecha_battle_site_world_changed_during_derivation");
+  if (sites.length === 0) return undefined;
+  return {
+    world: {
+      cityId: input.header.cityId,
+      cityRevision: input.header.cityRevision,
+      snapshotDigest: input.header.snapshotDigest,
+    },
+    sites,
+  };
+}
+
+/** 派生失败的显式面:面板拿到带原因的 message(useCodeGameRun 的 catch 显示
+ *  error.message),宿主日志拿到同一条有界原因(Rust 侧截到 120 字符)。 */
+function battleSiteDerivationFailure(cause: unknown): Error {
+  const text = (cause instanceof Error ? cause.message : String(cause)).replace(/\s+/g, " ").trim().slice(0, 160);
+  // 与 code-game.timing 同一条窄面、同一丢弃语义:宿主日志是诊断,不是终态
+  // (终态仍由 useCodeGameRun 的 catch → stopRunnerRun 收口)。
+  void publish("code-game.state", { state: { status: "error", reason: `mecha_battle_site_derivation_failed: ${text}`.slice(0, 120) } })
+    .catch(() => undefined);
+  return new Error(`mecha_battle_site_derivation_failed: ${text}`);
+}
+
 export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<CodeGameRunV2<Object3D>> {
   if (!validateRunGrantPairing(input.claim)) throw new Error("game_run_authorization_required");
   if (input.manifest.gameId !== input.claim.run.gameId || input.cityId !== input.claim.run.cityId
@@ -154,6 +218,12 @@ export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<Cod
   // 公开世界面一律米：地形采样器入参米、返回米（RUN-02 SPEC F-44 / C-11）。
   // 换算只在 terrainSampler 这一个共用件里发生，正式 Run 与其它调用方共用它。
   const world = createSnapshotWorldAPIV2(snapshot, { terrain: createMetreTerrainSampler(layout.terrain) });
+  // RUN-04 W4-A(D4-03 候选 C)：战场候选从**冻结进快照的这一份 layout**派生，
+  // 身份绑快照头（H3/I4-08）。授权校验已在函数开头完成；派生失败在此显式终止
+  // 启动（stopRunnerRun 由 useCodeGameRun 的 catch 收口）。
+  const battleSites = input.deriveBattleSites
+    ? await deriveBattleSiteBatchV1({ header: snapshot.header, layout, view, engine: input.engine, derive: input.deriveBattleSites })
+    : undefined;
   // 相机贴地夹持读的是**布局单位**地形面（端口与 shadowCamera 的坐标系），与上面
   // 公开世界面的米制采样器不是同一份。在闭包外取引用：`layout` 的 null 收窄不会
   // 带进 createRender 闭包。
@@ -208,6 +278,7 @@ export async function startCodeGameRunV2(input: CodeGameRunStartV2): Promise<Cod
   function start(request: GameLaunchRequestV1) {
     return (async () => {
       launched = await CodeGameRunV2.start({
+        ...(battleSites ? { battleSites } : {}),
         launchId: request.launchId,
         definition,
         manifest: input.manifest,
