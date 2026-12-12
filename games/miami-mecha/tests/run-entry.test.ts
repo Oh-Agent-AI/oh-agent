@@ -1,12 +1,14 @@
 /**
  * RUN-04 W4-B/D4-03 候选 C:`mecha-run` 入口消费宿主注入的战场候选
- * (CityMechaSite),以「选择 doctrine → 结束回合」的最简动作面驱动规则内核,
+ * (CityMechaSite),以「选择 → 指令 → 结束回合」的动作面驱动规则内核,
  * 胜负由规则层判定。本测试用假 context 钉住入口合同:
  *  - ctx.battle 缺席/空候选 → 显式失败(I4-06),绝不默认开局;
  *  - 候选形状不对 → 显式失败;
  *  - 合法候选 → 生成对局、spawn 代理单位(机甲/boss/袭扰者)、战术相机入画;
  *  - end-turn 动作推进回合,规则层分出胜负后以对应 outcome 结束;
  *  - dispose 销毁全部临时实体(MVP-10)。
+ * RUN-04.3 起显式失败经 onStart 兑现(Host 在 preparing 只接受 running 的
+ * finish),所以假 context 提供 onStart/start;setup 期不得出现 finished。
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -38,11 +40,15 @@ function fakeContext(battleSites: unknown[] | null, events?: { emitPick?: unknow
   const listeners = new Map<string, Array<(payload: unknown) => void>>();
   const entities: Record<string, { position?: Vec3 }> = {};
   const disposers: Array<() => void> = [];
+  const startHandlers: Array<(context: { signal: { aborted: boolean; addEventListener: () => void } }) => Promise<void>> = [];
+  const abortListeners: Array<() => void> = [];
   let finished: { outcome: string; reason: string } | null = null;
   let disposed = false;
   let actions: unknown = null;
   const context = {
     get disposed() { return disposed; },
+    // V2 合同必备:宿主中止信号(run.ts 在 onStart 里挂 abort 监听)。
+    signal: { aborted: false, addEventListener: (_type: string, listener: () => void) => { abortListeners.push(listener); } },
     battle: battleSites === null ? undefined : {
       sites: () => battleSites,
     },
@@ -93,11 +99,25 @@ function fakeContext(battleSites: unknown[] | null, events?: { emitPick?: unknow
       disposed = true;
     },
     onDispose(handler: () => void) { disposers.push(handler); },
+    // onStart/start:V2 宿主合同——setup 期挂起的 handler 在 start() 时兑现,
+    // 显式失败只允许在这里落地(真实宿主 preparing 状态拒 finish)。
+    onStart(handler: (context: { signal: { aborted: boolean; addEventListener: () => void } }) => Promise<void>) {
+      startHandlers.push(handler);
+    },
+    start() {
+      for (const handler of startHandlers.splice(0)) {
+        void handler({ signal: { aborted: false, addEventListener: () => undefined } });
+      }
+    },
     get entitiesLeft() { return Object.keys(entities).length; },
     get finished() { return finished; },
     get actions() { return actions; },
     get calls() { return calls; },
-    disposeAll() { for (const handler of disposers.splice(0)) handler(); },
+    get abortListeners() { return abortListeners; },
+    disposeAll() {
+      for (const listener of abortListeners.splice(0)) listener();
+      for (const handler of disposers.splice(0)) handler();
+    },
   } as never;
   return context;
 }
@@ -108,6 +128,9 @@ const CANDIDATE = { id: "battle-site:flat", kind: "flat", payload: SITE };
 test("mecha-run: absent battle face fails explicitly and never opens a match", () => {
   const context = fakeContext(null);
   mechaRun.setup(context);
+  // 显式失败推迟到 onStart(宿主 preparing 拒 finish),setup 期不得出现 finished。
+  assert.equal(context.finished, null, "setup 期不 finish(宿主合同)");
+  context.start();
   assert.equal(context.finished?.outcome, "failure");
   assert.equal(context.finished?.reason, "mecha_battle_site_missing");
   assert.equal(context.calls.filter((c) => c.type === "spawn").length, 0);
@@ -116,6 +139,8 @@ test("mecha-run: absent battle face fails explicitly and never opens a match", (
 test("mecha-run: an invalid candidate payload fails explicitly", () => {
   const context = fakeContext([{ id: "battle-site:flat", kind: "flat", payload: { originX: "not-a-number" } }]);
   mechaRun.setup(context);
+  assert.equal(context.finished, null, "setup 期不 finish(宿主合同)");
+  context.start();
   assert.equal(context.finished?.reason, "mecha_battle_site_invalid");
 });
 
@@ -136,19 +161,23 @@ test("mecha-run: a valid candidate opens the match, spawns proxy units and frame
   assert.equal(context.entitiesLeft, 0, "退出销毁全部临时实体(MVP-10)");
 });
 
-test("mecha-run: end-turn drives a full rule turn and the rules decide the outcome", () => {
+test("mecha-run: end-turn drives full rule turns and the rules decide the outcome", () => {
   const context = fakeContext([CANDIDATE]);
   mechaRun.setup(context);
-  // 单回合内直接打到终局:持续 end-turn,由规则层判定胜负(烧到超时败或胜利)。
+  context.start(); // 宿主合同:onStart 在任何 fixed step 之前兑现(RUN-04.3)。
+  // RUN-04.3:end-turn 真正推进回合(doctrine 预填默认,规则层判定胜负)。
+  // 持续 end-turn 打到终局;演出有固定 tick 预算,泵帧消化,回合不被吞。
   for (let turn = 0; turn < 400 && !context.finished; turn += 1) {
     context.uiAction("end-turn");
     context.fixed();
-    // 插值窗口:再泵 24 帧消化 presentation。
+    // 插值窗口:再泵 24 帧消化 presentation(演出期间 end-turn 被忽略,R4)。
     for (let tick = 0; tick < 24; tick += 1) context.fixed();
   }
   assert.ok(context.finished, "回合推进必须以规则层判定收束");
-  assert.equal(context.finished?.outcome, "failure", "无输入的自动规划在正常难度下不应获胜");
-  assert.match(context.finished?.reason ?? "", /^mecha_/);
+  // 该夹具的 doctrine 自动打法(deterministic planner)在 9 回合内击破 boss:
+  // 胜负只由规则层 outcome 决定(I4-01),码 = mecha_<outcome>(R6)。
+  assert.equal(context.finished?.outcome, "success");
+  assert.equal(context.finished?.reason, "mecha_victory");
   context.disposeAll();
   assert.equal(context.entitiesLeft, 0);
 });

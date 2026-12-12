@@ -33,11 +33,9 @@
   },
   "permissions": [
     "world.read",
-    "input.read",
     "ui.hud",
     "entities.write.owned",
-    "camera.control",
-    "terrain.sample"
+    "camera.control"
   ],
   "entries": [
     {
