@@ -23,6 +23,7 @@ import { GameRuntime } from "./GameRuntime";
 import { diagnosticSpawnAsync, type SpawnNear } from "./diagnosticSpawn";
 import { measurePreparation, preparationCheckpoint, preparationNow, type PreparationMetric, type PreparationProgress } from "./Preparation";
 import { isVerifiedSpawnCredential, type VerifiedSpawnCredential } from "../driving/spawnPoints";
+import { toMeters } from "../../engine/worldScale";
 import type { GameSceneLease, GameScenePort, RuntimeSceneLease } from "./GameScenePort";
 import type { GameSceneSnapshot } from "./GameSceneSnapshot";
 import { MOUNTABLE_POLICY_VERSION } from "../driving/staticSolidContracts";
@@ -66,13 +67,18 @@ export function mergeCreatorCollisionSolids(input: Readonly<{ cityRevision: stri
 export async function createCityCarSession(host: CityCarHost, runtime: GameRuntime<DrivingInputState>, request: CityCarRequest,
   signal?: AbortSignal): Promise<CityCarEntry> {
   if (!isVerifiedSpawnCredential(request.validatedSpawn)) return Object.freeze({ status: "unavailable", reason: "validated-spawn-required" });
-  if (request.validatedSpawn.x !== request.x || request.validatedSpawn.z !== request.z ||
-    request.validatedSpawn.heading !== request.heading || request.validatedSpawn.layerId !== request.layerId ||
-    request.validatedSpawn.vehicleConfigHash !== request.collider.vehicleConfigHash ||
-    request.validatedSpawn.collider.centerHeight !== request.collider.centerHeight ||
-    request.validatedSpawn.collider.dimensions.halfLength !== request.collider.dimensions.halfLength ||
-    request.validatedSpawn.collider.dimensions.halfWidth !== request.collider.dimensions.halfWidth ||
-    request.validatedSpawn.collider.dimensions.halfHeight !== request.collider.dimensions.halfHeight ||
+  // The credential publishes its pose in metres (the public contract's unit,
+  // SPEC C3-01) while the session works in layout units, so the comparison
+  // is made in metres on both sides.
+  const validatedPose = request.validatedSpawn.pose;
+  const validatedCollider = request.validatedSpawn.evidence.collider;
+  if (toMeters(request.x) !== validatedPose.x || toMeters(request.z) !== validatedPose.z ||
+    request.heading !== validatedPose.heading || request.layerId !== validatedPose.layerId ||
+    request.validatedSpawn.subjectHash !== request.collider.vehicleConfigHash ||
+    validatedCollider.centerHeight !== request.collider.centerHeight ||
+    validatedCollider.dimensions.halfLength !== request.collider.dimensions.halfLength ||
+    validatedCollider.dimensions.halfWidth !== request.collider.dimensions.halfWidth ||
+    validatedCollider.dimensions.halfHeight !== request.collider.dimensions.halfHeight ||
     !request.validatedSpawn.isFresh()) {
     return Object.freeze({ status: "unavailable", reason: "validated-spawn-stale-or-mismatch" });
   }

@@ -16,6 +16,7 @@ import type { PreparationProgress } from "./runtime/Preparation";
 import { noteBusy } from "../host";
 import type { VerifiedSpawnCredential } from "./driving/spawnPoints";
 import { resolveFormalSpawn, SpawnConfirmationStore, type SpawnCandidateChoice, type SpawnConfirmationBinding, type SpawnConfirmationSnapshot } from "./driving/SpawnConfirmation";
+import { m } from "../engine/worldScale";
 
 export const CITY_CAR_COLLIDER: Readonly<{ dimensions: CollisionDimensions; centerHeight: number; vehicleConfigHash: string }> = Object.freeze({
   dimensions: Object.freeze({ halfLength: 1.4, halfWidth: 0.7, halfHeight: 0.575 }),
@@ -172,8 +173,9 @@ export function useCityDriving(engine: RefObject<CityEngine | null>, options: Re
     try {
       const entry = mode === "diagnostic" ? await createCityCarDiagnosticSession(host, runtime, request, abort.signal)
         : mode === "free-drive" ? await createCityCarFreeDriveSession(host, runtime, request, abort.signal)
-        : await createCityCarSession(host, runtime, { ...request, x: confirmedSpawn!.x, z: confirmedSpawn!.z, heading: confirmedSpawn!.heading,
-          layerId: confirmedSpawn!.layerId, validatedSpawn: confirmedSpawn! }, abort.signal);
+        // The credential publishes its pose in metres; the session works in layout units.
+        : await createCityCarSession(host, runtime, { ...request, x: m(confirmedSpawn!.pose.x), z: m(confirmedSpawn!.pose.z),
+          heading: confirmedSpawn!.pose.heading, layerId: confirmedSpawn!.pose.layerId, validatedSpawn: confirmedSpawn! }, abort.signal);
       if (abort.signal.aborted || runtimeRef.current !== runtime || !alive.current) { runtime.dispose(); admission.lease.release();
         if (activityLeaseRef.current === admission.lease) activityLeaseRef.current = null; return false; }
       preparing.current = false;

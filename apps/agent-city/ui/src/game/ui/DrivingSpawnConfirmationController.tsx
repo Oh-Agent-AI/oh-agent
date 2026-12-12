@@ -92,7 +92,7 @@ export function DrivingSpawnConfirmationController({
       setValidationError(result.reason);
       return;
     }
-    const credential = result.credentials.find((entry) => entry.spawnId === spawnId);
+    const credential = result.credentials.find((entry) => entry.entryId === spawnId);
     if (!credential || !actions.validateSpawnCandidate(binding, credential)) setValidationError("spawn-validation-stale-or-mismatched");
   }, [actions, binding, bindingIdentity, candidates, capture, centerHeight, current, dimensions, publishedGraph]);
 
