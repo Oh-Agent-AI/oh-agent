@@ -487,15 +487,15 @@ jobs:
           npm ci --prefix games/tower-defense
           node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test games/hello-city/tests/hello-city.test.ts games/tower-defense/tests/tower-defense.test.ts
       - name: City layout → WorldSource 投影
-        run: node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/code-game-world-source.test.ts
+        run: node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/code-game-world-source.test.ts apps/agent-city/ui/tests/mecha-battle-sites.test.ts
       - name: Code Game 会话租约
         run: node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/code-game-session.test.ts
       - name: 实时 City layout → WorldSource
         run: node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/code-game-engine-world-source.test.ts
       - name: Preview 启动轮询回归
-        run: node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/preview-launch-poller.test.ts apps/agent-city/ui/tests/code-game-session-v2.test.ts apps/agent-city/ui/tests/game-storage-migration.test.ts apps/agent-city/ui/tests/mecha-checkpoint-migration.test.ts apps/agent-city/ui/tests/mecha-replay-pointer-migration.test.ts
+        run: node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/preview-launch-poller.test.ts apps/agent-city/ui/tests/code-game-session-v2.test.ts apps/agent-city/ui/tests/game-storage-migration.test.ts apps/agent-city/ui/tests/mecha-checkpoint-migration.test.ts apps/agent-city/ui/tests/mecha-replay-pointer-migration.test.ts apps/agent-city/ui/tests/mecha-asset-budget.test.ts
       - name: 正式 Runner 合同（RUN-01）
-        run: node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/code-run-boot.test.ts apps/agent-city/ui/tests/runner-frozen-world.test.ts apps/agent-city/ui/tests/acceptance-overlay-view.test.ts apps/agent-city/ui/tests/code-run-status-poller.test.ts apps/agent-city/ui/tests/code-run-grant.test.ts apps/agent-city/ui/tests/runner-outcome.test.ts
+        run: node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/code-run-boot.test.ts apps/agent-city/ui/tests/runner-frozen-world.test.ts apps/agent-city/ui/tests/game-pick-classify.test.ts apps/agent-city/ui/tests/acceptance-overlay-view.test.ts apps/agent-city/ui/tests/code-run-status-poller.test.ts apps/agent-city/ui/tests/code-run-grant.test.ts apps/agent-city/ui/tests/runner-outcome.test.ts
 
   creator_evals:
     name: Creator tool-face evals (E9 self-test)
@@ -560,6 +560,9 @@ jobs:
           npm ci --prefix packages/agent-vitals-camera-runtime
           npm ci --prefix apps/agent-city/ui
           for game in miami-flight miami-driving miami-mecha miami-cinema; do npm ci --prefix "games/$game"; done
+      - name: 正式 Mecha 运行入口
+        working-directory: games/miami-mecha
+        run: npm test
       - name: 规则与地形（同步/异步等价、确定性、取消）
         run: |
           node --experimental-strip-types --import ./scripts/mecha-ts-register.mjs --test scripts/verify-mecha-tactics.ts
