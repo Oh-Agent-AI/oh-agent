@@ -8,8 +8,10 @@ import { citySrc, loadCity, repo } from "./city-kit/index.mjs";
 const { runPlanningJob, executePlanningWorkerJob, hydratePlanningPlan, planningRequestKey, PLANNING_PROTOCOL_VERSION, createCityPlan, bayOf, createCityShape,
   MIAMI_COASTAL, PLANNING_WORK_UNITS, buildCityModel, layoutCity, cityPlanCacheSize, CITY_PLAN_CACHE_CONFIG, prepareCityLayout,
   clearCityPlanCache, takePreparePlanSource,
+  createPlanningWatchdog, PLANNING_HEARTBEAT_TIMEOUT_MS, PLANNING_WATCHDOG_TICK_MS,
   createPlanningWorkLedger, withPlanningWorkLedger } = await loadCity({
   "engine/planningWorker/planningJob.ts": ["runPlanningJob"],
+  "engine/planningWorker/planningWatchdog.ts": ["createPlanningWatchdog", "PLANNING_HEARTBEAT_TIMEOUT_MS", "PLANNING_WATCHDOG_TICK_MS"],
   "engine/planningWorker/planningWorkerJob.ts": ["executePlanningWorkerJob"],
   "engine/planningWorker/planningProtocol.ts": ["hydratePlanningPlan", "planningRequestKey", "PLANNING_PROTOCOL_VERSION"],
   "engine/planner/operationBudget.ts": ["PLANNING_WORK_UNITS", "createPlanningWorkLedger", "withPlanningWorkLedger"],
@@ -92,6 +94,68 @@ function fakeWorker() {
     signal: abort.signal, workerFactory: () => { launched = true; return fake.port; },
   });
   assert.equal(privateInput.status, "failed"); assert.equal(launched, false);
+}
+
+// 首启规划心跳饿死（RUN-04 §16.2-2，2026-12-12 真机）：宿主首启同步的 CPU 抢占
+// 饿死了页面主线程——同场宿主记录 plugin_unresponsive（pulseAgeMs 最高 15233，页面
+// 可见）。worker 的进度消息只是排在队列里没人取，按墙钟判超时会把健康规划判成 hung
+// 并终止它。看门狗的预算必须按"观察到的 tick"花：主线程被饿不扣 worker 的预算；
+// 真挂掉的 worker 仍然以 planning-worker-timeout 失败。
+{
+  const watchdog = createPlanningWatchdog({ timeoutMs: PLANNING_HEARTBEAT_TIMEOUT_MS });
+  const observedTicks = PLANNING_HEARTBEAT_TIMEOUT_MS / PLANNING_WATCHDOG_TICK_MS;
+  for (let observed = 1; observed < observedTicks; observed += 1)
+    assert.equal(watchdog.tick(), false, "observed tick " + observed + " must not exhaust the budget");
+  assert.equal(watchdog.tick(), true, "the last observed second exhausts the budget");
+}
+{
+  const fake = fakeWorker(), abort = new AbortController();
+  let handler;
+  const ticker = { setInterval: next => { handler = next; return 1; }, clearInterval: () => { handler = undefined; } };
+  // 先换时钟再开工：墙钟口径的实现会把"开工时刻"记在 0ms 上。
+  const original = Object.getOwnPropertyDescriptor(globalThis.performance, "now");
+  let nowMs = 0;
+  Object.defineProperty(globalThis.performance, "now", { configurable: true, value: () => nowMs });
+  let pending;
+  try {
+    pending = runPlanningJob(input, { signal: abort.signal, workerFactory: () => fake.port, ticker });
+    const requestId = fake.message().requestId;
+    nowMs = 40_000;   // 页面主线程被宿主首启同步饿住 40 秒
+    assert.equal(typeof handler, "function", "the planning watchdog must take its ticks from the ticker seam");
+    handler();         // 期间只跑到这一条看门狗 tick
+    fake.reply({ version: PLANNING_PROTOCOL_VERSION, requestId, status: "progress",
+      workBudget: { limits: input.limits, consumed: Object.fromEntries(PLANNING_WORK_UNITS.map(unit => [unit, 0])) } });
+    fake.reply({ version: PLANNING_PROTOCOL_VERSION, requestId, status: "failed", reason: "planning-outcome-failed" });
+  } finally {
+    if (original) Object.defineProperty(globalThis.performance, "now", original);
+    else delete globalThis.performance.now;
+  }
+  const result = await pending;
+  assert.equal(result.reason, "planning-outcome-failed", "a stalled page must not kill a healthy planning worker");
+}
+{
+  const fake = fakeWorker(), abort = new AbortController();
+  let handler;
+  const ticker = { setInterval: next => { handler = next; return 1; }, clearInterval: () => { handler = undefined; } };
+  const pending = runPlanningJob(input, { signal: abort.signal, workerFactory: () => fake.port, ticker });
+  const observedTicks = PLANNING_HEARTBEAT_TIMEOUT_MS / PLANNING_WATCHDOG_TICK_MS;
+  for (let observed = 0; observed < observedTicks; observed += 1) handler();
+  const result = await pending;
+  assert.equal(result.status, "failed");
+  assert.equal(result.reason, "planning-worker-timeout", "a hung planner must still fail as a timeout");
+}
+{
+  // worker 的心跳按墙钟走，不按工作量走：旧口径把心跳周期绑在吞吐量上，机器越忙
+  // 心跳越稀，健康规划在 30 秒预算内看起来完全沉默。
+  let clock = 0, checkpoints = 0;
+  const ledger = createPlanningWorkLedger({ ...input.limits }, () => false, () => { checkpoints += 1; },
+    { heartbeatMs: 1000, now: () => clock });
+  ledger.spend("stage", { candidate: 1 });
+  assert.equal(checkpoints, 1, "the first charge checkpoints");
+  clock = 500; ledger.spend("stage", { candidate: 1 });
+  assert.equal(checkpoints, 1, "no heartbeat before the interval elapsed");
+  clock = 1500; ledger.spend("stage", { candidate: 1 });
+  assert.equal(checkpoints, 2, "the heartbeat fires once the interval elapsed");
 }
 
 // Execute the real browser worker entry in an isolated Node worker realm, not
@@ -186,4 +250,4 @@ assert(workers.every(worker => worker.threadId === -1), "both workers actually e
   assert.throws(() => withPlanningWorkLedger(ledger, () => layoutCity(model, null, input.seed + 1, MIAMI_COASTAL)), /budget-exhausted/);
   assert.equal(cityPlanCacheSize(), before, "interrupted planning does not insert a cache entry");
 }
-console.log("City planning job: real isolated worker, responsive receiver, verified termination/stale-result refusal, exact terrain hydration, finite operation budgets and complete snapshot transport pass; UI layout prewarming/cache/cancellation pass; native WKWebView acceptance remains pending.");
+console.log("City planning job: real isolated worker, responsive receiver, verified termination/stale-result refusal, exact terrain hydration, finite operation budgets and complete snapshot transport pass; observed-silence planning watchdog survives a starved page while a hung planner still times out; UI layout prewarming/cache/cancellation pass; native WKWebView acceptance remains pending.");

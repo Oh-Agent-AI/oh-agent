@@ -30,6 +30,16 @@ export type PlanningWorkLedger = {
   readonly check: (stage: string) => void;
   readonly snapshot: () => PlanningWorkSnapshot;
 };
+export type PlanningWorkLedgerOptions = {
+  /** Wall-clock bound for a checkpoint. The work-count rule alone ties the
+   * heartbeat to the planner's throughput: 50k work units take longer the more
+   * loaded the machine is, so on a busy host a healthy planner goes silent for
+   * longer than the watchdog budget and gets killed as "hung". A heartbeat
+   * interval keeps the liveness signal bounded in wall clock instead. */
+  heartbeatMs?: number;
+  /** Clock seam — tests inject a fake clock. */
+  now?: () => number;
+};
 const count = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const stageValid = (stage: string) => typeof stage === "string" && stage.length > 0 && stage.length <= 128;
 /** Tests/adapters may load separate bundles; terminal stops must not be
@@ -43,7 +53,7 @@ export function isPlanningInterrupted(error: unknown): error is PlanningInterrup
 }
 
 export function createPlanningWorkLedger(input: PlanningWorkCounts, isCancelled: () => boolean = () => false,
-  onCheckpoint?: (snapshot: PlanningWorkSnapshot) => void): PlanningWorkLedger {
+  onCheckpoint?: (snapshot: PlanningWorkSnapshot) => void, options: PlanningWorkLedgerOptions = {}): PlanningWorkLedger {
   const limits = Object.freeze({ ...input });
   if (!input || Object.keys(limits).length !== PLANNING_WORK_UNITS.length
     || PLANNING_WORK_UNITS.some(unit => !Object.hasOwn(limits, unit) || !count(limits[unit])))
@@ -51,6 +61,10 @@ export function createPlanningWorkLedger(input: PlanningWorkCounts, isCancelled:
   const consumed = Object.fromEntries(PLANNING_WORK_UNITS.map(unit => [unit, 0])) as Record<PlanningWorkUnit, number>;
   let stop: PlanningInterrupted | undefined;
   let checkpointCalls = 0;
+  const heartbeatMs = options.heartbeatMs;
+  const now = options.now ?? (() => performance.now());
+  let lastCheckpointAt = heartbeatMs === undefined ? 0 : now();
+  const heartbeatDue = () => heartbeatMs !== undefined && now() - lastCheckpointAt >= heartbeatMs;
   const snapshot = (): PlanningWorkSnapshot => Object.freeze({ limits,
     consumed: Object.freeze({ ...consumed }), ...(stop ? { stop: stop.detail } : {}) });
   const check = (stage: string) => {
@@ -79,7 +93,8 @@ export function createPlanningWorkLedger(input: PlanningWorkCounts, isCancelled:
       }
     }
     for (const unit of units) consumed[unit] += charges[unit]!;
-    if (onCheckpoint && checkpointCalls++ % 50000 === 0) {
+    if (onCheckpoint && (checkpointCalls++ % 50000 === 0 || heartbeatDue())) {
+      lastCheckpointAt = now();
       try { onCheckpoint(snapshot()); }
       catch { stop = new PlanningInterrupted({ status: "cancelled", stage: "job:checkpoint" }); throw stop; }
     }
