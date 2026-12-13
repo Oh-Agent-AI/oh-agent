@@ -667,10 +667,17 @@ export interface EntityQueryV1 {
 - SDK 9 例：Windows 上子进程把 `C:\` 路径交给 ESM 加载器（`ERR_UNSUPPORTED_ESM_URL_SCHEME`）8 例，诊断里的路径分隔符 `src\index.ts` 与断言不符 1 例；主检出同样 9 例。**Linux CI 上 `City game SDK` job 通过**，确认这 9 例是 Windows 本地环境问题。
 - UI 全量（`tests/*.test.ts` + `*.test.mjs`）：工作树 1349 例，1319 过、29 败、1 跳过；主检出基线（`ca9c370a`）1336 例，1305 过、30 败、1 跳过。失败集合逐条对比：工作树的 29 个里 26 个在基线上同样失败（注册表字节锁 2 例、Windows 下 MCP 测试 `spawn` 路径 ENOENT 12 例、`remote-city-display-projection` 7 例，其余是需要 DOM / 资源加载器 / 完整 TS 转换才能加载的文件）；另外 3 个是工作树未安装 playwright 的浏览器测试文件，加载即失败、不会执行到任何代码（它们在基线上对应的 4 个子测试本来就失败）。**本分支没有新增失败。**
 
-### 15.9 待裁决（本轮不自行决定）
+### 15.9 裁决（2026-12-13：第 1、2 条已裁定；第 3 条仍待裁决）
 
-1. **I4-12 双入口**：`mecha-run` 一旦对玩家可选，City 侧既有 Mecha（工具栏入口）与包入口就同时可见。今天没有任何开关机制。候选：切片期不把 Mecha 放进预置选择（玩家只见 City 侧，I4-12 自然成立）；或进预置选择并在有可启动的正式入口时隐藏 City 侧入口（切片期玩家会失去功能完整的 City 侧 Mecha，与 D4-09 的精神相悖）；或在注册表加 per-game 开关（动宿主注册表 schema，属 RUN-04 范围之外的基础设施）。
-2. **Mecha 是否进桌面预置选择**（`apps/desktop/preset-games.selection.json` + `builtin-game-resources/`）：这是发布层面的决定，且会让首次启动把它装到玩家城市里。
+1. **I4-12 双入口** — **已裁定（2026-12-13）**：走第三个候选「在注册表加 per-game 开关」。前两个候选都会替玩家做功能取舍：候选一让玩家看不见包入口（Mecha 至今没有真机验收证据），候选二让玩家看不见功能完整的 City 侧 Mecha（与 D4-09 的精神相悖）。per-game 开关把「谁让位」变成注册表里的一条数据，而不是 UI 的硬编码，也不是发布决定。
+   - **开关位置与取值**：City 侧封存注册表（`apps/agent-city/ui/src/game/runtime/builtin-games.json`，`kind: "builtin-games-registry"`）的**条目**上新增可选字段 `cityEntryGate`，取值域目前只有一个：`"hide-when-formal-launchable"`。来源单一：`scripts/builtin-games-lib.mjs` 的 `CITY_ENTRY_GATES_V1`（与 `BUILTIN_ACTIVITY_BINDINGS_V1` 同级）；UI 只读注册表，不硬编码 gameId。
+   - **语义**：该游戏的**正式**包入口在本 City 里确实可启动（安装行 `launchable` 且存在非 preview 的 exclusive 入口；正式入口的判定复用货架同一条 `pickLaunchEntry`，不改其语义）时，City 侧同游戏的既有内建入口不得同时可见——工具栏入口整条**不发布**（只是禁用仍然可见，不算「不双入口」），世界里的怪兽遭遇点不再渲染，内建机甲战不再开。
+   - **默认值**：注册表条目**没有**这个字段 = 保留 City 侧内建入口（今天的可见行为不变）。本轮**只给 `miami.mecha` 开闸**。
+   - **失败方向**：读不到安装列表 / 货架数据出错 → fail-open，保留内建入口；「已安装」不等于「可启动」，必须有可启动的正式入口才隐藏。
+   - **代价（如实记录）**：动了注册表的**条目形状**，也就是本节原候选里说的「动宿主注册表 schema」。落点是 City 侧封存注册表：条目多一个可选字段，`registryDigest`（`digestCanonical({entries})`）随之改变，注册表 JSON 与 TS 孪生必须一起重算重生成。**宿主预置注册表**（`kind: "builtin-games"`，`apps/desktop/src-tauri/src/preset_games.rs` 的 `load_registry` 用 `exact_payload` 逐条校验 `{gameId,pinnedRef,buildId,contentDigest,bundleDir}`）**的 schema 没有动**，也没有动任何 `game.manifest.json`。
+2. **Mecha 是否进桌面预置选择** — **已裁定（2026-12-13）**：进。`apps/desktop/preset-games.selection.json` 现有三条 `miami.flight`、`miami.driving`、`miami.mecha`；宿主预置目录由 `node scripts/prepare-builtin-game-resources.mjs` 重生成（封存件本身不入库）。代价与本节第 3 项记的一样：首次启动会把它装到玩家城市里；本机已有同一 gameId 的安装行（哪怕已卸载）时预置安装会跳过。
+   - **Driving 一并进桌面预置货架**（同一条裁定，出处是 RUN-03 的 A3-01 / A3-19 入口可达性：`driving-run` 是正式 exclusive 入口，preview 仍被 `pickLaunchEntry` 排除，真人驾驶闭环 A3-19 仍是待验收项）。Driving 的预置行改动与 PR #93 相同，本 PR 自足带上，PR #93 之后可关闭。
+   - **连带待裁**：Driving / Flight 也各有 City 侧内建入口（驾车 / 驾驶飞机）。本轮只给 `miami.mecha` 开闸，其余保持默认「保留内建入口」；开闸范围是否扩到 Driving / Flight 留待后续裁定。
 3. **真机验收路径**：不改预置选择也可以在本机验收——先把封存件放进桌面 app 的内容库，再经 Creator Studio → Library（Game Build 页签）→「安装到 City…」装到某个城市，从 City 的已安装游戏架启动（入口按约定选中 `mecha-run`）。v0.5 按源码核实后补充两点：
    - 桌面安装包只带预置选择里的游戏（`scripts/prepare-builtin-game-resources.mjs`），所以「放进内容库」是本机的一次操作，不是安装包自带。没有纯 UI 的做法——安装只走 Studio UI 授权链，MCP 面刻意不提供安装工具（`crates/agent-vitals-mcp/src/mcp/creator_code.rs`）。内容库指 `<数据根>/code-games/builds/<buildId>/` 加上 Library 读取的 `<数据根>/state/creator/code-games/index.json`。放进去有两种做法：
      - 用构建命令直接封进内容库（在 `games/miami-mecha` 下执行）：`node --experimental-transform-types --import ../../scripts/mecha-ts-register.mjs ../../packages/city-game-sdk/scripts/buildGame.ts --workspace . --out <数据根>/code-games/builds --data-home <数据根>`。**但这样得到的 buildId 不是注册表里的那一个**：source map 的 `sources` 是相对输出目录的路径，换一个 `--out` 就换了 `sourceMapDigest` 与 `contentDigest`（2026-12-12 实测：`game.js`、`manifest.json` 与两个 GLB 逐字节相同，buildId 却从 `802fba8d…` 变成 `95fda526…`）。封存的确定性只在输出目录相同时成立。

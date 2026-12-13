@@ -24,6 +24,10 @@ export type BuiltinGameRegistryBindingV1 = Readonly<{
   runtimeContractVersion: number;
 }>;
 
+/** I4-12 双入口闸门（2026-12-13 裁定）的取值域。注册表条目上**没有**这个
+ * 字段 = 该游戏没开闸 = City 侧内建入口保持可见（今天的默认行为不变）。 */
+export type CityEntryGateModeV1 = "hide-when-formal-launchable";
+
 export type BuiltinGameRegistryEntryV1 = Readonly<{
   gameId: string;
   displayName: string;
@@ -42,6 +46,8 @@ export type BuiltinGameRegistryEntryV1 = Readonly<{
   toolchainVersion: string;
   sealed: boolean;
   binding?: BuiltinGameRegistryBindingV1;
+  /** per-game 双入口闸门（I4-12，2026-12-13 裁定）：见 CityEntryGateModeV1。 */
+  cityEntryGate?: CityEntryGateModeV1;
 }>;
 
 export type BuiltinGameRegistryV1 = Readonly<{
@@ -76,6 +82,12 @@ const BINDING_BY_DESCRIPTOR_ID: ReadonlyMap<string, BuiltinGameRegistryBindingV1
  * Null is an explicit "not sealed/registered" answer, not a silent fallback. */
 export function builtinGameEntryV1(gameId: string): BuiltinGameRegistryEntryV1 | null {
   return ENTRY_BY_GAME_ID.get(gameId) ?? null;
+}
+
+/** 该游戏的 City 侧内建入口闸门；null = 注册表没有为它开闸（默认保留内建
+ * 入口）。这是「City 侧内建入口是否让位给包入口」的唯一开关来源。 */
+export function builtinGameCityEntryGateV1(gameId: string): CityEntryGateModeV1 | null {
+  return ENTRY_BY_GAME_ID.get(gameId)?.cityEntryGate ?? null;
 }
 
 /** Activity binding for a descriptor id (e.g. "miami.flight-v1"), or null when
