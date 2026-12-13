@@ -13,48 +13,150 @@ fn city_asset_webview_authorized(host: &HostState, webview_label: &str) -> bool 
         instance.id == webview_label && instance.plugin_id == "city" && instance.ready && !instance.suspended && instance.failed.is_none())
 }
 
-pub(crate) fn creator_asset_protocol_response(app: &tauri::AppHandle, webview_label: &str, request: tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
-    let respond = |status, body: Vec<u8>| {
-        tauri::http::Response::builder().status(status)
-            .header(tauri::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")
-            .header(tauri::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-            .header(tauri::http::header::ACCESS_CONTROL_ALLOW_METHODS, "GET, HEAD, OPTIONS")
-            .header(tauri::http::header::ACCESS_CONTROL_ALLOW_HEADERS, "*")
-            .header(tauri::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-            .body(body).unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+const ASSET_CONTENT_TYPE: &str = "model/gltf-binary";
+const ASSET_CACHE_CONTROL: &str = "private, max-age=31536000, immutable";
+/// C5-02 的分块上限（512 KiB）：单次响应最多这么多字节，Range 也按它裁。
+const MAX_ASSET_CHUNK_BYTES: usize = 512 * 1024;
+
+/// ohcityasset:// 的统一响应信封：所有分支共用同一组 CORS/安全头，避免新分支忘
+/// 了 nosniff 或 ACAO 让前端静默失败。
+fn asset_reply(status: tauri::http::StatusCode, content_type: &str, body: Vec<u8>,
+    extra: &[(&str, String)]) -> tauri::http::Response<Vec<u8>> {
+    let mut builder = tauri::http::Response::builder().status(status)
+        .header(tauri::http::header::CONTENT_TYPE, content_type)
+        .header(tauri::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(tauri::http::header::ACCESS_CONTROL_ALLOW_METHODS, "GET, HEAD, OPTIONS")
+        .header(tauri::http::header::ACCESS_CONTROL_ALLOW_HEADERS, "*")
+        .header(tauri::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    for (name, value) in extra { builder = builder.header(*name, value.as_str()); }
+    builder.body(body).unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+}
+
+fn asset_text(status: tauri::http::StatusCode, message: &str) -> tauri::http::Response<Vec<u8>> {
+    asset_reply(status, "text/plain; charset=utf-8", message.as_bytes().to_vec(), &[])
+}
+
+/// 两个作用域：既有权 Creator 世界包（release），与 RUN-05 W5-A 的安装态资产
+/// （installation）。同一能力不开第二条通道（P5-03）——安装态资产只在这里读，
+/// 不新开 city.game.install.asset 命令面。
+enum AssetScope<'a> {
+    Release { release_id: &'a str, digest: String },
+    Installation { installation_id: &'a str, build_id: &'a str, asset_id: &'a str, digest: String },
+}
+
+/// 路径判定按段数分流，无歧义：release 3 段、installation 6 段且第三段是字面量
+/// install。既有权 release id 形如 release-[a-f0-9]{32}，不可能是 install。
+fn asset_scope(path: &str) -> Option<AssetScope<'_>> {
+    let segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+    let digest_of = |filename: &str| filename.strip_suffix(".glb").map(|hash| format!("sha256:{hash}"));
+    match segments.len() {
+        3 if segments[0] == "v1" => Some(AssetScope::Release {
+            release_id: segments[1], digest: digest_of(segments[2])? }),
+        6 if segments[0] == "v1" && segments[1] == "install" => Some(AssetScope::Installation {
+            installation_id: segments[2], build_id: segments[3], asset_id: segments[4],
+            digest: digest_of(segments[5])? }),
+        _ => None,
+    }
+}
+
+enum RequestedRange { Full, Slice(usize, usize), Unsatisfiable }
+
+/// 单区间 Range: bytes=a-b / bytes=a-。多区间、后缀区间（bytes=-n）与畸形语法一律
+/// 当成「没有 Range」（HTTP 允许忽略），不给畸形请求额外的错误面；起点越界才 416。
+/// 合法区间裁到 MAX_ASSET_CHUNK_BYTES 且不越过资产长度。
+fn requested_range(header: Option<&str>, total: usize) -> RequestedRange {
+    let Some(value) = header else { return RequestedRange::Full };
+    let Some(spec) = value.trim().strip_prefix("bytes=") else { return RequestedRange::Full };
+    if spec.contains(',') { return RequestedRange::Full; }
+    let Some((start_text, end_text)) = spec.split_once('-') else { return RequestedRange::Full };
+    let Ok(start) = start_text.trim().parse::<usize>() else { return RequestedRange::Full };
+    if total == 0 || start >= total { return RequestedRange::Unsatisfiable; }
+    let end = match end_text.trim() {
+        "" => total - 1,
+        text => match text.parse::<usize>() { Ok(end) => end.min(total - 1), Err(_) => return RequestedRange::Full },
     };
-    let status = |code: tauri::http::StatusCode, message: &'static str| respond(code, message.as_bytes().to_vec());
-    if request.method() == tauri::http::Method::OPTIONS { return status(tauri::http::StatusCode::NO_CONTENT, ""); }
+    if end < start { return RequestedRange::Unsatisfiable; }
+    RequestedRange::Slice(start, end.min(start + MAX_ASSET_CHUNK_BYTES - 1))
+}
+
+/// 错误码 → HTTP。release 口径保持改造前一字不差；install 口径把错误码原样放进
+/// 响应体，City 侧据此区分「没装 / 换 build / 摘要不命中 / 包坏了」（I5-03）。
+fn asset_failure(code: &'static str) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::StatusCode;
+    let (status, body) = match code {
+        "creator_release_asset_not_found" | "creator_release_not_found" => (StatusCode::NOT_FOUND, "asset_not_found"),
+        "creator_store_unavailable" => (StatusCode::SERVICE_UNAVAILABLE, "asset_unavailable"),
+        "city_game_installation_not_found" => (StatusCode::NOT_FOUND, "city_game_installation_not_found"),
+        "city_game_installation_changed" => (StatusCode::CONFLICT, "city_game_installation_changed"),
+        "game_asset_invalid" => (StatusCode::FORBIDDEN, "game_asset_invalid"),
+        "game_package_integrity_failed" => (StatusCode::FORBIDDEN, "game_package_integrity_failed"),
+        "game_asset_too_large" => (StatusCode::PAYLOAD_TOO_LARGE, "game_asset_too_large"),
+        "game_argument_invalid" => (StatusCode::BAD_REQUEST, "game_argument_invalid"),
+        _ => (StatusCode::FORBIDDEN, "asset_unavailable"),
+    };
+    asset_text(status, body)
+}
+
+/// 纯函数版：home 与 authorized 由调用方注入，测试可以用临时目录直接钉语义。
+pub(crate) fn city_asset_protocol_response(home: &std::path::Path, authorized: bool,
+    request: tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::StatusCode;
+    if request.method() == tauri::http::Method::OPTIONS { return asset_text(StatusCode::NO_CONTENT, ""); }
     if request.method() != tauri::http::Method::GET && request.method() != tauri::http::Method::HEAD {
-        return status(tauri::http::StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed");
+        return asset_text(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed");
     }
-    if request.uri().host() != Some("localhost") { return status(tauri::http::StatusCode::NOT_FOUND, "not_found"); }
-    let mut parts = request.uri().path().split('/').filter(|part| !part.is_empty());
-    if parts.next() != Some("v1") { return status(tauri::http::StatusCode::NOT_FOUND, "not_found"); }
-    let (Some(release_id), Some(filename), None) = (parts.next(), parts.next(), parts.next()) else {
-        return status(tauri::http::StatusCode::NOT_FOUND, "not_found");
+    if request.uri().host() != Some("localhost") { return asset_text(StatusCode::NOT_FOUND, "not_found"); }
+    let Some(scope) = asset_scope(request.uri().path()) else {
+        return asset_text(StatusCode::NOT_FOUND, "not_found");
     };
-    let Some(hash) = filename.strip_suffix(".glb") else { return status(tauri::http::StatusCode::NOT_FOUND, "not_found"); };
-    let asset_digest = format!("sha256:{hash}");
-    let Some(host_state) = app.try_state::<PluginHost>() else { return status(tauri::http::StatusCode::FORBIDDEN, "permission_denied"); };
-    let authorized = city_asset_webview_authorized(&host_state.0.lock().unwrap_or_else(|error| error.into_inner()), webview_label);
-    if !authorized { return status(tauri::http::StatusCode::FORBIDDEN, "permission_denied"); }
-    match crate::creator_projects::read_city_release_asset(&crate::overview::data_home(), release_id, &asset_digest) {
-        Ok(bytes) => {
-            let length = bytes.len();
-            let body = if request.method() == tauri::http::Method::HEAD { Vec::new() } else { bytes };
-            tauri::http::Response::builder().status(tauri::http::StatusCode::OK)
-                .header(tauri::http::header::CONTENT_TYPE, "model/gltf-binary")
-                .header(tauri::http::header::CONTENT_LENGTH, length)
-                .header(tauri::http::header::CACHE_CONTROL, "private, max-age=31536000, immutable")
-                .header(tauri::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-                .header(tauri::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-                .body(body).unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+    // 归属判定放在路径解析之后：非法路径不该先回答「你有没有授权」。
+    if !authorized { return asset_text(StatusCode::FORBIDDEN, "permission_denied"); }
+    let loaded = match &scope {
+        AssetScope::Release { release_id, digest } =>
+            crate::creator_projects::read_city_release_asset(home, release_id, digest),
+        AssetScope::Installation { installation_id, build_id, asset_id, digest } =>
+            crate::city_game_install::read_installed_asset(home, installation_id, build_id, asset_id, digest),
+    };
+    let bytes = match loaded { Ok(bytes) => bytes, Err(code) => return asset_failure(code) };
+    let head = request.method() == tauri::http::Method::HEAD;
+    let total = bytes.len();
+    let range = request.headers().get(tauri::http::header::RANGE).and_then(|value| value.to_str().ok());
+    match requested_range(range, total) {
+        RequestedRange::Unsatisfiable => asset_reply(StatusCode::RANGE_NOT_SATISFIABLE,
+            "text/plain; charset=utf-8", b"range_not_satisfiable".to_vec(),
+            &[("content-range", format!("bytes */{total}")), ("accept-ranges", "bytes".to_owned())]),
+        RequestedRange::Slice(start, end) => {
+            let length = end - start + 1;
+            let body = if head { Vec::new() } else { bytes[start..=end].to_vec() };
+            asset_reply(StatusCode::PARTIAL_CONTENT, ASSET_CONTENT_TYPE, body, &[
+                ("content-length", length.to_string()),
+                ("content-range", format!("bytes {start}-{end}/{total}")),
+                ("cache-control", ASSET_CACHE_CONTROL.to_owned()),
+                ("accept-ranges", "bytes".to_owned()),
+            ])
         }
-        Err("creator_release_asset_not_found" | "creator_release_not_found") => status(tauri::http::StatusCode::NOT_FOUND, "asset_not_found"),
-        Err("creator_store_unavailable") => status(tauri::http::StatusCode::SERVICE_UNAVAILABLE, "asset_unavailable"),
-        Err(_) => status(tauri::http::StatusCode::FORBIDDEN, "asset_unavailable"),
+        RequestedRange::Full => {
+            let body = if head { Vec::new() } else { bytes };
+            asset_reply(StatusCode::OK, ASSET_CONTENT_TYPE, body, &[
+                ("content-length", total.to_string()),
+                ("cache-control", ASSET_CACHE_CONTROL.to_owned()),
+                ("accept-ranges", "bytes".to_owned()),
+            ])
+        }
     }
+}
+
+pub(crate) fn creator_asset_protocol_response(app: &tauri::AppHandle, webview_label: &str,
+    request: tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
+    // OPTIONS 预检不查 webview 归属（它本来也不需要）；托管状态缺失时直接拒绝。
+    let authorized = if request.method() == tauri::http::Method::OPTIONS { true } else {
+        match app.try_state::<PluginHost>() {
+            Some(host_state) => city_asset_webview_authorized(
+                &host_state.0.lock().unwrap_or_else(|error| error.into_inner()), webview_label),
+            None => return asset_text(tauri::http::StatusCode::FORBIDDEN, "permission_denied"),
+        }
+    };
+    city_asset_protocol_response(&crate::overview::data_home(), authorized, request)
 }
 
 // Wry's child attachment uses the raw window NSView. A WebviewWindow may

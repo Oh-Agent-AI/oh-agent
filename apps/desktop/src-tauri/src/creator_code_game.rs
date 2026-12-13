@@ -361,6 +361,69 @@ pub(crate) fn read_build_manifest(home: &Path, build_id: &str) -> Result<Value, 
     serde_json::from_slice(&bytes).map_err(|_| "game_package_integrity_failed")
 }
 
+/// 资产 id 的字符集收口：它要作为 scheme URL 的路径段出现（C5-03），必须能被
+/// 安全拼接——不含 `/`、`%`、反斜杠，也不是 `.`/`..` 这类段。规则与
+/// `city_game_install::valid_id` 相同（起首字母数字、≤128、字母数字加 `:. _-`）。
+/// 列表只列出通道收得下的 id，避免「清单里有、通道不认」这种假清单。
+pub(crate) fn valid_asset_id(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 128 && value.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '.' | '_' | '-'))
+}
+
+/// manifest 资产相对路径的段规则（与 `sealed_file` 同一口径）：非空段、无 `.`/`..`、
+/// 无反斜杠/冒号。列表侧先挡一遍，免得把构建目录之外的路径摆到 City 面前。
+fn sealed_relative_path_ok(relative: &str) -> bool {
+    !relative.contains(['\\', ':'])
+        && !relative.split('/').any(|segment| segment.is_empty() || matches!(segment, "." | ".."))
+}
+
+/// sealed 目录内文件长度（只 stat，不读字节）。安装列表 5s 轮询一次，不能为此
+/// 把每个资产读进内存；但仍要走 `sealed_file` 同一条防护（逐段拒绝 symlink 与
+/// 非常规文件），否则「长度」可能来自构建目录之外。
+fn sealed_file_length(root: &Path, relative: &str) -> Option<u64> {
+    if !sealed_relative_path_ok(relative) { return None; }
+    let segments: Vec<&str> = relative.split('/').collect();
+    let mut current = root.to_path_buf();
+    for segment in &segments[..segments.len() - 1] {
+        current.push(segment);
+        let metadata = std::fs::symlink_metadata(&current).ok()?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() { return None; }
+    }
+    current.push(segments[segments.len() - 1]);
+    let metadata = std::fs::symlink_metadata(&current).ok()?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() { return None; }
+    Some(metadata.len())
+}
+
+/// 安装列表的资产投影（C5-01）：`manifest.assets[]`（id/path/type）与
+/// `build.json.assetDigests`（权威摘要）一起读，长度取自文件 stat。
+///
+/// **这份清单是展示数据，不是授权**（I5-08 / N5-10）：这里不做任何摘要校验，
+/// 也不返回字节；字节通道 `city_game_install::read_installed_asset` 每次都重新
+/// 执行 `load_sealed_build` 的完整核验。只列「看起来可服务」的条目——缺摘要、
+/// 缺类型、id 收不进 URL、路径含遍历段或文件不存在的一律跳过：宁可少一条，也
+/// 不编造摘要或长度（编一条假的，City 就会去请求一个永远拿不到的模型）。
+pub(crate) fn build_asset_index(home: &Path, build_id: &str, manifest: &Value) -> Vec<Value> {
+    const MAX_INDEXED_ASSETS: usize = 64;
+    let Some(assets) = manifest.get("assets").and_then(Value::as_array) else { return Vec::new() };
+    if assets.len() > MAX_INDEXED_ASSETS { return Vec::new(); }
+    let root = home.join("code-games").join("builds").join(build_id);
+    let Ok(record_bytes) = sealed_file(&root, "build.json", 1_000_000) else { return Vec::new() };
+    let Ok(record) = serde_json::from_slice::<Value>(&record_bytes) else { return Vec::new() };
+    let Some(digests) = record.get("assetDigests").and_then(Value::as_object) else { return Vec::new() };
+    assets.iter().filter_map(|asset| {
+        let id = asset.get("id").and_then(Value::as_str).filter(|id| valid_asset_id(id))?;
+        let path = asset.get("path").and_then(Value::as_str).filter(|path| sealed_relative_path_ok(path))?;
+        let kind = asset.get("type").and_then(Value::as_str).filter(|kind| !kind.is_empty() && kind.len() <= 64)?;
+        // 摘要取自构建记录（不是 manifest，也不是文件扫描）：没有记录的资产不予列出。
+        let sha256 = digests.get(path).and_then(Value::as_str).filter(|digest| digest
+            .strip_prefix("sha256:").is_some_and(|hash| hash.len() == 64
+                && hash.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())))?;
+        let byte_length = sealed_file_length(&root, path)?;
+        Some(json!({"assetId":id,"path":path,"type":kind,"sha256":sha256,"byteLength":byte_length}))
+    }).collect()
+}
+
 fn migrate_legacy_preview_request(home: &Path) -> Result<(), String> {
     let legacy_path = code_games_root(home).join("preview-request.json");
     let Some(mut request) = read_json(&legacy_path, MAX_PREVIEW_REQUEST_BYTES)? else { return Ok(()); };
