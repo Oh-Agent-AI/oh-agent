@@ -32,8 +32,9 @@
 | A5-3 | 四类入口同期纳入：car / flight / mecha / monster 全部成为已安装游戏的入口。 | 不接受「只做车」的分期作为最终形态；分期只能作为实施顺序（§7），且每期都要有同一套合同。 |
 | A5-4 | 怪兽遭遇点（世界里的 Boss）**恢复渲染**，并同样变成已安装游戏的触发入口。 | 撤销 `CityApp.tsx:1243` 的整组件卸载；怪兽的 3D 面与 DOM 标签面都要恢复（N5-08）。 |
 | A5-5 | 流程：**先出 SPEC、评审通过再实现**（仓库一贯做法，见 RUN-03 / RUN-04）。 | 本文不实现；通过后按 §7 执行。 |
+| A5-6 | **四类入口必须同时出现在 3D 场景与小地图上**；小地图点击与 3D 点击走**同一条启动路径**。（2026-12-14） | 小地图的入口标记不是装饰，是与 3D 等价的触发入口；见 §2.7 现状与 §5.2 必改。 |
 
-**在这五条之下仍待裁定**：D5-A 内建玩法去留、D5-B 授予时机、D5-C 失败回退，以及写作中新发现的 D5-D 点击参数语义（§6）。本文**不替用户裁定**。
+**在这六条之下仍待裁定**：D5-A 内建玩法去留、D5-B 授予时机、D5-C 失败回退，以及写作中新发现的 D5-D 点击参数语义、D5-E 入口位姿由谁定（§6）。本文**不替用户裁定**。
 
 ---
 
@@ -119,6 +120,14 @@
 | N5-11 | **正式启动没有「从哪里开始」**：`launchCityGameRun` 只收 `installationId/cityId/expectedCityRevision/entry/presentation`；`city.game.run.launch` 在 `plugin_host.rs:2161` 被拦截后直接进 `city_run_window::launch`。 | `cityRuntimeCalls.ts:325-329`；`plugin_host.rs:2161-2177` | 接包后「这台车 / 这个跑道 / 这个遭遇点」的语义会丢。必须裁定 D5-D。 |
 | N5-12 | 简报的 `CityApp.tsx:278-279 / 332-333`（creator 场景模型）在本基线上落在 `:283` 起与 `:333-337`；结论不变，引用以本文为准。 | `CityApp.tsx:283-295`、`:333-337` | 仅行号漂移。 |
 | N5-13 | 闸门判定只看 gameId 不看 cityId（F5-19）。 | `cityBuiltinEntryGate.ts:46-56` | 若 D5-A 选「保留未安装回退」，必须显式处理「A 城装包 → B 城内建玩法消失」这条误伤。 |
+
+### 2.7 小地图现状（2026-12-14 新增）
+
+| # | 事实 | 位置 | provenance |
+|---|---|---|---|
+| F5-31 | 小地图已有四个页签 `routes / audit / monsters / games`，其中 **`games` 页签已经会画入口标记并支持点击启动**（props `creatorGames` + `onStartCreatorGame`；文案「点击入口标记，启动已发布到这座 City 的小游戏」；图例「小游戏入口」）。 | `apps/agent-city/ui/src/minimap/CityMinimap.tsx:33`、`:116`、`:123`、`:124`、`:144` | 实测 |
+| F5-32 | **但 `games` 页签的数据源是 `creatorGames`（创作者发布到这座 City 的小游戏），不是「已安装的包游戏入口」。** `monsters` 页签则把遭遇点画成红点，数据来自 `encounters.encounters`。 | `CityMinimap.tsx:144-145`、`:179`、`:255`、`:274-295` | 实测 |
+| F5-33 | 入口标记的绘制与选中机制现成（`Spot` 结构 + `spots.map` + hover/选中区），新增「已安装游戏入口」只需换数据源，不需要新画法。 | `CityMinimap.tsx:98`、`:179-181`、`:274-295` | 实测 |
 
 ---
 
@@ -309,6 +318,7 @@ launchInstalledGame(gameId: string): void
 | 闸门取值域三处同步 | `cityBuiltinEntryGate.ts:27-29`；`builtinGamesRegistry.ts:44-50`；`scripts/builtin-games-lib.mjs:64-66` | 新增取值（建议 `entry-model-when-installed`）必须三处同改，且生成器要能表达「按入口模型」而非只表达「藏内建」 |
 | 飞机/机甲共用构建闸 | `cityAirport.ts:58` | 拆成两个独立判据，否则无法分期接包（N5-06） |
 | 安装态无资产元数据 | `city_game_install.rs:403-407` | 按 C5-01 扩展 |
+| 小地图 `games` 页签数据源 | `CityMinimap.tsx:144`、`:179-181` | 从 `creatorGames` 扩成「已安装游戏的入口位姿」；点击与 3D 点击走同一条启动路径（A5-6） |
 
 ### 5.3 可以退役（取决于 D5-A）
 
@@ -358,6 +368,14 @@ launchInstalledGame(gameId: string): void
 | D-2 启动增可选 `entryPoint` | `city.game.run.launch` payload 增加位置/遭遇 id（如 `{x,z,heading}` 或 `{encounterId}`），Host 记入 grant，游戏侧从 SDK 读取 | 语义最完整；代价=改 `plugin_host.rs:2161` 拦截 + `city_run_window::launch` + grant 记录 + SDK 交付面 + 所有包的消费约定 → 实质是跨包合同变更，需要单独立项 |
 | D-3 双轨（无参启动 + 保留内建带参入口） | 包入口只做「启动这个游戏」，内建入口继续承载「从这个位置/这场遭遇开始」 | 不阻塞本期；代价=强依赖 D5-A 选 A-2/A-3，否则内建入口一下线参数就没地方去 |
 
+### D5-E 入口位姿由谁定（**2026-12-14 新增，必须裁定**）
+
+| 选项 | 含义 | 影响 |
+|---|---|---|
+| E-1 City 布局决定 | 位姿沿用今天的 City 侧位置（机坪、每城区地标车位、遭遇点），安装只决定「出不出现」 | 最省事，与 N5-06 / N5-07 的现状一致；但「特定建筑或区域」完全由 City 说了算，包无法表达自己的入口想在哪 |
+| E-2 包声明入口锚点 | 包声明「我的入口要放在哪类锚点」（如 `airport-apron` / `district-stall` / `encounter`），City 提供锚点 | 最贴「把游戏的模型传递到 City 特定建筑或区域」；代价=要定义锚点词表与匹配规则，位姿仍在 City 侧（包只选锚点类） |
+| E-3 用户在 City 里摆 | 安装后由用户在 City 中把入口模型摆到任意建筑 / 区域 | 最灵活、最像「City 有趣的地方」；代价=需要一套摆放 UI、持久化、冲突处理与多入口上限，工作量最大 |
+
 ---
 
 ## 7. 工作包与路线
@@ -387,6 +405,7 @@ launchInstalledGame(gameId: string): void
 | G5-MVP-4 | 卸载即消失 | 卸载/停用后 5s 内模型与可点目标一起消失，无残留 Object3D、无 texture 泄漏（用 renderer.info 断言） |
 | G5-MVP-5 | 失败可见 | 三类失败各有一条可见提示，且不产生「虚假已启动」 |
 | G5-MVP-6 | 预算 | 首帧预算不退化（入口模型不得阻塞首帧）；单次资产读取 ≤ 512 KiB/块，总 ≤ 32 MiB |
+| G5-MVP-7 | 小地图一致 | 四类入口在 3D 场景与小地图上同时可见；小地图点击与 3D 点击走同一条启动路径；卸载后 5s 内两处同时消失（A5-6） |
 
 不变量（实现期必须一直成立）：
 
