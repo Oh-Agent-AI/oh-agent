@@ -1,7 +1,7 @@
 # City Game 正式玩法第四阶段（RUN-04）实施 SPEC
 
-> 版本：v0.6（§16 真机验收记录：MVP-1 失败、根因确诊）· 2026-12-12（v0.5 合入后记录 §15.10 + D4-12 事实更正 · 2026-12-12；v0.4 §15 切片实现记录 + §14 状态更新 · 2026-12-12；v0.3 §11 裁定落表 + 门禁回填 + baseline 锁定 · 2026-12-12；v0.2 按代码现状复核的事实修订 · 2026-12-11；v0.1 草案 · 2026-12-11）
-> 状态：**启动门禁已全部裁定（GATE-4-A～D，见 §1.1 / §11.1）；切片玩法已实现并封存（RUN-04.1～04.3 + 收口的一部分，见 §15）并已合入 `dev`（`70713a1e`）；真机验收已做——MVP-1 失败（`mecha_battle_site_missing` 必现，根因确诊），详见 §16**。D4-03 为暂定裁定（按 SPEC 建议候选 C，评审可复议）。
+> 版本：v0.8（D4-03 裁定为冻结城市街廓地块投影，见 §11.1 / §16.6）· 2026-12-13（v0.7 §16.6 修复方向 ① 的落地：宿主侧投影 · 2026-12-13（v0.6 §16 真机验收记录：MVP-1 失败、根因确诊 · 2026-12-12（v0.5 合入后记录 §15.10 + D4-12 事实更正 · 2026-12-12；v0.4 §15 切片实现记录 + §14 状态更新 · 2026-12-12；v0.3 §11 裁定落表 + 门禁回填 + baseline 锁定 · 2026-12-12；v0.2 按代码现状复核的事实修订 · 2026-12-11；v0.1 草案 · 2026-12-11）
+> 状态：**启动门禁已全部裁定（GATE-4-A～D，见 §1.1 / §11.1）；切片玩法已实现并封存（RUN-04.1～04.3 + 收口的一部分，见 §15）并已合入 `dev`（`70713a1e`）；真机验收已做——MVP-1 失败（`mecha_battle_site_missing` 必现，根因确诊），详见 §16**。**D4-03 已裁定（2026-12-13）= 冻结城市街廓地块投影**（宿主侧派生，见 §11.1 / §16.6；PR #91 已转正待合）。
 > 评审：2026-12-11 架构提案《Mecha 游戏解耦架构方案（RUN-04）》。
 > 基线：已合入部分以 `dev@1420bf6c` 为准（PR #81 merge commit，2026-12-10 合入；本文 v0.1 已随 #81 进入 `dev`）。v0.2 的事实核验在 `feat/run02-closeout@7291eb1b` 上逐条重做——它等于 `dev@1420bf6c` 加两个尚未进入 dev 的提交：`2b1128ad`（文档）与 `7291eb1b`（RUN-02 第三轮修复）。§2.1 provenance 列：`dev` = `dev@1420bf6c` 上成立；`包` = `games/miami-mecha` 内成立且与 dev 一致；`第三轮` = 只在 `7291eb1b` 上成立、与 dev 不同。**所有行号均为 `7291eb1b` 的行号。** RUN-04 baseline 已锁：`dev@f7d86d49`（PR #82 merge commit，含 RUN-02 第三轮修复 `7291eb1b` 与相机真机修复 `e7ee819b`）。
 > **修订记录**：v0.1 的基线描述（远端 `dev` 为 `78a90cbf`、#81 未合入、SPEC 只在 `feat/run02-closeout` 分支上）已过时。v0.2 完成逐条复核并回改 §0.1、§1.1、§2.1、§2.2，明细见 §0.4。**文档边界**：本文与 RUN-03 SPEC 已随 #81 进入 `dev`，但**不属于 RUN-02 的评审与验收范围**，应作为独立评审范围处理。
@@ -509,7 +509,7 @@ export interface EntityQueryV1 {
 |---|---|---|
 | D4-01 | 按建议：**垂直切片**（不搬约 85 个 City 侧实现文件） | |
 | D4-02 | **A′**：代理 GLB 进 manifest `assets[]` + `entities.update()` 位置插值 | 连带 D4-13（机甲/怪兽各导一个代理 GLB 并在 assets 测试登记） |
-| D4-03 | **候选 C**：宿主注入已派生的战场候选；建筑体量/路面查询延后 | **暂定**（按 SPEC 建议，评审可复议）；GATE-4-B 据此关闭 |
+| D4-03 | **候选 C：宿主注入已派生的战场候选**；派生源 = **冻结城市的街廓地块**（`layout.blocks[].parcels`），不是 scene overlay、不是会话楼；建筑体量/路面查询延后 | **已裁定（2026-12-13）**，此前为暂定；GATE-4-B 据此关闭。裁定依据见 §16.6：冻结 scene overlay 不带城市建筑（Scene V2 只有 model / collider / anchor，官方工厂目录只有飞机）；会话楼则是 agent-vitals 会话数据的可视化，`isolatedDraft` 是刻意的隔离——把会话投影送进 Runner 既越界隐私又混淆「数据可视化城市」与「玩家城市」 |
 | D4-04 | 按建议：只做 `setTactical(center, radius, pitch)` | |
 | D4-05 | 按建议：宿主经 `emit()` 投递 pick 事件，不新增 Runner 窄面 | |
 | D4-06 | 按建议：动作 id 由游戏定义，宿主只限形状/数量/长度 | |
@@ -521,7 +521,7 @@ export interface EntityQueryV1 {
 | D4-12 | **改写口径**：RUN-03 已合入，或两边改动合同文件不冲突 | 事实依据：`merge-tree` 干跑 dev × feat/run03-driving = **0 冲突**；run03 对 `threeRenderPort` 的 76 行 diff 纯属未同步相机修复（`e7ee819b`），例行 dev 同步即消解。**合入后更正（2026-12-12，§15.10）**：该干跑做于 dev 尚无 RUN-04 改动之时；RUN-04 合入后同一干跑冲突 9 个文件 / 17 处，「例行同步即消解」不再成立，`feat/run03-driving` 需人工解决冲突后才能开 PR |
 | D4-13 | 按建议：机甲/怪兽各导出代理 GLB 并登记 | 随 D4-02 = A′ |
 
-裁定方式：评审人确认 D4-02 = A′、D4-12 = 改写、其余按建议；D4-03 未逐项确认，按 SPEC 建议暂定候选 C。GATE-4-D 的 baseline 前置（`7291eb1b` 进入 dev）已由 PR #82 合入（`dev@f7d86d49`）满足。
+裁定方式：评审人确认 D4-02 = A′、D4-12 = 改写、其余按建议；D4-03 当时未逐项确认，按 SPEC 建议暂定候选 C，**已于 2026-12-13 正式裁定**（派生源为冻结城市街廓地块，见本表 D4-03 行与 §16.6）。GATE-4-D 的 baseline 前置（`7291eb1b` 进入 dev）已由 PR #82 合入（`dev@f7d86d49`）满足。
 
 ---
 
@@ -569,7 +569,7 @@ export interface EntityQueryV1 {
 - 已完成（实现，§15）：RUN-04.1 四条公共能力及其宿主接线；RUN-04.2 战场通道与 `mecha-run` 入口；RUN-04.3 交互玩法（选战场 → 点选 → 移动 / 攻击 → 敌方回合 → 规则层判定 → 结算）；收口的一部分（H4 层守卫、CI 接线、封存与注册表）。硬门 H1（权限）、H2（GR-04 digest 未动）、H3（世界身份绑定，SDK 在 `prepare()` 核验）、H4（包不反向依赖宿主）在自动化层面成立。
 - **已合入（2026-12-12）**：PR #84 以合并提交 `70713a1e` 进入 `dev`。合并结果与 CI 测过的头 `d9a7bd5b` 逐字节相同，`dev@70713a1e` 上的 Verify 通过（§15.10）。合入的是「切片已实现、**未做真机验收**」的状态；预置选择未改，桌面包里没有 Mecha，玩家侧没有任何可见变化。
 - **未完成**：§2.3 列出的审计；**真机验收（RUN-04.4，MVP 1～11 尚无任何真机证据）**；I4-12 的入口单一来源机制（§15.9）。
-- **下一步**：① 裁决 §15.9 的三项（I4-12、预置选择、真机验收路径）；② 按裁决做 RUN-04.4 真机验收并把证据入账；③ `feat/run03-driving` 同步 dev——RUN-04 合入后需人工解决 9 个文件的冲突（§15.10），不再是例行同步；④ D4-03 候选 C 如需复议，随时可提。
+- **下一步**：① 裁决 §15.9 的三项（I4-12、预置选择、真机验收路径）；② 按裁决做 RUN-04.4 真机验收并把证据入账；③ `feat/run03-driving` 同步 dev——RUN-04 合入后需人工解决 9 个文件的冲突（§15.10），不再是例行同步；④ D4-03 已裁定（§11.1 / §16.6），PR #91 待合入；合入后 RUN-04.4 真机验收需重跑。
 - **发布定位**：RUN-04 **不阻塞首次 Alpha 发布**；产品发布主线仍是 RUN-02 → W00 → W06 / COMM-02 → Alpha。
 
 ---
@@ -751,3 +751,17 @@ Runner 的 City 视口以 `isolatedDraft` 模式从 seed + 世界 profile **重�
 - 首启规划心跳饿死（16.2-2）建议另开issue：同步重 tick 与规划 worker 并发的资源竞争，属 RUN-03/城市侧范畴。
 - 回退：主检出 `apps/desktop/src-tauri/target/release/bundle/nsis/Oh Agent_1.0.0-beta.4_x64-setup.exe`（2026-12-11 构建）可重装回旧版。
 - 验收临时目录：`%TEMP%\zcode-run04-acceptance\{installer,data-home}` 与 `C:\Users\gold3\run04-accept-evidence\`（截图 13 张、宿主 city_run 日志、复现脚本），确认无需复核后可删。
+
+### 16.6 修复落地（方向 ① 的宿主侧投影；**D4-03 已裁定为该方向**）
+
+> 本节记录「方向 ① 的落地实现」与它依赖的事实。**D4-03 已于 2026-12-13 裁定为该方向**（派生源 = 冻结城市街廓地块）；下面是可复核的补丁。
+
+**先更正 §16.4 方向 ① 的措辞**：冻结 scene overlay **不带城市建筑**。它是 Creator 的 Scene V2（`creator_city_scene_overlay.rs:freeze_city_scene_for_run` → `runnerFrozenWorld.ts:parseRunnerFrozenWorld`），对象只有 model / collider / anchor 三种，官方工厂目录（`assets/creator/capabilities.json`）里只有 `official.aircraft.biplane` 一个工厂（没有建筑工厂）；真机验收那一局的城市文档（宿主 `creator_cities` 行）连 `sceneOverlay` 都没有——只有 cityId / name / profile / revision / schemaVersion / seed。⇒「从 overlay 的建筑集合投影」在现行合同下**无源可投影**。
+
+**真正被冻结、且 Runner 视口里看得见的建筑集合是街廓地块**（`layout.blocks[].parcels`）：正式 Runner 以 `isolatedDraft` 模式从 seed + 世界 profile 重新生成布局底座（`CityViewport.tsx:356` → `buildIndependentCityModel`），模型里没有会话楼，于是 `districts`（`cityLayout.ts:971`，来自 model.districts）与 `contextBuildings`（`cityLayout.ts:861/931`，来自 model.buildings）恒空，而 `anchorsFromCity`（`citySite.ts:120-147`）只认这两处 ⇒ 锚点恒 0。地块来自计划层、与会话模型无关，Runner 底座上**仍在**（种子 20261117 + arid-dunes：114 街区 / 721 地块 / 100 段骨架路）。
+
+**落地**（`apps/agent-city/ui/src/run/mechaBattleSites.ts`）：宿主侧把冻结城市的建筑集合投影成 `MechaBattleSiteLayoutV1`——模型自带街区时原样保留（CityApp 老路径不变）；没有街区时用冻结城市的街区地块合成一个街区（预算 48 个地块，按到城市核心的距离定序，同城同结果）。没有任何可投影的建筑 ⇒ 锚点 0 ⇒ 候选空表 ⇒ 游戏仍按 I4-06 显式失败（`mecha_battle_site_missing`）：不降级、不凭空造楼、战场不脱离玩家所见城市。
+
+**离线复现（同一管线，种子 20261117 + arid-dunes）**：修复前 districts/slots/contextBuildings = 0/0/0、roadEdges = 100、锚点 0、四种形状全 null；修复后锚点 48、`flat` 形状 FOUND（4 栋楼，全部落在冻结城市的地块上），派生耗时约 2~3 s（与 CityApp 侧同量级）。
+
+**另两个方向为什么不选**：② 让 Runner 引擎加载冻结城市的会话楼进模型 ⇒ 不只是「重一个量级」：City 的会话楼是 **agent-vitals 会话数据的 3D 可视化**（`buildCityModel` 吃 `harnessNames / rows / findings / window`），不是玩家建造的城市；`isolatedDraft` 是刻意的隔离（`viewportPatch.ts`：legacy patch「绝不能投影进 City draft」），宿主冻结给 Runner 的世界（`runnerFrozenWorld.ts`）也从来不含会话投影。把会话投影送进游戏 Runner 既越过隐私边界，又混淆「数据可视化城市」与「玩家城市」——**语义上就不该做**；③ 选址管线对骨架城市兜底 ⇒ 战场会落在玩家看不到楼的地方，与「战场不得脱离玩家所见城市」的纪律冲突，仍是弱解。
