@@ -44,7 +44,17 @@ if (browserInstance) window.addEventListener("message", (event) => {
     window.dispatchEvent(new Event("__AV_PLUGIN_LOCALE_CHANGED__"));
   }
 });
+export const PLUGIN_REQUEST_ID_MAX_BYTES = 64;
 export async function invokeHost<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
+  // 镜像宿主 validate_plugin_request 的上限（非空、≤64 字节）。放在传输分叉之前，内嵌、
+  // Runner/Preview 改道与浏览器预览一视同仁：超限先在本地明确报错，而不是等宿主静默返回 invalid_request。
+  if (command === "plugin_request") {
+    const requestId = (args.request as { requestId?: unknown } | undefined)?.requestId;
+    if (typeof requestId !== "string" || requestId.length === 0
+      || new TextEncoder().encode(requestId).length > PLUGIN_REQUEST_ID_MAX_BYTES) {
+      throw new Error("plugin_request_id_invalid");
+    }
+  }
   if (!browserInstance) {
     const invoke = window.__TAURI__?.core?.invoke;
     if (!invoke) throw new Error("plugin_backend_unavailable");
