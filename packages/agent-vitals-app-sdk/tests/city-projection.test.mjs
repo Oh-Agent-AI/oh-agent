@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import test from "node:test";
-import { createRequire } from "node:module";
-import { repo, sdk } from "../../../scripts/app-contract-support.mjs";
-const {build}=createRequire(`${repo}/apps/desktop/ui-dev/package.json`)("esbuild");
+import { repo, requireSdk, sdk } from "../../../scripts/app-contract-support.mjs";
+const {build}=requireSdk("esbuild");
 const compiled=(await build({entryPoints:[`${sdk}/src/city-ui-projection.ts`],bundle:true,write:false,platform:"node",format:"cjs",logLevel:"silent"})).outputFiles[0].text;
 const module={exports:{}}; vm.runInNewContext(compiled,{module,exports:module.exports});
 const {validateCityProjectionV2,validateCityProjectionV3}=module.exports;
