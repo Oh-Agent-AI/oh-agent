@@ -101,7 +101,7 @@ flowchart LR
   DB --> M --> AG["Your local AI agent<br/>(stdio MCP client)"]
 ```
 
-<!-- TBD: Starlight does not render mermaid by default. Add a mermaid integration (for example a rehype/remark mermaid plugin) or pre-render this diagram to SVG at build time. Keep the text description below either way, since crawlers read the text. -->
+<!-- note: the mermaid fence is emitted as a highlighted code block (<pre data-language="mermaid">), not as a drawn diagram. The text description below is what readers and crawlers get. -->
 
 In words: agent log folders on disk (Agent Vitals inputs) → harness parsers → sync service → SQLite authority database → read-only query layer → either the desktop UI (workbench and the Agent City plugin) or the local Data MCP server.
 

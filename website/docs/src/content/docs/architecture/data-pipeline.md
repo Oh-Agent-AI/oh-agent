@@ -70,7 +70,7 @@ sequenceDiagram
   S->>DB: one transaction: sync_runs, source_files, sessions, usage_facts
 ```
 
-<!-- TBD: same mermaid rendering note as on the overview page. -->
+<!-- note: the mermaid fence is emitted as a highlighted code block, as on the overview page. -->
 
 1. **Discover.** For each source in the registry, list its files under the default folder and under any custom folders you added.
 2. **Diff.** Skip files whose size and modification time match the last import. A lost fingerprint only causes a re-parse; duplicates are dropped by fact ID.

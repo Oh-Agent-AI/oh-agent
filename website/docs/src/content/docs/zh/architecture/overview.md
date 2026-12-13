@@ -96,7 +96,7 @@ flowchart LR
   DB --> M --> AG["你本机的 AI Agent<br/>（stdio MCP 客户端）"]
 ```
 
-<!-- 待确认：Starlight 默认不渲染 mermaid，需要加 mermaid 插件，或者构建时预渲染成 SVG。无论哪种，都保留下面的文字说明，爬虫读的是文字。 -->
+<!-- 说明：mermaid 代码块以高亮源码形式输出（<pre data-language="mermaid">），不会画成图。下面的文字说明是读者和爬虫读到的内容。 -->
 
 用文字说：磁盘上的 Agent 日志目录（Agent Vitals 的输入）→ 各数据源解析器 → 同步服务 → SQLite 权威库 → 只读查询层 → 桌面界面（工作台和 Agent City 插件），或者本机的 Data MCP 服务。
 
