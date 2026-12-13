@@ -1,4 +1,5 @@
 // ../../packages/city-game-sdk/src/api/v2.ts
+var MAX_BATTLE_SITE_BYTES = 32 * 1024;
 function defineGameV2(definition) {
   if (typeof definition !== "object" || definition === null) throw new TypeError("defineGameV2() expects an object.");
   if (!/^[a-z0-9][a-z0-9._-]{2,127}$/.test(definition.id)) throw new TypeError("Game id must be a lower-case stable identifier.");
@@ -11115,7 +11116,7 @@ var CarCamera = class {
   }
 };
 
-// ../../../../games/miami-driving/node_modules/three/build/three.core.js
+// node_modules/three/build/three.core.js
 var REVISION2 = "186";
 var PCFShadowMap2 = 1;
 var VSMShadowMap2 = 3;
@@ -27884,7 +27885,7 @@ if (typeof window !== "undefined") {
   }
 }
 
-// ../../../../games/miami-driving/node_modules/three/build/three.module.js
+// node_modules/three/build/three.module.js
 var alphahash_fragment2 = "#ifdef USE_ALPHAHASH\n	if ( diffuseColor.a < getAlphaHashThreshold( vPosition ) ) discard;\n#endif";
 var alphahash_pars_fragment2 = "#ifdef USE_ALPHAHASH\n	const float ALPHA_HASH_SCALE = 0.05;\n	float hash2D( vec2 value ) {\n		return fract( 1.0e4 * sin( 17.0 * value.x + 0.1 * value.y ) * ( 0.1 + abs( sin( 13.0 * value.y + value.x ) ) ) );\n	}\n	float hash3D( vec3 value ) {\n		return hash2D( vec2( hash2D( value.xy ), value.z ) );\n	}\n	float getAlphaHashThreshold( vec3 position ) {\n		float maxDeriv = max(\n			length( dFdx( position.xyz ) ),\n			length( dFdy( position.xyz ) )\n		);\n		float pixScale = 1.0 / ( ALPHA_HASH_SCALE * maxDeriv );\n		vec2 pixScales = vec2(\n			exp2( floor( log2( pixScale ) ) ),\n			exp2( ceil( log2( pixScale ) ) )\n		);\n		vec2 alpha = vec2(\n			hash3D( floor( pixScales.x * position.xyz ) ),\n			hash3D( floor( pixScales.y * position.xyz ) )\n		);\n		float lerpFactor = fract( log2( pixScale ) );\n		float x = ( 1.0 - lerpFactor ) * alpha.x + lerpFactor * alpha.y;\n		float a = min( lerpFactor, 1.0 - lerpFactor );\n		vec3 cases = vec3(\n			x * x / ( 2.0 * a * ( 1.0 - a ) ),\n			( x - 0.5 * a ) / ( 1.0 - a ),\n			1.0 - ( ( 1.0 - x ) * ( 1.0 - x ) / ( 2.0 * a * ( 1.0 - a ) ) )\n		);\n		float threshold = ( x < ( 1.0 - a ) )\n			? ( ( x < a ) ? cases.x : cases.y )\n			: cases.z;\n		return clamp( threshold , 1.0e-6, 1.0 );\n	}\n#endif";
 var alphamap_fragment2 = "#ifdef USE_ALPHAMAP\n	diffuseColor.a *= texture2D( alphaMap, vAlphaMapUv ).g;\n#endif";
@@ -29339,7 +29340,7 @@ function createMiamiStreetLights() {
   };
 }
 
-// ../../../../games/miami-driving/node_modules/three/examples/jsm/utils/BufferGeometryUtils.js
+// node_modules/three/examples/jsm/utils/BufferGeometryUtils.js
 function mergeGeometries(geometries, useGroups = false) {
   const isIndexed = geometries[0].index !== null;
   const attributesUsed = new Set(Object.keys(geometries[0].attributes));

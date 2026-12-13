@@ -447,6 +447,8 @@ export type SupportSampleV1 =
 
 **判定**：`admitEntryCredential(credential, { worldRevision, subjectHash, nowMs })` 是**纯函数**，只判通用规则：形状、版本、世界身份、主体、有效期窗、存活。返回 `ok:true`（带回**同一个对象**，不复制不改写）或 `ok:false` + 稳定原因码（`entry-malformed` / `entry-schema-version` / `entry-world-revision-mismatch` / `entry-subject-mismatch` / `entry-not-yet-valid` / `entry-expired` / `entry-stale`）。
 
+**已知取舍（独立复核记录）**：`entry-not-yet-valid` 用墙钟比较 `issuedAtMs` 与消费方 `nowMs`；签发与消费之间若发生时钟回拨（NTP / 手动改时 / 休眠恢复），该凭据会被判为未生效并**显式拒绝**——fail-closed，重新派生即可拿到新凭据。本轮不引入容忍窗口（阈值属产品决策）。
+
 **信任根留产品层**：SDK **不提供签发能力**（没有公共 mint 函数）。可信性由发行方自己的信任根担保（City 用模块私有 Symbol + WeakSet：只有校验器能签发，结构化拷贝不是凭据）。顺序不能反：**先跑发行方的信任根，再跑 SDK 的通用判定**。
 
 **为什么签发不上收**：把 mint 放进公共 SDK 等于「任何拿到 SDK 的代码都能签发凭据」，会削弱 City 现有的信任根（C3-16 的边界纪律）。派生与审计同理：合同可复用，城市规则不可复用。

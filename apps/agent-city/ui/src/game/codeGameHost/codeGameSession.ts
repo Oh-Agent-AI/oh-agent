@@ -9,7 +9,7 @@ import type {
 import type { CodeGameManifestV1 } from "@oh-agent/city-game-sdk/protocol";
 import { GameSdkError, asGameSdkError } from "@oh-agent/city-game-sdk/protocol";
 import type { CameraClearanceQuery } from "@oh-agent/city-game-sdk/surface";
-import type { GameSceneSnapshot } from "../../engine/gamePort";
+import type { GamePickHitV1, GameSceneSnapshot } from "../../engine/gamePort";
 import { FixedStepClock } from "../runtime/FixedStepClock";
 
 /**
@@ -52,6 +52,11 @@ export type CodeGameSceneLeaseV1<Visual> = Readonly<{
   snapshot?: GameSceneSnapshot;
   isCurrent(): boolean;
   setFrameHook(hook: ((frameSeconds: number) => void) | null): void;
+  /** Optional so headless fakes stay small; the City lease implements it
+   * (RUN-04 W4-P1/D4-05): the engine delivers pointer-pick hits (world
+   * position in metres) and the session forwards them to the game as
+   * `pick` events. */
+  setPickSink?(sink: ((hit: GamePickHitV1) => void) | null): void;
   attach(objects: readonly Visual[]): void;
   detach(objects: readonly Visual[]): void;
   /** Optional so headless fakes stay small; the City lease implements it. */

@@ -12,6 +12,7 @@ import { channelizedTPlan, type ChannelizedArm } from "../cityRoadPaint";
 import { BOX, EXPRESSWAY_DECK_THICKNESS, EXPRESSWAY_DECK_WIDTH, EXPRESSWAY_DECK_Y, expresswayDeckHeights } from "../render/shared";
 import { bridgeDeckParts, channelizedGeometry, culDeSacDiscs, expresswayPieces, FLARE_LIFT, expresswayMeshes, highwayRampMeshes, highwayRampPieces, flareTriangles, trussBars, type DeckRibbonMesh } from "../surface/structureCompiler";
 import { conformMesh, terrainFit } from "../surface/terrainClip";
+import { markGroundSurface } from "../gamePick";
 export { culDeSacBulbRadius } from "../surface/structureCompiler";
 
 /** 本系统读写的 CityParts 成员（精确清单；CityParts 以 `this as unknown as RoadHost` 传入）。 */
@@ -204,6 +205,8 @@ export function buildChannelizedJunctions(host: RoadHost): void {
     mesh.name = name;
     mesh.castShadow = castShadow;
     mesh.receiveShadow = true;
+    // RUN-04 游戏拾取：贴地的路口喇叭与低矮分流岛也是地面命中面——棋盘格落在上面时不算障碍。
+    markGroundSurface(mesh);
     host.group.add(mesh);
     host.disposables.push(geometry, material);
   };
@@ -303,6 +306,9 @@ export function buildCulDeSacBulbs(host: RoadHost): void {
   discs.name = "city-culdesac-bulb-disc";
   rims.name = "city-culdesac-bulb-rim";
   discs.receiveShadow = true;
+  // RUN-04 游戏拾取：平贴地面的回车圆盘也是地面命中面。
+  markGroundSurface(discs);
+  markGroundSurface(rims);
   const up = new THREE.Vector3(0, 1, 0);
   const normal = new THREE.Vector3();
   // 半径、基准高与坡度梯度来自描述符（与驾驶路面的回车圈顶面同一份）。

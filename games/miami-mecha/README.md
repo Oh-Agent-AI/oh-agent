@@ -59,6 +59,25 @@ mecha 的存储读写收敛为 **port/注入**，内核与包不直连宿主：
 应用侧，GLB 文件本刀仍在 `apps/agent-city/ui/src/assets/mecha/`；
 `apps/agent-city/ui/tests/mecha-asset-budget.test.ts` 钉住「包清单 == 应用实际文件」。
 
+## 正式对局入口 `mecha-run`（RUN-04 垂直切片）
+
+`src/run.ts` 导出 `mechaRun`（manifest entry `mecha-run`，由 `src/index.ts` 转出；`default`
+仍是预览壳）。这是 City Game 正式 Runner 里的切片：宿主注入战场候选
+（`ctx.battle.sites()`，RUN-04 D4-03 候选 C）→ HUD 选战场 → 点选机甲、移动、攻击 →
+结束回合 → 敌方回合 → 规则层判定胜负。规则全部来自本包内核，入口只做指令翻译与
+最简演出（代理 GLB 的位置插值）；玩法规则不进 SDK（I4-03），入口不读 DOM（I4-04）。
+
+- 权限：`world.read` / `ui.hud` / `entities.write.owned` / `camera.control`——入口实际用到的
+  四个面；`tests/miami-mecha-manifest.test.ts` 守卫「声明的每个权限都必须被用到」。
+- 代理资产：`assets/mecha.glb`、`assets/kaiju.glb`（`scripts/build-proxy-glb.mjs` 生成），
+  清单 `MIAMI_MECHA_PROXY_ASSETS_V1`，与 R4 的正式模型清单分开；正式模型迁移后替换退役。
+- 封存：`npm run build` → `dist/<buildId>/`，按 Flight / Driving 先例纳入 git；
+  `tests/mecha-sealed.test.ts` 钉住封存件并在真实 V2 Host 上驱动它。
+  **源码或 manifest 改动后必须重新封存，并更新
+  `apps/agent-city/ui/src/game/runtime/builtin-games.json` 的 `miami.mecha` 条目**——
+  没有自动守卫能发现过期的封存件。
+- 真机验收尚未进行（RUN-04.4）；桌面预置选择里没有本包。
+
 ## 剩余接线项（不在本刀冒充）
 
 1. **宿主 storage.game 实现**（Rust KV + `game_storage_unavailable` 语义）落地后，
@@ -79,6 +98,6 @@ mecha 的存储读写收敛为 **port/注入**，内核与包不直连宿主：
 
 ```bash
 npm install   # 首次：file: 依赖 city-game-sdk
-npm test      # GR-04 digest 钉测 + manifest V2 + GLB 预算数据 + 存储 port 契约
-npm run build # esbuild sealed build（P0 原型链路；预览 build 不含 GLB）
+npm test      # GR-04 digest 钉测 + manifest V2 + 资产清单 + 存储 port 契约 + 正式入口（交互 / 真实 Host / 封存件）
+npm run build # esbuild sealed build（预览 build 不含正式 GLB；切片代理 GLB 随封存件走）
 ```

@@ -1,4 +1,5 @@
 // ../../packages/city-game-sdk/src/api/v2.ts
+var MAX_BATTLE_SITE_BYTES = 32 * 1024;
 function defineGameV2(definition) {
   if (typeof definition !== "object" || definition === null) throw new TypeError("defineGameV2() expects an object.");
   if (!/^[a-z0-9][a-z0-9._-]{2,127}$/.test(definition.id)) throw new TypeError("Game id must be a lower-case stable identifier.");

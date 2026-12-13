@@ -22,6 +22,7 @@ import type { CityLayout } from "../cityLayout";
 import { LIGHT_BUDGET } from "../cityLightBudget";
 import type { DrivingStreetLightChannel } from "../gamePort";
 import { compileGroundRoadSurface, assertGroundRoadSurfaceMatches, ZEBRA_HALF, type CompiledGroundRoadSurface } from "../surface/groundRoadCompiler";
+import { markGroundSurface } from "../gamePick";
 export { roadSurfaceGeometry, runEndMarkings, roadLayerOf, roadMarkingKindOf, ROAD_SURFACE_LIFT, ZEBRA_HALF } from "../surface/groundRoadCompiler";
 
 export type { RunEnd } from "../surface/groundRoadCompiler";
@@ -184,6 +185,7 @@ export function buildRoadSurface(host: RoadSurfaceHost): void {
     const mesh = new THREE.Mesh(geometry, materials);
     mesh.name = name;
     mesh.receiveShadow = true;
+    markGroundSurface(mesh); // RUN-04 游戏拾取：贴地路面也是地面命中面——棋盘路面格先命中这里，不能算障碍（gamePick.isGroundSurface 认）。
     host.group.add(mesh);
     host.disposables.push(geometry, ...materials.filter((_, layer) => layerIndices.includes(layer)));
     for (const [layer, material] of materials.entries()) if (!layerIndices.includes(layer)) material.dispose();

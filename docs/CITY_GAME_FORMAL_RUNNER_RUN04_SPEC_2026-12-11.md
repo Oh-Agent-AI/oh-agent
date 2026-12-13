@@ -1,9 +1,9 @@
 # City Game 正式玩法第四阶段（RUN-04）实施 SPEC
 
-> 版本：v0.2（按代码现状复核的事实修订）· 2026-12-11（v0.1 草案 · 2026-12-11）
-> 状态：**方案草案。本轮只出规格，不开始实施**（评审指令：“不急于实施”）。v0.2 只修订事实，并标出与代码冲突的草案内容，留待评审裁定。
+> 版本：v0.6（§16 真机验收记录：MVP-1 失败、根因确诊）· 2026-12-12（v0.5 合入后记录 §15.10 + D4-12 事实更正 · 2026-12-12；v0.4 §15 切片实现记录 + §14 状态更新 · 2026-12-12；v0.3 §11 裁定落表 + 门禁回填 + baseline 锁定 · 2026-12-12；v0.2 按代码现状复核的事实修订 · 2026-12-11；v0.1 草案 · 2026-12-11）
+> 状态：**启动门禁已全部裁定（GATE-4-A～D，见 §1.1 / §11.1）；切片玩法已实现并封存（RUN-04.1～04.3 + 收口的一部分，见 §15）并已合入 `dev`（`70713a1e`）；真机验收已做——MVP-1 失败（`mecha_battle_site_missing` 必现，根因确诊），详见 §16**。D4-03 为暂定裁定（按 SPEC 建议候选 C，评审可复议）。
 > 评审：2026-12-11 架构提案《Mecha 游戏解耦架构方案（RUN-04）》。
-> 基线：已合入部分以 `dev@1420bf6c` 为准（PR #81 merge commit，2026-12-10 合入；本文 v0.1 已随 #81 进入 `dev`）。v0.2 的事实核验在 `feat/run02-closeout@7291eb1b` 上逐条重做——它等于 `dev@1420bf6c` 加两个尚未进入 dev 的提交：`2b1128ad`（文档）与 `7291eb1b`（RUN-02 第三轮修复）。§2.1 provenance 列：`dev` = `dev@1420bf6c` 上成立；`包` = `games/miami-mecha` 内成立且与 dev 一致；`第三轮` = 只在 `7291eb1b` 上成立、与 dev 不同。**所有行号均为 `7291eb1b` 的行号。** RUN-04 的 baseline commit 待锁（门禁见 §1.1）。
+> 基线：已合入部分以 `dev@1420bf6c` 为准（PR #81 merge commit，2026-12-10 合入；本文 v0.1 已随 #81 进入 `dev`）。v0.2 的事实核验在 `feat/run02-closeout@7291eb1b` 上逐条重做——它等于 `dev@1420bf6c` 加两个尚未进入 dev 的提交：`2b1128ad`（文档）与 `7291eb1b`（RUN-02 第三轮修复）。§2.1 provenance 列：`dev` = `dev@1420bf6c` 上成立；`包` = `games/miami-mecha` 内成立且与 dev 一致；`第三轮` = 只在 `7291eb1b` 上成立、与 dev 不同。**所有行号均为 `7291eb1b` 的行号。** RUN-04 baseline 已锁：`dev@f7d86d49`（PR #82 merge commit，含 RUN-02 第三轮修复 `7291eb1b` 与相机真机修复 `e7ee819b`）。
 > **修订记录**：v0.1 的基线描述（远端 `dev` 为 `78a90cbf`、#81 未合入、SPEC 只在 `feat/run02-closeout` 分支上）已过时。v0.2 完成逐条复核并回改 §0.1、§1.1、§2.1、§2.2，明细见 §0.4。**文档边界**：本文与 RUN-03 SPEC 已随 #81 进入 `dev`，但**不属于 RUN-02 的评审与验收范围**，应作为独立评审范围处理。
 > 关联：[RUN-01 SPEC](CITY_GAME_FORMAL_RUNNER_RUN01_SPEC_2026-12-06.md)、[RUN-02 SPEC](CITY_GAME_FORMAL_RUNNER_RUN02_SPEC_2026-12-09.md)、[RUN-03 SPEC](CITY_GAME_FORMAL_RUNNER_RUN03_SPEC_2026-12-10.md)、[内置游戏 SDK 迁移 SPEC（PR-05）](CITY_BUILTIN_GAMES_SDK_MIGRATION_SPEC_2026-11-19.md)、[共享游戏基础设施 SPEC](CITY_SHARED_GAME_FOUNDATION_SPEC.md)、[Mecha v1.5 回合 SPEC](MECHA_V15_SEQUENTIAL_TURN_SPEC_2026_11_06.md)。
 > 编号约定：事实/缺口/约束/不变量/决策/风险一律带 `4` 后缀（F4-xx / G4-xx / C4-xx / I4-xx / D4-xx / R4-xx），工作包 `W4-x`。
@@ -68,10 +68,10 @@
 
 | # | 门禁 | 现状 |
 |---|---|---|
-| GATE-4-A | RUN-03 合入 `dev`，其 SupportSurface / 公共碰撞 / 运行时合同稳定 | ⛔ RUN-03 仍在规格阶段（v1.0 已随 #81 合入 dev，v1.1 事实修订；实现未开始） |
-| GATE-4-B | 明确 **Battle Site 派生的世界读取面**（宿主给游戏什么） | ⛔ 未裁定（G4-02 / D4-03） |
-| GATE-4-C | 裁定本轮**最小新增公共能力**（§5 的 4 条） | ⛔ 待评审（§11；含 v0.2 标出的 D4-02 / D4-05 / D4-06 复议） |
-| GATE-4-D | 锁定 RUN-04 baseline commit 并回填本文 | ⛔ 待 GATE-4-A…C；并等 `7291eb1b` 进入 dev |
+| GATE-4-A | RUN-03 合入 `dev`，其 SupportSurface / 公共碰撞 / 运行时合同稳定 —— **按 D4-12 改写口径** | ✅ RUN-03 实现已开工（`feat/run03-driving`，W3-A/D/E 已提交，未合入）；干跑合并 dev **0 冲突**，四个合同文件改动区域正交，例行 dev 同步（拿相机修复 `e7ee819b`）即消解。**v0.5 更正**：前句只在做干跑时成立（dev 当时没有 RUN-04 的改动）；RUN-04 合入后 `feat/run03-driving` 对 dev 有 9 个文件冲突，见 §11.1 的 D4-12 与 §15.10 |
+| GATE-4-B | 明确 **Battle Site 派生的世界读取面**（宿主给游戏什么） | ✅ 裁定 D4-03 = **候选 C**（暂定，按 SPEC 建议；宿主注入已派生战场候选，建筑体量/路面查询延后） |
+| GATE-4-C | 裁定本轮**最小新增公共能力**（§5 的 4 条） | ✅ §11 已裁定（2026-12-12）：D4-02 = **A′**；其余按建议通过；明细见 §11.1 |
+| GATE-4-D | 锁定 RUN-04 baseline commit 并回填本文 | ✅ baseline = `dev@f7d86d49`（PR #82 merge，含 `7291eb1b` / `e7ee819b`） |
 
 **不在 RUN-03 未稳定的公共合同之上叠加第三种游戏范式。** 规格与审计可以先行；实现按 §8 路线在门禁后启动。
 
@@ -503,6 +503,28 @@ export interface EntityQueryV1 {
 
 ---
 
+### 11.1 裁定记录（2026-12-12）
+
+| # | 裁定 | 备注 |
+|---|---|---|
+| D4-01 | 按建议：**垂直切片**（不搬约 85 个 City 侧实现文件） | |
+| D4-02 | **A′**：代理 GLB 进 manifest `assets[]` + `entities.update()` 位置插值 | 连带 D4-13（机甲/怪兽各导一个代理 GLB 并在 assets 测试登记） |
+| D4-03 | **候选 C**：宿主注入已派生的战场候选；建筑体量/路面查询延后 | **暂定**（按 SPEC 建议，评审可复议）；GATE-4-B 据此关闭 |
+| D4-04 | 按建议：只做 `setTactical(center, radius, pitch)` | |
+| D4-05 | 按建议：宿主经 `emit()` 投递 pick 事件，不新增 Runner 窄面 | |
+| D4-06 | 按建议：动作 id 由游戏定义，宿主只限形状/数量/长度 | |
+| D4-07 | 按建议：切片 `maxEntities` 8～16 | |
+| D4-08 | 按建议：切片 manifest 移除 `storage.game`，W4-I 独立立项 | |
+| D4-09 | 按建议：City 侧既有 Mecha 双轨不动 | |
+| D4-10 | 按建议：切片关键路径（入口/拾取/回合/结算）补进 CI | |
+| D4-11 | 按建议：声明式机甲延后 | |
+| D4-12 | **改写口径**：RUN-03 已合入，或两边改动合同文件不冲突 | 事实依据：`merge-tree` 干跑 dev × feat/run03-driving = **0 冲突**；run03 对 `threeRenderPort` 的 76 行 diff 纯属未同步相机修复（`e7ee819b`），例行 dev 同步即消解。**合入后更正（2026-12-12，§15.10）**：该干跑做于 dev 尚无 RUN-04 改动之时；RUN-04 合入后同一干跑冲突 9 个文件 / 17 处，「例行同步即消解」不再成立，`feat/run03-driving` 需人工解决冲突后才能开 PR |
+| D4-13 | 按建议：机甲/怪兽各导出代理 GLB 并登记 | 随 D4-02 = A′ |
+
+裁定方式：评审人确认 D4-02 = A′、D4-12 = 改写、其余按建议；D4-03 未逐项确认，按 SPEC 建议暂定候选 C。GATE-4-D 的 baseline 前置（`7291eb1b` 进入 dev）已由 PR #82 合入（`dev@f7d86d49`）满足。
+
+---
+
 ## 12. 已知缺口与后续队列
 
 | 项 | 内容 | 归属 |
@@ -541,9 +563,191 @@ export interface EntityQueryV1 {
 
 ## 14. 验收状态与下一步
 
-> **本文是 v0.2 事实修订版（v0.1 草案）。本轮只出规格，不开始实施。**
+> v0.2 为事实修订版；v0.4 起本节反映实现后的状态（明细见 §15）。
 
-- 已完成：对 `feat/run02-closeout@7291eb1b` 与 `dev@1420bf6c` 的**静态**核验（§2.1，42 条带位置的事实 + provenance；v0.1 的 39 条已逐条复核）、缺口推导（§2.2，12 条）、四层数据架构（§3.1）、能力演进与归属裁定（§4）、最小新增公共能力（§5.2）、合同草案（§6）、工作包与路线（§7/§8）、MVP Gate（§9）、不变量（§10）、决策点（§11）、风险（§13）。
-- **未完成**：§2.3 列出的审计；全部决策点裁定（D4-02 / D4-05 / D4-06 待复议，D4-12 / D4-13 新增）；实现；真机验收。
-- **下一步**：① 评审 §11 的 13 条决策（尤其 D4-02 / D4-03 / D4-12）；② 等 RUN-03 合入并稳定（口径见 D4-12）；③ 裁定 Battle Site 读取面与最小公共能力；④ 锁 baseline 并回填本文。
+- 已完成（规格）：对 `feat/run02-closeout@7291eb1b` 与 `dev@1420bf6c` 的**静态**核验（§2.1，42 条带位置的事实 + provenance；v0.1 的 39 条已逐条复核）、缺口推导（§2.2，12 条）、四层数据架构（§3.1）、能力演进与归属裁定（§4）、最小新增公共能力（§5.2）、合同草案（§6）、工作包与路线（§7/§8）、MVP Gate（§9）、不变量（§10）、决策点（§11）、风险（§13）。
+- 已完成（实现，§15）：RUN-04.1 四条公共能力及其宿主接线；RUN-04.2 战场通道与 `mecha-run` 入口；RUN-04.3 交互玩法（选战场 → 点选 → 移动 / 攻击 → 敌方回合 → 规则层判定 → 结算）；收口的一部分（H4 层守卫、CI 接线、封存与注册表）。硬门 H1（权限）、H2（GR-04 digest 未动）、H3（世界身份绑定，SDK 在 `prepare()` 核验）、H4（包不反向依赖宿主）在自动化层面成立。
+- **已合入（2026-12-12）**：PR #84 以合并提交 `70713a1e` 进入 `dev`。合并结果与 CI 测过的头 `d9a7bd5b` 逐字节相同，`dev@70713a1e` 上的 Verify 通过（§15.10）。合入的是「切片已实现、**未做真机验收**」的状态；预置选择未改，桌面包里没有 Mecha，玩家侧没有任何可见变化。
+- **未完成**：§2.3 列出的审计；**真机验收（RUN-04.4，MVP 1～11 尚无任何真机证据）**；I4-12 的入口单一来源机制（§15.9）。
+- **下一步**：① 裁决 §15.9 的三项（I4-12、预置选择、真机验收路径）；② 按裁决做 RUN-04.4 真机验收并把证据入账；③ `feat/run03-driving` 同步 dev——RUN-04 合入后需人工解决 9 个文件的冲突（§15.10），不再是例行同步；④ D4-03 候选 C 如需复议，随时可提。
 - **发布定位**：RUN-04 **不阻塞首次 Alpha 发布**；产品发布主线仍是 RUN-02 → W00 → W06 / COMM-02 → Alpha。
+
+---
+
+## 15. 切片实现记录（2026-12-12）
+
+> 实现方式：子代理按文件所有权分任务实现（互不重叠、不提交），集成者统一审核、修复、跑检查后分组提交。本节如实记录，**包括对已推送的前序提交的更正**。分支 `feat/run04-mecha`（PR #84），基线 `dev@f7d86d49`；**已合入 `dev`**（合并提交 `70713a1e`，2026-12-12，见 §15.10）。
+
+### 15.1 对前序提交的更正（`6bd8271a` / `bf961e86`）
+
+`bf961e86`（RUN-04.2）提交时单元测试全绿，但提交前**没有跑 UI 类型检查，也没有在真实宿主上驱动过入口**。复核确认 3 个运行时缺陷和 1 个测试回归，均已修复：
+
+| # | 缺陷 | 根因 | 测试为什么没发现 | 修复 |
+|---|---|---|---|---|
+| C-1 | 战场候选恒为空，入口恒报 `mecha_battle_site_missing` | `mechaBattleSites.ts` 把 `{}` 传进 `siteFightShapesAsync` 的 `roads` 形参，`options` 落空，读 `options.signal` 必抛 TypeError，又被 `.catch(() => [])` 吞成「没有候选」 | 派生函数没有任何测试；UI 类型检查本可发现（`TS2740`），但没跑 | 传真实路网 `layout.roadEdges`；派生失败显式终止 Run（`mecha_battle_site_derivation_failed:<原因>`，原因同时入宿主日志），不再降级；补「真实调用选址管线」的回归测试 |
+| C-2 | 「战场缺席 / 无效」的显式失败码在真实宿主上拿不到 | `run.ts` 在 `setup()` 里直接 `context.finish()`；宿主在 `preparing` 态拒绝 `finish` | 测试用 fake context，不实现状态门 | setup 期失败先记账，由 `onStart` 兑现；补真实 `CodeGameHostV2` 上的测试 |
+| C-3 | 对局第 1 回合即 `mecha_plan_fault:not player_plan` | 旧骨架在 `enemy_prepare` 相位用空计划调 `playTurn`，内核只接受 `player_plan` 的计划 | 测试只断言 `outcome === "failure"`，分辨不了「内核故障」与「规则判负」 | 开局用内核的 `prepareEnemy` 推进；测试断言具体原因码 |
+| C-4 | `apps/agent-city/ui/tests/mecha-asset-budget.test.ts` 变红 | 两个代理 GLB 被加进 R4 的正式模型清单（长度 7 → 9，总量被改） | UI 包没有 `test` 脚本，该测试不在 CI | 代理资产单列为 `MIAMI_MECHA_PROXY_ASSETS_V1`，R4 清单与结论恢复原样；新增「代理清单 == manifest `assets[]` == 包内文件字节」测试 |
+
+另有几处当时的表述与事实不符，一并更正：
+
+- **H3（世界身份绑定）在 `bf961e86` 里没有任何校验**：候选不带世界指纹，也没有与冻结世界的比对。现状见 §15.3。
+- **`6bd8271a` 的拾取分类不完整**：引擎把一切「非 run 实体」的命中都报成 `ground`，从不发 `obstacle`——点到挡在相机与棋盘之间的楼面会被当成点中了格子。现状见 §15.4。
+- **`bf961e86` 的清单仍声明 `input.read` 与 `terrain.sample`**，入口并不使用；正式 Run 启动前玩家会看到授权清单，属于多要授权。已裁剪（§15.2）。
+
+### 15.2 `mecha-run` 入口（RUN-04.3，W4-B / W4-C 余量 / W4-F / W4-G 切片口径）
+
+- **状态机**：`choosing`（多候选：HUD 一候选一动作 `site:<kind>`，点选后才建局，MVP-1「用户选择战斗区域」）→ `playing` → 终局。单候选直接开局；候选缺席 / 不可用 / 形状不对 → 显式失败（`mecha_battle_site_missing` / `_unavailable` / `_invalid`），绝不默认开局（I4-06）。
+- **宿主合同**：setup 期状态是 `preparing`，`finish` 只接受 running / ready。setup 期失败先记账，由 `onStart` 兑现；`onStart` 保持挂起直到终局（V2 Host 在 handler 返回且未 finish 时会把 run 收束成 finished）。
+- **格子身份（W4-C 余量）**：`metersToCell` 是 `cellToMeters` 的精确逆变换（yaw、原点、格宽），出界忽略。地面拾取过**高度闸**：命中点 Y 高出该格预期地面太多（立面挡在相机与棋盘之间）→ 反馈并忽略；容差 = 最大邻格高差 + 1 m，路面格再加 1.5 m（宿主在高度场上方铺路网面）。`obstacle` 命中一律忽略并反馈。
+- **指令（MVP-4 / MVP-5）**：点己方机甲 = 选中（再点取消）；选中后点地面 = 移动、点敌人 = 攻击。合法性只问内核（`previewPlan` 为权威，经 `checkDraftPlan` / `checkDraftAction`），射程 / 行动点 / 占位不在入口重算（I4-03）。被拒 → HUD 反馈、草稿不动、回合不消费。**点谁打谁**：只提交带目标的行动（见本节末「审核发现」）。规划相位之外与演出期间的输入一律忽略。
+- **默认指令语义**：每个规划相位先以 `planForDoctrine` 预填草稿（doctrine 即默认，点选逐台覆盖，与 City 侧 `openingDraft` 同款）；`order-clear` 把选中机甲撤回 doctrine 默认；`deselect` 取消选中。移动导致其它机甲已排的行动作废时，反馈里点名（已下的指令不得静默消失）。
+- **演出（MVP-7，D4-02 = A′）**：`playTurn` 的 `presentationStages` + `log` 生成有界提示队列——移动段 12 tick 逐帧插值，行动 / 敌方段攻击者向目标突进并返回（10 tick），段落末落定并对账实体（死亡销毁、新出现补生）。stages 缺失时退化为「突进 + 终局落定」，tick 预算恒定。演出只消费内核的确定性输出，不改对局、不参与胜负（I4-01）。
+- **胜负（MVP-8）**：规则层 `outcome` 决定；终局演出放完 `finish` 恰一次，原因码 `mecha_<outcome>`。
+- **预算（I4-10）**：本配置（`mecha-v1.5` / `covers_sparse_mid` / `siege` / `normal`）全场最多 6 个单位（3 机甲 + boss + 2 袭扰者），manifest `maxEntities: 8` 足够；超限显式失败 `mecha_entity_budget_exceeded`。退出销毁全部实体（MVP-10）。
+- **权限（H1）**：裁剪为入口实际使用的 4 项——`world.read`（战场候选）、`ui.hud`、`entities.write.owned`、`camera.control`。manifest 测试新增最小授权守卫：声明的每个权限都必须在入口源码里用到对应的面。
+- **审核发现并修复**（子代理的交付里）：实现曾在「带目标被拒」后回退到**无目标**动作。内核规则是：无目标动作在恰好只有一个合法目标时恒合法，并绑定到那个唯一目标——玩家点了一个打不到的敌人 A，机甲却会去打另一个合法目标 B。带目标的写法本就足够（内核对「唯一目标被省略」同样接受带目标的动作），回退已删除，并补了由内核核定目标的回归测试（变异验证：加回回退即变红）。当时的验收测试正是靠这个回退才通过的，断言已重写。
+
+### 15.3 宿主侧：战场通道与 H3
+
+- **合同**：`BattleWorldIdentityV1 { cityId, cityRevision, snapshotDigest }`；`BattleSiteBatchV1 { world, sites }`；`ctx.battle.worldIdentity()`。`BattleSiteCandidateV1` 补进 SDK 根出口（此前漏导出）。
+- **核验（H3 / I4-08）**：`CodeGameHostV2` 在 `prepare()` 阶段、游戏 `setup` 之前把批次身份与交给游戏的那个冻结世界的头（`world.header()`）逐字段比对，不一致即以 `game_world_revision_conflict` 拒绝；批次自己缺身份字段 → `game_argument_invalid`；一个字段都比不了同样拒绝（核验不了不算绑定）。候选数量（≤ 5）与单份字节（≤ 32 KB）预算提前到 `prepare()`；`sites()` 每次调用返回深拷贝。
+- **派生与冻结同源**：派生回调移入 `startCodeGameRunV2`，拿到的是冻结进本 Run 快照的**同一份布局**；派生是异步的，返回时引擎当前布局若已不是那一份 → `mecha_battle_site_world_changed_during_derivation`；回调失败 → `mecha_battle_site_derivation_failed:<有界原因>`（经 `code-game.state` 窄面入宿主日志）。空候选仍是合法的显式结果（`ctx.battle` 缺席）。
+- Runner 仍只对 `gameId === "miami.mecha"` 启用派生。
+
+### 15.4 拾取分类（W4-P1 补全）
+
+- 分类逻辑拆到纯模块 `engine/gamePick.ts`（无 WebGL 可单测）：命中对象或其祖先是**当前场景租约 attach 进来的游戏根**的直接子节点 → `entity`（id = 该子节点 name）；带地面标记 → `ground`；其余 → `obstacle`。
+- 游戏根按 attach / detach **对象簿记**识别，不再按 `"code-game"` 组名查场景。
+- 地面标记打在**建网格处**：`terrainSystem.buildTerrain`（高度场）、`roadSurfaceSystem.buildRoadSurface`（贴地路面）、`roadSystem` 的路口喇叭 / 分流岛 / 回车圆盘。水面、高架、匝道、桁架桥面不带标记 → `obstacle`。
+- 只有 mesh 类对象可被拾取，且命中对象到场景根的整条祖先链都可见（`Raycaster` 不跳过不可见对象；`Points` / `Line` 的默认阈值命中会让雨幕粒子吞掉点击）。
+
+### 15.5 守卫与 CI
+
+- **H4 / I4-09**：`scripts/verify-mecha-layers.ts` 新增包边界守卫——`games/miami-mecha` 的 `src` 与 `tests` 里，相对 import 逃出包根即违规（覆盖 `apps/**`、`packages/**` 与绕开 SDK 的相对路径），裸包名只放行 `@oh-agent/city-game-sdk`（含子路径）与 `node:` 内建；带匹配器自测，枚举不到文件时失败。
+- 顺带修复：该脚本在 win32 上用 `dir + "/"` 比较反斜杠路径，`inside()` 恒假——9 个既有用例里 2 个直接失败，其余 7 个里的包含性检查是空转通过（假绿）。归一化后全部为真检查且全绿；POSIX（CI）上归一化是无操作，行为不变。
+- **D4-10**：`mecha_guards` job 新增「正式 Mecha 运行入口」（`npm test`，含入口 / 拾取 / 回合 / 封存件测试）；`city_game_sdk` job 的三条枚举列表补入 `game-pick-classify`、`mecha-battle-sites`、`mecha-asset-budget`。SDK 的 `battle-sites.test.ts` 由既有的 glob 覆盖。工作流已机器解析校验，并已在真实 CI 上运行通过——提交 `064e6d36` 上 `Verify` 全绿（15 success / 1 skipped / 0 失败，见 §15.8），「正式 Mecha 运行入口」步骤在 Linux 上真实执行。
+
+### 15.6 封存与注册表
+
+- 封存 `games/miami-mecha/dist/802fba8dcf63a810def2454e9439decd2ad19a889f36e6586612e331d362f806/`（`game.js` 290,429 B，含 source map）。包内 `.gitignore` 忽略 `/dist/`，按 Flight / Driving 先例以 `git add -f` 纳入；`.gitattributes` 的 `* text=auto eol=lf` 保证入库字节不变。
+- `builtin-games.json` 与 TS 孪生：**只替换 `miami.mecha` 条目**并重算 `registryDigest`（用仓库自带的校验 / 摘要 / 写出函数），其余五个游戏的条目逐字未动。
+- `tests/mecha-sealed.test.ts`：`dist/` 恰一个封存目录；封存 manifest 与源 manifest 深相等（过期封存必红）；bundle / asset 摘要对盘；封存 bundle 同时导出 `mechaRun` 与 `default`；封存的 `mechaRun` 在真实 V2 Host 上经 `ui.action` 与 `pick` 事件打到 `mecha_victory` 且不漏实体；封存的 `default` 预览壳仍收束。
+- **未改动**：`apps/desktop/preset-games.selection.json`（仍只有 `miami.flight`）与 `builtin-game-resources/`——是否把 Mecha 放进桌面预置属于发布决定（§15.9）。
+
+### 15.7 本轮明确未做 / 未验证（不得当作已完成）
+
+- **真机验收（RUN-04.4）一项都没做**：MVP 1～11 没有任何真机证据；Runner 端到端（真引擎、真场景、真指针、战术相机实际取景）未测。
+- 封存件相对源码是否过期**没有自动守卫**（构建脚本的 `digestWorkspace` 未导出，且包边界不允许相对引用 SDK 构建脚本）；Flight 有同样的缺口。源码再改动必须重新封存并更新注册表。
+- `buildTerrain` 与 `roadSystem` 两处地面标记没有直接单测（需要 WebGL / Canvas）；`roadSurfaceSystem` 的标记有端到端覆盖。
+- `startCodeGameRunV2` 的批次绑定经导出的 `deriveBattleSiteBatchV1` 测试，不是整会话测试。
+- 战术相机取景（俯角、半径）是否被高楼遮挡、是否完整框住棋盘，未经真机确认。
+- 默认 doctrine 自动对局在 normal 难度下不操作也会在第 9～10 回合获胜——平衡属内容问题，不在本轮范围。
+- Runner 的 HUD 是平铺键值渲染，数组 / 对象以 JSON 串显示（切片口径）。
+- I4-12（双轨期不双入口）目前没有任何机制；City 侧 Mecha 入口与包入口不会同时可见，仅仅是因为预置选择里没有 Mecha。
+- 与本轮无关的既有问题，未动：`builtin-games-registry.test.ts` 有 2 例在只带 Flight / Driving / Mecha 封存件的检出上失败；`scripts/rehearse-pr09-preset-chain.mjs` 早已过期；注册表里 hello-city / cinema / tower-defense 的条目与任何检出的磁盘产物不一致。
+
+### 15.8 已执行的命令与结果（2026-12-12，Windows 工作树）
+
+| 检查 | 结果 |
+|---|---|
+| `games/miami-mecha`：`npm test` | 39 / 39（含 GR-04 等价性 digest、manifest、资产、入口、交互、真实宿主、封存件） |
+| `games/miami-mecha`：`npm run build`（封存） | 成功，无告警；封存流程自带类型检查通过 |
+| `packages/city-game-sdk`：`npm run typecheck` / `npm test` / `npm run build` | 通过 / 136 例 127 过 9 败 / 成功 |
+| `apps/agent-city/ui`：`tsc -p tsconfig.json --noEmit` | 通过（exit 0） |
+| `scripts/verify-mecha-layers.ts` | 11 / 11 |
+| `scripts/tests/preset-selection-release.test.mjs`（权限词表一致性） | 3 / 3 |
+| UI 定向：battle-sites、session-v2、grant、boot、pick-classify、asset-budget、preset-shelf | 52 / 52 |
+| CI `Verify`（run 48967690704，提交 `064e6d36`） | **15 success / 1 skipped（City heavy guard 按例跳过）/ 0 失败**；含本分支新增步骤的 `Mecha 战棋守卫`（「正式 Mecha 运行入口」）、`City game SDK`、`City 快速守卫` 均通过 |
+| CI `Windows and Linux desktop packages`（run 48967690538，提交 `064e6d36`） | **Linux deb/AppImage + Windows NSIS 全绿** |
+| UI 全量 `tests/*.test.ts` + `*.test.mjs` | 见下 |
+
+已知基线失败（与本轮无关）：
+
+- SDK 9 例：Windows 上子进程把 `C:\` 路径交给 ESM 加载器（`ERR_UNSUPPORTED_ESM_URL_SCHEME`）8 例，诊断里的路径分隔符 `src\index.ts` 与断言不符 1 例；主检出同样 9 例。**Linux CI 上 `City game SDK` job 通过**，确认这 9 例是 Windows 本地环境问题。
+- UI 全量（`tests/*.test.ts` + `*.test.mjs`）：工作树 1349 例，1319 过、29 败、1 跳过；主检出基线（`ca9c370a`）1336 例，1305 过、30 败、1 跳过。失败集合逐条对比：工作树的 29 个里 26 个在基线上同样失败（注册表字节锁 2 例、Windows 下 MCP 测试 `spawn` 路径 ENOENT 12 例、`remote-city-display-projection` 7 例，其余是需要 DOM / 资源加载器 / 完整 TS 转换才能加载的文件）；另外 3 个是工作树未安装 playwright 的浏览器测试文件，加载即失败、不会执行到任何代码（它们在基线上对应的 4 个子测试本来就失败）。**本分支没有新增失败。**
+
+### 15.9 待裁决（本轮不自行决定）
+
+1. **I4-12 双入口**：`mecha-run` 一旦对玩家可选，City 侧既有 Mecha（工具栏入口）与包入口就同时可见。今天没有任何开关机制。候选：切片期不把 Mecha 放进预置选择（玩家只见 City 侧，I4-12 自然成立）；或进预置选择并在有可启动的正式入口时隐藏 City 侧入口（切片期玩家会失去功能完整的 City 侧 Mecha，与 D4-09 的精神相悖）；或在注册表加 per-game 开关（动宿主注册表 schema，属 RUN-04 范围之外的基础设施）。
+2. **Mecha 是否进桌面预置选择**（`apps/desktop/preset-games.selection.json` + `builtin-game-resources/`）：这是发布层面的决定，且会让首次启动把它装到玩家城市里。
+3. **真机验收路径**：不改预置选择也可以在本机验收——先把封存件放进桌面 app 的内容库，再经 Creator Studio → Library（Game Build 页签）→「安装到 City…」装到某个城市，从 City 的已安装游戏架启动（入口按约定选中 `mecha-run`）。v0.5 按源码核实后补充两点：
+   - 桌面安装包只带预置选择里的游戏（`scripts/prepare-builtin-game-resources.mjs`），所以「放进内容库」是本机的一次操作，不是安装包自带。没有纯 UI 的做法——安装只走 Studio UI 授权链，MCP 面刻意不提供安装工具（`crates/agent-vitals-mcp/src/mcp/creator_code.rs`）。内容库指 `<数据根>/code-games/builds/<buildId>/` 加上 Library 读取的 `<数据根>/state/creator/code-games/index.json`。放进去有两种做法：
+     - 用构建命令直接封进内容库（在 `games/miami-mecha` 下执行）：`node --experimental-transform-types --import ../../scripts/mecha-ts-register.mjs ../../packages/city-game-sdk/scripts/buildGame.ts --workspace . --out <数据根>/code-games/builds --data-home <数据根>`。**但这样得到的 buildId 不是注册表里的那一个**：source map 的 `sources` 是相对输出目录的路径，换一个 `--out` 就换了 `sourceMapDigest` 与 `contentDigest`（2026-12-12 实测：`game.js`、`manifest.json` 与两个 GLB 逐字节相同，buildId 却从 `802fba8d…` 变成 `95fda526…`）。封存的确定性只在输出目录相同时成立。
+     - 要验收注册表里的那一个封存件：把 `games/miami-mecha/dist/802fba8d…/` 原样复制到 `<数据根>/code-games/builds/802fba8d…/`，再按 `buildGame.ts` 里 `writeBuildRecord` 的形状写 `state/creator/code-games/builds/802fba8d….json`（`build.json` 加 `createdAtMs`）和 `index.json`（记录加 `displayName`）。宿主每次读取都会重新校验内容库里的字节。
+   - 副作用：预置安装规则是「本机任何城市存在同一 gameId 的安装行（哪怕已卸载）即跳过」（`apps/desktop/src-tauri/src/preset_games.rs` 的 `user_installed` 不带状态过滤，卸载只把行置为 `uninstalled`）。在真实数据根里做过测试安装，这台机器之后不会被自动装上预置的 Mecha，需手工删行。规避办法是用隔离的数据根：以 `AGENT_VITALS_HOME=<临时目录>` 启动 app，宿主的权威库、内容库、状态文件与日志全部落在该目录（`overview::data_home()`）；不受它隔离的只有工作台主窗口的 WebView2 配置目录。
+
+   另一条路是改预置选择并重新打包安装——那是发布层面的决定（第 2 项），且会替换本机已安装的 app。
+
+### 15.10 合入后记录（2026-12-12）
+
+- **合入**：PR #84 由评审人转正并合并，合并提交 `70713a1e`（第一父 `4851d6b8` = 合并前的 dev，含 PR #83；第二父 `d9a7bd5b` = 分支头）。分支已包含 PR #83 的裁定提交 `ce87691b`，所以 `git diff d9a7bd5b 70713a1e` 为空：合入 dev 的内容与 CI 测过的分支头逐字节相同。
+- **CI**：`064e6d36` 与 `d9a7bd5b` 上 Verify 均为 15 success / 1 skipped（City heavy guard 按例跳过）/ 0 失败，桌面打包（Linux deb/AppImage、Windows NSIS）均通过；`dev@70713a1e` 上的 Verify（run 48973644376）通过。UI 全量 `tests/*` 不在 CI 的快速守卫里（§15.8）。
+- **合入不改变玩家可见行为**：预置选择未改，仍只有 `miami.flight`；桌面包只带预置选择里的游戏，安装包里没有 Mecha 的封存件。City 侧 Mecha 入口与包入口不会同时可见——I4-12 仍然只是「因预置选择里没有 Mecha 而没有发生」，不是有机制保证。
+- **合入的是「切片已实现、真机验收未做」的状态**：RUN-04.4（MVP 1～11）仍无任何真机证据；§15.9 的三项仍待裁决；封存件过期仍无自动守卫。
+- **真机验收的准备（2026-12-12；只做了准备，验收本身没有开始）**：没有安装、没有启动 app，也没有触碰真实数据根。
+  - 安装包：合并后代码的 CI 产物 `desktop-windows-x86_64`（run 48970475305，`oh-agent-1.0.0-beta.4-windows-x86_64-setup.exe`，63,798,576 B，sha256 `88bff8bc…320b2`）已下载备用。本机 C 盘只剩约 12 GB，不做本地全量打包。
+  - 内容库：在一个临时数据根里发布了注册表中的封存件 `802fba8d…`（做法见 §15.9 第 3 项）。`verifySealedBuild` 校验通过，buildId 与各项摘要同注册表的 `miami.mecha` 条目逐项一致，`index.json` 恰好列出这一条，入口为 `mecha-preview` 与 `mecha-run`。
+  - 隔离数据根的做法（`AGENT_VITALS_HOME`）只做了源码层面的确认，还没有在真实窗口上跑过。
+- **D4-12 事实更正**：§11.1 记录的「`merge-tree` 干跑 dev × feat/run03-driving = 0 冲突」做于 dev 尚无 RUN-04 改动之时。RUN-04 合入后，同一命令（`git merge-tree --write-tree origin/feat/run03-driving origin/dev`，不触碰任何工作树）的结果：
+
+| 文件 | 冲突处数 |
+|---|---|
+| `packages/city-game-sdk/src/api/v2.ts` | 1 |
+| `packages/city-game-sdk/src/host/codeGameHost.ts` | 1 |
+| `packages/city-game-sdk/src/host/codeGameHostV2.ts` | 2 |
+| `apps/agent-city/ui/src/game/codeGameHost/codeGameRunV2.ts` | 2 |
+| `apps/agent-city/ui/src/game/codeGameHost/codeGameSessionV2.ts` | 2 |
+| `apps/agent-city/ui/src/game/runtime/builtin-games.json` | 2 |
+| `apps/agent-city/ui/src/game/runtime/builtinGamesRegistry.generated.ts` | 2 |
+| `.github/workflows/verify.yml` | 1 |
+| `docs/CITY_GAME_FORMAL_RUNNER_RUN04_SPEC_2026-12-11.md` | 4 |
+
+  合计 9 个文件、17 处。对照：对 `dev@f7d86d49` 的同一干跑为 0 冲突；对 `dev@4851d6b8`（只多了 PR #83）只有本文 1 个文件 4 处。即其余 8 个文件的冲突都来自 RUN-04 的合入——§1.1 点名的四个共享文件里只有 `codeGameHost.ts` 冲突，但实际的冲突面不止那四个文件。`feat/run03-driving` 开 PR 之前需要先合入 dev 并人工解决这些冲突；注册表两个文件须以「重封受影响游戏 + 只重算受影响条目」解决，不能跑全量封存脚本（§15.7 所列的既有不一致）。
+
+---
+
+## 16. 真机验收记录（RUN-04.4，2026-12-12）——**MVP-1 失败，根因已确诊**
+
+> 结论先行：启动链、安装链、授权面板与显式失败语义全部按设计工作并有截图证据；**`mecha-run` 首局以 `mecha_battle_site_missing` 显式失败，且已确诊为必现**——打包版 Runner 的布局底座不含任何街区/楼，选址管线锚点恒为零。修复属代码变更，待裁决后另行提交；本节如实记录，不把验收说成通过。
+
+### 16.1 环境与准备
+
+- 被测 app：CI 产物 `desktop-windows-x86_64`（run 48970475305，`dev@70713a1e` 的合并代码），sha256 `88bff8bc…320b2`，静默安装替换 2026-12-11 本地构建（旧 exe sha256 `CE81A4BD…53AC4` 已留档，可重装回退）。
+- 数据根：以 `AGENT_VITALS_HOME` 指向临时目录启动（`--show-workbench`），真实数据根全程未触碰；宿主库、内容库、日志均落在临时目录（`overview::data_home()` 的隔离生效，实测确认）。
+- 内容库：注册表封存件 `802fba8d…` 按其 `build.json` 原样放入 `<数据根>/code-games/builds/`，记录与索引按 `buildGame.ts` 的 `writeBuildRecord` 形状写入。
+
+### 16.2 过程与证据（截图在验收证据目录）
+
+1. **首次启动**：预置链自动安装 Flight；首城对话框 → 草稿（seed 20261117，沙漠与沙丘）→「首次保存并注册 City」成功（City 实例 1，修订 0）。
+2. **既有问题（与本轮无关、已恢复）**：首次城市生成以 `planning-worker-timeout` 失败——规划 worker 30 秒心跳被首启同步的 CPU 抢占饿死；「更多工具 → 修复城市」重新生成成功（360 段路 · 7 座桥，三维场景装配）。宿主日志无此错误码（它产生于 City 网页的 worker 看门狗）。
+3. **内容库投放有效**：Creator Studio → 发布管理的 Game Build 列表出现 `miami.mecha · 0.1.0 · Build 802fba8dcf63…`（与预置 `miami.flight` 并列）。
+4. **安装链按设计**：「安装到 City…」对话框（本次仅安装/不立即运行/不替换视图/不写 Story），目标「我的 City」，宿主预检通过，**构建声明的运行能力恰好是 manifest 的 4 项：`world.read · ui.hud · entities.write.owned · camera.control`**（H1 证据：无 `input.read`/`terrain.sample`/`storage.game`）。确认后「已将 miami.mecha 安装到 我的 City」，安装记录可见。
+5. **启动链按设计**：City 已安装游戏架列出 Miami Mecha（我的 City · rev 0，启动/停用/卸载）→「Run installed City game」→ 正式 Runner 窗口（CITY GAME · OFFICIAL RUN · miami.mecha），右侧授权面板同 4 项，冻结构建摘要可见。
+6. **本局结果：挑战失败**——「宿主已结算本局结果，本局未达成目标。结束原因代码 `mecha_battle_site_missing`」（run `game-runb8c7adda…`，宿主 `city_run` 日志：`decision=authorized` → `result=started` → `reported_status=finished reported_outcome=failure reported_reason=mecha_battle_site_missing reported_buildId=802fba8d…`）。失败是显式、可结算、可留档的（I4-06 语义成立），没有静默降级。
+7. **A/B 对照**：同一座城市，City 侧「机甲战棋 1.5 · 本地 PvE」（同一条 `anchorsFromCity → siteFightShapesAsync` 选址管线、跑在 CityApp 的完整布局上）正常开局部署（部署网格、3 机甲、防守建筑 48/48）。
+
+### 16.3 根因（已执行复现确认）
+
+Runner 的 City 视口以 `isolatedDraft` 模式从 seed + 世界 profile **重新生成布局底座**，模型里没有会话楼（冻结城市只作为 W05 overlay 提供画面）。用同一管线在 Node 离线复现（seed 20261117 + `arid-dunes`）：
+
+| 量 | 值 |
+|---|---|
+| districts / slots / contextBuildings | **0 / 0 / 0** |
+| roadEdges（骨架路） | 100 |
+| `anchorsFromCity` 锚点数 | **0** |
+| `siteFightShapesAsync` 四种形状 | **全部 null** |
+
+`anchorsFromCity` 的锚点只来自 district slots 与 `contextBuildings`（`citySite.ts`），两者在 Runner 底座上恒为空 ⇒ 候选恒为空 ⇒ `mecha_battle_site_missing` **必现**，与城市 seed / profile 无关。CityApp 侧正常是因为它的模型带会话数据（楼 → 街区活跃 → slots 有楼锚定）。
+
+### 16.4 验收裁决与修复方向
+
+- **通过（有证据）**：安装与启动授权链（H1 面板、预检、仅安装门控）、内容库投放、封存件被宿主按字节校验接受、显式失败结算路径、隔离数据根。
+- **失败**：MVP-1（真实对局）；MVP-2～11 未到达（本局在第 1 步前终止）。RUN-04.4 整体**不通过**。
+- **修复方向（待裁决，属代码变更）**：① 战场派生改从冻结 scene overlay 的建筑集合投影 `MechaBattleSiteLayoutV1`（host 侧，小改，符合 D4-03 候选 C 的「宿主派生」口径）；② 让 Runner 引擎加载冻结城市的建筑进模型（重，动数据装载）；③ 选址管线对骨架城市兜底（弱，战场会脱离可见城市）。D4-03 本就暂定，此失败是该裁定复议的输入。
+
+### 16.5 遗留环境事实
+
+- 首启规划心跳饿死（16.2-2）建议另开issue：同步重 tick 与规划 worker 并发的资源竞争，属 RUN-03/城市侧范畴。
+- 回退：主检出 `apps/desktop/src-tauri/target/release/bundle/nsis/Oh Agent_1.0.0-beta.4_x64-setup.exe`（2026-12-11 构建）可重装回旧版。
+- 验收临时目录：`%TEMP%\zcode-run04-acceptance\{installer,data-home}` 与 `C:\Users\gold3\run04-accept-evidence\`（截图 13 张、宿主 city_run 日志、复现脚本），确认无需复核后可删。

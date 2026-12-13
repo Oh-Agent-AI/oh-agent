@@ -35,6 +35,8 @@ export class VisitorGameScenePort<Snapshot, VisualObject> implements GameScenePo
       takeOwnership: () => true,
       restoreReturnState: visitor.restoreReturnState,
       setFrameHook: visitor.setFrameHook,
+      // 远程访客没有本地指针拾取面(RUN-04 W4-P1):pick 只属于本机 Runner。
+      setPickSink: () => undefined,
       attach: visitor.attach,
       detach: visitor.detach,
       setCamera: visitor.setCamera,

@@ -9,6 +9,7 @@ import type { CityLayout } from "../cityLayout";
 import { skyYawOf, type CityTheme } from "../cityTheme";
 import { makeCityTexture } from "../cityTextures";
 import { LIGHT_BUDGET, useOfZone } from "../cityLightBudget";
+import { markGroundSurface } from "../gamePick";
 import type { DrivingStreetLightChannel } from "../gamePort";
 import { createRenderCanvas } from "@oh-agent/asset-runtime";
 
@@ -104,6 +105,7 @@ export function buildTerrain(host: TerrainHost): void {
     installGroundDetail(host, material);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.receiveShadow = true;
+    markGroundSurface(mesh); // RUN-04 游戏拾取：高度场是地面命中面（clone 随 userData 复制，gamePick.isGroundSurface 认）。
     host.group.add(mesh);
     host.disposables.push(geometry, material, texture);
   }
