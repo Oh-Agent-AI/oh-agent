@@ -7,7 +7,7 @@ export const BUILTIN_GAME_REGISTRY_JSON = {
   "kind": "builtin-games-registry",
   "generatedBy": "scripts/build-builtin-games-registry.mjs",
   "digestFormat": "city-sdk canonical sha256 (packages/city-game-sdk/scripts/buildArtifact.ts: canonicalJson + sha256:<hex>)",
-  "registryDigest": "sha256:4ba8154886d23de3c668f1b759a721f2b518a26965849a7d26e5b7a868eb67e8",
+  "registryDigest": "sha256:8f6458da8fa20cf60072a528dc9dd6effe546fe656c0fddf7585894eacc74155",
   "entries": [
     {
       "gameId": "community.hello-city",
@@ -491,6 +491,7 @@ export const BUILTIN_GAME_REGISTRY_JSON = {
       "sdkVersion": "0.1.0",
       "toolchainVersion": "esbuild@0.25.12;typescript@7.0.2;target=es2022;format=esm;platform=browser",
       "sealed": true,
+      "cityEntryGate": "hide-when-formal-launchable",
       "binding": {
         "descriptorId": "miami.mecha-v1",
         "gameId": "miami.mecha",

@@ -29,6 +29,9 @@ import { cityText, cityView, useCityLanguage } from "./i18n";
 import { replayStartMs } from "./replayRange";
 import { useCityGame } from "./game/useCityGame";
 import { MechaBoard, type MechaAvailability } from "./game/MechaBoard";
+import { MIAMI_ACTIVITY_BINDING_SOURCES_V1 } from "./game/runtime/builtinActivityCatalog";
+import { builtinGameCityEntryGateV1 } from "./game/runtime/builtinGamesRegistry";
+import { useCityBuiltinEntryGate } from "./game/codeGameHost/useCityBuiltinEntryGate";
 import { MonsterWorldMarkers } from "./game/MonsterWorldMarkers";
 import { encounterIsCurrent, type MonsterEncounter } from "./game/mecha/monsterEncounters";
 import { useMonsterEncounters } from "./game/mecha/useMonsterEncounters";
@@ -184,6 +187,12 @@ function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; o
   const [mechaOpen, setMechaOpen] = useState(false);
   const [selectedEncounter, setSelectedEncounter] = useState<MonsterEncounter | null>(null);
   const [mechaAvailability, setMechaAvailability] = useState<"unknown" | MechaAvailability>("unknown");
+  // I4-12 双入口闸门（2026-12-13 裁定）：City 侧内建 Mecha 是否让位给包里的正式
+  // 入口，由**注册表条目上的 per-game 开关**决定——gameId 从活动目录解析，UI 不
+  // 硬编码。没有开关 / 读不到安装列表 → 保留内建入口（今天的可见行为不变）。
+  const mechaGameId = MIAMI_ACTIVITY_BINDING_SOURCES_V1.find((source) => source.key === "mecha")?.gameId ?? null;
+  const mechaEntryGate = mechaGameId ? builtinGameCityEntryGateV1(mechaGameId) : null;
+  const { hidden: mechaEntryHidden } = useCityBuiltinEntryGate(mechaGameId, mechaEntryGate);
   const [dreamPreviewOpen, setDreamPreviewOpen] = useState(false);
   const [dreamPreviewBusy, setDreamPreviewBusy] = useState(false);
   const [dreamPreviewError, setDreamPreviewError] = useState<string | null>(null);
@@ -580,6 +589,11 @@ function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; o
     mechaActivityLease.current?.release(); mechaActivityLease.current = null; setMechaOpen(false);
   };
   const openMecha = (encounter: MonsterEncounter | null = null) => {
+    if (mechaEntryHidden) {
+      // I4-12：包里的正式入口已可启动 → City 侧内建机甲战让位，不再开内建对局。
+      experience.setError(cityText("机甲战棋已改由正式入口提供，请在已安装游戏里启动。", language));
+      return;
+    }
     if (sceneActivityBlocker === "mecha") return;
     if (sceneActivityBlocker !== null) {
       const reason = {
@@ -1090,7 +1104,7 @@ function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; o
   // loading shell visible from the first render, including a slow summary query.
   const cityLoading = presentation.awaitFirstFrame;
   const roadAuditEnabled = sceneReady && sceneActivityBlocker === null;
-  const mechaEntryEnabled = sceneReady && sceneActivityBlocker === null && Boolean(experience.model) && mechaAvailability !== "empty";
+  const mechaEntryEnabled = sceneReady && sceneActivityBlocker === null && Boolean(experience.model) && mechaAvailability !== "empty" && !mechaEntryHidden;
   const roadAudit = useRoadAudit(engineRef, roadAuditEnabled && roadAuditOpen);
   const toolbarReady = true; // UI/command channel ready; scene actions stay disabled until the first model frame.
   const tools: Tool[] = [
@@ -1113,7 +1127,8 @@ function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; o
     { id: "mecha", commandId: "city.mecha", label: "机甲战棋", kind: "button" as const, enabled: mechaEntryEnabled },
     // RUN-01.3 玩家入口：已安装游戏（启动走 Host 原生确认 + 隔离 Runner）。上限 11→12 见 plugins.json。
     { id: "games", commandId: "city.games", label: "已安装游戏", kind: "button" as const, enabled: !gamesOpen && !game.active && !cinema },
-  ].map((tool) => ({ ...tool, enabled: tool.enabled && !mechaOpen && (tool.id === "car" || !driving.active) && (!boot || (tool.id === "car" && driving.active)) })).map((tool: { id: string; label: string; options?: Array<{ value: string; label: string }> }) => ({ ...tool, placement: tool.id === "cinema" || tool.id === "game" || tool.id === "car" || tool.id === "mecha" || tool.id === "film" && experience.film ? "primary" : "overflow", label: cityText(tool.label, language), options: tool.options?.map((option) => ({ ...option, label: cityText(option.label, language) })) })) as Tool[];
+  // I4-12：内建机甲战入口让位时整条工具**不发布**（只是禁用仍然可见，不算「不双入口」）。
+  ].filter((tool) => !(tool.id === "mecha" && mechaEntryHidden)).map((tool) => ({ ...tool, enabled: tool.enabled && !mechaOpen && (tool.id === "car" || !driving.active) && (!boot || (tool.id === "car" && driving.active)) })).map((tool: { id: string; label: string; options?: Array<{ value: string; label: string }> }) => ({ ...tool, placement: tool.id === "cinema" || tool.id === "game" || tool.id === "car" || tool.id === "mecha" || tool.id === "film" && experience.film ? "primary" : "overflow", label: cityText(tool.label, language), options: tool.options?.map((option) => ({ ...option, label: cityText(option.label, language) })) })) as Tool[];
   const execute = (commandId: string, value?: string) => {
     const engine = engineRef.current;
     if (driving.active && commandId !== "city.car") throw new Error("driving_active");
@@ -1216,7 +1231,7 @@ function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; o
       <div hidden={driving.active || mechaOpen}><CityExperience ui={experience} disabled={!sceneReady || !!boot} cinema={cinema} status={status} loadErrorCode={loadErrorCode} quality={quality} theme={engineRef.current?.currentTheme} game={game} planRepair={planRepair}
         windowDays={windowDays} windowOptions={windowOptions} onWindowDays={(days) => setWindowDays(days as WindowDays)} labels={labels} onLabels={(next) => { engineRef.current?.setLabelsVisible(next); setLabels(next); }}
         onQuality={(value) => { if (["auto", "high", "eco"].includes(value)) { engineRef.current?.setQualityMode(value as EngineQualityMode); setQuality(value as EngineQualityMode); } }}
-        onMecha={() => openMecha()} mechaEnabled={mechaEntryEnabled} mechaAvailability={mechaAvailability}
+        onMecha={() => openMecha()} mechaEnabled={mechaEntryEnabled} mechaVisible={!mechaEntryHidden} mechaAvailability={mechaAvailability}
         onDreamPreview={() => { void openDreamPreview(); }} dreamPreviewEnabled={dreamPreviewEnabled} dreamPublicationActive={dreamPublicationActive} /></div>
       {(dreamPreviewOpen || dreamPreviewSnapshot || dreamPreviewBusy) && <Suspense fallback={null}><DreamSnapshotPreview open={dreamPreviewOpen} snapshot={dreamPreviewSnapshot} envelope={dreamPreviewEnvelope} plainBytes={dreamPreviewPlainBytes}
         envelopeBytes={dreamPreviewEnvelopeBytes} busy={dreamPreviewBusy} error={dreamPreviewError} onClose={closeDreamPreview}
@@ -1225,7 +1240,7 @@ function CityAppRuntime({ boot, onPlaytestFinished }: { boot: CityBoot | null; o
       {mechaOpen && !game.active && !driving.active && !cinema && <MechaBoard locale={language === "en" ? "en" : "zh-Hans"} engine={engineRef.current} encounter={selectedEncounter} onClose={() => {
         mechaActivityLease.current?.release(); mechaActivityLease.current = null; setMechaOpen(false);
       }} onAvailability={reportMechaAvailability} />}
-      {sceneActivityBlocker === null && sceneReady && <MonsterWorldMarkers engine={engineRef.current} encounters={encounterState.encounters} language={language} onEnter={openMecha} />}
+      {sceneActivityBlocker === null && sceneReady && !mechaEntryHidden && <MonsterWorldMarkers engine={engineRef.current} encounters={encounterState.encounters} language={language} onEnter={openMecha} />}
       {sceneReady && !boot && sceneActivityBlocker === null && (
         <button type="button" className="city-prototype-launch" onClick={enterOrnithopterPrototype}>
           扑翼原型

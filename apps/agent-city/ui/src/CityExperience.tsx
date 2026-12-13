@@ -293,7 +293,7 @@ export function useCityExperience(engine: RefObject<CityEngine | null>, projecti
     lockSelection: (id: string) => engine.current?.lockSelection(id) };
 }
 
-export function CityExperience({ ui, disabled, cinema, status, loadErrorCode, quality, onQuality, game, planRepair, windowDays, windowOptions, onWindowDays, labels, onLabels, onMecha, mechaEnabled, mechaAvailability = "unknown", onDreamPreview, dreamPreviewEnabled = false, dreamPublicationActive = false, theme }: { ui: ReturnType<typeof useCityExperience>; disabled: boolean; cinema: boolean; status?: string; loadErrorCode?: string | null; quality: string; onQuality: (value: string) => void; game: ReturnType<typeof useCityGame>; planRepair: PlanRepairUi; windowDays: number; windowOptions: readonly number[]; onWindowDays: (days: number) => void; labels: boolean; onLabels: (next: boolean) => void; onMecha?: () => void; mechaEnabled: boolean; mechaAvailability?: "unknown" | "searching" | "ready" | "empty" | "error"; onDreamPreview?: () => void; dreamPreviewEnabled?: boolean; dreamPublicationActive?: boolean; theme?: CityTheme }) {
+export function CityExperience({ ui, disabled, cinema, status, loadErrorCode, quality, onQuality, game, planRepair, windowDays, windowOptions, onWindowDays, labels, onLabels, onMecha, mechaEnabled, mechaVisible = true, mechaAvailability = "unknown", onDreamPreview, dreamPreviewEnabled = false, dreamPublicationActive = false, theme }: { ui: ReturnType<typeof useCityExperience>; disabled: boolean; cinema: boolean; status?: string; loadErrorCode?: string | null; quality: string; onQuality: (value: string) => void; game: ReturnType<typeof useCityGame>; planRepair: PlanRepairUi; windowDays: number; windowOptions: readonly number[]; onWindowDays: (days: number) => void; labels: boolean; onLabels: (next: boolean) => void; onMecha?: () => void; mechaEnabled: boolean; mechaVisible?: boolean; mechaAvailability?: "unknown" | "searching" | "ready" | "empty" | "error"; onDreamPreview?: () => void; dreamPreviewEnabled?: boolean; dreamPublicationActive?: boolean; theme?: CityTheme }) {
   const language = useCityLanguage();
   // Presentation only: the landing host still enforces its own fixture/method boundary.
   const landingPreview = embedded() && new URLSearchParams(location.search).get("presentation") === "landing";
@@ -647,7 +647,8 @@ export function CityExperience({ ui, disabled, cinema, status, loadErrorCode, qu
         <div style={{ display: "flex", gap: 8 }}>
           <button disabled={cinema || ui.busy || gameActive || !ui.model} onClick={() => { ui.setOptions(false); game.enterPractice(); }}>{gameText("自由练习", language === "en" ? "en" : "zh-Hans")}</button>
           <button disabled={cinema || ui.busy || gameActive || !ui.model} onClick={() => { ui.setOptions(false); game.enterRace(); }}>{gameText("穿环挑战", language === "en" ? "en" : "zh-Hans")}</button>
-          <button disabled={!mechaEnabled || !onMecha} onClick={() => { ui.setOptions(false); onMecha?.(); }}>{gameText("机甲战棋", language === "en" ? "en" : "zh-Hans")}</button>
+          {/* I4-12（2026-12-13 裁定）：包入口接管机甲战时，内建入口整条不渲染——禁用着仍然算「可见」。 */}
+          {mechaVisible && <button disabled={!mechaEnabled || !onMecha} onClick={() => { ui.setOptions(false); onMecha?.(); }}>{gameText("机甲战棋", language === "en" ? "en" : "zh-Hans")}</button>}
           {typeof __CITY_GAME_UAT__ !== "undefined" && __CITY_GAME_UAT__ && <button disabled={cinema || ui.busy || gameActive || !ui.model} onClick={() => { ui.setOptions(false); void game.enterUatRace(); }}>UAT keyboard pilot</button>}
         </div>
         {game.entryError && <p role="alert">{game.entryError}</p>}

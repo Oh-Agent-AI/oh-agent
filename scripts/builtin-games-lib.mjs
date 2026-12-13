@@ -48,6 +48,25 @@ export const BUILTIN_ACTIVITY_BINDINGS_V1 = Object.freeze([
 
 const BINDING_BY_GAME_ID = new Map(BUILTIN_ACTIVITY_BINDINGS_V1.map((binding) => [binding.gameId, binding]));
 
+/** I4-12 双入口闸门（2026-12-13 裁定）：注册表里唯一允许出现「City 侧内建入口是否
+ * 让位给包入口」这条 per-game 策略的地方——UI 不得硬编码 gameId 自己判。
+ *
+ * - mode "hide-when-formal-launchable"：该游戏的**正式**包入口在本 City 里确实可
+ *   启动（安装行 launchable 且存在非 preview 的 exclusive 入口）时，City 侧同游戏
+ *   的既有内建入口不得同时可见。
+ * - 条目上**没有**这个字段 = 默认保留 City 侧内建入口（今天的可见行为不变）；
+ *   「已安装」不等于「可启动」，数据读不到时一律 fail-open 保留内建入口。
+ * - 动的是 City 侧封存注册表（kind "builtin-games-registry"）的**条目形状**；宿主
+ *   预置注册表（kind "builtin-games"，apps/desktop/src-tauri/src/preset_games.rs 的
+ *   load_registry 用 exact_payload 逐条校验 {gameId,pinnedRef,buildId,contentDigest,
+ *   bundleDir}）**不动**——它的 schema 是冻结的。
+ */
+export const CITY_ENTRY_GATES_V1 = Object.freeze([
+  { gameId: "miami.mecha", mode: "hide-when-formal-launchable" },
+]);
+
+const CITY_ENTRY_GATE_BY_GAME_ID = new Map(CITY_ENTRY_GATES_V1.map((gate) => [gate.gameId, gate]));
+
 // ---------------------------------------------------------------------------
 // canonical 惯例（与 city-game-sdk/scripts/buildArtifact.ts 等价）
 // ---------------------------------------------------------------------------
@@ -268,6 +287,8 @@ function registryEntryFor(pkg, verified) {
     toolchainVersion: record.toolchainVersion,
     sealed: true,
   };
+  const gate = CITY_ENTRY_GATE_BY_GAME_ID.get(pkg.gameId);
+  if (gate) entry.cityEntryGate = gate.mode;
   if (binding) entry.binding = { ...binding };
   return entry;
 }

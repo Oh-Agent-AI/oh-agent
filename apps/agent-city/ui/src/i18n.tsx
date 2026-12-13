@@ -165,6 +165,7 @@ const english: Record<string, string> = {
   "正在修复城市，没有进入机甲战，镜头没有锁到地标。": "City repair is open. Battle did not start; the camera did not lock onto a landmark.",
   "城市还在忙，没有进入机甲战，镜头没有锁到地标。": "The city is busy. Battle did not start; the camera did not lock onto a landmark.",
   "城市还没准备好，没有进入机甲战，镜头没有锁到地标。": "The city is not ready. Battle did not start; the camera did not lock onto a landmark.",
+  "机甲战棋已改由正式入口提供，请在已安装游戏里启动。": "Mecha tactics now comes from the packaged entry. Start it from Installed games.",
   "点击从这座地标出发开车": "click to drive from this landmark",
   "详情暂不可用；已尝试重新读取快照。若城市仍在更新，请稍候后重开详情。": "Details are unavailable. The snapshot was read again. If the city is still updating, reopen the details in a moment.",
   "摘录来自整个会话，可能早于当前统计窗口。": "Excerpts cover the whole session and may predate this statistics window.",
