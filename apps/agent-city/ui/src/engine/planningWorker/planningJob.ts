@@ -1,5 +1,7 @@
 import { hydratePlanningPlan, planningRequestKey, validPlanningParameters, validPlanningWorkSnapshot, PLANNING_PROTOCOL_VERSION,
   type PlanningParameters, type PlanningWorkerResponse, type GeneratedCityPlan, type PlanningRequest } from "./planningProtocol";
+import { createPlanningWatchdog, defaultPlanningTicker, PLANNING_HEARTBEAT_TIMEOUT_MS, PLANNING_WATCHDOG_TICK_MS,
+  type PlanningTicker } from "./planningWatchdog";
 import type { PlanningStop, PlanningWorkSnapshot } from "../planner/operationBudget";
 export type PlanningJobResult =
   | { status: "computed"; plan: GeneratedCityPlan; requestKey: string }
@@ -19,10 +21,12 @@ let sequence = 0;
  * replay lives in `prepareCityLayout` and only runs for that unstarted case. */
 export function runPlanningJob(parameters: PlanningParameters, options: { signal: AbortSignal;
   workerFactory?: () => PlanningWorkerPort; onProgress?: (snapshot: PlanningWorkSnapshot) => void;
-  heartbeatTimeoutMs?: number }): Promise<PlanningJobResult> {
+  heartbeatTimeoutMs?: number; ticker?: PlanningTicker }): Promise<PlanningJobResult> {
   if (!validPlanningParameters(parameters)) return Promise.resolve({ status: "failed", reason: "invalid-planning-parameters" });
-  const timeout = options.heartbeatTimeoutMs ?? 30000;
+  const timeout = options.heartbeatTimeoutMs ?? PLANNING_HEARTBEAT_TIMEOUT_MS;
   if (!Number.isFinite(timeout) || timeout <= 0) return Promise.resolve({ status: "failed", reason: "invalid-planning-timeout" });
+  const tickMs = Math.min(PLANNING_WATCHDOG_TICK_MS, timeout);
+  const ticker = options.ticker ?? defaultPlanningTicker;
   if (options.signal.aborted) return Promise.resolve({ status: "cancelled", reason: "cancelled-before-start" });
   const captured = { ...parameters, limits: { ...parameters.limits }, coastal: parameters.coastal ? { ...parameters.coastal } : null };
   const requestKey = planningRequestKey(captured), requestId = `city-plan:${++sequence}`;
@@ -35,21 +39,25 @@ export function runPlanningJob(parameters: PlanningParameters, options: { signal
     try { worker = options.workerFactory?.() ?? new Worker(new URL("./planning.worker.ts", import.meta.url)) as unknown as PlanningWorkerPort; }
     catch { resolve({ status: "unsupported", reason: "planning-worker-unavailable" }); return; }
     let settled = false;
-    let lastPulse = performance.now(), lastCheckpoint: PlanningWorkSnapshot | undefined;
+    let lastCheckpoint: PlanningWorkSnapshot | undefined;
+    // The budget is spent by observed ticks, not by elapsed wall clock: a main
+    // thread that the host's own sync tick starves cannot observe the worker's
+    // progress, and that stall must not be charged against the worker.
+    const watchdog = createPlanningWatchdog({ timeoutMs: timeout, tickMs });
     const finish = (result: PlanningJobResult) => {
       if (settled) return;
       settled = true;
-      clearInterval(watchdog);
+      ticker.clearInterval(timer);
       options.signal.removeEventListener("abort", cancel);
       worker.onmessage = null; worker.onerror = null; worker.onmessageerror = null;
       try { worker.terminate(); } catch { /* Logical result remains cancelled/failed; stale callbacks cannot publish. */ }
       resolve(result);
     };
     const cancel = () => finish({ status: "cancelled", reason: "cancelled-during-planning", ...(lastCheckpoint ? { lastCheckpoint } : {}) });
-    const watchdog = setInterval(() => {
-      if (performance.now() - lastPulse >= timeout) finish({ status: "failed", reason: "planning-worker-timeout",
+    const timer = ticker.setInterval(() => {
+      if (watchdog.tick()) finish({ status: "failed", reason: "planning-worker-timeout",
         ...(lastCheckpoint ? { lastCheckpoint } : {}) });
-    }, Math.min(1000, timeout));
+    }, tickMs);
     options.signal.addEventListener("abort", cancel, { once: true });
     worker.onerror = event => { event.preventDefault?.(); finish({ status: "failed", reason: "planning-worker-failed" }); };
     worker.onmessageerror = () => finish({ status: "failed", reason: "planning-worker-message-failed" });
@@ -62,7 +70,7 @@ export function runPlanningJob(parameters: PlanningParameters, options: { signal
       }
       if (response.status === "progress") {
         if (!validPlanningWorkSnapshot(response.workBudget, captured.limits)) { finish({ status: "failed", reason: "invalid-planning-progress" }); return; }
-        lastPulse = performance.now();
+        watchdog.pulse();
         lastCheckpoint = Object.freeze({ limits: Object.freeze({ ...response.workBudget.limits }), consumed: Object.freeze({ ...response.workBudget.consumed }) });
         try { options.onProgress?.(lastCheckpoint); } catch { finish({ status: "failed", reason: "planning-progress-handler-failed" }); }
         return;
