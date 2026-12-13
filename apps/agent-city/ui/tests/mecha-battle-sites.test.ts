@@ -8,7 +8,10 @@ import { test } from "node:test";
 import type { CityEngine } from "../src/engine/CityEngine.ts";
 import type { CityWorldHeaderV1 } from "@oh-agent/city-sdk/contracts";
 import type { BattleSiteCandidateV1 } from "@oh-agent/city-game-sdk";
-import { deriveMechaBattleSites, type MechaBattleSiteLayoutV1 } from "../src/run/mechaBattleSites.ts";
+import {
+  deriveMechaBattleSites, projectFrozenBattleSiteLayout, FROZEN_LOT_BUDGET,
+  type MechaBattleSiteLayoutV1, type MechaBattleSiteSourceV1,
+} from "../src/run/mechaBattleSites.ts";
 
 /**
  * RUN-04 W4-A(D4-03 候选 C)宿主侧战场候选:
@@ -139,4 +142,102 @@ test("a layout that changed during derivation is an explicit failure, never a si
     }),
     /mecha_battle_site_world_changed_during_derivation/,
   );
+});
+
+/**
+ * RUN-04.4 回归(修复方向 ①:宿主侧把冻结城市的建筑集合投影成
+ * MechaBattleSiteLayoutV1):
+ *  - Runner 形状(0 街区 / 0 地块 / 0 背景楼 + 骨架路)必须能派生战场;
+ *  - 真的一件建筑都没有时,仍然**显式**失败(空候选表 ⇒ ctx.battle 缺席),
+ *    绝不为了「能开局」凭空造楼;
+ *  - CityApp 形状(模型自带街区)的老路径原样不变。
+ */
+
+/** 街区地块:计划层产物,与会话模型无关(Runner 的 isolatedDraft 底座也有)。 */
+const RUNNER_LOTS = (() => {
+  const parcels: Array<{ id: string; x: number; z: number; yaw: number; width: number; depth: number }> = [];
+  for (let row = 0; row < 4; row += 1) {
+    for (let column = 0; column < 3; column += 1) {
+      parcels.push({
+        id: `lot:${row}:${column}`,
+        x: 400 + column * 14.4,
+        z: 400 + row * 16,
+        yaw: 0,
+        width: 7.2,
+        depth: 8,
+      });
+    }
+  }
+  return parcels;
+})();
+
+/** Runner 形状:没有街区、没有地块、没有背景楼,只有骨架路与街区地块。 */
+function runnerShapedLayout(overrides: Partial<MechaBattleSiteSourceV1> = {}): MechaBattleSiteSourceV1 {
+  return {
+    // 高度 4:选址管线把 h < 0.05 读成水面,平地必须高于它。
+    terrain: { height: () => 4, slope: () => 0 },
+    districts: [],
+    contextBuildings: [],
+    roadEdges: CROSSING_ROAD as MechaBattleSiteSourceV1["roadEdges"],
+    core: { x: 407.2, z: 424 },
+    blocks: [{ x: 407.2, z: 424, parcels: RUNNER_LOTS }],
+    ...overrides,
+  };
+}
+
+const siteBuildings = (site: BattleSiteCandidateV1): Array<{ id: string }> =>
+  (site.payload.buildings as Array<{ id: string }> | undefined) ?? [];
+
+test("RUN-04.4 regression: the Runner shape (no districts, no slots, no context buildings) derives a site", async () => {
+  const layout = runnerShapedLayout();
+  assert.equal(layout.districts.length, 0, "the Runner base has no districts");
+  assert.equal(layout.contextBuildings.length, 0, "the Runner base has no context buildings");
+  const candidates = await deriveMechaBattleSites(syntheticEngine(), { layout });
+  assert.ok(candidates.length > 0, "the Runner shape must yield at least one battle site");
+  const lotIds = new Set(RUNNER_LOTS.map((lot) => lot.id));
+  for (const site of candidates) {
+    const buildings = siteBuildings(site);
+    assert.ok(buildings.length >= 2, "a battle site needs at least two buildings");
+    for (const building of buildings) {
+      assert.ok(lotIds.has(building.id), "the battlefield must stand on the frozen city lots");
+    }
+  }
+});
+
+test("RUN-04.4 regression: a city with nothing to derive still fails explicitly", async () => {
+  const layout = runnerShapedLayout({ blocks: [] });
+  assert.deepEqual(await deriveMechaBattleSites(syntheticEngine(), { layout }), [],
+    "no building set means no candidate — never an invented battlefield");
+  const { deriveBattleSiteBatchV1 } = await import("../src/game/codeGameHost/codeGameRunV2");
+  const batch = await deriveBattleSiteBatchV1({
+    header: HEADER, layout, view: {}, engine: { currentLayout: layout },
+    derive: async () => deriveMechaBattleSites(syntheticEngine(), { layout }),
+  });
+  assert.equal(batch, undefined, "an empty candidate table means no ctx.battle — the game fails explicitly");
+});
+
+test("the CityApp shape (model-backed districts) keeps its own slots", async () => {
+  const layout = syntheticLayout(CROSSING_ROAD);
+  const projected = projectFrozenBattleSiteLayout(layout);
+  assert.equal(projected.districts, layout.districts, "model-backed districts are used as-is");
+  const candidates = await deriveMechaBattleSites(syntheticEngine(), { layout });
+  assert.ok(candidates.length > 0);
+  const slotIds = new Set<string>(SLOT_IDS);
+  for (const site of candidates) {
+    for (const building of siteBuildings(site)) {
+      assert.ok(slotIds.has(building.id), "the CityApp battlefield still stands on the session lots");
+    }
+  }
+});
+
+test("the frozen lot projection is deterministic and bounded", () => {
+  const lots = Array.from({ length: 120 }, (_, index) => ({
+    id: `lot:${index}`, x: index, z: index, yaw: 0, width: 7.2, depth: 8,
+  }));
+  const layout = runnerShapedLayout({ blocks: [{ x: 0, z: 0, parcels: lots }], core: { x: 0, z: 0 } });
+  const first = projectFrozenBattleSiteLayout(layout);
+  const second = projectFrozenBattleSiteLayout(layout);
+  assert.equal(first.districts.length, 1);
+  assert.equal(first.districts[0]!.slots.size, FROZEN_LOT_BUDGET);
+  assert.deepEqual([...first.districts[0]!.slots.keys()], [...second.districts[0]!.slots.keys()]);
 });
