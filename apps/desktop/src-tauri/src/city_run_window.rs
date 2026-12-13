@@ -39,7 +39,9 @@ const RUN_CLAIM_TIMEOUT_MS: u64 = 60_000;
 ///
 /// RUN-02 W-D（SPEC §5.2）：新增 `camera.control`——宿主拥有相机内核，游戏只请求跟随
 /// 指定实体与受限注视点，Run 结束时宿主强制归还相机（I-5）。
-const SUPPORTED_RUN_PERMISSIONS: [&str; 7] = ["world.read", "roads.read", "input.read", "ui.hud", "entities.write.owned", "terrain.sample", "camera.control"];
+// RUN-03 W3-C / §5.6「先实现后放开」：支撑面公共面与宿主编译落地后才放行
+// navigation.query；未实现的权限一律留在本集之外（进确认框之前就被拒）。
+const SUPPORTED_RUN_PERMISSIONS: [&str; 8] = ["world.read", "roads.read", "input.read", "ui.hud", "entities.write.owned", "terrain.sample", "camera.control", "navigation.query"];
 
 /// Host 侧正式 Run 的状态：激活后的 Run 句柄（持有冻结字节与一次性 grant）
 /// 加上进行中的启动守卫。条目离开注册表即 stop（Drop 释放 Run 行与活动槽）。

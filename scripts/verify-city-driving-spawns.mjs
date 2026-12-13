@@ -2,12 +2,13 @@
 // 出生点派生与校验守卫（SPEC §13.5）：几何只来自审计案例、确定性派生、
 // 逐点校验拒绝路径（不可行驶/区域锚不符/车身不净空）、无几何不出候选。
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { makeFixtures } = await import(path.join(repo, "scripts/city-kit/surface-region-fixtures.mjs"));
-const kit = await import(path.join(repo, "scripts/city-kit/index.mjs"));
+const { makeFixtures } = await import(pathToFileURL(path.join(repo, "scripts/city-kit/surface-region-fixtures.mjs")).href);
+const kit = await import(pathToFileURL(path.join(repo, "scripts/city-kit/index.mjs")).href);
 const loaded = await kit.loadCity({
+    "pkg:@oh-agent/city-game-sdk": ["admitEntryCredential"],
     "game/driving/audit/ReleasedDrivingGraph.ts": ["publishDrivingGraph"],
     "game/driving/audit/AuditReleasePolicy.ts": ["evaluateAuditRelease"],
     "game/driving/spawnPoints.ts": ["deriveSpawnCandidates", "validateSpawnSpec", "validateSpawnPoint"],
@@ -17,7 +18,7 @@ const loaded = await kit.loadCity({
     "engine/surface/surfaceRegions.ts": ["buildSurfaceRegions"],
     "engine/surface/compileCitySolidInputs.ts": ["CITY_SOLID_COMPILER_VERSION"],
   });
-const { publishDrivingGraph, evaluateAuditRelease, extractMeshBoundaries, buildSurfaceIndex, SpawnConfirmationStore, resolveFormalSpawn } = loaded;
+const { publishDrivingGraph, evaluateAuditRelease, extractMeshBoundaries, buildSurfaceIndex, SpawnConfirmationStore, resolveFormalSpawn, admitEntryCredential } = loaded;
 const spawn = loaded;
 
 const key = { baseSnapshotHash: "w-1", vehicleConfigHash: "v", kernelBuildId: "k", surfaceVersion: 1, queryVersion: 1, snapshotCompilerVersion: 1,
@@ -110,14 +111,27 @@ const accepted = await spawn.validateSpawnSpec(validationWorld, validSpec, dims,
 assert.equal(accepted.ok, true, "a fully evidenced point in a ready world validates");
 assert.equal(accepted.credentials.length, 1);
 assert.equal(accepted.credentials[0].isFresh(), true);
-assert.deepEqual(accepted.credentials[0].collider, { dimensions: dims, centerHeight: 0.55 }, "credential binds full collider dimensions and center height");
+assert.deepEqual(accepted.credentials[0].evidence.collider, { dimensions: dims, centerHeight: 0.55 }, "credential binds full collider dimensions and center height");
+// The issued credential speaks the public entry contract (RUN-03 W3-H): generic
+// identity, a metre pose, the world revision, the subject hash and the issuer
+// facts in the evidence bag. The city's own rules stay in the bag.
+assert.equal(accepted.credentials[0].entryId, "spawn:ab", "the generic entry id carries the spawn identity");
+assert.equal(accepted.credentials[0].subjectHash, "v", "the subject hash is the vehicle config hash");
+assert.equal(accepted.credentials[0].worldRevision, "w-1");
+assert.deepEqual(accepted.credentials[0].pose, { x: 10, z: 0, heading: 0, layerId: "ground" }, "the published pose is in metres (1 layout unit = 2 m)");
+assert.equal(accepted.credentials[0].evidence.sourceUnitId, "edge:a>b", "city product facts travel in the evidence bag");
+assert.equal(accepted.credentials[0].evidence.regionId, start.surfaceId);
+const admitted = admitEntryCredential(accepted.credentials[0], { worldRevision: "w-1", subjectHash: "v", nowMs: Date.now() });
+assert.equal(admitted.ok, true, "the issued credential satisfies the public entry contract");
+assert.equal(admitEntryCredential(accepted.credentials[0], { worldRevision: "other", subjectHash: "v", nowMs: Date.now() }).reason,
+  "entry-world-revision-mismatch", "the public contract judges the world identity");
 assert.deepEqual(geoAB.surfaceRegionIds, [start.surfaceId], "corridor surfaceSequence is DrivingState.surfaceId / regionId, never patchId");
 
 // Explicit local confirmation is a separate step after sealed validation. It is
 // bound to this scene/world/released graph/config and never creates credentials.
 const confirmation = new SpawnConfirmationStore();
 const binding = { sceneId: "city-instance-1", worldRevision: "w-1", graphBoundaryHash: "b1", vehicleConfigHash: "v" };
-const candidateChoice = [{ id: accepted.credentials[0].spawnId, sourceUnitId: accepted.credentials[0].sourceUnitId }];
+const candidateChoice = [{ id: accepted.credentials[0].entryId, sourceUnitId: accepted.credentials[0].evidence.sourceUnitId }];
 assert.equal(confirmation.derive(binding, candidateChoice), true);
 assert.equal(confirmation.snapshot.status, "derived");
 assert.equal(confirmation.getConfirmed(binding), null, "derived candidates cannot enter");
@@ -133,8 +147,8 @@ assert.equal(confirmation.snapshot.status, "invalidated", "cancel discards valid
 assert.equal(resolveFormalSpawn(confirmation, binding, accepted.credentials[0]).ok, false, "cancelled candidate cannot enter");
 assert.equal(confirmation.derive(binding, candidateChoice), true);
 assert.equal(confirmation.validate(binding, accepted.credentials[0]), true);
-assert.equal(confirmation.confirm(binding, accepted.credentials[0].spawnId), true);
-assert.equal(confirmation.confirm(binding, accepted.credentials[0].spawnId), true, "repeated confirmation is idempotent while its credential is fresh");
+assert.equal(confirmation.confirm(binding, accepted.credentials[0].entryId), true);
+assert.equal(confirmation.confirm(binding, accepted.credentials[0].entryId), true, "repeated confirmation is idempotent while its credential is fresh");
 assert.equal(confirmation.snapshot.status, "confirmed");
 assert.equal(confirmation.getConfirmed(binding), accepted.credentials[0]);
 assert.equal(resolveFormalSpawn(confirmation, binding, accepted.credentials[0]).ok, true, "formal entry gate accepts only the confirmed current credential");
@@ -142,11 +156,13 @@ assert.equal(confirmation.getConfirmed({ ...binding, sceneId: "other-city-instan
 assert.equal(confirmation.snapshot.status, "invalidated");
 assert.equal(confirmation.derive(binding, candidateChoice), true);
 assert.equal(confirmation.validate(binding, accepted.credentials[0]), true);
-assert.equal(confirmation.confirm(binding, accepted.credentials[0].spawnId), true);
+assert.equal(confirmation.confirm(binding, accepted.credentials[0].entryId), true);
 graphCurrent = false;
 assert.equal(confirmation.getConfirmed(binding), null, "graph lease loss invalidates confirmation through credential freshness");
 assert.equal(confirmation.snapshot.status, "invalidated");
 assert.equal(resolveFormalSpawn(confirmation, binding, accepted.credentials[0]).ok, false, "formal entry gate rejects after graph lease loss");
+assert.equal(admitEntryCredential(accepted.credentials[0], { worldRevision: "w-1", subjectHash: "v", nowMs: Date.now() }).reason,
+  "entry-stale", "the public contract judges freshness too");
 graphCurrent = true;
 
 for (const [label, invalid] of [

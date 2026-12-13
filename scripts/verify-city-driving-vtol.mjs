@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// VTOL 飞行车（vtolDriving，docs 待补）：地面段复用汽车物理，推进器叠加垂直通道；
+// VTOL 飞行车（vtolDriving；现状与缺口见 docs/CITY_GAME_FORMAL_RUNNER_RUN03_SPEC_2026-12-10.md
+//   F3-38…F3-42，玩法入口见 docs/CITY_GAME_VEHICLE_MODE_SPEC.md §14）：地面段复用汽车物理，推进器叠加垂直通道；
 //   空中段独立运动学 + 严格 3D 扫掠。断言：
 //   1) 起飞：静止按住推进器 → 助推消耗、累计抬升、超离地余量转空中体制；
 //   2) 悬停地板：无支撑（水面语义）不坠落、钳在海面、保持空中；

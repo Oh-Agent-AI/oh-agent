@@ -3,10 +3,11 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import vm from "node:vm";
+import { fileURLToPath } from "node:url";
 const require = createRequire(new URL("../apps/agent-city/ui/package.json", import.meta.url));
 const { buildSync } = require("esbuild");
 const load = (file) => {
-  const code = buildSync({ entryPoints: [new URL(`../apps/agent-city/ui/src/game/${file}.ts`, import.meta.url).pathname], bundle: true, write: false, platform: "node", format: "cjs" }).outputFiles[0].text;
+  const code = buildSync({ entryPoints: [fileURLToPath(new URL(`../apps/agent-city/ui/src/game/${file}.ts`, import.meta.url))], bundle: true, write: false, platform: "node", format: "cjs" }).outputFiles[0].text;
   const mod = { exports: {} }; vm.runInNewContext(code, { module: mod, exports: mod.exports, console }); return mod.exports;
 };
 const { DrivingWorld } = load("DrivingWorld");

@@ -93,6 +93,19 @@ const DEFAULT_ROUTE: RouteV1 = Object.freeze({
   ]),
 });
 
+/**
+ * The permissions a headless test manifest gets by default.
+ *
+ * Every permission the SDK knows EXCEPT `navigation.query`: the real Runner
+ * rejects that permission today (its supported set has no entry), so a
+ * headless run that silently granted it would pass while the same manifest
+ * is refused before the confirm dialog. A test harness must not grant more
+ * than production does.
+ */
+const HEADLESS_DEFAULT_PERMISSIONS = GAME_PERMISSIONS_V1.filter(
+  (permission) => permission !== "navigation.query",
+);
+
 /** A permissive manifest for unit tests: every permission, a small budget and
  * one declared prefab. It still goes through the real validator, so a test
  * cannot pass against a manifest shape production would reject. */
@@ -109,7 +122,7 @@ export function createTestManifest(gameId: string, overrides: TestManifestOverri
       requiredCapabilities: overrides.world?.requiredCapabilities ?? [...WORLD_CAPABILITIES_V1],
       ...(overrides.world?.layoutId !== undefined ? { layoutId: overrides.world.layoutId } : {}),
     },
-    permissions: overrides.permissions ?? [...GAME_PERMISSIONS_V1],
+    permissions: overrides.permissions ?? [...HEADLESS_DEFAULT_PERMISSIONS],
     limits: {
       maxEntities: overrides.limits?.maxEntities ?? 64,
       maxProjectiles: overrides.limits?.maxProjectiles ?? 32,

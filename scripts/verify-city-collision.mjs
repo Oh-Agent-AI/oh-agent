@@ -34,7 +34,7 @@ for (const sessions of [0, 90, 500]) for (const seed of [1, 7, 42, 2026, 65537])
   assert.equal(capture.status, "ready");
   const surface = capture.read(); const regions = kit.buildSurfaceRegions(surface, kit.buildSurfaceIndex(surface)); assert.equal(regions.status, "ready");
   const compilation = capture.readWorld(); assert.ok(compilation);
-  const collision = kit.cityCollisionIndex(compilation.obstacles, compilation.sceneSolids);
+  const collision = kit.cityCollisionIndex(compilation.obstacles, compilation.sceneSolids, capture.revision);
   assert.equal(collision.report.rejected, 0, "every captured solid is a valid convex polytope");
   const roles = collision.report.byRole;
   if (sessions > 0) assert.ok((roles["city-shafts"] ?? 0) + (roles["city-civic-boxes"] ?? 0) > 0, "buildings are in the index");

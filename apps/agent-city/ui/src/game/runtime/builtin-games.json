@@ -3,7 +3,7 @@
   "kind": "builtin-games-registry",
   "generatedBy": "scripts/build-builtin-games-registry.mjs",
   "digestFormat": "city-sdk canonical sha256 (packages/city-game-sdk/scripts/buildArtifact.ts: canonicalJson + sha256:<hex>)",
-  "registryDigest": "sha256:3d741673115cc96a0dd6b92331e6077abe9c70d125983536b91f7130ebe14987",
+  "registryDigest": "sha256:4ba8154886d23de3c668f1b759a721f2b518a26965849a7d26e5b7a868eb67e8",
   "entries": [
     {
       "gameId": "community.hello-city",
@@ -169,14 +169,14 @@
           ]
         }
       },
-      "buildId": "499de044f0d3e4575412bcf417c1b2fa444abe8711d4463b01138712e1ee8480",
-      "bundlePath": "games/miami-cinema/dist/499de044f0d3e4575412bcf417c1b2fa444abe8711d4463b01138712e1ee8480/game.js",
-      "bundleDigest": "sha256:dcbf4e1d0ca0a249ccced7aede4f6f7d576cf25bb2332e78f49ca1db091cc627",
-      "sourceMapDigest": "sha256:099852459ea5557970e82a2b72de8f98a4915a03fda7a0c9983cb32a25611488",
+      "buildId": "7bd3122319e9802c0608f12a307389ed7ce8f349e2744b1ff4dd73097023cbee",
+      "bundlePath": "games/miami-cinema/dist/7bd3122319e9802c0608f12a307389ed7ce8f349e2744b1ff4dd73097023cbee/game.js",
+      "bundleDigest": "sha256:b70d18a47f321964ef609998434b7081cd31fc6b0a253435e7d3a070115c1a07",
+      "sourceMapDigest": "sha256:7f8de1384dfdde664200371084092d37af412e7b464a9f5eac3d47d7392218ab",
       "manifestDigest": "sha256:80adf3f5220ebc2bfa94384a09c601b5fce92034e926558088452c4119ca0285",
-      "contentDigest": "sha256:67ce7afa73eb9e5d75e48e6e7c90b2b0912acc8f22153a6a107a6ada2fa92634",
+      "contentDigest": "sha256:c97013c3c109c0682a15ecb9a25e523e0876bfc961ca8e61c5d0cf363b26955b",
       "assetDigests": {},
-      "byteLength": 2321,
+      "byteLength": 2360,
       "sourceRevision": "sha256:8fd5d4224ffebe74d90343d3a0d904fed008dbbfbe6c9cb93efe6684a858b7ef",
       "sdkVersion": "0.1.0",
       "toolchainVersion": "esbuild@0.25.12;typescript@7.0.2;target=es2022;format=esm;platform=browser",
@@ -194,7 +194,13 @@
       "displayName": "Miami Driving",
       "packageDir": "games/miami-driving",
       "manifest": {
-        "assets": [],
+        "assets": [
+          {
+            "id": "car",
+            "path": "assets/car.glb",
+            "type": "model/glb"
+          }
+        ],
         "citySdk": {
           "name": "@oh-agent/city-sdk",
           "schemaMajor": 2
@@ -204,6 +210,20 @@
           {
             "export": "default",
             "id": "driving-preview",
+            "presentation": [
+              "exclusive"
+            ]
+          },
+          {
+            "export": "drivingRun",
+            "id": "driving-run",
+            "presentation": [
+              "exclusive"
+            ]
+          },
+          {
+            "export": "drivingVtolRun",
+            "id": "driving-run-vtol",
             "presentation": [
               "exclusive"
             ]
@@ -219,9 +239,12 @@
         "permissions": [
           "world.read",
           "roads.read",
+          "entities.write.owned",
           "input.read",
           "ui.hud",
-          "audio.play.assets"
+          "terrain.sample",
+          "camera.control",
+          "navigation.query"
         ],
         "presentation": {
           "default": "exclusive",
@@ -245,19 +268,22 @@
           "binding": "capability-based",
           "requiredCapabilities": [
             "world.snapshot",
-            "roads.graph"
+            "roads.graph",
+            "navigation.surface"
           ]
         }
       },
-      "buildId": "99bdb130b80e4c3852f6e0d5be09c3643b23b34ef7eab44d3fa0165be4f2b0a7",
-      "bundlePath": "games/miami-driving/dist/99bdb130b80e4c3852f6e0d5be09c3643b23b34ef7eab44d3fa0165be4f2b0a7/game.js",
-      "bundleDigest": "sha256:883ecf7211a15bfe6d0261d1e30b29fc3b5a501fce93735caba8b6fd56db8a80",
-      "sourceMapDigest": "sha256:f2becf44212792bfaf0b0bd818cf7ecee08d204068adf17894261f176ade5759",
-      "manifestDigest": "sha256:b5a5cc9c85c1f0c6f03b110458ca1a7f223d4398095d9e95a01d557690cde6b1",
-      "contentDigest": "sha256:8ed4a7ce06e760a9183104d78580ade907cc80b4871abb0d1a0011f0ef0fbccf",
-      "assetDigests": {},
-      "byteLength": 1416899,
-      "sourceRevision": "sha256:33116a0a2f660f4a309688a1a38871d733757a67c29b4728bd0e3695a3d8a3b8",
+      "buildId": "be5edeb764270477739d9b899501d98dd481d3285388ce0758b700f7396acc4b",
+      "bundlePath": "games/miami-driving/dist/be5edeb764270477739d9b899501d98dd481d3285388ce0758b700f7396acc4b/game.js",
+      "bundleDigest": "sha256:25d9364d24ec201893df90d78ce73e3b5182dba559880eab68abf41d18a3e3d7",
+      "sourceMapDigest": "sha256:d222811660e2d02f09427794d35c242827f017d824ab9236a4a60701aae97ee7",
+      "manifestDigest": "sha256:b9aeb6dae2cf0f5d6086a29762577bf2fe146e558cbd516ed8735e8c809c08e8",
+      "contentDigest": "sha256:688229911d6d918b2693b6567866ef7c13953199112c109e3a18da4f09a48642",
+      "assetDigests": {
+        "assets/car.glb": "sha256:162673ea60aa15dde80ad16efdaa34d867f0339ff405e2c1c2e9a510e8492660"
+      },
+      "byteLength": 1446529,
+      "sourceRevision": "sha256:032e290ceba880bdde487f651d1d5692576d44dce70a2a63c7088e5709fb9d62",
       "sdkVersion": "0.1.0",
       "toolchainVersion": "esbuild@0.25.12;typescript@7.0.2;target=es2022;format=esm;platform=browser",
       "sealed": true,
@@ -347,18 +373,18 @@
           ]
         }
       },
-      "buildId": "fdd6b4bf6488f9d3a49e34d771b4d8524ba7ad002764360c51ae1c023d0a1059",
-      "bundlePath": "games/miami-flight/dist/fdd6b4bf6488f9d3a49e34d771b4d8524ba7ad002764360c51ae1c023d0a1059/game.js",
-      "bundleDigest": "sha256:14dc461f17bcd2fbeb590932cff15c6b974c2c7583f11afc847a51caea30c553",
-      "sourceMapDigest": "sha256:5fb6701a43c14309393abd3a4c9ec4cd8d1065945788bc5ee275fe91a3e78e05",
+      "buildId": "17626bae288832e613be6c1061a2b66dab2dab2076be1e88f1a66ca08eeceeb9",
+      "bundlePath": "games/miami-flight/dist/17626bae288832e613be6c1061a2b66dab2dab2076be1e88f1a66ca08eeceeb9/game.js",
+      "bundleDigest": "sha256:5171570226151d6e083ce57fa6b9d8cbee8c109c453bd31a74c362e97cb6b891",
+      "sourceMapDigest": "sha256:a96c4a105dc2db1f8a518776f7200ce90595045688655912e1066bc798e1a08f",
       "manifestDigest": "sha256:44f489ca20f65e8dd41f4e86436c4ddf8eda4d19ab49d49c2ef71c6b28f00b56",
-      "contentDigest": "sha256:01313ad741a73ced9d015f671f3ccebcf3e9daf3c242d4fc70061b5cbcebc45a",
+      "contentDigest": "sha256:8189be5b173f688be40341a0ec1f773a62db6eefb90c1543b85533e84388ae2e",
       "assetDigests": {
         "assets/plane.glb": "sha256:fb4ea39210de850e3d0efe607a12363ffe5020ecffd507471a9a87965e5939ab",
         "assets/ring.glb": "sha256:3f42ed49806acd27580b79206e02cbd304b431bed865f00cad80c941a313987e"
       },
-      "byteLength": 64683,
-      "sourceRevision": "sha256:a82bb9542eacdbda2a006f98c2103c7e213278c0be840e61766a0d0a1f0aa7d9",
+      "byteLength": 69376,
+      "sourceRevision": "sha256:6aea1c058815605101dbb049cbb40df158ccc9bf5d6e423484c00393cee1d4fd",
       "sdkVersion": "0.1.0",
       "toolchainVersion": "esbuild@0.25.12;typescript@7.0.2;target=es2022;format=esm;platform=browser",
       "sealed": true,
@@ -446,18 +472,18 @@
           ]
         }
       },
-      "buildId": "802fba8dcf63a810def2454e9439decd2ad19a889f36e6586612e331d362f806",
-      "bundlePath": "games/miami-mecha/dist/802fba8dcf63a810def2454e9439decd2ad19a889f36e6586612e331d362f806/game.js",
+      "buildId": "ebb5b73aaca8e78d426f301734635406cac1d5b0a40c6c70c70bcfc2110e181c",
+      "bundlePath": "games/miami-mecha/dist/ebb5b73aaca8e78d426f301734635406cac1d5b0a40c6c70c70bcfc2110e181c/game.js",
       "bundleDigest": "sha256:14ca917778ef3cbd9cfccccd38b5077d70a1c12c661dec3f03fc758edb07b36e",
-      "sourceMapDigest": "sha256:35fdd030203a91925fd04ed133a915f0bac775b7735858e275cd0aa6aef0b040",
+      "sourceMapDigest": "sha256:83f675144ab40bf26330e60d6ccb43c3655d4b6fe98243761ac8f66f5d153311",
       "manifestDigest": "sha256:7138563260ef8c02e033a5fdeed10ad702b755502e7e466ec204acc3641b2da6",
-      "contentDigest": "sha256:fdab4fb5a895e20baf3c3249faad38004ee736e162f8d3a685c1d79389328294",
+      "contentDigest": "sha256:6638e4f767a836b5573533f04db94ffcdb8995282d60c5a40de0218aebc815ec",
       "assetDigests": {
         "assets/kaiju.glb": "sha256:1bdc9fc89ecb4d7b195ebdfbd14b1f6f52326c755986054455c04bc432300859",
         "assets/mecha.glb": "sha256:0ec97e99fa137e7f196923832f977af57dfb21dddcb95f64d559e7ea5af78b95"
       },
       "byteLength": 290429,
-      "sourceRevision": "sha256:aa536fd043d4d3ca399a18598fabb6ca208b47ae5acc6a3485e7a4e62fd7e446",
+      "sourceRevision": "sha256:224f6e4e28a18b820fc8ba6f449c3a102a1f300c9409ae10fbadfa166e834a07",
       "sdkVersion": "0.1.0",
       "toolchainVersion": "esbuild@0.25.12;typescript@7.0.2;target=es2022;format=esm;platform=browser",
       "sealed": true,

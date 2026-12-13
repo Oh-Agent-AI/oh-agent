@@ -216,7 +216,14 @@ export function useCodeGamePreview(options: Readonly<{
           layout.derivedNetworkVersion ?? 0,
         );
         if (canExportCitySnapshot()) {
-          exportCitySnapshotOnce(createCitySnapshotV4({ ...snapshotIdentity, layout, view }));
+          exportCitySnapshotOnce(createCitySnapshotV4({
+            ...snapshotIdentity,
+            layout,
+            view,
+            // RUN-03 W3-C（C3-07）：V1 路径从不编译支撑面 → 绝不声明
+            // navigation.surface（能力声明绑定编译结果，不得先声明再失败）。
+            // V2 预览走 codeGamePreviewV2，同一条编译结果推导。
+          }));
         }
         const world = createCityEngineWorldSourceV1({
           cityId: snapshotIdentity.cityId,

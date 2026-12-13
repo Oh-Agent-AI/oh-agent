@@ -80,17 +80,19 @@ export const CREATOR_CODE_TEMPLATES_V1: readonly CreatorCodeTemplateV1[] = [
       "physics"
     ],
     "source": {
-      "digest": "sha256:c022591d6bef71212d58341f46ba05d007ef0a331d877c7edefb2d2f6e3f95db",
+      "digest": "sha256:1e4cbf7628e82649a2c016ef9fcb69095e8251a829300fd2df18d0d236617723",
       "entry": "games/miami-driving"
     },
     "compatibility": {
       "requiredCapabilities": [
         "world.snapshot",
-        "roads.graph"
+        "roads.graph",
+        "navigation.surface"
       ]
     },
     "license": "MIT",
     "tests": [
+      "games/miami-driving/tests/formal-run-entry.test.ts",
       "games/miami-driving/tests/gr04-equivalence.test.ts",
       "games/miami-driving/tests/miami-driving-manifest.test.ts",
       "games/miami-driving/tests/miami-driving-ports.test.ts",
@@ -110,7 +112,7 @@ export const CREATOR_CODE_TEMPLATES_V1: readonly CreatorCodeTemplateV1[] = [
       "physics"
     ],
     "source": {
-      "digest": "sha256:22f90f4cf772e5237b78d77e843354924f8f1782a07cce503dec69b7d907de2f",
+      "digest": "sha256:81b208b8b8294aeb5b25a0912c1adb3c5e50d2fc4e01a47a3f4f471cb8d2e9ca",
       "entry": "games/miami-flight"
     },
     "compatibility": {
@@ -120,6 +122,8 @@ export const CREATOR_CODE_TEMPLATES_V1: readonly CreatorCodeTemplateV1[] = [
     },
     "license": "MIT",
     "tests": [
+      "games/miami-flight/tests/course-safety.test.ts",
+      "games/miami-flight/tests/flight-run-real-world.test.ts",
       "games/miami-flight/tests/flight-run.test.ts",
       "games/miami-flight/tests/flight-sealed.test.ts",
       "games/miami-flight/tests/gr04-equivalence.test.ts",
@@ -140,7 +144,7 @@ export const CREATOR_CODE_TEMPLATES_V1: readonly CreatorCodeTemplateV1[] = [
       "turn-based"
     ],
     "source": {
-      "digest": "sha256:6d2a6c5bd79c2219cf15ca10367151ed4d6067c7841287473c8dcd663e5ddd3f",
+      "digest": "sha256:de336f5703344a940b3656943081e0fba08c270035f27b1461dad4ea247ba710",
       "entry": "games/miami-mecha"
     },
     "compatibility": {
@@ -151,10 +155,14 @@ export const CREATOR_CODE_TEMPLATES_V1: readonly CreatorCodeTemplateV1[] = [
     "license": "MIT",
     "tests": [
       "games/miami-mecha/tests/gr04-equivalence.test.ts",
+      "games/miami-mecha/tests/mecha-sealed.test.ts",
       "games/miami-mecha/tests/miami-mecha-assets.test.ts",
       "games/miami-mecha/tests/miami-mecha-manifest.test.ts",
       "games/miami-mecha/tests/miami-mecha-storage-port.test.ts",
-      "games/miami-mecha/tests/preview-shell-host.test.ts"
+      "games/miami-mecha/tests/preview-shell-host.test.ts",
+      "games/miami-mecha/tests/run-entry-host.test.ts",
+      "games/miami-mecha/tests/run-entry.test.ts",
+      "games/miami-mecha/tests/run-interactive.test.ts"
     ]
   },
   {

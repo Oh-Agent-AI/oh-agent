@@ -18,6 +18,7 @@ import type { GamePermissionV1 } from "../protocol/permissions";
 import type { EntityIdV1 } from "../protocol/ids";
 import type { CodeGameManifestV1 } from "../protocol/manifest";
 import type { CollisionIndex } from "../surface/collisionIndex";
+import type { SupportCompileReasonV1, SupportSurfaceCompileV1 } from "../surface/supportSurface";
 
 /**
  * The host side of the boundary. `WorldSourceV1` is implemented by the City
@@ -73,6 +74,64 @@ export type PhysicsProviderV1 =
       /** Revision of the solid set that could not be compiled. */
       readonly revision: string;
       readonly reason: PhysicsUnavailableReasonV1;
+    }>;
+
+/**
+ * Host-owned kernel collision provider (RUN-03 W3-A, D3-12 route B, 2026-12-11).
+ *
+ * The `ready` index MUST be the same compiled instance the `physics` provider
+ * serves — one capture, one compilation, two faces (I3-02 / I3-04; C-13).
+ * `isCurrent` lets a game detect lease revocation; omit it only for hosts
+ * with no scene lease. `unavailable` stays explicit so a run whose solid set
+ * failed to compile never silently loses the kernel face.
+ */
+export type KernelCollisionProviderV1 =
+  | Readonly<{
+      readonly status: "ready";
+      readonly index: CollisionIndex;
+      /** Revision of the frozen solid set (the versioned index identity). */
+      readonly revision: string;
+      readonly isCurrent?: () => boolean;
+    }>
+  | Readonly<{
+      readonly status: "unavailable";
+      readonly revision: string;
+      readonly reason: string;
+    }>;
+
+/**
+ * Host-injected source for the public `support` surface (RUN-03 W3-B).
+ *
+ * The host owns the frozen world: it hands over the compiled support region
+ * set (the SDK's own region compiler over the frozen snapshot) or an explicit
+ * failure. The metre conversion lives in the SDK's surface adapter, so the
+ * host never re-implements geometry.
+ *
+ * `unavailable` is the fail-closed branch: the frozen world could not be
+ * compiled (budget overflow, invalid input, or a revision that does not
+ * belong to the frozen world). The SDK then answers every query with
+ * `unresolved` — never with an empty region list (SPEC §5.1 rule 6,
+ * I3-05).
+ */
+export type SupportProviderV1 =
+  | Readonly<{
+      readonly status: "ready";
+      readonly compiled: SupportSurfaceCompileV1;
+      /** Revision of the compiled support surface. */
+      readonly revision: string;
+      /**
+       * Lease currency of the frozen world behind the compiled surface.
+       * The host revokes it when the scene lease ends; the trusted kernel
+       * face reads it so a kernel can tell a live surface from a stale one
+       * (same discipline as the kernel collision provider, RUN-03 W3-A).
+       * Omit it only for hosts with no scene lease.
+       */
+      readonly isCurrent?: () => boolean;
+    }>
+  | Readonly<{
+      readonly status: "unavailable";
+      readonly revision: string;
+      readonly reason: SupportCompileReasonV1;
     }>;
 
 /**
@@ -134,8 +193,21 @@ export type CodeGameHostOptionsV1 = Readonly<{
    * when the host has no collision set at all: `context.physics` is then
    * absent and the game must feature-detect it. */
   physics?: PhysicsProviderV1;
+  /** Trusted layout-unit kernel face over the SAME frozen index (RUN-03
+   * W3-A, D3-12 route B). Omit it when the host serves no kernel face:
+   * `context.kernelCollision` is then absent and the game must
+   * feature-detect it. */
+  kernelCollision?: KernelCollisionProviderV1;
+  /** Frozen support surface behind the public `support` face. Omit it and
+   * `context.support` is absent: the game must feature-detect it and fail
+   * closed (RUN-03 W3-B). */
+  support?: SupportProviderV1;
   /** Additional Host authorization for every invocation on a delegated capability. */
-  authorizePermission?: (permission: GamePermissionV1, surface?: string) => void;
+  authorizePermission?: (
+    permission: GamePermissionV1,
+    surface?: string,
+    navigationMode?: "surface" | "volume",
+  ) => void;
   /** Host-owned camera port behind the public `camera` surface. Omit it and
    * `context.camera` is absent: the game must feature-detect it, never read
    * the absence as "this game has no camera". */

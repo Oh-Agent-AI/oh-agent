@@ -15,7 +15,8 @@ import type {
   WorldCapabilityV2,
   WorldQueryV1,
 } from "@oh-agent/city-sdk/contracts";
-import type { BattleSiteCandidateV1, BattleWorldIdentityV1, CameraAPIV1, GameContextV1, GameOutcomeV1, PhysicsAPIV1, UnsubscribeV1 } from "./types";
+import type { BattleSiteCandidateV1, BattleWorldIdentityV1, CameraAPIV1, GameContextV1, GameOutcomeV1, KernelCollisionPortV1, PhysicsAPIV1, UnsubscribeV1 } from "./types";
+import type { KernelSupportPortV1, SupportSurfaceV1 } from "./support";
 
 export type GameLaunchContextV1 = Readonly<{
   launchId: string;
@@ -171,11 +172,26 @@ export interface GameContextV2 extends Omit<GameContextV1, "world" | "onDispose"
    * Absent when the host injected no physics provider: a game must
    * feature-detect it and fail closed, never assume an obstacle-free world. */
   readonly physics?: PhysicsAPIV1;
+  /** Trusted kernel collision face (RUN-03 W3-A, D3-12 route B): layout-unit
+   * solids over the same frozen versioned set `physics` serves. First-party
+   * kernels only; absent when the host injected no kernel provider —
+   * feature-detect it and fail closed, never assume an empty world. */
+  readonly kernelCollision?: KernelCollisionPortV1;
   /** Controlled camera surface (RUN-02 W-D). The host owns the camera; the
    * game only asks it to follow an entity, release it or look somewhere.
    * Absent when the host injected no camera port: a game must
    * feature-detect it, never assume the camera is missing. */
   readonly camera?: CameraAPIV1;
+  /** Support surface over the host's frozen world, in metres. Absent when the
+   * host injected no support provider: a game must feature-detect it and fail
+   * closed, never assume an obstacle-free world (RUN-03 W3-B). */
+  readonly support?: SupportSurfaceV1;
+  /** Trusted layout-unit support face over the SAME compiled region set the
+   * metre `support` face serves (RUN-03 W3-G). A first-party driving kernel
+   * reads it so its region-scoped support judgement keeps the exact
+   * semantics (I3-17); the judgement itself stays in the kernel (C3-06).
+   * Absent when the host injected no support provider. */
+  readonly kernelSupport?: KernelSupportPortV1;
   readonly cityTime?: CityTimeReadAPIV1;
   readonly story?: StoryEventAPIV1;
   readonly actors?: AgentActorAPIV1;

@@ -9,7 +9,7 @@ for(const sessions of [0,90,500])for(const seed of [1,7,42,2026,65537]){
  try{
   lease=parts.acquireDrivingWorldSource();const cap=await new k.CitySurfacePort().capture(lease.source);assert.equal(cap.status,'ready');
   const c=cap.readWorld(),r=k.buildSurfaceRegions(c.surface,k.buildSurfaceIndex(c.surface));assert.equal(r.status,'ready');
-  const index=k.cityCollisionIndex(c.obstacles,c.sceneSolids),hits=k.solidsOnRoad(r,index);
+  const index=k.cityCollisionIndex(c.obstacles,c.sceneSolids,cap.revision),hits=k.solidsOnRoad(r,index);
   for(const h of hits)totals[h.role]=(totals[h.role]??0)+1;
   console.log(`${sessions}/${seed}: ${JSON.stringify(hits)}`);
   assert.deepEqual(hits,[],`${sessions}/${seed}: scenery obstructs road`);

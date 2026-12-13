@@ -1,4 +1,5 @@
 /** Formal spawn derivation and admission. Diagnostic/UAT entry remains separate. */
+import { ENTRY_CREDENTIAL_SCHEMA_VERSION, type EntryCredentialV1, type EntryPoseV1 } from "@oh-agent/city-game-sdk";
 import { RELEASED_DRIVING_GRAPH_VERSION, type ReleasedDrivingGraph, type ReleasedUnitBoundaryEvidence } from "./audit/ReleasedDrivingGraph";
 import type { ReadyCitySurfaceCapture } from "../../engine/surface/citySurfacePort";
 import { buildSurfaceIndex } from "../../engine/surface/SurfaceIndex";
@@ -7,6 +8,7 @@ import { compileCitySolidInputs } from "../../engine/surface/compileCitySolidInp
 import type { CollisionDimensions } from "./CollisionIndex";
 import { CITY_SOLID_COMPILER_VERSION } from "./staticSolidContracts";
 import { SurfaceDrivingEnvironment } from "./SurfaceDrivingWorld";
+import { toMeters } from "../../engine/worldScale";
 
 export const DRIVING_SPAWN_SCHEMA_VERSION = 1;
 export const SPAWN_BORDER_MARGIN = 2;
@@ -50,21 +52,64 @@ export type SpawnPointValidation = Readonly<{ id: string }>
   & ({ ok: true; x: number; z: number; heading: number; layerId: string; regionId: string; credential?: VerifiedSpawnCredential }
     | { ok: false; reason: SpawnRejection });
 
+/**
+ * The City product facts carried by a spawn credential. They are the city's
+ * own rules (the released road unit, the support region, the released-graph
+ * boundary hash and the validated collider), so they travel in the public
+ * contract's evidence bag: the contract carries them without interpreting
+ * them, and a second game never has to learn them.
+ */
+export type DrivingSpawnEvidenceV1 = Readonly<{
+  sourceUnitId: string;
+  regionId: string;
+  graphBoundaryHash: string;
+  collider: Readonly<{ dimensions: CollisionDimensions; centerHeight: number }>;
+}>;
+
 const credentialSeal = Symbol("verified-spawn-credential");
 const wholeSpecValidationSeal = Symbol("whole-spec-validation");
 const issuedCredentials = new WeakSet<object>();
-export type VerifiedSpawnCredential = Readonly<{
-  spawnId: string; sourceUnitId: string; x: number; z: number; heading: number; layerId: string; regionId: string;
-  worldRevision: string; graphBoundaryHash: string; vehicleConfigHash: string;
-  collider: Readonly<{ dimensions: CollisionDimensions; centerHeight: number }>;
-  isFresh(): boolean;
-  readonly [credentialSeal]: true;
-}>;
+
+/**
+ * A spawn credential: the public entry contract (the SDK's
+ * EntryCredentialV1) plus the city's own trust root. The seal and the
+ * weak set stay here — only this module can mint a credential, and a
+ * structurally copied object is not one.
+ */
+export type VerifiedSpawnCredential = EntryCredentialV1<DrivingSpawnEvidenceV1> & Readonly<{ readonly [credentialSeal]: true }>;
+
 export function isVerifiedSpawnCredential(value: unknown): value is VerifiedSpawnCredential {
   return typeof value === "object" && value !== null && issuedCredentials.has(value as object);
 }
-function issueCredential(input: Omit<VerifiedSpawnCredential, typeof credentialSeal>): VerifiedSpawnCredential {
-  const credential = Object.freeze({ ...input, [credentialSeal]: true as const });
+
+/** Mint one credential. The pose is published in metres (the public
+ * contract's unit, SPEC C3-01); the city keeps working in layout units. */
+function issueCredential(input: Readonly<{
+  entryId: string;
+  pose: EntryPoseV1;
+  worldRevision: string;
+  subjectHash: string;
+  evidence: DrivingSpawnEvidenceV1;
+  isFresh: () => boolean;
+}>): VerifiedSpawnCredential {
+  const credential: VerifiedSpawnCredential = Object.freeze({
+    schemaVersion: ENTRY_CREDENTIAL_SCHEMA_VERSION,
+    entryId: input.entryId,
+    pose: Object.freeze({ ...input.pose }),
+    worldRevision: input.worldRevision,
+    subjectHash: input.subjectHash,
+    evidence: Object.freeze({
+      ...input.evidence,
+      collider: Object.freeze({
+        dimensions: Object.freeze({ ...input.evidence.collider.dimensions }),
+        centerHeight: input.evidence.collider.centerHeight,
+      }),
+    }),
+    issuedAtMs: Date.now(),
+    expiresAtMs: null,
+    isFresh: input.isFresh,
+    [credentialSeal]: true as const,
+  });
   issuedCredentials.add(credential);
   return credential;
 }
@@ -195,7 +240,7 @@ type PointContext = Readonly<{
   open: ReadonlySet<string>; graph: ReleasedDrivingGraph;
   capture: SpawnValidationWorld["capture"]; isGraphCurrent: () => boolean;
   dimensions: CollisionDimensions; centerHeight: number;
-  collider: VerifiedSpawnCredential["collider"]; vehicleConfigHash: string;
+  collider: DrivingSpawnEvidenceV1["collider"]; vehicleConfigHash: string;
 }>;
 
 /** Also exported for focused diagnostic checks; only validateSpawnSpec issues credentials. */
@@ -239,12 +284,20 @@ export function validateSpawnPoint(
   if (!Number.isFinite(clearance)) return reject("spawn-geometry-unavailable");
   if (clearance < SPAWN_BORDER_MARGIN) return reject("spawn-near-border");
   if (!context.capture.isLeaseCurrent() || !context.isGraphCurrent()) return reject("stale-world");
-  const credential = context[wholeSpecValidationSeal] ? issueCredential({ spawnId: spawn.id, sourceUnitId: spawn.sourceUnitId, x: spawn.x, z: spawn.z,
-    heading: spawn.heading, layerId: spawn.layerId, regionId, worldRevision: context.capture.worldRevision,
-    graphBoundaryHash: context.graph.releaseBoundaryHash, vehicleConfigHash: context.vehicleConfigHash,
-    collider: Object.freeze({ dimensions: Object.freeze({ ...context.collider.dimensions }), centerHeight: context.collider.centerHeight }),
+  const credential = context[wholeSpecValidationSeal] ? issueCredential({
+    entryId: spawn.id,
+    pose: { x: toMeters(spawn.x), z: toMeters(spawn.z), heading: spawn.heading, layerId: spawn.layerId },
+    worldRevision: context.capture.worldRevision,
+    subjectHash: context.vehicleConfigHash,
+    evidence: {
+      sourceUnitId: spawn.sourceUnitId,
+      regionId,
+      graphBoundaryHash: context.graph.releaseBoundaryHash,
+      collider: { dimensions: { ...context.collider.dimensions }, centerHeight: context.collider.centerHeight },
+    },
     isFresh: () => context.capture.isLeaseCurrent() && context.isGraphCurrent() &&
       context.capture.worldRevision === context.graph.key.baseSnapshotHash &&
-      context.vehicleConfigHash === context.graph.key.vehicleConfigHash }) : undefined;
+      context.vehicleConfigHash === context.graph.key.vehicleConfigHash,
+  }) : undefined;
   return { id: spawn.id, ok: true, x: spawn.x, z: spawn.z, heading: spawn.heading, layerId: spawn.layerId, regionId, credential };
 }

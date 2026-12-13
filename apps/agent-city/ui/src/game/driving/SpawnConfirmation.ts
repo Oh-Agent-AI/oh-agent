@@ -1,4 +1,5 @@
-import { isVerifiedSpawnCredential, type VerifiedSpawnCredential } from "./spawnPoints";
+import { admitEntryCredential } from "@oh-agent/city-game-sdk";
+import { isVerifiedSpawnCredential, type DrivingSpawnEvidenceV1, type VerifiedSpawnCredential } from "./spawnPoints";
 
 /** Identity of the exact scene and released graph against which a candidate was validated. */
 export type SpawnConfirmationBinding = Readonly<{
@@ -59,13 +60,21 @@ export class SpawnConfirmationStore {
 
   validate(binding: SpawnConfirmationBinding, credential: VerifiedSpawnCredential): boolean {
     const current = this.current;
-    if (current.status !== "derived" || !sameBinding(current.binding, binding) || !isVerifiedSpawnCredential(credential) || !credential.isFresh() ||
-      credential.worldRevision !== binding.worldRevision || credential.graphBoundaryHash !== binding.graphBoundaryHash ||
-      credential.vehicleConfigHash !== binding.vehicleConfigHash ||
-      !current.candidates.some((item) => item.id === credential.spawnId && item.sourceUnitId === credential.sourceUnitId)) {
+    // The city's trust root first (only the validator can mint a credential),
+    // then the public contract's generic admission rules.
+    if (current.status !== "derived" || !sameBinding(current.binding, binding) || !isVerifiedSpawnCredential(credential)) {
       this.invalidate("spawn-validation-stale-or-mismatched"); return false;
     }
-    this.publish(Object.freeze({ status: "validated", binding: current.binding, candidates: current.candidates, selectedSpawnId: credential.spawnId }), credential);
+    const admission = admitEntryCredential<DrivingSpawnEvidenceV1>(credential, {
+      worldRevision: binding.worldRevision,
+      subjectHash: binding.vehicleConfigHash,
+      nowMs: Date.now(),
+    });
+    if (!admission.ok || admission.credential.evidence.graphBoundaryHash !== binding.graphBoundaryHash ||
+      !current.candidates.some((item) => item.id === credential.entryId && item.sourceUnitId === credential.evidence.sourceUnitId)) {
+      this.invalidate("spawn-validation-stale-or-mismatched"); return false;
+    }
+    this.publish(Object.freeze({ status: "validated", binding: current.binding, candidates: current.candidates, selectedSpawnId: credential.entryId }), credential);
     return true;
   }
 
@@ -86,10 +95,17 @@ export class SpawnConfirmationStore {
   getConfirmed(binding: SpawnConfirmationBinding): VerifiedSpawnCredential | null {
     const current = this.current;
     if (current.status !== "confirmed" || !sameBinding(current.binding, binding) || !this.credential ||
-      !isVerifiedSpawnCredential(this.credential) || !this.credential.isFresh() ||
-      this.credential.worldRevision !== binding.worldRevision || this.credential.graphBoundaryHash !== binding.graphBoundaryHash ||
-      this.credential.vehicleConfigHash !== binding.vehicleConfigHash) {
+      !isVerifiedSpawnCredential(this.credential)) {
       if (current.status === "confirmed") this.invalidate("spawn-confirmation-invalidated");
+      return null;
+    }
+    const admission = admitEntryCredential<DrivingSpawnEvidenceV1>(this.credential, {
+      worldRevision: binding.worldRevision,
+      subjectHash: binding.vehicleConfigHash,
+      nowMs: Date.now(),
+    });
+    if (!admission.ok || admission.credential.evidence.graphBoundaryHash !== binding.graphBoundaryHash) {
+      this.invalidate("spawn-confirmation-invalidated");
       return null;
     }
     return this.credential;
@@ -106,9 +122,16 @@ export function resolveFormalSpawn(store: SpawnConfirmationStore, binding: Spawn
   if (!binding || !currentCredential) return Object.freeze({ ok: false, reason: "released-graph-or-spawn-unavailable" });
   const confirmed = store.getConfirmed(binding);
   if (!confirmed) return Object.freeze({ ok: false, reason: "spawn-confirmation-required" });
-  if (confirmed !== currentCredential || !isVerifiedSpawnCredential(currentCredential) || !currentCredential.isFresh() ||
-    currentCredential.worldRevision !== binding.worldRevision || currentCredential.graphBoundaryHash !== binding.graphBoundaryHash ||
-    currentCredential.vehicleConfigHash !== binding.vehicleConfigHash) {
+  if (confirmed !== currentCredential || !isVerifiedSpawnCredential(currentCredential)) {
+    store.invalidate("spawn-confirmation-invalidated");
+    return Object.freeze({ ok: false, reason: "spawn-confirmation-stale-or-mismatched" });
+  }
+  const admission = admitEntryCredential<DrivingSpawnEvidenceV1>(currentCredential, {
+    worldRevision: binding.worldRevision,
+    subjectHash: binding.vehicleConfigHash,
+    nowMs: Date.now(),
+  });
+  if (!admission.ok || admission.credential.evidence.graphBoundaryHash !== binding.graphBoundaryHash) {
     store.invalidate("spawn-confirmation-invalidated");
     return Object.freeze({ ok: false, reason: "spawn-confirmation-stale-or-mismatched" });
   }

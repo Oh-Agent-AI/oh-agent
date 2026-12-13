@@ -76,6 +76,10 @@ test("managed templates resolve trusted vendor imports and normalize their sourc
     const { workspace, outDir } = fixture(t);
     fs.cpSync(path.join(repoRoot, "games", template, "src"), path.join(workspace, "src"), { recursive: true });
     fs.copyFileSync(path.join(repoRoot, "games", template, "game.manifest.json"), path.join(workspace, "game.manifest.json"));
+    // A manifest that declares a model asset needs the file next to the
+    // source: the build reads it, so the fixture must carry it too.
+    const templateAssets = path.join(repoRoot, "games", template, "assets");
+    if (fs.existsSync(templateAssets)) fs.cpSync(templateAssets, path.join(workspace, "assets"), { recursive: true });
     assert.equal(fs.existsSync(path.join(workspace, "node_modules")), false);
     fs.rmSync(path.join(workspace, "package.json"));
     const sourceRevision = `workspace:gws-${"0".repeat(16)}:${"a".repeat(64)}`;

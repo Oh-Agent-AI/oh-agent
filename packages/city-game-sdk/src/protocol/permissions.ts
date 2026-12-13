@@ -17,6 +17,11 @@ export const GAME_PERMISSIONS_V1 = [
   // world capability — the host permission gate evaluates it directly,
   // because it lets the game influence the host's own camera.
   "camera.control",
+  // RUN-03 W3-B: the support-surface query. It maps to no V1 world capability
+  // (the V1 host has no capability table); the V2 host maps it to
+  // `navigation.surface` / `navigation.volume` and demands the matching
+  // capability to be available before the surface answers (SPEC §5.6).
+  "navigation.query",
 ] as const;
 export type GamePermissionV1 = (typeof GAME_PERMISSIONS_V1)[number];
 

@@ -17,8 +17,9 @@ import type { ReadyCityStaticWorldCapture } from "./surface/cityStaticWorldPort"
 export type GameSelection =
   | Readonly<{ vehicle: "plane"; activity: "practice" | "race" }>
   | Readonly<{ vehicle: "car"; activity: "free" }>
-  /** Code Game（Agent 写的 TS 游戏）。静态世界 + 场景独占 + 相机，不捕获车辆路面图。 */
-  | Readonly<{ vehicle: "game"; activity: "code" }>;
+  /** Code Game（Agent 写的 TS 游戏）。静态世界 + 场景独占 + 相机；manifest 声明
+   *  `navigation.surface` 时携带路面捕获（RUN-03 W3-C，C3-11 同一次捕获）。 */
+  | Readonly<{ vehicle: "game"; activity: "code"; supportSurface?: boolean }>;
 export type CameraPose = Readonly<{
   position: readonly [number, number, number];
   target: readonly [number, number, number];
