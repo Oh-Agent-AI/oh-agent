@@ -2,6 +2,10 @@
   "schemaVersion": 1,
   "games": [
     {
+      "gameId": "miami.driving",
+      "buildId": "be5edeb764270477739d9b899501d98dd481d3285388ce0758b700f7396acc4b"
+    },
+    {
       "gameId": "miami.flight",
       "buildId": "17626bae288832e613be6c1061a2b66dab2dab2076be1e88f1a66ca08eeceeb9"
     }

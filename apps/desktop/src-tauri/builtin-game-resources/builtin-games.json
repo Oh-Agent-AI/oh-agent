@@ -3,6 +3,13 @@
   "kind": "builtin-games",
   "games": [
     {
+      "gameId": "miami.driving",
+      "pinnedRef": "miami.driving@0.1.0",
+      "buildId": "be5edeb764270477739d9b899501d98dd481d3285388ce0758b700f7396acc4b",
+      "contentDigest": "sha256:688229911d6d918b2693b6567866ef7c13953199112c109e3a18da4f09a48642",
+      "bundleDir": "games/miami.driving/be5edeb764270477739d9b899501d98dd481d3285388ce0758b700f7396acc4b"
+    },
+    {
       "gameId": "miami.flight",
       "pinnedRef": "miami.flight@0.1.0",
       "buildId": "17626bae288832e613be6c1061a2b66dab2dab2076be1e88f1a66ca08eeceeb9",
