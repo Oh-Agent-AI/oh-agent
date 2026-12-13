@@ -99,7 +99,7 @@
 |---|---|---|---|
 | F5-20 | 安装行 DTO 只有：`installationId/cityId/cityName/gameId/displayName/buildId/installedCityRevision/currentCityRevision/status/installedAtMs/updatedAtMs/activeRunId/entries[{id,presentation}]/launchable/reason`。`entries` 是 manifest entries 过滤成 id+presentation。**没有 assets，没有 manifest 本体，没有摘要**。 | `apps/desktop/src-tauri/src/city_game_install.rs:403-407`（row）、`:427-431`（entries 过滤）；`apps/agent-city/ui/src/game/codeGameHost/cityRuntimeCalls.ts:253-260` | 实测 |
 | F5-21 | 预置行同构、同样无 assets：`gameId/displayName/buildId/pinnedRef/contentDigest/presetStatus/permissions/entries/cities/installable/reason`。 | `apps/agent-city/ui/src/game/codeGameHost/cityRuntimeCalls.ts:267-273` | 实测 |
-| F5-22 | City 进程唯一能读包资产的 API 是 `city.game.run.bytes`，**绑定活跃正式 Run 的 grant**；CORS 之外的路径全部拒绝。 | `apps/agent-city/ui/src/game/codeGameHost/cityRuntimeCalls.ts:107-109`；`apps/desktop/src-tauri/src/city_run_window.rs:377-390` | 实测 |
+| F5-22 | **（2026-12-14 修订）** `city.game.run.bytes` **不是一个可用通道，而是 fail-closed 桩**：恒定返回 `game_run_authorization_required`（`city_runtime.rs:559-564`，注释自述「No client-readable byte channel until…」）。City 侧调用面在 `cityRuntimeCalls.ts:107-109`，宿主侧处理在 `city_run_window.rs:377-390`。**原文「City 唯一能读包资产的 API、绑定活跃 Run 的 grant」与代码不符**——评审不要按「run.bytes 能取字节」估算工作量。 | `apps/agent-city/ui/src/game/codeGameHost/cityRuntimeCalls.ts:107-109`；`apps/desktop/src-tauri/src/city_run_window.rs:377-390`；`apps/desktop/src-tauri/src/city_runtime.rs:559-564` | 实测（W5-A 复核） |
 | F5-23 | 授权立场写死在测试里：`Installation consent is not execution authorization`，且无 grant 时 `bytes` 一律 `game_run_authorization_required`（含 `game.js`、缺失资产、逃逸路径）。 | `apps/desktop/src-tauri/src/city_game_install.rs:703`、`:704-712` | 实测 |
 | F5-24 | Runner 命令面白名单被一个测试逐字钉死（7 个 arm），任何新增都会红。 | `apps/desktop/src-tauri/src/city_run_window.rs:1637` | 实测 |
 | F5-25 | 引擎没有「外部 GLB 当入口实体」的插座：`ParkedVehiclePort` 只服务车与飞机，实现在 City 侧用 `CarVisuals` / `FlightVisuals`；`playableVehicles.ts:8-9` 明说机甲用 app render 战棋模型、不走该口。 | `apps/agent-city/ui/src/engine/gamePort.ts:372-381`；`apps/agent-city/ui/src/game/runtime/cityEngineInjection.ts:62-65`；`playableVehicles.ts:8-9` | 实测 |
@@ -420,11 +420,25 @@ A5-2 已定「真模型用包的、程序建模/占位盒用程序生成」，�
 | **D5-D 点击参数语义** | **D-2 启动增可选 `entryPoint`** 作为终态 | D-1 永久丢掉「点哪台车 / 哪个遭遇点」的语义，让 `playableAt()` 的位姿计算变成纯装饰；D-3 强依赖 D5-A 不选 A-1。终态必须是合同里能表达起点 | P5-01（入口是触发器，起点是触发语义的一部分） |
 | **D5-E 入口位姿由谁定** | **E-2 包声明锚点类** | E-1 让包无法表达自己想去哪；E-3 引入新的用户状态面（摆放、持久化、冲突），工作量与风险都最大 | P5-02 / P5-03 |
 
-**另外一条与决策无关但必须现在定**：C5-02（命令面 `city.game.install.asset`）与 C5-03（scheme `ohcityasset://` 扩到 installation）**不能长期双轨**。二选一或明确分层（P5-03）。建议优先扩 scheme——它已有 grant 校验、路径限制与 webview 归属判定，命令面是从零起。
+**另外一条与决策无关但必须现在定**：C5-02（命令面 `city.game.install.asset`）与 C5-03（scheme `ohcityasset://` 扩到 installation）**不能长期双轨**。二选一或明确分层（P5-03）。**已采纳：W5-A 走 scheme 扩（2026-12-14）**——它已有 grant 校验、路径限制与 webview 归属判定，命令面从零起。落地形态见 §6.6。
 
 ---
 
-## 7. 工作包与路线
+### 6.6 W5-A 实施反馈与 SPEC 修订（2026-12-14）
+
+W5-A 已实现（分支 `feat/run05-install-asset-channel`，提交 `57247a22`，3 文件 +523/−48）。实施中发现 SPEC 有五处需要修订，**以本节为准**：
+
+| # | 位置 | 问题 | W5-A 的处理 / 建议修订 |
+|---|---|---|---|
+| 1 | §2.4 F5-22 | 基线写错：`city.game.run.bytes` 被描述成「绑定活跃 Run grant 的可用通道」，实际是恒定 fail-closed 桩（`city_runtime.rs:559-564`） | 已在 §2.4 就地修订。**不影响 W5-A**（红线要求不动它），但影响工作量估算 |
+| 2 | C5-02 vs C5-03 vs §7 W5-A 验收 | 三处不自洽：C5-02 命令面 payload 是 `{installationId, assetId, offset}`（按 assetId 定位），C5-03 的 scheme URL 是 `<buildId>/<sha256>.glb`（**没有 assetId**），而 W5-A 验收条又要求「三处白名单」——只有命令面才需要 | **路径同时带 `assetId` 与 `<sha256>`**：`ohcityasset://localhost/v1/install/<installationId>/<buildId>/<assetId>/<sha256>.glb`；host 把摘要当不可信 pin 去核 build 记录、把 assetId 拿去解析 manifest。走 scheme 故白名单一字未改。**建议把 C5-03 的 URL 形状改写成含 assetId**，否则「按 installationId + assetId 授权」在 scheme 下无法逐字落地 |
+| 3 | C5-02 第 2 步「该安装属于当前 city_instance」 | 不可实现：scheme 请求不带 `cityId` 也不带 `city_instance`；且 `city_instance` 在本仓库是 **webview label**（`city_runtime.rs:591`），与 `cityId` 是两个东西 | 改成「安装行自身的 `cityId` 仍存在且未归档，否则按未安装 fail-closed」。P5-05 的意图（作用域必须带 cityId）保留，**但 SPEC 这句需要改写** |
+| 4 | C5-02 的限流与进程内 LRU 缓存 | 在 scheme 下无处安放：按窗口记账的总量上限需要状态面，LRU 需要第二套失效点（卸载/停用/换城都要清） | **未实现**。webview 的 HTTP cache 已承担缓存（URL 含 `buildId` + 摘要，`immutable` 安全）；32 MiB 总量上限**结构性不可达**——sealed 构建每资产 ≤2 MB、总 ≤5 MB。**若评审坚持要进程内缓存，请说明它比 HTTP cache 多解决了什么** |
+| 5 | C5-02 第 6 步的 offset 分块 | C5-03 的 URL 形态里没有 offset 字段 | 按 HTTP 语义实现为单区间 `Range`：超 512 KiB 自动裁块，越界 416。**建议 SPEC 补一句「scheme 用 Range，命令面用 offset」** |
+
+W5-A 落地面：安装行 DTO 新增 `assets: [{ assetId, path, type, sha256, byteLength }]`（`assetId/path/type` 来自 manifest，`sha256` 来自 build 记录，`byteLength` 来自 stat；**注释明确这是展示数据、不是授权**，缺项一律跳过不编造）。9 条新单测覆盖未安装 / 停用 / 换 buildId / 摘要不命中 / 落盘字节被篡改 / 非 model 资产 / 逃逸路径 / 越界 offset / 正确字节与分块。
+
+**未验证缺口**：本机 Rust 单测无法执行（`0xC0000139`，仓库已记录的 Windows 既有缺陷），9 条新用例与 Runner 白名单、`run.bytes`、`preset_games` 三个既有关键面**只能由 CI 的 Linux `cargo test --lib` 覆盖**。
 
 ---
 
@@ -449,8 +463,8 @@ A5-2 已定「真模型用包的、程序建模/占位盒用程序生成」，�
 
 | # | 门 | 判据 |
 |---|---|---|
-| G5-MVP-1 | 合同冻结 | D5-A/B/C/D 全部裁定，§4 合同评审通过 |
-| G5-MVP-2 | 一条真实端到端 | `miami.driving` 的 `car.glb`：装包 → 车位出现包模型 → 点击 → 正式 Run 启动 → 退出后入口回到可用；全程无 City 程序化车模参与 |
+| G5-MVP-1 | 合同冻结 | D5-A/B/C/D/E/F 全部裁定，§4 合同评审通过 |
+| G5-MVP-2 | 一条真实端到端 | `miami.driving` 的 `car.glb`：装包 → 车位出现包模型 → 点击 → 正式 Run 启动 → 退出后入口回到可用；全程无 City 程序化车模参与。**依赖 W5-F 完成**（占位盒期一律走程序生成，见 A5-2 裁定） |
 | G5-MVP-3 | 不双入口 | 同一 gameId 在同一时刻只有一种入口形态可点（内建或包，不并存） |
 | G5-MVP-4 | 卸载即消失 | 卸载/停用后 5s 内模型与可点目标一起消失，无残留 Object3D、无 texture 泄漏（用 renderer.info 断言） |
 | G5-MVP-5 | 失败可见 | 三类失败各有一条可见提示，且不产生「虚假已启动」 |
