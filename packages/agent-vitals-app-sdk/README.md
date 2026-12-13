@@ -35,3 +35,9 @@ for descriptor grants, concurrency, persistence and its 48 KiB serialized
 document limit. The SDK checks key/value shape and size locally, validates the
 versioned response envelope, and propagates stable host error codes. It does not
 expose filesystem access or a generic IPC method.
+
+Every `plugin_request` carries a `requestId` that the host echoes back. The host
+accepts only non-empty ids of at most 64 UTF-8 bytes (`PLUGIN_REQUEST_ID_MAX_BYTES`
+in `/ui-host`); the bridge rejects anything else locally with
+`plugin_request_id_invalid` on every transport, so an over-long id fails in unit
+tests instead of as a silent `invalid_request` response.

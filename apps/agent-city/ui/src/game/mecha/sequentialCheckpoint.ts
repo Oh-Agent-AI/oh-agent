@@ -47,7 +47,7 @@ async function genericCheckpoint() {
     const { invokeHost } = await import("../../host");
     const instanceId = window.__AV_PLUGIN_INSTANCE__;
     if (!instanceId) return fail();
-    const requestId = `city-checkpoint-state-legacy-${crypto.randomUUID()}`;
+    const requestId = `city-ckpt-legacy-${crypto.randomUUID()}`;
     const response = await invokeHost<import("@agent-vitals/app-sdk").PluginResponseV1<{ revision: number; value?: unknown }>>("plugin_request", { request: {
       version: 1, instanceId, requestId, method: "plugin.state.read", payload: { key: CHECKPOINT_KEY },
     } });
