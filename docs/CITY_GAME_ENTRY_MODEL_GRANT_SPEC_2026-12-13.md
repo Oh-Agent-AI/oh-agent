@@ -28,7 +28,7 @@
 | # | 裁定 | 对本文的约束 |
 |---|---|---|
 | A5-1 | City 侧景观入口（车 / 飞机 / 机甲 / 怪兽）是「安装的 City 调用游戏入口」这个范式的载体。它们**不能消失**（PR #94 把工具栏 / 设置页 / 怪兽遭遇点藏掉是错的），也**不能是 City 内嵌的耦合数据**——**必须在对应游戏安装之后才出现**。 | 入口的位置与身份保留；可见性从「内建开关」改成「安装驱动」。PR #94 的隐藏方向整体反转（§5）。 |
-| A5-2 | 入口模型用**包里的 GLB**，不用 City 程序化几何。用户明确接受成本：「要新开安装态资产授权通道 + 引擎入口模型端口 + 失败回退，工作量和信任面都大得多」。 | 必须新增 C5-02 字节通道与 C5-05 引擎端口；**不得**用「继续用 CarVisuals / FlightVisuals / mecha models 顶上」冒充达成。 |
+| A5-2 | 入口模型用**包里的 GLB**，不用 City 程序化几何。用户明确接受成本：「要新开安装态资产授权通道 + 引擎入口模型端口 + 失败回退，工作量和信任面都大得多」。**2026-12-14 复核：用户一度选择「不建资产通道、只把显隐交给安装」，随后明确改回本条——以本条为准。** | 必须新增 C5-02 字节通道与 C5-05 引擎端口；**不得**用「继续用 CarVisuals / FlightVisuals / mecha models 顶上」冒充达成。 |
 | A5-3 | 四类入口同期纳入：car / flight / mecha / monster 全部成为已安装游戏的入口。 | 不接受「只做车」的分期作为最终形态；分期只能作为实施顺序（§7），且每期都要有同一套合同。 |
 | A5-4 | 怪兽遭遇点（世界里的 Boss）**恢复渲染**，并同样变成已安装游戏的触发入口。 | 撤销 `CityApp.tsx:1243` 的整组件卸载；怪兽的 3D 面与 DOM 标签面都要恢复（N5-08）。 |
 | A5-5 | 流程：**先出 SPEC、评审通过再实现**（仓库一贯做法，见 RUN-03 / RUN-04）。 | 本文不实现；通过后按 §7 执行。 |
@@ -106,7 +106,7 @@
 
 | # | 发现 | 位置 | 影响 |
 |---|---|---|---|
-| N5-01 | **包里的 GLB 全是「切片占位盒」**：mecha `assets/mecha.glb` 1,588 B、`assets/kaiju.glb` 1,580 B（源码自述「unchecked proxy assets…纯色盒体…正式模型迁移(W4-E)后替换退役」）；driving `car.glb` 2,804 B；flight `plane.glb` 1,484 B、`ring.glb` 10,168 B。 | `games/miami-mecha/src/assets.ts:46-54`；`games/miami-mecha/game.manifest.json:66-79`；实测文件字节 | **裁定 2（用包里的 GLB）今天的视觉产出是纯色盒子**。要么先立项包侧真实入口资产（W5-F），要么明确接受占位盒作为第一阶段验收。这必须进评审。 |
+| N5-01 | **包里的 GLB 全是「切片占位盒」**：mecha `assets/mecha.glb` 1,588 B、`assets/kaiju.glb` 1,580 B（源码自述「unchecked proxy assets…纯色盒体…正式模型迁移(W4-E)后替换退役」）；driving `car.glb` 2,804 B；flight `plane.glb` 1,484 B、`ring.glb` 10,168 B。 | `games/miami-mecha/src/assets.ts:46-54`；`games/miami-mecha/game.manifest.json:66-79`；实测文件字节 | **裁定 2（用包里的 GLB）今天的视觉产出是纯色盒子**。**已裁定（2026-12-14）：接受占位盒作为第一阶段验收，同时 W5-F 立项包侧真实入口资产。** |
 | N5-02 | 简报漏了 flight 的资产：`miami.flight` 已声明 `plane` / `ring` 两个 `model/glb`。 | `games/miami-flight/game.manifest.json:66-79` | 好消息：三类载具包都有可用资产条目；坏消息见 N5-01。 |
 | N5-03 | **没有独立的「怪兽游戏包」**：仓内只有 6 个包（hello-city / miami-cinema / miami-driving / miami-flight / miami-mecha / tower-defense），怪兽（kaiju）是 `miami.mecha` 的第二个资产。 | `games/` 目录；`games/miami-mecha/game.manifest.json:70-78` | 「四类入口」实际映射 **3 个包**，monster 与 mecha 共用一次安装；合同要允许「一个安装贡献多个入口模型」。 |
 | N5-04 | mecha 的正式入口是 `mecha-run`（另有 `mecha-preview`）；`pickLaunchEntry` 会正确选 `mecha-run`（排除 id 以 preview 结尾）。 | `games/miami-mecha/game.manifest.json:38-55`；`launchBlockers.ts:43-51` | 点击→启动可以复用现有判定，不需要新规则。 |
@@ -369,7 +369,7 @@ launchInstalledGame(gameId: string): void
 | W5-C | 引擎入口模型端口与占位替换（C5-05）：`replacePlayableEntry`、机甲 children 约定、共享池与 dispose | W5-B | 异步加载不改变首帧时序；替换后可点、位姿正确；卸载无泄漏 |
 | W5-D | 四类入口接线：car（每城区）/plane/mecha（拆 `cityAirport.ts:58`）/monster（含 DOM 面）；点击走 C5-06 | W5-C | 四类各自「装前 / 装后 / 卸载后」三态验收 |
 | W5-E | PR #94 收敛（§5.2 全部条目 + 闸门取值三处同步 + 生成器） | D5-A 裁定 | 注册表 `registryDigest` 更新且测试钉住；不再出现「装了就整条藏起来」 |
-| W5-F | **包侧真实入口资产**（N5-01）：把 proxy 盒替换成可辨认的车/飞机/机甲/怪兽 GLB，或明确接受占位盒 | 与 W5-A 并行 | 视觉验收；包侧 digest/registry 同步更新 |
+| W5-F | **包侧真实入口资产**（N5-01）：把 proxy 盒替换成可辨认的车/飞机/机甲/怪兽 GLB（已裁定：占位盒作为第一阶段验收可接受，本包负责换成真实 GLB） | 与 W5-A 并行 | 视觉验收；包侧 digest/registry 同步更新 |
 | W5-G | 观感、尺度与预算：fit 策略（目标包围盒 + 朝向约定）、tint（城区配色）、夜间灯光不重编译材质（`playableVehicles.ts:9-11` 的既有教训） | W5-C | 截图对照 `REAL` 表；帧预算不退化 |
 | W5-H | 回归与验收脚本：多入口不双开、5s 内生效、失败回退、预算、卸载清理 | W5-D | 脚本化，可进 CI（不依赖真机手点） |
 
@@ -408,7 +408,7 @@ launchInstalledGame(gameId: string): void
 
 | # | 风险 | 影响 | 缓解 |
 |---|---|---|---|
-| R5-01 | **包内 GLB 是占位盒**（N5-01） | A5-2 的收益为零：换了来源，画面仍是盒子 | W5-F 先立项；或把「占位盒」写进第一阶段验收并明确对外措辞 |
+| R5-01 | **包内 GLB 是占位盒**（N5-01） | A5-2 的收益为零：换了来源，画面仍是盒子 | **已裁定（2026-12-14）**：接受占位盒作为第一阶段验收并明确对外措辞；W5-F 立项包侧真实入口资产 |
 | R5-02 | 信任面扩大 | 任何 City webview（含被注入内容的）都能读已安装包的资产 | 只读、只限 `model/glb`、按安装与 city 绑定、限流；不提供枚举接口（必须带 assetId） |
 | R5-03 | 尺度/朝向不匹配 | 包 GLB 无单位与朝向约定，fit 策略会改变外观（车卡进地面、飞机横在跑道上） | 合同固定「目标包围盒 + 朝向 = 局部 -Z 或 +X」并加测试；W5-G 用截图对照 `REAL` 表 |
 | R5-04 | 异步加载 vs 同步构建 | 引擎在构建期摆位，GLB 后到 → 入口晚出现或闪烁 | 占位组 + replace（C5-05 规则 2）；禁止延后整个场景构建 |
