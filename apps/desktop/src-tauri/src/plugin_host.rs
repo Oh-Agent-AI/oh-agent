@@ -122,8 +122,11 @@ pub(crate) fn city_asset_protocol_response(home: &std::path::Path, authorized: b
     let total = bytes.len();
     let range = request.headers().get(tauri::http::header::RANGE).and_then(|value| value.to_str().ok());
     match requested_range(range, total) {
+        // HEAD 的 416 不带正文（RFC 9110 §9.3.2：HEAD 的响应体永远为空），与 200/206
+        // 两个分支同一口径——否则同一个预检路径会拿到一份它不该读的 body。
         RequestedRange::Unsatisfiable => asset_reply(StatusCode::RANGE_NOT_SATISFIABLE,
-            "text/plain; charset=utf-8", b"range_not_satisfiable".to_vec(),
+            "text/plain; charset=utf-8",
+            if head { Vec::new() } else { b"range_not_satisfiable".to_vec() },
             &[("content-range", format!("bytes */{total}")), ("accept-ranges", "bytes".to_owned())]),
         RequestedRange::Slice(start, end) => {
             let length = end - start + 1;

@@ -431,7 +431,11 @@ fn launch_readiness(tx: &Connection, home: &Path, city_id: &str, installed_revis
         .unwrap_or_else(|| json!([]));
     // C5-01：资产清单与 entries 同出一份 manifest，但摘要/长度来自 build 记录
     // 与文件 stat，**仅供展示**（I5-08）——字节通道每次都重新核验。
-    let assets = json!(crate::creator_code_game::build_asset_index(home, build_id, &manifest));
+    // 资产索引走按 buildId 的进程级 memo：本函数在 5 s 轮询路径上、且还持有 SQLite
+    // 事务，不能每轮对全机安装行重做 build.json 读取 + 逐资产 stat。命中时缓存只交出
+    // 共同所有权，下面这次深拷贝（Arc → JSON 行字段）发生在锁外，不会串行化并发 list。
+    let index = crate::creator_code_game::build_asset_index(home, build_id, &manifest);
+    let assets = Value::Array(index.as_slice().to_vec());
     let mut entry_reason = None;
     let mut launchable = false;
     if let Some(list) = manifest.get("entries").and_then(Value::as_array) {
@@ -453,10 +457,15 @@ fn launch_readiness(tx: &Connection, home: &Path, city_id: &str, installed_revis
     }
 }
 
-/// 单资产字节上限（C5-02 的限流面）。sealed 构建自身更紧——`sealed_file` 每
-/// 资产 2 MB、`MAX_PREVIEW_TOTAL_BYTES` 5 MB——所以这里是第二道闸而非唯一一道；
-/// 超限 fail-closed，不发字节。
-const MAX_INSTALL_ASSET_BYTES: usize = 8 * 1024 * 1024;
+/// 出口断言：单次响应最多能给出多少资产字节。
+///
+/// 与 `verify_sealed_build` 的每资产上限**逐字对齐**（`creator_code_game.rs` 的
+/// `sealed_file(root, path, 2_000_000)`）。原先写 8 MiB 是假的第二道闸：seal 已按
+/// 2 MB 封顶，`> 8 MiB` 永不可达，`game_asset_too_large`/413 于是成了死错误码
+/// （RUN-05 W5-A 复审 F-3）。对齐之后它仍不是限流层，而是**出口上界**：只有 seal 的
+/// 每资产上限将来被放宽时它先红，把通道重新锁在 2 MB 内（fail-closed，不发字节）。
+/// 对齐用十进制 2_000_000 而不是 2 MiB = 2_097_152——差 97 KB 的对齐等于没对齐。
+const MAX_INSTALL_ASSET_BYTES: usize = 2_000_000;
 
 /// 已安装游戏的只读资产字节通道（C5-02 的校验顺序，出口走 C5-03 的 scheme）。
 ///
@@ -559,8 +568,9 @@ mod tests {
         std::fs::write(root.join("game.js.map"), map).unwrap();
         std::fs::write(root.join("build.json"), serde_json::to_vec(&record).unwrap()).unwrap();
         for (_, path, _, bytes) in assets {
-            // 含遍历段的资产路径永不落盘（它本来也过不了 sealed_file 的段规则）。
-            if path.split('/').any(|segment| matches!(segment, "." | "..")) { continue; }
+            // 含遍历段的资产也**照真落盘**：`root.join("../escape.glb")` 由 OS 解析到
+            // 构建目录之外。这里绝不能跳过它们——跳过之后「段检查被删掉」只会因为目标
+            // 文件不存在而仍然报 integrity_failed，逃逸测试就变成假绿（复审 F-1）。
             let target = root.join(path);
             if let Some(parent) = target.parent() { std::fs::create_dir_all(parent).unwrap(); }
             std::fs::write(target, bytes).unwrap();
@@ -809,16 +819,92 @@ mod tests {
         std::fs::remove_dir_all(home).ok();
     }
 
+    /// F-4a（复审）：城市归档后安装行仍是 `status='installed'`，但该安装已经不再有
+    /// 景观意义——通道按「未安装」fail-closed（404），不再发一个字节。
+    #[test]
+    fn installed_asset_channel_refuses_installations_of_archived_cities() {
+        let home = test_home("archived-city");
+        let (build_id, installation_id, city_id) = installed_asset_fixture(&home);
+        let url = install_asset_url(&installation_id, &build_id, "car", &bytes_digest(CAR_BYTES));
+        assert_eq!(asset_fetch(&home, &url).status().as_u16(), 200);
+        // 走真实归档面（preview → commit）而不是手工塞表：归档语义归生命周期模块，
+        // 这条测试只钉通道的反应。
+        let rows = player_list(&home, &json!({"cityId":city_id})).unwrap();
+        let revision = rows["installations"][0]["currentCityRevision"].as_u64().unwrap();
+        let archived = crate::creator_city_lifecycle::archive_preview(&home, "owner",
+            &json!({"cityId":city_id,"expectedCityRevision":revision,"operationId":"asset-archive-preview"})).unwrap();
+        crate::creator_city_lifecycle::archive_commit(&home, "owner",
+            &json!({"previewId":archived["previewId"],"operationId":"asset-archive-commit",
+                "dependencyDigest":archived["dependencyDigest"]})).unwrap();
+        let refused = asset_fetch(&home, &url);
+        assert_eq!(refused.status().as_u16(), 404);
+        // 词表上就是「这个安装不再服务」：不是权限错，也不是包坏了（I5-03）。
+        assert_eq!(refused.body().as_slice(), b"city_game_installation_not_found");
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    /// F-4b（复审）：多区间、后缀区间与畸形语法一律当「没有 Range」→ 200 整份。
+    /// RFC 9110 §14.2 允许服务器忽略这类 Range；这里把它钉死成**决定**，防止后人
+    /// 当成 bug「修」成 416 或 multipart/byteranges（2 MB 资产做多区间只有 churn）。
+    #[test]
+    fn installed_asset_channel_ignores_malformed_and_multi_ranges() {
+        let home = test_home("range-ignore");
+        let (build_id, installation_id, _) = installed_asset_fixture(&home);
+        let url = install_asset_url(&installation_id, &build_id, "car", &bytes_digest(CAR_BYTES));
+        for ignored in ["bytes=-5", "bytes=0-1,3-4", "bytes=0", "bytes=abc-", "items=0-1"] {
+            let response = asset_fetch_range(&home, &url, ignored);
+            assert_eq!(response.status().as_u16(), 200, "{ignored}");
+            assert_eq!(response.body().as_slice(), CAR_BYTES, "{ignored}");
+            assert_eq!(header(&response, tauri::http::header::CONTENT_LENGTH), CAR_BYTES.len().to_string(), "{ignored}");
+        }
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    /// F-4c（复审）：HEAD + Range 仍按区间回 206，body 为空，`content-length` 是
+    /// **裁块后的区间长度**而不是资产全长（GLTFLoader 的预检就这么问）。
+    #[test]
+    fn head_with_range_returns_the_chunk_length_and_no_body() {
+        let home = test_home("head-range");
+        let (build_id, installation_id, _) = installed_asset_fixture(&home);
+        let url = install_asset_url(&installation_id, &build_id, "big", &bytes_digest(&vec![7u8; BIG_ASSET_LEN]));
+        let chunk = crate::plugin_host::city_asset_protocol_response(&home, true, asset_request("HEAD", &url, Some("bytes=0-")));
+        assert_eq!(chunk.status().as_u16(), 206);
+        assert!(chunk.body().is_empty());
+        assert_eq!(header(&chunk, tauri::http::header::CONTENT_LENGTH), (512 * 1024).to_string());
+        assert_eq!(header(&chunk, tauri::http::header::CONTENT_RANGE),
+            format!("bytes 0-{}/{BIG_ASSET_LEN}", 512 * 1024 - 1));
+        // 显式小区间同理：长度跟着区间走，不是资产长度。
+        let small = crate::plugin_host::city_asset_protocol_response(&home, true, asset_request("HEAD", &url, Some("bytes=10-19")));
+        assert_eq!(small.status().as_u16(), 206);
+        assert!(small.body().is_empty());
+        assert_eq!(header(&small, tauri::http::header::CONTENT_LENGTH), "10");
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    /// F-1（复审）：这条测试必须「防了才绿」。
+    ///
+    /// 逃逸目标**真的落盘**在它可解析到的位置（`builds/<buildId>/../escape.glb` ⇒
+    /// `builds/escape.glb`），内容与正常资产不同、可辨认。于是删掉 `sealed_file` 的段
+    /// 检查后，这个包会核验通过 → 安装成功 → 逃逸字节可被服务，断言立刻红；而不是
+    /// 因为目标文件不存在仍然报 integrity_failed（那是假绿）。
     #[test]
     fn builds_with_escaping_asset_paths_are_never_installable() {
         let home = test_home("escape");
+        const ESCAPED_BYTES: &[u8] = b"glTF-escaped-outside-the-sealed-root";
         let build_id = write_build_with_assets(&home, "community.escape", "1.0.0", &[
-            ("car", "../escape.glb", "model/glb", CAR_BYTES)]);
+            ("car", "../escape.glb", "model/glb", ESCAPED_BYTES)]);
         let city = create_install_city(&home, "Escape City", "city-escape");
+        // 陷阱上膛：逃逸目标确实存在且可读（否则这条测试对「删掉段检查」没有判别力）。
+        assert_eq!(std::fs::read(home.join("code-games/builds/escape.glb")).unwrap(), ESCAPED_BYTES);
         // 逃逸路径在 sealed 核验就被挡下：这样的包根本没有安装行，通道也就无从服务。
         let checked = preview(&home, &install_request(&build_id, &city, "escape-preview"));
         assert_eq!(checked.unwrap_err(), "game_package_integrity_failed");
         assert_eq!(table_count(&home, "city_game_installations"), 0);
+        // 没有安装行 ⇒ 那 3 份字节的 URL 也拿不到（连真实安装 id 都不存在）。
+        let url = install_asset_url("installation-escape", &build_id, "car", &bytes_digest(ESCAPED_BYTES));
+        let refused = asset_fetch(&home, &url);
+        assert_eq!(refused.status().as_u16(), 404);
+        assert_eq!(refused.body().as_slice(), b"city_game_installation_not_found");
         std::fs::remove_dir_all(home).ok();
     }
 

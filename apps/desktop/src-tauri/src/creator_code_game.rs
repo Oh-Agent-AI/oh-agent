@@ -9,7 +9,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use crate::creator_store::{bytes_digest, canonical_json, new_id};
 
 const MAX_ID: usize = 128;
@@ -403,7 +403,7 @@ fn sealed_file_length(root: &Path, relative: &str) -> Option<u64> {
 /// 执行 `load_sealed_build` 的完整核验。只列「看起来可服务」的条目——缺摘要、
 /// 缺类型、id 收不进 URL、路径含遍历段或文件不存在的一律跳过：宁可少一条，也
 /// 不编造摘要或长度（编一条假的，City 就会去请求一个永远拿不到的模型）。
-pub(crate) fn build_asset_index(home: &Path, build_id: &str, manifest: &Value) -> Vec<Value> {
+fn scan_asset_index(home: &Path, build_id: &str, manifest: &Value) -> Vec<Value> {
     const MAX_INDEXED_ASSETS: usize = 64;
     let Some(assets) = manifest.get("assets").and_then(Value::as_array) else { return Vec::new() };
     if assets.len() > MAX_INDEXED_ASSETS { return Vec::new(); }
@@ -422,6 +422,45 @@ pub(crate) fn build_asset_index(home: &Path, build_id: &str, manifest: &Value) -
         let byte_length = sealed_file_length(&root, path)?;
         Some(json!({"assetId":id,"path":path,"type":kind,"sha256":sha256,"byteLength":byte_length}))
     }).collect()
+}
+
+/// `scan_asset_index` 的进程级 memo：玩家面安装列表每 5 s 轮询一次
+/// （`useCityBuiltinEntryGate.ts:14`，且不带 cityId），每次都要对全机安装行各读一遍
+/// `build.json` + 逐资产 `symlink_metadata`——这些 IO 还发生在 `player_list` 持有
+/// SQLite 事务的循环里，不能每轮重做（CLAUDE.md：新增数据面必须走缓存）。
+///
+/// 键为什么是 buildId：buildId 就是 sealed 构建的内容摘要（`verify_sealed_build` 的
+/// identity digest 逐字节闭合），同一 buildId 必然是同一份 manifest、同一份 build 记录
+/// 与同一份字节，索引结论因此恒定。宿主只有一个 home（`HomeResolver`），所以 home
+/// 不进键；同 buildId 不同内容只可能是密封被篡改，那种情形由字节通道的完整核验先红，
+/// 不由展示面兜（I5-08：清单是展示，不是授权）。
+///
+/// 为什么不失效：sealed 构建按定义不可变——没有「同一 buildId 被改写」的合法路径
+/// （升级＝换 buildId，R5-07），所以这里不需要卸载/停用/换城任何失效点。这正是它比
+/// C5-02 原方案里的进程内 LRU 简单的地方：不新增第二套失效面。
+///
+/// 命中路径为什么是 Arc：调用方要把索引写进 JSON 行，那份深拷贝放在锁外做；锁内只有
+/// 一次引用计数自增，并发 list 才不会在锁上排队（仓库既有教训：锁内深拷贝会把缓存自己
+/// 变成瓶颈）。未命中时同样先算后插——文件 IO 全程在锁外。
+fn asset_index_cache() -> &'static Mutex<HashMap<String, Arc<Vec<Value>>>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Arc<Vec<Value>>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 条目上限：一条索引只有 id/path/type/摘要/长度，量级是 KB。封顶后整表清空而不是做
+/// LRU——重建一条只是几次 stat，比维护访问序便宜，也不会长出第二套淘汰状态。
+const MAX_CACHED_ASSET_INDEXES: usize = 256;
+
+pub(crate) fn build_asset_index(home: &Path, build_id: &str, manifest: &Value) -> Arc<Vec<Value>> {
+    if let Some(hit) = asset_index_cache().lock().unwrap_or_else(|error| error.into_inner())
+        .get(build_id).cloned() {
+        return hit;
+    }
+    let built = Arc::new(scan_asset_index(home, build_id, manifest));
+    let mut cache = asset_index_cache().lock().unwrap_or_else(|error| error.into_inner());
+    if cache.len() >= MAX_CACHED_ASSET_INDEXES { cache.clear(); }
+    cache.insert(build_id.to_string(), Arc::clone(&built));
+    built
 }
 
 fn migrate_legacy_preview_request(home: &Path) -> Result<(), String> {
@@ -1282,6 +1321,36 @@ mod tests {
         }
         done.store(true, Ordering::Relaxed);
         worker.join().unwrap();
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// F-1b（RUN-05 W5-A 复审）：段规则要有判别力，不能只证明「文件不存在」。
+    ///
+    /// 每个被拒绝的形态都在「没有段检查时 OS 会正常解析到」的位置真的放着可读文件，
+    /// 并先用合法路径证明同一函数读得出来——所以删掉 `sealed_file` /
+    /// `sealed_relative_path_ok` 的段检查，这几条断言会立刻变红，而不是继续绿。
+    #[cfg(unix)]
+    #[test]
+    fn sealed_segment_rules_reject_paths_that_would_otherwise_resolve() {
+        let home = std::env::temp_dir().join(format!("sealed-segments-{}-{}", now_ms(), std::process::id()));
+        let root = home.join("root");
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        std::fs::create_dir_all(home.join("outside")).unwrap();
+        std::fs::write(root.join("assets/file"), b"inside").unwrap();
+        std::fs::write(home.join("outside/file"), b"escaped").unwrap();
+        // unix 上文件名可以带冒号与反斜杠：没有 `:` / `\\` 段规则，它们照样读得出来。
+        std::fs::write(root.join("assets:file"), b"colon").unwrap();
+        std::fs::write(root.join("assets\\file"), b"backslash").unwrap();
+        // 先证明文件存在且可读：下面的 err 不是「路径不存在」换来的。
+        assert_eq!(sealed_file(&root, "assets/file", 100).unwrap(), b"inside");
+        assert_eq!(std::fs::read(home.join("outside/file")).unwrap(), b"escaped");
+        for bad in ["../outside/file", "./assets/file", "assets/./file", "assets:file", "assets\\file"] {
+            assert_eq!(sealed_file(&root, bad, 100).unwrap_err(), "game_package_integrity_failed", "{}", bad);
+        }
+        // 空段、绝对形态与单独成段的 `..` 同属非法。
+        for bad in ["", "/assets/file", "assets//file", ".."] {
+            assert!(sealed_file(&root, bad, 100).is_err(), "{}", bad);
+        }
         std::fs::remove_dir_all(home).unwrap();
     }
 
