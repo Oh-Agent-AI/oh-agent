@@ -203,9 +203,10 @@ fn request_string(request: &Value, key: &str, max: usize) -> Result<String, Stri
 /// 大小超限即完整性失败。构建核验与预置安装的 CAS 复制共用同一防护。
 pub(crate) fn sealed_file(root: &Path, relative: &str, max: usize) -> Result<Vec<u8>, String> {
     let segments: Vec<&str> = relative.split('/').collect();
-    if relative.contains(['\\', ':']) || segments.is_empty() || segments.iter().any(|segment| segment.is_empty() || matches!(*segment, "." | "..")) {
-        return Err("game_package_integrity_failed".to_string());
-    }
+    // MUTATION（临时，下一提交立即还原）：段检查整段停用，用来验证 F-1 的判别力。
+    // if relative.contains(['\\', ':']) || segments.is_empty() || segments.iter().any(|segment| segment.is_empty() || matches!(*segment, "." | "..")) {
+    //     return Err("game_package_integrity_failed".to_string());
+    // }
     sealed_file_segments(root, &segments, max)
 }
 
