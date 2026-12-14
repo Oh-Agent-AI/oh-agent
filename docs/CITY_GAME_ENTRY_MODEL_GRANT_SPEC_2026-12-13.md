@@ -202,7 +202,9 @@
 - 兼容性：只新增响应字段，不改请求 payload，`exact_payload` 不受影响（`creator_projects.rs:2400-2403`）。旧客户端忽略新字段。
 - 预置行（`cityRuntimeCalls.ts:267-273`）**不扩展**：预置目录不承载入口模型（它连安装都还没发生）。
 
-### C5-02 安装态资产字节通道（命令面，推荐方案 A）
+### C5-02 方案 A：命令面字节通道（**未采纳，保留为对照与审计**）
+
+> **2026-12-14 已裁定走 C5-03**（扩既有 scheme）：它已有 grant 校验、路径限制与 webview 归属判定，命令面要从零起。本节保留，因为它的**校验顺序、授权语义与错误码词表**仍是权威表述，scheme 实现逐条对应。
 
 ```
 method: city.game.install.asset
@@ -212,7 +214,7 @@ result:  { contentBase64, byteLength, nextOffset, complete }   // 与 run.bytes 
 
 校验顺序（任一步失败即错误，**不返回任何字节**）：
 
-1. `installationId` 存在且 `status = installed`，且该安装属于当前 city_instance（安装行是 city 维度的）；
+1. `installationId` 存在且 `status = installed`，且**安装行自身的 cityId 仍存在且未归档**（§6.6 #3 修订：scheme 请求不携带 cityId，也不携带 `city_instance`——后者在本仓库是 webview label，`city_runtime.rs:591`，与 cityId 是两个东西）；
 2. 安装行的 `buildId` 形如 64 位小写 hex（`load_sealed_build` 的既有约束，`creator_code_game.rs`）；
 3. `load_sealed_build(home, buildId)` 完整核验（bundle/map/manifest/资产摘要/contentDigest/身份闭合）；
 4. `assetId` 属于该构建 manifest 的 `assets[]`，且 `type = model/glb`；
@@ -228,19 +230,24 @@ result:  { contentBase64, byteLength, nextOffset, complete }   // 与 run.bytes 
 授权边界（信任面）：
 
 - 仅 `plugin-city-*` 且 ready / 未挂起 / 未失败的 webview 可调（复用 `city_asset_webview_authorized` 的判据，`plugin_host.rs:11-13`）；
-- 限流：单次 ≤ 512 KiB；单资产 ≤ 8 MiB；同一 City 窗口资产总量 ≤ 32 MiB；
-- 进程内缓存：键 `(installationId, buildId, assetId, sha256)`，LRU ≤ 8 项；卸载/停用/城市切换清空；
+- 预算（scheme 下的真实形状，§6.6 #4/#6）：**默认响应是整份**（sealed 每资产封顶 2 MB，`creator_code_game.rs:311`）；**只有显式 `Range` 才裁 512 KiB**。本节原先的三层限流（单次 512 KiB / 单资产 8 MiB / 窗口总量 32 MiB）在 scheme 下**结构性不可达**（2 MB < 8 MiB，窗口总量无处记账），已放弃；进程内 LRU 一并放弃——缓存职责交给 webview 的 HTTP cache（URL 含 `buildId` + 摘要，`immutable` 充分）；
 - 错误码：`city_game_installation_not_found` / `city_game_installation_changed` / `game_asset_invalid` / `game_package_integrity_failed` / `game_asset_too_large`。
 
-必须同时改的三处（少一处就 403 或 404）：`creator_city_host.rs:16-29` 的方法名单、`creator_projects.rs:2400` 的 `exact_payload` 分支、`creator_city_host.rs:43` 的测试断言。
+「必须同时改的三处」只对方案 A 成立，**已不适用**：采纳 scheme 后**没有新增 IPC 方法**（`creator_city_host.rs:16-29` 的方法名单未改、`creator_projects.rs:2400` 的 `exact_payload` 未改），因此也不需要第三处测试断言。这正是 P5-03「一次授权面不开并行通道」的达成方式。
 
-### C5-03 可选方案 B：自定义 scheme（性能后手，非本期）
+### C5-03 自定义 scheme（**已采纳，W5-A 实现**）
 
-`ohgameasset://localhost/v1/<installationId>/<buildId>/<sha256>.glb`，在 `lib.rs:5872` 旁边再注册一个 scheme，webview 判定同 `plugin_host.rs:11-13`。
+**不新开 scheme**，而是把既有的 `ohcityasset://` 扩出「安装」作用域（按路径段数分流：release 3 段 / installation 6 段）：
 
-- 好处：`GLTFLoader` 直接 URL 加载，不走 base64 拷贝，天然支持 `Cache-Control: private, immutable`；
-- 代价：缓存键必须含 `buildId`（同一个 installId 可以换 buildId，只按 installId 缓存会把旧模型喂给新安装）；
-- 结论：**先做方案 A**（易校验、易审计），方案 B 只在实测帧预算不够时再上。两者共用同一套校验实现。
+```
+ohcityasset://localhost/v1/install/<installationId>/<buildId>/<assetId>/<sha256>.glb
+```
+
+- 为什么复用而不用新的 `ohgameasset://`：既有 scheme 已经有 grant 校验、路径限制与 webview 归属判定（`plugin_host.rs:11-13`），新开一个等于把同一套判定抄第二遍（P5-03）；且 `lib.rs:5872` 的注册面与三处白名单一字未改；
+- **URL 同时带 `assetId` 与 `<sha256>`，host 两者都不信任**：摘要被当作不可信 pin 去核 build 记录的 `assetDigests[path]`，`assetId` 拿去解析 manifest；摘要只进文件名（`sha256:` 前缀不带冒号）；
+- 缓存键必须含 `buildId`（同一个 installationId 可以换 buildId，只按 installationId 缓存会把旧模型喂给新安装）——这次交给 webview 的 HTTP cache，URL 里 `buildId` + 摘要已构成 `immutable` 的充分条件；
+- **range 语义分工**：scheme 用 HTTP 单区间 `Range`（越界 416、超 512 KiB 自动裁块），命令面才用 `offset`；
+- 结论：W5-A 按本节实现（`57247a22`），C5-02 保留为校验顺序与错误码的对照文本。
 
 ### C5-04 「哪个资产是入口模型」的判定
 
@@ -434,7 +441,9 @@ W5-A 已实现（分支 `feat/run05-install-asset-channel`，提交 `57247a22`�
 | 2 | C5-02 vs C5-03 vs §7 W5-A 验收 | 三处不自洽：C5-02 命令面 payload 是 `{installationId, assetId, offset}`（按 assetId 定位），C5-03 的 scheme URL 是 `<buildId>/<sha256>.glb`（**没有 assetId**），而 W5-A 验收条又要求「三处白名单」——只有命令面才需要 | **路径同时带 `assetId` 与 `<sha256>`**：`ohcityasset://localhost/v1/install/<installationId>/<buildId>/<assetId>/<sha256>.glb`；host 把摘要当不可信 pin 去核 build 记录、把 assetId 拿去解析 manifest。走 scheme 故白名单一字未改。**建议把 C5-03 的 URL 形状改写成含 assetId**，否则「按 installationId + assetId 授权」在 scheme 下无法逐字落地 |
 | 3 | C5-02 第 2 步「该安装属于当前 city_instance」 | 不可实现：scheme 请求不带 `cityId` 也不带 `city_instance`；且 `city_instance` 在本仓库是 **webview label**（`city_runtime.rs:591`），与 `cityId` 是两个东西 | 改成「安装行自身的 `cityId` 仍存在且未归档，否则按未安装 fail-closed」。P5-05 的意图（作用域必须带 cityId）保留，**但 SPEC 这句需要改写** |
 | 4 | C5-02 的限流与进程内 LRU 缓存 | 在 scheme 下无处安放：按窗口记账的总量上限需要状态面，LRU 需要第二套失效点（卸载/停用/换城都要清） | **未实现**。webview 的 HTTP cache 已承担缓存（URL 含 `buildId` + 摘要，`immutable` 安全）；32 MiB 总量上限**结构性不可达**——sealed 构建每资产 ≤2 MB、总 ≤5 MB。**若评审坚持要进程内缓存，请说明它比 HTTP cache 多解决了什么** |
-| 5 | C5-02 第 6 步的 offset 分块 | C5-03 的 URL 形态里没有 offset 字段 | 按 HTTP 语义实现为单区间 `Range`：超 512 KiB 自动裁块，越界 416。**建议 SPEC 补一句「scheme 用 Range，命令面用 offset」** |
+| 5 | C5-02 第 6 步的 offset 分块 | C5-03 的 URL 形态里没有 offset 字段 | 按 HTTP 语义实现为单区间 `Range`：超 512 KiB 自动裁块，越界 416。**已补**「scheme 用 Range，命令面用 offset」（C5-03 正文） |
+| 6 | C5-02 授权边界的限流三层 | 「单次 ≤512 KiB / 单资产 ≤8 MiB / 窗口总量 ≤32 MiB」在 scheme 下不可达：sealed 每资产封顶 2 MB（`creator_code_game.rs:311`），因此 `MAX_INSTALL_ASSET_BYTES = 8 MiB` 是**死闸**、`game_asset_too_large`/413 是**死错误码** | **默认响应整份（≤2 MB），只有显式 `Range` 才裁 512 KiB**。8 MiB 闸要么改成 2 MiB 对齐 sealed 上限并注明「第二道闸」，要么删除——不留一个看着在管、实际不管的闸（W5-A 复审 F-3） |
+| 7 | C5-03 原写「在 `lib.rs:5872` 旁边再注册一个 scheme」 | 实际是**扩既有 scheme**、复用 `city_asset_webview_authorized` 与路径限制；新开 scheme 会把同一套判定抄第二遍 | C5-03 正文已按实际改写；三处白名单一字未改（`creator_city_host.rs:16-29`、`creator_projects.rs:2400`、`creator_city_host.rs:43`） |
 
 W5-A 落地面：安装行 DTO 新增 `assets: [{ assetId, path, type, sha256, byteLength }]`（`assetId/path/type` 来自 manifest，`sha256` 来自 build 记录，`byteLength` 来自 stat；**注释明确这是展示数据、不是授权**，缺项一律跳过不编造）。9 条新单测覆盖未安装 / 停用 / 换 buildId / 摘要不命中 / 落盘字节被篡改 / 非 model 资产 / 逃逸路径 / 越界 offset / 正确字节与分块。
 
