@@ -44,6 +44,7 @@ import { CityAmbient } from "./cityAmbient";
 import { CityWildlife } from "./cityWildlife";
 import { LIGHT_BUDGET, nightFactor } from "./cityLightBudget";
 import { PLAYABLE_CAR_PREFIX, PLAYABLE_MECHA_NAME, PLAYABLE_PLANE_NAME, playableKind, type PlayTarget } from "./render/playableVehicles";
+import { EntryModelSlots } from "./render/entryModelSlot";
 import { claimParkedMechaClick, parkedMechaPickBoxes } from "./render/mechaPick";
 import { paletteFor, paletteForDistrict } from "./cityTextures";
 import { RainbowArch, RainOverlay } from "./cityWeather";
@@ -220,6 +221,11 @@ export class CityEngine {
   private readonly previewEntities = new PreviewEntityRegistry();
   private previewEntityHighlight: THREE.Box3Helper | null = null;
   private parts: CityParts | null = null;
+  /** C5-05：入口模型插槽。组根随 parts 重建，所以每次操作现取；替换后让拾取缓存失效。 */
+  private readonly entryModelSlots = new EntryModelSlots(
+    () => this.parts?.group ?? null,
+    () => this.parts?.invalidateDecorTargets(),
+  );
   /** Last applyModel path: mount rebuilds CityParts; append keeps the scene and adds occupants. */
   lastApplyMode: "mount" | "append" = "mount";
   private readonly kitDecisions = new Map<string, OverlayDecision>();
@@ -2214,6 +2220,30 @@ export class CityEngine {
       this.options.onSelect?.(null);
       this.options.onEntitySelect?.(null);
     }
+  }
+
+  /**
+   * C5-05：把入口模型的内容挂到构建期同步建好的插槽上（组名/位姿不变，pending 清除）。
+   *
+   * 返回 false = 没有这个插槽，或插槽已有内容（替换有内容的入口要先由它的所有者释放，
+   * 属接线方责任）。**资源所有权不在引擎**：调用方从入口模型端口拿到的根，之后要经端口
+   * 的 release 归还（`scene.remove()` 不等于释放）。
+   */
+  replacePlayableEntry(name: string, group: THREE.Object3D): boolean {
+    return this.entryModelSlots.replace(name, group);
+  }
+
+  /**
+   * C5-05：同帧撤掉入口模型与它的可点目标（D5-C 的 hide 分支、以及卸载共用）。
+   * 只摘除、不 dispose——模型资源由入口模型端口按引用计数回收。
+   */
+  removePlayableEntry(name: string): boolean {
+    return this.entryModelSlots.remove(name);
+  }
+
+  /** 插槽还在等模型（构建期已存在，内容未到）。 */
+  entryModelPending(name: string): boolean {
+    return this.entryModelSlots.pending(name);
   }
 
   /** 可开载具的世界位姿：车 = 停车位与车头朝向（出发点就是这座地标）；飞机 = 跑道西端、顺跑道方向（起飞点）。 */
