@@ -13,10 +13,11 @@
 import * as THREE from "three";
 import { createAssault, createGunner, createSupport, disposeMechaModel } from "../../render/mecha/models";
 import { VISUAL_BOOST } from "../worldScale";
+// 名字与机甲间距的单一来源在 entryModelSlot（W5-C 的占位替换也认同一份契约）；
+// 这里 re-export 保持既有 import 路径（uiOverlays/CityEngine/cityEngineInjection）不变。
+import { ENTRY_MODEL_MECHA_SPACING, PLAYABLE_CAR_PREFIX, PLAYABLE_MECHA_NAME, PLAYABLE_PLANE_NAME } from "./entryModelSlot";
 
-export const PLAYABLE_CAR_PREFIX = "city-playable-car:";
-export const PLAYABLE_PLANE_NAME = "city-playable-plane";
-export const PLAYABLE_MECHA_NAME = "city-playable-mecha";
+export { PLAYABLE_CAR_PREFIX, PLAYABLE_MECHA_NAME, PLAYABLE_PLANE_NAME };
 /** 停着的车、飞机、机甲的缩放登记在 worldScale.VISUAL_BOOST；开起来的车和飞机仍是游戏里那一份原尺寸。机甲停着和开战用同一个倍数。 */
 const PARKED_MECHA_SCALE = VISUAL_BOOST.parkedMecha;
 
@@ -27,11 +28,11 @@ export function parkedMechaSquad(disposables: Array<{ dispose: () => void }>): T
   // Parked actors are not animated; CityParts holds their model upgrades while
   // a driving snapshot is leased. Their current posed geometry remains solid.
   group.userData.cityDrivingStaticPose = true;
-  const spacing = 22;
+  // 间距与台数见 entryModelSlot：外部 GLB 替换成 N 台时用同一份间距，逐台拾取盒才对得上。
   for (const [index, make] of [createAssault, createGunner, createSupport].entries()) {
     const mech = make();
     mech.scale.setScalar(PARKED_MECHA_SCALE);
-    mech.position.set((index - 1) * spacing, 0, 0);
+    mech.position.set((index - 1) * ENTRY_MODEL_MECHA_SPACING, 0, 0);
     mech.traverse((node) => {
       if ((node as THREE.Mesh).isMesh) { node.castShadow = true; node.receiveShadow = true; }
     });

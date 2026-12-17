@@ -1122,6 +1122,10 @@ export class CityParts {
    *  首次使用时沿场景树按网格名收集一次；它们曾不在拾取范围内，点了毫无反应。 */
   get decorTargets(): THREE.Object3D[] { return decorTargets(this as unknown as UiOverlayHost); }
 
+  /** C5-05：入口模型是异步换进来的，缓存里的 mesh 已经换了一批；下一次 pick 重新收集，
+   *  否则新模型看得见却点不着（拾取只认缓存里的目标）。 */
+  invalidateDecorTargets(): void { this.decorTargetsCache = null; }
+
   /** 非会话拾取；已知配套/城区地标返回class#instance，其余兼容旧decor分类。 */
   decorAt(mesh: THREE.Object3D, instanceId: number | undefined, point?: THREE.Vector3): string | null { return decorAt(this as unknown as UiOverlayHost, mesh, instanceId, point); }
 

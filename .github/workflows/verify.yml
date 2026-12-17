@@ -347,6 +347,10 @@ jobs:
       # 摘要复核 · GLB · 预算）。三种失败（无清单/坏字节/坏 GLB）各一条用例。
       - name: 安装态入口资产读取（清单 / 分块字节 / GLB）
         run: node --experimental-strip-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/city-install-entry-model.test.ts
+      # RUN-05 W5-C：引擎入口模型端口与「占位 → 替换」（C5-05）。同步首帧、名字契约、
+      # 机甲 N=3 逐台拾取、跨城区共享字节只解析一次、卸载释放、两种失败策略各一条。
+      - name: 引擎入口模型端口（占位替换 / 机甲逐台 / 共享池）
+        run: node --experimental-strip-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/code-game-entry-model-port.test.ts
       - name: 术语与命名边界守卫
         working-directory: apps/desktop/ui-dev
         run: node ../../../scripts/verify-harness-terminology.mjs
