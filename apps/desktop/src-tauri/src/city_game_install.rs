@@ -393,7 +393,7 @@ pub(crate) fn player_list(home: &Path, payload: &Value) -> Result<Value, &'stati
     drop(statement);
     let mut rows = Vec::with_capacity(raw.len());
     for (installation_id, city_id, game_id, build_id, installed_revision, installed_at, updated_at, city_name) in raw {
-        let (launchable, reason, current_revision, display, entries) =
+        let (launchable, reason, current_revision, display, entries, assets) =
             launch_readiness(&tx, home, &city_id, installed_revision, &game_id, &build_id);
         // F26：货架据此显示「停止」；无 active run 时为 null。
         let active_run_id: Option<String> = tx.query_row(
@@ -404,7 +404,7 @@ pub(crate) fn player_list(home: &Path, payload: &Value) -> Result<Value, &'stati
             "gameId":game_id,"displayName":display,"buildId":build_id,
             "installedCityRevision":installed_revision,"currentCityRevision":current_revision,
             "status":"installed","installedAtMs":installed_at,"updatedAtMs":updated_at,
-            "activeRunId":active_run_id,"entries":entries,"launchable":launchable,"reason":reason}));
+            "activeRunId":active_run_id,"entries":entries,"assets":assets,"launchable":launchable,"reason":reason}));
     }
     Ok(json!({"installations":rows}))
 }
@@ -413,14 +413,14 @@ pub(crate) fn player_list(home: &Path, payload: &Value) -> Result<Value, &'stati
 /// 解析 → 完整性原因码；入口与布局能力沿用 city_runtime::installed_run_entry
 /// 与 city_game_install::compatibility，保证列表口径与启动口径一致。
 fn launch_readiness(tx: &Connection, home: &Path, city_id: &str, installed_revision: u64,
-    game_id: &str, build_id: &str) -> (bool, Option<&'static str>, Option<u64>, String, Value) {
+    game_id: &str, build_id: &str) -> (bool, Option<&'static str>, Option<u64>, String, Value, Value) {
     let current = match current_city_revision(tx, city_id) {
         Ok(revision) => Some(revision),
-        Err(reason) => return (false, Some(reason), None, game_id.to_owned(), json!([])),
+        Err(reason) => return (false, Some(reason), None, game_id.to_owned(), json!([]), json!([])),
     };
     let manifest = match crate::creator_code_game::read_build_manifest(home, build_id) {
         Ok(manifest) => manifest,
-        Err(_) => return (false, Some("game_package_integrity_failed"), current, game_id.to_owned(), json!([])),
+        Err(_) => return (false, Some("game_package_integrity_failed"), current, game_id.to_owned(), json!([]), json!([])),
     };
     let display = manifest.get("displayName").and_then(Value::as_str).filter(|name| !name.is_empty() && name.len() <= 96)
         .unwrap_or(game_id).to_owned();
@@ -429,6 +429,13 @@ fn launch_readiness(tx: &Connection, home: &Path, city_id: &str, installed_revis
             .map(|id| json!({"id":id,"presentation":entry.get("presentation").cloned().unwrap_or(json!([]))})))
             .collect::<Vec<_>>()))
         .unwrap_or_else(|| json!([]));
+    // C5-01：资产清单与 entries 同出一份 manifest，但摘要/长度来自 build 记录
+    // 与文件 stat，**仅供展示**（I5-08）——字节通道每次都重新核验。
+    // 资产索引走按 buildId 的进程级 memo：本函数在 5 s 轮询路径上、且还持有 SQLite
+    // 事务，不能每轮对全机安装行重做 build.json 读取 + 逐资产 stat。命中时缓存只交出
+    // 共同所有权，下面这次深拷贝（Arc → JSON 行字段）发生在锁外，不会串行化并发 list。
+    let index = crate::creator_code_game::build_asset_index(home, build_id, &manifest);
+    let assets = Value::Array(index.as_slice().to_vec());
     let mut entry_reason = None;
     let mut launchable = false;
     if let Some(list) = manifest.get("entries").and_then(Value::as_array) {
@@ -441,13 +448,81 @@ fn launch_readiness(tx: &Connection, home: &Path, city_id: &str, installed_revis
         }
     } else { entry_reason = Some("game_manifest_invalid"); }
     if !launchable {
-        return (false, entry_reason.or(Some("game_entry_invalid")), current, display, entries);
+        return (false, entry_reason.or(Some("game_entry_invalid")), current, display, entries, assets);
     }
     match compatibility(tx, &manifest, city_id, installed_revision) {
-        Ok((true, _)) => (true, None, current, display, entries),
-        Ok((false, _)) | Err("city_game_incompatible") => (false, Some("city_game_incompatible"), current, display, entries),
-        Err(reason) => (false, Some(reason), current, display, entries),
+        Ok((true, _)) => (true, None, current, display, entries, assets),
+        Ok((false, _)) | Err("city_game_incompatible") => (false, Some("city_game_incompatible"), current, display, entries, assets),
+        Err(reason) => (false, Some(reason), current, display, entries, assets),
     }
+}
+
+/// 出口断言：单次响应最多能给出多少资产字节。
+///
+/// 与 `verify_sealed_build` 的每资产上限**逐字对齐**（`creator_code_game.rs` 的
+/// `sealed_file(root, path, 2_000_000)`）。原先写 8 MiB 是假的第二道闸：seal 已按
+/// 2 MB 封顶，`> 8 MiB` 永不可达，`game_asset_too_large`/413 于是成了死错误码
+/// （RUN-05 W5-A 复审 F-3）。对齐之后它仍不是限流层，而是**出口上界**：只有 seal 的
+/// 每资产上限将来被放宽时它先红，把通道重新锁在 2 MB 内（fail-closed，不发字节）。
+/// 对齐用十进制 2_000_000 而不是 2 MiB = 2_097_152——差 97 KB 的对齐等于没对齐。
+const MAX_INSTALL_ASSET_BYTES: usize = 2_000_000;
+
+/// 已安装游戏的只读资产字节通道（C5-02 的校验顺序，出口走 C5-03 的 scheme）。
+///
+/// 只认三样东西：安装行（status=installed）、该行当前的 `buildId`、manifest 里的
+/// `assetId`；字节必须属于该 sealed 构建，且摘要同时命中 build 记录与字节本身
+/// （I5-01）。任何一步失败都返回错误码，**不返回任何字节**（I5-03）。
+///
+/// 与 `city.game.run.bytes` 的关系：那条通道绑定活跃 Run 的 grant，语义一字不改
+/// （C5-08 红线 1）；本通道不要求 grant，因为它读的是安装态 sealed build，属于只读
+/// 景观数据，不产生任何执行能力（D5-B = B-1）。它不能写、不能启动、不能读别的安装、
+/// 不能读用户数据。
+pub(crate) fn read_installed_asset(home: &Path, installation_id: &str, build_id: &str,
+    asset_id: &str, digest: &str) -> Result<Vec<u8>, &'static str> {
+    if !valid_id(installation_id) || !crate::creator_code_game::valid_asset_id(asset_id) {
+        return Err("game_asset_invalid");
+    }
+    // 1. 安装必须存在且启用。安装行本身就是 city 维度的（P5-05）：作用域取自行里的
+    //    cityId——scheme 请求不带 cityId，也不允许跨安装取字节。
+    let db = database(home)?;
+    migrate(&db)?;
+    let row = db.query_row("SELECT city_id,game_id,build_id FROM city_game_installations
+        WHERE installation_id=?1 AND status='installed'", [installation_id],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)))
+        .optional().map_err(|_| "creator_store_unavailable")?;
+    let Some((city_id, game_id, installed_build)) = row else { return Err("city_game_installation_not_found"); };
+    // 城市已归档/消失 → 该安装不再有景观意义，按「未安装」fail-closed。
+    match current_city_revision(&db, &city_id) {
+        Ok(_) => {}
+        Err("creator_store_unavailable" | "creator_store_corrupt") => return Err("creator_store_unavailable"),
+        Err(_) => return Err("city_game_installation_not_found"),
+    }
+    // 2. buildId 必须是这一行当前的构建：换 build 之后旧 URL 不再服务（R5-07）。
+    if installed_build != build_id { return Err("city_game_installation_changed"); }
+    // 3. 完整核验该 sealed 构建（bundle/map/manifest/资产摘要/contentDigest/身份闭合）。
+    let sealed = crate::creator_code_game::load_sealed_build(home, &installed_build)
+        .map_err(|_| "game_package_integrity_failed")?;
+    if sealed.manifest.get("gameId").and_then(Value::as_str) != Some(game_id.as_str()) {
+        return Err("game_package_integrity_failed");
+    }
+    // 4. assetId 必须属于该 manifest，且是一条 model/glb（不借通道传音频/脚本）。
+    let asset = sealed.manifest.get("assets").and_then(Value::as_array)
+        .and_then(|assets| assets.iter().find(|asset| asset.get("id").and_then(Value::as_str) == Some(asset_id)))
+        .ok_or("game_asset_invalid")?;
+    if asset.get("type").and_then(Value::as_str) != Some("model/glb") { return Err("game_asset_invalid"); }
+    let path = asset.get("path").and_then(Value::as_str).ok_or("game_asset_invalid")?;
+    // 5. 摘要 pin 来自客户端，是不可信输入：它必须等于 build 记录对该路径的权威摘要。
+    let recorded = sealed.record.get("assetDigests").and_then(Value::as_object)
+        .and_then(|digests| digests.get(path)).and_then(Value::as_str)
+        .ok_or("game_package_integrity_failed")?;
+    if recorded != digest { return Err("game_asset_invalid"); }
+    let bytes = sealed.assets.iter().find(|(id, _)| id.as_str() == asset_id).map(|(_, bytes)| bytes)
+        .ok_or("game_asset_invalid")?;
+    if bytes.len() > MAX_INSTALL_ASSET_BYTES { return Err("game_asset_too_large"); }
+    // 6. 字节本身必须复算出同一摘要。`load_sealed_build` 已经核过一遍；这里再核一次
+    //    是为了让「发出去的就是核过的」在本地可读，而不是靠调用方的记忆。
+    if crate::creator_store::bytes_digest(bytes) != recorded { return Err("game_package_integrity_failed"); }
+    Ok(bytes.clone())
 }
 
 #[cfg(test)]
@@ -456,18 +531,29 @@ mod tests {
     use crate::creator_store::bytes_digest;
 
     fn write_build(home: &Path, game_id: &str, game_version: &str) -> String {
+        write_build_with_assets(home, game_id, game_version, &[])
+    }
+
+    /// assets: (id, path, type, bytes)。摘要进 build 记录、字节落盘，与真实构建同形，
+    /// 因此 install（preview）会走完整的 verify_sealed_build。
+    fn write_build_with_assets(home: &Path, game_id: &str, game_version: &str,
+        assets: &[(&str, &str, &str, &[u8])]) -> String {
+        let manifest_assets: Vec<Value> = assets.iter()
+            .map(|(id, path, kind, _)| json!({"id":id,"path":path,"type":kind})).collect();
+        let mut asset_digests = serde_json::Map::new();
+        for (_, path, _, bytes) in assets { asset_digests.insert((*path).to_string(), json!(bytes_digest(bytes))); }
         let manifest = json!({"schemaVersion":2,"kind":"code-game","gameId":game_id,"displayName":"Install Test","version":game_version,
             "entry":"src/index.ts","sdk":{"name":"@oh-agent/city-game-sdk","apiMajor":2},"world":{"requiredCapabilities":["world.snapshot","roads.graph"],"binding":"capability-based"},
             "citySdk":{"name":"@oh-agent/city-sdk","schemaMajor":2},"render":{"compatibleProfiles":[]},
             "presentation":{"supported":["exclusive"],"default":"exclusive"},"entries":[{"id":"main","export":"default","presentation":["exclusive"]}],
-            "permissions":["world.read","roads.read"],"limits":{"maxEntities":1,"maxProjectiles":0},"assets":[]});
+            "permissions":["world.read","roads.read"],"limits":{"maxEntities":1,"maxProjectiles":0},"assets":manifest_assets});
         let bundle = b"export default {}";
         let map = b"{}";
         let manifest_digest = bytes_digest(canonical_json(&manifest).unwrap().as_bytes());
         let bundle_digest = bytes_digest(bundle);
         let map_digest = bytes_digest(map);
         let content_digest = bytes_digest(canonical_json(&json!({"manifestDigest":manifest_digest,"bundleDigest":bundle_digest,
-            "sourceMapDigest":map_digest,"assetDigests":{}})).unwrap().as_bytes());
+            "sourceMapDigest":map_digest,"assetDigests":Value::Object(asset_digests.clone())})).unwrap().as_bytes());
         let identity = json!({"domain":"oh-agent-code-game-build-v2","gameId":game_id,"gameVersion":game_version,
             "manifestDigest":manifest_digest,"contentDigest":content_digest,"sourceRevision":"source","sdkVersion":"1","toolchainVersion":"tool"});
         let build_id = bytes_digest(canonical_json(&identity).unwrap().as_bytes()).trim_start_matches("sha256:").to_string();
@@ -475,12 +561,20 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let record = json!({"schemaVersion":2,"kind":"code-game-build","buildId":build_id,"gameId":game_id,"gameVersion":game_version,
             "manifestSchemaVersion":2,"sdk":manifest["sdk"],"entry":"src/index.ts","bundle":"game.js","byteLength":bundle.len(),
-            "bundleDigest":bundle_digest,"sourceMapDigest":map_digest,"manifestDigest":manifest_digest,"assetDigests":{},
+            "bundleDigest":bundle_digest,"sourceMapDigest":map_digest,"manifestDigest":manifest_digest,"assetDigests":Value::Object(asset_digests),
             "contentDigest":content_digest,"sourceRevision":"source","sdkVersion":"1","toolchainVersion":"tool","bundler":"test"});
         std::fs::write(root.join("manifest.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
         std::fs::write(root.join("game.js"), bundle).unwrap();
         std::fs::write(root.join("game.js.map"), map).unwrap();
         std::fs::write(root.join("build.json"), serde_json::to_vec(&record).unwrap()).unwrap();
+        for (_, path, _, bytes) in assets {
+            // 含遍历段的资产也**照真落盘**：`root.join("../escape.glb")` 由 OS 解析到
+            // 构建目录之外。这里绝不能跳过它们——跳过之后「段检查被删掉」只会因为目标
+            // 文件不存在而仍然报 integrity_failed，逃逸测试就变成假绿（复审 F-1）。
+            let target = root.join(path);
+            if let Some(parent) = target.parent() { std::fs::create_dir_all(parent).unwrap(); }
+            std::fs::write(target, bytes).unwrap();
+        }
         build_id
     }
 
@@ -510,6 +604,308 @@ mod tests {
     fn install(home: &Path, build_id: &str, city: &Value, operation: &str) -> Value {
         let checked = preview(home, &install_request(build_id, city, &format!("{operation}-preview"))).unwrap();
         commit(home, &json!({"previewId":checked["previewId"],"operationId":format!("{operation}-commit")})).unwrap()
+    }
+
+    // ---- RUN-05 W5-A：安装态资产清单（C5-01）与字节通道（C5-02/C5-03） ----
+
+    const CAR_BYTES: &[u8] = b"glTF\x02\x00\x00\x00car-proxy";
+    const BIG_ASSET_LEN: usize = 600_000;
+
+    fn test_home(tag: &str) -> std::path::PathBuf {
+        let home = std::env::temp_dir().join(format!("city-install-asset-{tag}-{}", now_ms()));
+        std::fs::remove_dir_all(&home).ok();
+        std::fs::create_dir_all(&home).unwrap();
+        home
+    }
+
+    /// 一个已安装的构建：一个 model/glb、一个 audio、一个跨 512 KiB 分块边界的大模型。
+    fn installed_asset_fixture(home: &Path) -> (String, String, String) {
+        let big = vec![7u8; BIG_ASSET_LEN];
+        let build_id = write_build_with_assets(home, "community.assets", "1.0.0", &[
+            ("car", "assets/car.glb", "model/glb", CAR_BYTES),
+            ("horn", "assets/horn.wav", "audio", &b"RIFF-horn"[..]),
+            ("big", "assets/big.glb", "model/glb", &big[..]),
+        ]);
+        let city = create_install_city(home, "Asset City", "city-assets");
+        let installed = install(home, &build_id, &city, "asset-install");
+        (build_id.clone(), installed["installationId"].as_str().unwrap().to_owned(),
+         city["cityId"].as_str().unwrap().to_owned())
+    }
+
+    /// C5-03 的安装态资产 URL 形状。
+    fn install_asset_url(installation_id: &str, build_id: &str, asset_id: &str, digest: &str) -> String {
+        format!("/v1/install/{installation_id}/{build_id}/{asset_id}/{}.glb", digest.trim_start_matches("sha256:"))
+    }
+
+    fn asset_request(method: &str, url: &str, range: Option<&str>) -> tauri::http::Request<Vec<u8>> {
+        let mut builder = tauri::http::Request::builder().method(method)
+            .uri(format!("ohcityasset://localhost{url}"));
+        if let Some(range) = range { builder = builder.header("range", range); }
+        builder.body(Vec::new()).unwrap()
+    }
+
+    fn asset_fetch(home: &Path, url: &str) -> tauri::http::Response<Vec<u8>> {
+        crate::plugin_host::city_asset_protocol_response(home, true, asset_request("GET", url, None))
+    }
+
+    fn asset_fetch_range(home: &Path, url: &str, range: &str) -> tauri::http::Response<Vec<u8>> {
+        crate::plugin_host::city_asset_protocol_response(home, true, asset_request("GET", url, Some(range)))
+    }
+
+    fn header<'a>(response: &'a tauri::http::Response<Vec<u8>>, name: tauri::http::header::HeaderName) -> &'a str {
+        response.headers()[name].to_str().unwrap()
+    }
+
+    #[test]
+    fn player_list_projects_assets_from_manifest_and_build_record() {
+        let home = test_home("projection");
+        let (build_id, installation_id, city_id) = installed_asset_fixture(&home);
+        let rows = player_list(&home, &json!({"cityId":city_id})).unwrap();
+        let row = &rows["installations"][0];
+        assert_eq!(row["installationId"], installation_id.as_str());
+        assert_eq!(row["buildId"], build_id.as_str());
+        let assets = row["assets"].as_array().expect("row carries an asset list");
+        assert_eq!(assets.len(), 3);
+        // 顺序 = manifest 顺序；摘要来自 build 记录的 assetDigests，长度来自文件 stat。
+        assert_eq!(assets[0]["assetId"], "car");
+        assert_eq!(assets[0]["path"], "assets/car.glb");
+        assert_eq!(assets[0]["type"], "model/glb");
+        assert_eq!(assets[0]["sha256"], bytes_digest(CAR_BYTES));
+        assert_eq!(assets[0]["byteLength"], CAR_BYTES.len() as u64);
+        assert_eq!(assets[2]["byteLength"], BIG_ASSET_LEN as u64);
+        // 清单是展示面：它照样列出 audio，但字节通道只发 model/glb（见 scope 测试）。
+        assert_eq!(assets[1]["assetId"], "horn");
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    #[test]
+    fn installed_asset_channel_serves_the_installed_build_bytes() {
+        let home = test_home("serve");
+        let (build_id, installation_id, _) = installed_asset_fixture(&home);
+        let url = install_asset_url(&installation_id, &build_id, "car", &bytes_digest(CAR_BYTES));
+        let response = asset_fetch(&home, &url);
+        assert_eq!(response.status().as_u16(), 200);
+        assert_eq!(response.body().as_slice(), CAR_BYTES);
+        assert_eq!(header(&response, tauri::http::header::CONTENT_TYPE), "model/gltf-binary");
+        assert_eq!(header(&response, tauri::http::header::CONTENT_LENGTH), CAR_BYTES.len().to_string());
+        // HEAD 不发字节但给出长度（GLTFLoader 的预检路径）。
+        let head = crate::plugin_host::city_asset_protocol_response(&home, true, asset_request("HEAD", &url, None));
+        assert_eq!(head.status().as_u16(), 200);
+        assert!(head.body().is_empty());
+        assert_eq!(header(&head, tauri::http::header::CONTENT_LENGTH), CAR_BYTES.len().to_string());
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    #[test]
+    fn installed_asset_channel_refuses_unknown_and_disabled_installations() {
+        let home = test_home("install-state");
+        let (build_id, installation_id, city_id) = installed_asset_fixture(&home);
+        let digest = bytes_digest(CAR_BYTES);
+        let unknown = install_asset_url("installation-unknown", &build_id, "car", &digest);
+        let response = asset_fetch(&home, &unknown);
+        assert_eq!(response.status().as_u16(), 404);
+        assert_eq!(response.body().as_slice(), b"city_game_installation_not_found");
+        // 停用（F27 玩家面）：行还在但 status != installed → 同一 fail-closed 口径。
+        let rows = player_list(&home, &json!({"cityId":city_id})).unwrap();
+        let updated_at = rows["installations"][0]["updatedAtMs"].clone();
+        deactivate(&home, &json!({"installationId":installation_id,"cityId":city_id,"buildId":build_id,
+            "expectedUpdatedAtMs":updated_at,"operationId":"asset-disable","action":"disable"})).unwrap();
+        let url = install_asset_url(&installation_id, &build_id, "car", &digest);
+        let disabled = asset_fetch(&home, &url);
+        assert_eq!(disabled.status().as_u16(), 404);
+        assert_eq!(disabled.body().as_slice(), b"city_game_installation_not_found");
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    #[test]
+    fn installed_asset_channel_rejects_a_superseded_build_id() {
+        let home = test_home("build-swap");
+        let first_build = write_build_with_assets(&home, "community.assets", "1.0.0", &[
+            ("car", "assets/car.glb", "model/glb", CAR_BYTES)]);
+        let city = create_install_city(&home, "Swap City", "city-swap");
+        let installed = install(&home, &first_build, &city, "swap-first");
+        let installation_id = installed["installationId"].as_str().unwrap().to_owned();
+        const SECOND_CAR: &[u8] = b"glTF-second-car";
+        let second_build = write_build_with_assets(&home, "community.assets", "2.0.0", &[
+            ("car", "assets/car.glb", "model/glb", SECOND_CAR)]);
+        let checked = preview(&home, &install_request(&second_build, &city, "swap-preview")).unwrap();
+        assert_eq!(checked["requiresUpdateConfirmation"], true);
+        commit(&home, &json!({"previewId":checked["previewId"],"operationId":"swap-commit",
+            "updateConfirmation":{"currentBuildId":first_build,"buildId":second_build}})).unwrap();
+        // 旧 buildId 的 URL 在升级后不再服务（缓存键必须含 buildId，R5-07）。
+        let stale = install_asset_url(&installation_id, &first_build, "car", &bytes_digest(CAR_BYTES));
+        let response = asset_fetch(&home, &stale);
+        assert_eq!(response.status().as_u16(), 409);
+        assert_eq!(response.body().as_slice(), b"city_game_installation_changed");
+        // 新 buildId 的 URL 才能取到字节。
+        let current = install_asset_url(&installation_id, &second_build, "car", &bytes_digest(SECOND_CAR));
+        assert_eq!(asset_fetch(&home, &current).body().as_slice(), SECOND_CAR);
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    #[test]
+    fn installed_asset_channel_refuses_digest_mismatch_and_tampered_bytes() {
+        let home = test_home("digest");
+        let (build_id, installation_id, _) = installed_asset_fixture(&home);
+        // 摘要 pin 是客户端输入：换成别的资产的摘要 → 403，不发字节。
+        let wrong = install_asset_url(&installation_id, &build_id, "car", &bytes_digest(b"another model"));
+        let response = asset_fetch(&home, &wrong);
+        assert_eq!(response.status().as_u16(), 403);
+        assert_eq!(response.body().as_slice(), b"game_asset_invalid");
+        // 构建落盘后被改一个字节 → 完整核验失败，即使 URL 里的摘要是对的。
+        let asset_path = home.join("code-games/builds").join(&build_id).join("assets/car.glb");
+        let mut tampered = std::fs::read(&asset_path).unwrap();
+        tampered[0] ^= 1;
+        std::fs::write(&asset_path, &tampered).unwrap();
+        let url = install_asset_url(&installation_id, &build_id, "car", &bytes_digest(CAR_BYTES));
+        let tampered_response = asset_fetch(&home, &url);
+        assert_eq!(tampered_response.status().as_u16(), 403);
+        assert_eq!(tampered_response.body().as_slice(), b"game_package_integrity_failed");
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    #[test]
+    fn installed_asset_channel_refuses_non_model_assets_and_traversal_urls() {
+        let home = test_home("scope");
+        let (build_id, installation_id, _) = installed_asset_fixture(&home);
+        let digest = bytes_digest(CAR_BYTES);
+        // 通道只发 model/glb：audio 资产按格式拒绝，不借通道传任意文件。
+        let audio = install_asset_url(&installation_id, &build_id, "horn", &bytes_digest(b"RIFF-horn"));
+        let audio_response = asset_fetch(&home, &audio);
+        assert_eq!(audio_response.status().as_u16(), 403);
+        assert_eq!(audio_response.body().as_slice(), b"game_asset_invalid");
+        // 未声明的 assetId。
+        let unknown = install_asset_url(&installation_id, &build_id, "missing", &digest);
+        assert_eq!(asset_fetch(&home, &unknown).status().as_u16(), 403);
+        // URL 里塞 .. 不能变成路径遍历：段字符集不成立 → 错误页，绝不是字节。
+        let traversal = format!("/v1/install/{installation_id}/{build_id}/../{}.glb", digest.trim_start_matches("sha256:"));
+        let escaped = asset_fetch(&home, &traversal);
+        assert_eq!(escaped.status().as_u16(), 403);
+        assert_eq!(escaped.body().as_slice(), b"game_asset_invalid");
+        // 段数不成立的路径直接 404，且不泄露是否存在（先判路径再判授权）。
+        assert_eq!(asset_fetch(&home, &format!("/v1/install/{installation_id}/{build_id}.glb")).status().as_u16(), 404);
+        // 非本 City 官方 webview（authorized=false）一律 403。
+        let url = install_asset_url(&installation_id, &build_id, "car", &digest);
+        let denied = crate::plugin_host::city_asset_protocol_response(&home, false, asset_request("GET", &url, None));
+        assert_eq!(denied.status().as_u16(), 403);
+        assert_eq!(denied.body().as_slice(), b"permission_denied");
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    #[test]
+    fn installed_asset_channel_chunks_ranges_and_rejects_out_of_bounds_offsets() {
+        let home = test_home("range");
+        let (build_id, installation_id, _) = installed_asset_fixture(&home);
+        let big_digest = bytes_digest(&vec![7u8; BIG_ASSET_LEN]);
+        let url = install_asset_url(&installation_id, &build_id, "big", &big_digest);
+        let full = asset_fetch(&home, &url);
+        assert_eq!(full.status().as_u16(), 200);
+        assert_eq!(full.body().len(), BIG_ASSET_LEN);
+        // 单次最多 512 KiB（C5-02 的分块上限）。
+        let chunk = asset_fetch_range(&home, &url, "bytes=0-");
+        assert_eq!(chunk.status().as_u16(), 206);
+        assert_eq!(chunk.body().len(), 512 * 1024);
+        assert_eq!(header(&chunk, tauri::http::header::CONTENT_RANGE),
+            format!("bytes 0-{}/{BIG_ASSET_LEN}", 512 * 1024 - 1));
+        // 末字节可取。
+        let tail = asset_fetch_range(&home, &url, &format!("bytes={}-", BIG_ASSET_LEN - 1));
+        assert_eq!(tail.status().as_u16(), 206);
+        assert_eq!(tail.body().len(), 1);
+        // 起点越界 → 416，且没有任何资产字节。
+        let beyond = asset_fetch_range(&home, &url, &format!("bytes={BIG_ASSET_LEN}-"));
+        assert_eq!(beyond.status().as_u16(), 416);
+        assert_eq!(beyond.body().as_slice(), b"range_not_satisfiable");
+        assert_eq!(header(&beyond, tauri::http::header::CONTENT_RANGE), format!("bytes */{BIG_ASSET_LEN}"));
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    /// F-4a（复审）：城市归档后安装行仍是 `status='installed'`，但该安装已经不再有
+    /// 景观意义——通道按「未安装」fail-closed（404），不再发一个字节。
+    #[test]
+    fn installed_asset_channel_refuses_installations_of_archived_cities() {
+        let home = test_home("archived-city");
+        let (build_id, installation_id, city_id) = installed_asset_fixture(&home);
+        let url = install_asset_url(&installation_id, &build_id, "car", &bytes_digest(CAR_BYTES));
+        assert_eq!(asset_fetch(&home, &url).status().as_u16(), 200);
+        // 走真实归档面（preview → commit）而不是手工塞表：归档语义归生命周期模块，
+        // 这条测试只钉通道的反应。
+        let rows = player_list(&home, &json!({"cityId":city_id})).unwrap();
+        let revision = rows["installations"][0]["currentCityRevision"].as_u64().unwrap();
+        let archived = crate::creator_city_lifecycle::archive_preview(&home, "owner",
+            &json!({"cityId":city_id,"expectedCityRevision":revision,"operationId":"asset-archive-preview"})).unwrap();
+        crate::creator_city_lifecycle::archive_commit(&home, "owner",
+            &json!({"previewId":archived["previewId"],"operationId":"asset-archive-commit",
+                "dependencyDigest":archived["dependencyDigest"]})).unwrap();
+        let refused = asset_fetch(&home, &url);
+        assert_eq!(refused.status().as_u16(), 404);
+        // 词表上就是「这个安装不再服务」：不是权限错，也不是包坏了（I5-03）。
+        assert_eq!(refused.body().as_slice(), b"city_game_installation_not_found");
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    /// F-4b（复审）：多区间、后缀区间与畸形语法一律当「没有 Range」→ 200 整份。
+    /// RFC 9110 §14.2 允许服务器忽略这类 Range；这里把它钉死成**决定**，防止后人
+    /// 当成 bug「修」成 416 或 multipart/byteranges（2 MB 资产做多区间只有 churn）。
+    #[test]
+    fn installed_asset_channel_ignores_malformed_and_multi_ranges() {
+        let home = test_home("range-ignore");
+        let (build_id, installation_id, _) = installed_asset_fixture(&home);
+        let url = install_asset_url(&installation_id, &build_id, "car", &bytes_digest(CAR_BYTES));
+        for ignored in ["bytes=-5", "bytes=0-1,3-4", "bytes=0", "bytes=abc-", "items=0-1"] {
+            let response = asset_fetch_range(&home, &url, ignored);
+            assert_eq!(response.status().as_u16(), 200, "{ignored}");
+            assert_eq!(response.body().as_slice(), CAR_BYTES, "{ignored}");
+            assert_eq!(header(&response, tauri::http::header::CONTENT_LENGTH), CAR_BYTES.len().to_string(), "{ignored}");
+        }
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    /// F-4c（复审）：HEAD + Range 仍按区间回 206，body 为空，`content-length` 是
+    /// **裁块后的区间长度**而不是资产全长（GLTFLoader 的预检就这么问）。
+    #[test]
+    fn head_with_range_returns_the_chunk_length_and_no_body() {
+        let home = test_home("head-range");
+        let (build_id, installation_id, _) = installed_asset_fixture(&home);
+        let url = install_asset_url(&installation_id, &build_id, "big", &bytes_digest(&vec![7u8; BIG_ASSET_LEN]));
+        let chunk = crate::plugin_host::city_asset_protocol_response(&home, true, asset_request("HEAD", &url, Some("bytes=0-")));
+        assert_eq!(chunk.status().as_u16(), 206);
+        assert!(chunk.body().is_empty());
+        assert_eq!(header(&chunk, tauri::http::header::CONTENT_LENGTH), (512 * 1024).to_string());
+        assert_eq!(header(&chunk, tauri::http::header::CONTENT_RANGE),
+            format!("bytes 0-{}/{BIG_ASSET_LEN}", 512 * 1024 - 1));
+        // 显式小区间同理：长度跟着区间走，不是资产长度。
+        let small = crate::plugin_host::city_asset_protocol_response(&home, true, asset_request("HEAD", &url, Some("bytes=10-19")));
+        assert_eq!(small.status().as_u16(), 206);
+        assert!(small.body().is_empty());
+        assert_eq!(header(&small, tauri::http::header::CONTENT_LENGTH), "10");
+        std::fs::remove_dir_all(home).ok();
+    }
+
+    /// F-1（复审）：这条测试必须「防了才绿」。
+    ///
+    /// 逃逸目标**真的落盘**在它可解析到的位置（`builds/<buildId>/../escape.glb` ⇒
+    /// `builds/escape.glb`），内容与正常资产不同、可辨认。于是删掉 `sealed_file` 的段
+    /// 检查后，这个包会核验通过 → 安装成功 → 逃逸字节可被服务，断言立刻红；而不是
+    /// 因为目标文件不存在仍然报 integrity_failed（那是假绿）。
+    #[test]
+    fn builds_with_escaping_asset_paths_are_never_installable() {
+        let home = test_home("escape");
+        const ESCAPED_BYTES: &[u8] = b"glTF-escaped-outside-the-sealed-root";
+        let build_id = write_build_with_assets(&home, "community.escape", "1.0.0", &[
+            ("car", "../escape.glb", "model/glb", ESCAPED_BYTES)]);
+        let city = create_install_city(&home, "Escape City", "city-escape");
+        // 陷阱上膛：逃逸目标确实存在且可读（否则这条测试对「删掉段检查」没有判别力）。
+        assert_eq!(std::fs::read(home.join("code-games/builds/escape.glb")).unwrap(), ESCAPED_BYTES);
+        // 逃逸路径在 sealed 核验就被挡下：这样的包根本没有安装行，通道也就无从服务。
+        let checked = preview(&home, &install_request(&build_id, &city, "escape-preview"));
+        assert_eq!(checked.unwrap_err(), "game_package_integrity_failed");
+        assert_eq!(table_count(&home, "city_game_installations"), 0);
+        // 没有安装行 ⇒ 那 3 份字节的 URL 也拿不到（连真实安装 id 都不存在）。
+        let url = install_asset_url("installation-escape", &build_id, "car", &bytes_digest(ESCAPED_BYTES));
+        let refused = asset_fetch(&home, &url);
+        assert_eq!(refused.status().as_u16(), 404);
+        assert_eq!(refused.body().as_slice(), b"city_game_installation_not_found");
+        std::fs::remove_dir_all(home).ok();
     }
 
     #[test]

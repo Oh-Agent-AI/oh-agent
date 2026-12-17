@@ -9,7 +9,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use crate::creator_store::{bytes_digest, canonical_json, new_id};
 
 const MAX_ID: usize = 128;
@@ -359,6 +359,108 @@ pub(crate) fn read_build_manifest(home: &Path, build_id: &str) -> Result<Value, 
     let bytes = sealed_file(&home.join("code-games").join("builds").join(build_id), "manifest.json", 1_000_000)
         .map_err(|_| "game_package_integrity_failed")?;
     serde_json::from_slice(&bytes).map_err(|_| "game_package_integrity_failed")
+}
+
+/// 资产 id 的字符集收口：它要作为 scheme URL 的路径段出现（C5-03），必须能被
+/// 安全拼接——不含 `/`、`%`、反斜杠，也不是 `.`/`..` 这类段。规则与
+/// `city_game_install::valid_id` 相同（起首字母数字、≤128、字母数字加 `:. _-`）。
+/// 列表只列出通道收得下的 id，避免「清单里有、通道不认」这种假清单。
+pub(crate) fn valid_asset_id(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 128 && value.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '.' | '_' | '-'))
+}
+
+/// manifest 资产相对路径的段规则（与 `sealed_file` 同一口径）：非空段、无 `.`/`..`、
+/// 无反斜杠/冒号。列表侧先挡一遍，免得把构建目录之外的路径摆到 City 面前。
+fn sealed_relative_path_ok(relative: &str) -> bool {
+    !relative.contains(['\\', ':'])
+        && !relative.split('/').any(|segment| segment.is_empty() || matches!(segment, "." | ".."))
+}
+
+/// sealed 目录内文件长度（只 stat，不读字节）。安装列表 5s 轮询一次，不能为此
+/// 把每个资产读进内存；但仍要走 `sealed_file` 同一条防护（逐段拒绝 symlink 与
+/// 非常规文件），否则「长度」可能来自构建目录之外。
+fn sealed_file_length(root: &Path, relative: &str) -> Option<u64> {
+    if !sealed_relative_path_ok(relative) { return None; }
+    let segments: Vec<&str> = relative.split('/').collect();
+    let mut current = root.to_path_buf();
+    for segment in &segments[..segments.len() - 1] {
+        current.push(segment);
+        let metadata = std::fs::symlink_metadata(&current).ok()?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() { return None; }
+    }
+    current.push(segments[segments.len() - 1]);
+    let metadata = std::fs::symlink_metadata(&current).ok()?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() { return None; }
+    Some(metadata.len())
+}
+
+/// 安装列表的资产投影（C5-01）：`manifest.assets[]`（id/path/type）与
+/// `build.json.assetDigests`（权威摘要）一起读，长度取自文件 stat。
+///
+/// **这份清单是展示数据，不是授权**（I5-08 / N5-10）：这里不做任何摘要校验，
+/// 也不返回字节；字节通道 `city_game_install::read_installed_asset` 每次都重新
+/// 执行 `load_sealed_build` 的完整核验。只列「看起来可服务」的条目——缺摘要、
+/// 缺类型、id 收不进 URL、路径含遍历段或文件不存在的一律跳过：宁可少一条，也
+/// 不编造摘要或长度（编一条假的，City 就会去请求一个永远拿不到的模型）。
+fn scan_asset_index(home: &Path, build_id: &str, manifest: &Value) -> Vec<Value> {
+    const MAX_INDEXED_ASSETS: usize = 64;
+    let Some(assets) = manifest.get("assets").and_then(Value::as_array) else { return Vec::new() };
+    if assets.len() > MAX_INDEXED_ASSETS { return Vec::new(); }
+    let root = home.join("code-games").join("builds").join(build_id);
+    let Ok(record_bytes) = sealed_file(&root, "build.json", 1_000_000) else { return Vec::new() };
+    let Ok(record) = serde_json::from_slice::<Value>(&record_bytes) else { return Vec::new() };
+    let Some(digests) = record.get("assetDigests").and_then(Value::as_object) else { return Vec::new() };
+    assets.iter().filter_map(|asset| {
+        let id = asset.get("id").and_then(Value::as_str).filter(|id| valid_asset_id(id))?;
+        let path = asset.get("path").and_then(Value::as_str).filter(|path| sealed_relative_path_ok(path))?;
+        let kind = asset.get("type").and_then(Value::as_str).filter(|kind| !kind.is_empty() && kind.len() <= 64)?;
+        // 摘要取自构建记录（不是 manifest，也不是文件扫描）：没有记录的资产不予列出。
+        let sha256 = digests.get(path).and_then(Value::as_str).filter(|digest| digest
+            .strip_prefix("sha256:").is_some_and(|hash| hash.len() == 64
+                && hash.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())))?;
+        let byte_length = sealed_file_length(&root, path)?;
+        Some(json!({"assetId":id,"path":path,"type":kind,"sha256":sha256,"byteLength":byte_length}))
+    }).collect()
+}
+
+/// `scan_asset_index` 的进程级 memo：玩家面安装列表每 5 s 轮询一次
+/// （`useCityBuiltinEntryGate.ts:14`，且不带 cityId），每次都要对全机安装行各读一遍
+/// `build.json` + 逐资产 `symlink_metadata`——这些 IO 还发生在 `player_list` 持有
+/// SQLite 事务的循环里，不能每轮重做（CLAUDE.md：新增数据面必须走缓存）。
+///
+/// 键为什么是 buildId：buildId 就是 sealed 构建的内容摘要（`verify_sealed_build` 的
+/// identity digest 逐字节闭合），同一 buildId 必然是同一份 manifest、同一份 build 记录
+/// 与同一份字节，索引结论因此恒定。宿主只有一个 home（`HomeResolver`），所以 home
+/// 不进键；同 buildId 不同内容只可能是密封被篡改，那种情形由字节通道的完整核验先红，
+/// 不由展示面兜（I5-08：清单是展示，不是授权）。
+///
+/// 为什么不失效：sealed 构建按定义不可变——没有「同一 buildId 被改写」的合法路径
+/// （升级＝换 buildId，R5-07），所以这里不需要卸载/停用/换城任何失效点。这正是它比
+/// C5-02 原方案里的进程内 LRU 简单的地方：不新增第二套失效面。
+///
+/// 命中路径为什么是 Arc：调用方要把索引写进 JSON 行，那份深拷贝放在锁外做；锁内只有
+/// 一次引用计数自增，并发 list 才不会在锁上排队（仓库既有教训：锁内深拷贝会把缓存自己
+/// 变成瓶颈）。未命中时同样先算后插——文件 IO 全程在锁外。
+fn asset_index_cache() -> &'static Mutex<HashMap<String, Arc<Vec<Value>>>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Arc<Vec<Value>>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 条目上限：一条索引只有 id/path/type/摘要/长度，量级是 KB。封顶后整表清空而不是做
+/// LRU——重建一条只是几次 stat，比维护访问序便宜，也不会长出第二套淘汰状态。
+const MAX_CACHED_ASSET_INDEXES: usize = 256;
+
+pub(crate) fn build_asset_index(home: &Path, build_id: &str, manifest: &Value) -> Arc<Vec<Value>> {
+    if let Some(hit) = asset_index_cache().lock().unwrap_or_else(|error| error.into_inner())
+        .get(build_id).cloned() {
+        return hit;
+    }
+    let built = Arc::new(scan_asset_index(home, build_id, manifest));
+    let mut cache = asset_index_cache().lock().unwrap_or_else(|error| error.into_inner());
+    if cache.len() >= MAX_CACHED_ASSET_INDEXES { cache.clear(); }
+    cache.insert(build_id.to_string(), Arc::clone(&built));
+    built
 }
 
 fn migrate_legacy_preview_request(home: &Path) -> Result<(), String> {
@@ -1219,6 +1321,36 @@ mod tests {
         }
         done.store(true, Ordering::Relaxed);
         worker.join().unwrap();
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// F-1b（RUN-05 W5-A 复审）：段规则要有判别力，不能只证明「文件不存在」。
+    ///
+    /// 每个被拒绝的形态都在「没有段检查时 OS 会正常解析到」的位置真的放着可读文件，
+    /// 并先用合法路径证明同一函数读得出来——所以删掉 `sealed_file` /
+    /// `sealed_relative_path_ok` 的段检查，这几条断言会立刻变红，而不是继续绿。
+    #[cfg(unix)]
+    #[test]
+    fn sealed_segment_rules_reject_paths_that_would_otherwise_resolve() {
+        let home = std::env::temp_dir().join(format!("sealed-segments-{}-{}", now_ms(), std::process::id()));
+        let root = home.join("root");
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        std::fs::create_dir_all(home.join("outside")).unwrap();
+        std::fs::write(root.join("assets/file"), b"inside").unwrap();
+        std::fs::write(home.join("outside/file"), b"escaped").unwrap();
+        // unix 上文件名可以带冒号与反斜杠：没有 `:` / `\\` 段规则，它们照样读得出来。
+        std::fs::write(root.join("assets:file"), b"colon").unwrap();
+        std::fs::write(root.join("assets\\file"), b"backslash").unwrap();
+        // 先证明文件存在且可读：下面的 err 不是「路径不存在」换来的。
+        assert_eq!(sealed_file(&root, "assets/file", 100).unwrap(), b"inside");
+        assert_eq!(std::fs::read(home.join("outside/file")).unwrap(), b"escaped");
+        for bad in ["../outside/file", "./assets/file", "assets/./file", "assets:file", "assets\\file"] {
+            assert_eq!(sealed_file(&root, bad, 100).unwrap_err(), "game_package_integrity_failed", "{}", bad);
+        }
+        // 空段、绝对形态与单独成段的 `..` 同属非法。
+        for bad in ["", "/assets/file", "assets//file", ".."] {
+            assert!(sealed_file(&root, bad, 100).is_err(), "{}", bad);
+        }
         std::fs::remove_dir_all(home).unwrap();
     }
 
