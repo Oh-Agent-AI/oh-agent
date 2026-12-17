@@ -343,6 +343,10 @@ jobs:
         run: npm test
       - name: 正式启动入口选择
         run: node --experimental-transform-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/code-run-preset-shelf.test.ts apps/agent-city/ui/tests/code-run-grant.test.ts scripts/tests/preset-selection-release.test.mjs
+      # RUN-05 W5-B：安装态入口模型的 City 侧读取/解析（清单 · 512 KiB 分块字节 ·
+      # 摘要复核 · GLB · 预算）。三种失败（无清单/坏字节/坏 GLB）各一条用例。
+      - name: 安装态入口资产读取（清单 / 分块字节 / GLB）
+        run: node --experimental-strip-types --import ./scripts/mecha-ts-register.mjs --test apps/agent-city/ui/tests/city-install-entry-model.test.ts
       - name: 术语与命名边界守卫
         working-directory: apps/desktop/ui-dev
         run: node ../../../scripts/verify-harness-terminology.mjs

@@ -1,6 +1,7 @@
 import { invokeHost } from "../../host";
 import type { CityTemporalSnapshotV1 } from "@oh-agent/city-sdk/contracts";
 import type { StoryEventRuleV1 } from "@oh-agent/city-game-sdk";
+import type { CityGameInstallAssetV1 } from "./installedGameAssets";
 
 type PluginResponse<T> = { version: number; requestId: string; ok: boolean; result?: T; error?: { code: string } };
 export type CityGameRunHandleV1 = Readonly<{ runId: string; cityId: string; gameId: string; storyId?: string; storyRunId?: string; playerScope: Readonly<{ playerId: string; kind: "local-profile" | "preview" }>; status: "active" }>;
@@ -252,6 +253,15 @@ export type CityGameInstallRowV1 = Readonly<{
   installedAtMs: number; updatedAtMs: number;
   activeRunId: string | null;
   entries: readonly Readonly<{ id: string; presentation: readonly string[] }>[];
+  /**
+   * RUN-05 C5-01（W5-A 起）：该安装的资产清单——`assetId/path/type` 来自 manifest，
+   * `sha256` 来自 build 记录（`sha256:` + 64 位小写 hex），`byteLength` 来自文件 stat。
+   *
+   * **这是展示数据，不是授权**（I5-08）：字节通道每次都重新核验，本字段只用来知道
+   * 「有哪些资产、叫什么」。读取与解析见 `installedGameAssets.ts` / `entryModelLoader.ts`；
+   * 字段可能缺失（老宿主），消费方一律走 `readInstallAssets` 做运行时复核。
+   */
+  assets: readonly CityGameInstallAssetV1[];
   launchable: boolean; reason: string | null;
 }>;
 
