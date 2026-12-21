@@ -21,12 +21,21 @@ export function sceneRows(count) {
   });
 }
 export async function sceneKit(extra = {}) {
-  return loadCity({ "pkg:three": ["* as THREE"], "cityModel.ts": ["buildCityModel"], "engine/cityLayout.ts": ["layoutCity"], "engine/cityParts.ts": ["CityParts"], "engine/citySeaside.ts": ["MIAMI_COASTAL"], ...extra });
+  return loadCity({
+    "pkg:three": ["* as THREE"],
+    "cityModel.ts": ["buildCityModel"],
+    "engine/cityLayout.ts": ["layoutCity"],
+    "engine/cityParts.ts": ["CityParts"],
+    "engine/citySeaside.ts": ["MIAMI_COASTAL"],
+    // CityParts now requires ParkedVehiclePort (airport planes / landmark cars).
+    "game/runtime/cityEngineInjection.ts": ["CITY_PARKED_VEHICLES"],
+    ...extra,
+  });
 }
 export function buildParts(kit, count, seed) {
   const model = kit.buildCityModel({ rows: sceneRows(count), findings: [], windowStartMs: GENERATED_AT - 30 * 86_400_000, windowEndMs: GENERATED_AT, windowLabel: "30d", totalSessions: count, truncated: false, generatedAt: GENERATED_AT });
   const layout = kit.layoutCity(model, null, seed, kit.MIAMI_COASTAL);
-  const parts = new kit.CityParts(model, layout, null);
+  const parts = new kit.CityParts(model, layout, null, undefined, kit.CITY_PARKED_VEHICLES);
   parts.snapToTargets?.(true);
   return { model, layout, parts };
 }
