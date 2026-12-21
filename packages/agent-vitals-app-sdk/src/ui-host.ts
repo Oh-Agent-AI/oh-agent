@@ -8,7 +8,8 @@ declare global { interface Window {
   __TAURI__?: { core?: { invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>; }; };
 } }
 // Browser preview uses the same DTOs over postMessage; never shares parent stores/DOM.
-const browserInstance = window.parent !== window && !window.__TAURI__?.core?.invoke
+// Guard for Node test runners that import this module without a DOM (mecha-sequential-bundle).
+const browserInstance = typeof window !== "undefined" && window.parent !== window && !window.__TAURI__?.core?.invoke
   ? new URL(location.href).searchParams.get("instanceId") : null;
 if (browserInstance) window.__AV_PLUGIN_INSTANCE__ = browserInstance;
 // Unspecified locale follows the system language; unsupported systems (ja, ko, …) fall back to English.
