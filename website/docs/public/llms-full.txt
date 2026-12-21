@@ -461,6 +461,365 @@ No. Credentials are never saved in anything Oh Agent owns. Some test features ca
 
 ---
 
+# How does Agent City turn sessions into buildings? The city model
+URL: https://ohagent.ai/docs/architecture/city-model/
+
+Agent City is the game layer on top of Agent Vitals. It reads fixed, permission-scoped typed-data datasets from the host (up to 4,000 of your most recent sessions in the chosen time window, plus whole-window summaries), and a trusted TypeScript adapter inside City combines them. A pure TypeScript model (`cityModel.ts`) maps each session to one building. Then the planner and renderer lay out the island and draw it with three.js. This page covers the data side. For what each building looks like, see [What each building means](https://ohagent.ai/docs/city-guide).
+
+## Key facts
+
+- **Time windows:** 7, 30, 90 or 366 days, rolling and pinned to one data revision. Daily activity is bucketed in your computer's time zone.
+- **Session cap:** 4,000 per window. The most recent ones by last activity are kept, then ordered oldest first so the city grows outward.
+- **1 session = 1 building.** The render cap is also 4,000, so every loaded session gets its own building.
+- **Height = total tokens**: uncached input + cache read + cache write + output.
+- **Height curve:** `clamp(0.75 × (log10(tokens) − 1)^2.2, 2.6, 48)`, so about 3.4 units at 1K tokens, 15.8 at 100K and 38.6 at 10M.
+- **Island tier:** `ceil(windowSessions / 400)`, from 1 to 10, using the full window count so later pages do not retier the island. Each tier plans `ceil(400 × tier × 1.35)` lots.
+- **Districts = sources** (Claude Code, Codex, …), ordered by total tokens.
+- **Cost is shown as an estimate, and loads on demand.** List rows carry no cost: their status is `unavailable` with reason `load_on_demand`, and the building card tells you to open details. Opening a building reads `session-cost:v1`. When a session can't be priced in full, City shows the reason instead of a number. Cost never affects height.
+- **Data facilities:** some public buildings open data panels (city overview, activity and models, findings, skills).
+
+## What data does City read?
+
+The host serves fixed, versioned datasets, and a plugin can read only the ones its entry in `plugins.json` grants (`typedDataGrants`). City sends `typed-data.read` requests through `plugin_request`, and a trusted TypeScript adapter (`data/provider.ts`) assembles the answers into the in-memory structure the model uses. That structure still carries the label `city:v2` inside the WebView, but the host no longer serves a `city:v2` projection (see below). City reads sessions 50 at a time, up to 4,000.
+
+| Dataset | What City uses it for |
+| --- | --- |
+| `harnesses:v1` (`harnesses.list`) | Public source identities: id, display name, capabilities |
+| `harness-sessions:v3` | Session rows: an opaque `id`, source, bounded `title` and `title_source`, window and lifetime first/last event times, `window_order`, event count, token split (`input`, `uncached_input`, `cache_read`, `cache_write`, `output`, `total`), `model_ids` |
+| `harness-sessions:v4` | A per-session `stable_ref` (`srp_` + 32 hex) |
+| `usage-summary:v1` | Totals for the whole window (sessions, usage events, tokens), not just the loaded sessions |
+| `activity-summary:v1` | Per-day active sessions, usage rows and tokens, in your time zone, and the busiest day |
+| `model-usage:v1` | Model IDs seen in the whole window, plus counts of usage with an unknown model or legacy data |
+| `time-coverage:v1` | How many sessions have unknown or mixed timestamps |
+| `finding-summary:v1` | Open findings counted per source and severity (not per session) |
+| `harness-session-detail:v1`, `session-excerpts:v1`, `session-cost:v1` | One building's details, up to 2 excerpts, and its cost, read when you open it |
+| `skill-usage-summary:v1`, `workflow-activity-summary:v1` | The Skills and Workflow data panels, up to 200 rows each |
+
+The adapter's output also has `coverage` (`total`, `returned`, `truncated`, unknown-time counts), `window`, `data_revision` and a `status` of `ready` or `empty`.
+
+- **Session IDs are one-way.** Each is a salted handle (`sr_` + 32 hex), scoped to the plugin. The plugin never sees native session IDs, paths or database keys.
+- **Costs are estimates.** When you open a building, `cost_status.state` is `estimated`, `subscription`, `unpriced` or `unavailable`. Mixed currencies and partly priced sessions get no single total.
+- **Excerpts are short and filtered.** At most 2 per session, read when you open a building and covering the whole session, not only the window: the first up to 200 characters, a later one up to 120. System wrappers, bare file paths and one-word replies such as "ok" or "继续" are skipped.
+- **Reads are consistent.** Every page carries the same window and data revision. If the data changes mid-read (`revision_changed`) or the plugin instance isn't ready yet, City retries up to 5 times with a growing delay. Other errors fail immediately.
+- **No fake fallback for real data.** If the host read fails, City shows "unavailable" and keeps a city that was already drawn. The website demo and browser preview, which have no host, use a synthetic fixture and label it as such.
+
+### What happened to `city:v2` and `city:v3`?
+
+Earlier builds read City through two host projections: `city:v2` (one JSON object) and a paged `city:v3`. On current `dev` the host serves neither. A `data.read` call for `city:v2` or `city:v3` ends in `projection_unavailable`, the City entry in `plugins.json` lists only `harnesses:v1` under `dataProjections`, and the `city:v3` code stays in the query crate only for in-crate regression tests.
+
+What remains of `city:v3` is a one-way migration of old saves. Bookmarks and building overrides made on older builds used a City asset ID (`ca_` + 32 hex). City reads them from two migration-only datasets, `city-legacy-store:v1` and `city-asset-crosswalk:v1`, and maps each old asset ID onto the new session `stable_ref`. From then on City keeps its asset IDs as generic `city.asset:v1` objects in the plugin object store. New code should not use the migration datasets.
+
+## Which buildings open data panels?
+
+Public buildings are entry points to data, not extra sessions or game income. Each one maps to a data place in `cityDataPlaces.ts`:
+
+| Data place (`id`) | Building (catalog id) | What it shows | State on dev |
+| --- | --- | --- | --- |
+| City Hall · Overview (`overview`) | `civic-hall` | Whole-window statistics and loading coverage | Live data |
+| Observatory · Activity & models (`activity`) | `observation-tower` | Daily active sessions, usage rows and tokens; model IDs seen | Live data |
+| Diagnostics · Findings (`findings`) | `hospital` | Current open backlog and findings new in the window, by source and severity | Loaded on demand (`finding-summary:v1`) |
+| Academy · Skills (`skills`) | `school` | Skill invocations with recorded evidence: count, sessions, outcomes, last used | Loaded on demand (`skill-usage-summary:v1`); up to 200 rows |
+| Station · Workflow (`workflow`) | `station` | Observed workflow events: counts, sessions, failures, last event time per type | Loaded on demand (`workflow-activity-summary:v1`); up to 200 rows |
+
+If a building doesn't exist yet because the city is small, its panel still opens from the **Data facilities** list in the city summary.
+
+## How is a building computed?
+
+For each session row, `buildCityModel` computes:
+
+| Property | Rule |
+| --- | --- |
+| `height` | `tokensToHeight(total)` (log curve above). The top ~12 sessions by tokens get ×1.12 as landmarks |
+| `seed` | FNV-1a hash of the session ID, so appearance is stable between refreshes |
+| `archetype` | Initial form from height and seed: tower, slab, midrise, block or landmark |
+| `active` | The session had an event today (local day), the same rule as the menu bar |
+| `builtFraction` | 1 for finished sessions; for active ones, tokens ÷ the district's p95, clamped to 0.08–0.92 |
+| `busyness` | Recent tokens per hour, which drives crane animation on active sites |
+| `startedAt` | First event time, which decides when the building appears during replay |
+
+**Final form follows land value.** `cityModel.ts` only sets the initial archetype. When the city is drawn, `formOf` in `engine/cityParts.ts` ranks lots by land value within each district: the top 25% become towers, the bottom 30% become slabs or blocks (chosen by seed), and the middle keeps the archetype from the model. Landmarks stay landmarks. Height is unchanged, so tokens still decide size.
+
+## What if there are more than 4,000 sessions?
+
+The host serves at most 4,000 sessions per window (the grant's `maxTotalRows`), most recent first. When the window holds more, City's `coverage.truncated` is true. The model has a fallback for more rows than the render cap: it splits 4,000 building slots among districts by session share, and merges the rest into 2 to 26 low-detail "aggregated blocks" per district. Because the host cap equals the render cap, that path doesn't run with real data today.
+
+## How does replay work?
+
+Each building grows from its first to its last event. The model has no per-event token series, so growth over a session is a linear approximation. During replay, each rise is clamped to 0.9–3.5 wall-clock seconds so short sessions don't flash and long ones don't crawl.
+
+## How are findings shown?
+
+Findings are only counted per source, so they appear as a district anomaly marker, not on single buildings. The list is partial: an empty list doesn't prove there were no problems. Findings cover Claude Code, Codex and DSH only. For more detail, open the Diagnostics panel (hospital).
+
+## Where does the rendering happen?
+
+After the model, City runs a planner (terrain, roads, lots), a layout step (sessions to lots) and a three.js renderer, under `apps/agent-city/ui/src/engine/`. The target is layers L0 (model) → L5 (runtime) where only L4 knows three.js. That design is still a proposal and only partly carried out.
+
+## Related
+
+- [What each building means](https://ohagent.ai/docs/city-guide)
+- [Architecture overview](https://ohagent.ai/docs/architecture/overview)
+- [Data pipeline](https://ohagent.ai/docs/architecture/data-pipeline)
+- [Plugins and the data interface](https://ohagent.ai/docs/vitals/app-sdk)
+
+---
+
+# How does Oh Agent turn agent session logs into data? The data pipeline
+URL: https://ohagent.ai/docs/architecture/data-pipeline/
+
+Oh Agent's data pipeline has four steps: **discover** each agent's log files, **diff** them against what was already imported, **parse** new events into usage facts, and **write** those facts to a local SQLite database in one transaction. A sync runs every 5 minutes; on the desktop app, a file watcher can start it early when logs change.
+
+## Key facts
+
+- **Sources** come from one registry, in this order: `claude-code` → `codex` → `dsh` → `workbuddy`.
+- **Only changed files are parsed.** Each file's size and modification time are remembered in a `source_files` table.
+- **Every fact has a stable ID**, so re-importing a file creates duplicates that are dropped, not double counts.
+- **One sync batch = one SQLite transaction**, so the database is never half-written.
+- **Default sync interval:** 300 seconds. The file watcher wakes the sync about 1.2 seconds after a log changes (at most 5 seconds while it keeps growing); it never writes to the database itself.
+- **City refreshes itself** after each sync that changes data, by re-reading its data and rebuilding the scene.
+- **The database stores counts and anchors, not transcripts.** Raw text stays in the agents' own log files.
+
+## Which folders are read?
+
+| Source | Harness id | Files read |
+| --- | --- | --- |
+| Claude Code | `claude-code` | `~/.claude/projects/**/*.jsonl` |
+| Codex | `codex` | `~/.codex/sessions/**/rollout-*.jsonl` and `~/.codex/archived_sessions/**/rollout-*.jsonl` |
+| DeepSeek Harness | `dsh` | `$DSH_HOME/sessions/**/session.jsonl` (or `.jsonl.zstd`); `DSH_HOME` defaults to `~/.dsh` |
+| WorkBuddy | `workbuddy` | `trace_*.json` under `~/.workbuddy/traces/` |
+| Local manifest sources | `harness:<slug>` | Whatever the manifest in `harnesses.d/<slug>/manifest.json` declares |
+
+You can also add extra folders for Claude Code, Codex and DSH in Settings.
+
+## What happens in one sync?
+
+```mermaid
+sequenceDiagram
+  participant T as Tick (every 5 min) / watcher
+  participant S as sync_service
+  participant H as Harness parsers
+  participant DB as agent-vitals.sqlite3
+  T->>S: run sync
+  S->>H: list files for each registered source (+ custom folders)
+  S->>DB: compare (size, mtime) in source_files
+  S->>H: parse only new or changed files
+  H-->>S: usage facts (tokens, model, time, session)
+  S->>DB: one transaction: sync_runs, source_files, sessions, usage_facts
+```
+
+1. **Discover.** For each source in the registry, list its files under the default folder and under any custom folders you added.
+2. **Diff.** Skip files whose size and modification time match the last import. A lost fingerprint only causes a re-parse; duplicates are dropped by fact ID.
+3. **Parse.** The source's parser turns log lines into usage facts: input tokens (uncached, cache read, cache write), output tokens, model, timestamps and session.
+4. **Write.** All facts of one batch, plus file fingerprints and session rows, are committed in a single immediate transaction.
+5. **Enrich.** Session titles are read from side indexes where the agent keeps them, and behaviour findings are evaluated for Claude Code, Codex and DSH.
+
+## How does Agent City update when new sessions arrive?
+
+City refreshes on its own a few seconds after an agent writes to its log. It isn't an incremental, Vite-style hot patch yet: each refresh re-reads all of City's data and rebuilds the city scene.
+
+```mermaid
+flowchart LR
+  W["File watcher<br/>(debounce 1.2 s, max 5 s)"] --> S["sync_service<br/>(one transaction)"]
+  S --> R{"revision moved?"}
+  R -- yes --> E["Invalidated event<br/>to the workbench"]
+  E --> P["plugin_invalidate"]
+  P --> C["City re-reads its<br/>typed datasets"]
+  C --> B["Full scene rebuild<br/>stable layout, height animation"]
+```
+
+1. **Watch.** The file watcher waits 1.2 seconds after the last write, or at most 5 seconds while a log keeps growing, then wakes the sync. The 5-minute tick is the fallback.
+2. **Sync.** New facts are committed in one transaction, which moves the database revision forward.
+3. **Invalidate.** The desktop app emits one `Invalidated` event per new revision. A repeated revision is swallowed, so there's no time-based debounce here.
+4. **Notify City.** The workbench calls `plugin_invalidate`, which fires `__AV_PLUGIN_INVALIDATED__` in City's WebView. A City tab that was hidden gets the same call when you switch back.
+5. **Re-read.** City reads its typed-data datasets again: the session list 50 rows at a time (up to 4,000 sessions) and the whole-window summaries, all pinned to one data revision. It doesn't fetch only the changed sessions.
+6. **Rebuild.** If the geography changed, City throws away the scene and builds it again. The previous layout is reused, so within one island tier existing buildings keep their lots. The city already on screen stays visible while a reload runs or fails. Buildings you already saw keep their height; new ones grow from the ground.
+
+- **One revision per read:** if the data changes while City is loading (`revision_changed`), City drops the pages it has and starts again, up to 5 attempts, instead of mixing two versions. The host no longer serves the old `city:v2` and `city:v3` projections.
+- **Not implemented:** incremental diffs (only changed sessions) and patching single buildings. See the [Roadmap](https://ohagent.ai/docs/integrations#roadmap--规划中).
+
+## Where do session titles come from?
+
+| Source | Title source |
+| --- | --- |
+| Codex | `~/.codex/session_index.jsonl` (`thread_name`) |
+| Claude Code | the AI-generated title inside the session log |
+| DSH | `<DSH_HOME>/storages/workspace.json` (workspace title) |
+| WorkBuddy | not wired yet |
+
+Titles are scrubbed and length-bounded before they reach the City view.
+
+## How are costs kept honest?
+
+Costs are estimated separately from the city. When the provider or route of a request can't be proven, usage is kept and marked as a **metered estimate** with `has_unresolved = true`, never silently dropped or counted as zero. City reads a session's estimated cost and its status (estimated, subscription, unpriced or unavailable) when you open that building, and cost never changes a building's height.
+
+## What is never stored?
+
+- Credentials and API keys. They are never written to anything Oh Agent owns.
+- Full transcripts. The database keeps source anchors and short, scrubbed excerpts; full text is read from the original log only when you view it locally.
+- If an agent deletes or rotates its log, Oh Agent shows that the source has expired instead of inventing data.
+
+## Where is the data folder?
+
+`~/.agent-vitals/` by default, or the folder in `AGENT_VITALS_HOME`. The database is `agent-vitals.sqlite3` inside it. Plugin state such as the City seed lives under `state/plugins/city/state/` (the seed is `city-seed-v1.json`). Custom folders are listed in `state/custom-sources.json`.
+
+**How long is data kept?** 13 months by default; you can set 1 to 60 months in Settings. City can show a 366-day window, which fits inside the default retention.
+
+## Related
+
+- [Architecture overview](https://ohagent.ai/docs/architecture/overview)
+- [City model: how sessions become buildings](https://ohagent.ai/docs/architecture/city-model)
+- [Claude Code data source](https://ohagent.ai/docs/data-sources/claude-code) · [Codex data source](https://ohagent.ai/docs/data-sources/codex)
+
+---
+
+# How is Oh Agent built? Architecture overview (Agent Vitals + Agent City)
+URL: https://ohagent.ai/docs/architecture/overview/
+
+Oh Agent is an open-source platform for analyzing AI agent behavior data. Agents are now part of everyday work and life, and Oh Agent's goal is to make your agents' history useful to you. Oh Agent is built on the open-source Agent Vitals engine, and Agent City is its first app:
+
+- **Agent Vitals**, the foundation: a local-first agent behavior data engine, embedded in the app (no server, no network port, no daemon). It finds the session logs your agents already write, parses them, and stores usage facts and behaviour findings in a local SQLite database. Then it serves that data through narrow, read-only interfaces.
+- **Agent City**, built on top. It's an open-world data-visualization game that reads one of those interfaces and turns your sessions into a 3D city you can explore and replay.
+
+Everything runs locally on your computer (the desktop app has macOS, Windows and Linux packages). Nothing in this path uploads your data.
+
+What "game" means today: desktop City has built-in flight, driving, mecha and cinema experiences and can host games made in Creator Studio. The public web demo only exposes exploration and replay.
+
+## Key facts
+
+- **Desktop shell:** Tauri 2 (`tauri = "2"`), app `Oh Agent.app`, identifier `ai.ohagent.desktop`, version `1.0.0-beta.4` in the current `dev` tree.
+- **Workbench UI:** React 19 + Vite + Tailwind 4, in `apps/desktop/ui-dev/`.
+- **Agent City:** React 19 + three.js 0.186 + Vite, TypeScript, in `apps/agent-city/ui/`.
+- **Core:** a Rust workspace of layered crates under `crates/` (data, domain, harnesses, query, ingest, billing, trust, MCP).
+- **CLI:** `agent-vitals` (`apps/cli/`). The desktop bundle ships it as `bin/agent-vitals`.
+- **Storage:** one SQLite file, `agent-vitals.sqlite3`, in the data folder `~/.agent-vitals/` (override with `AGENT_VITALS_HOME`).
+- **Website:** static landing page in `website/landing/`, plus a copy of the real City frontend that only gets synthetic data.
+- **Naming:** the desktop app is `Oh Agent.app` (`ai.ohagent.desktop`, renamed on dev in `5c29146`). Crates, the CLI, the internal executable `agent-vitals-menubar` and the data folder still use `agent-vitals`.
+
+## What are the two layers, in code?
+
+| Layer | What it is | Where it lives |
+| --- | --- | --- |
+| **Agent Vitals: sources and parsing** | Per-agent log parsers and the source registry | `crates/agent-vitals-harnesses/` (`src/sources/session_harnesses.rs` is the registry) |
+| **Agent Vitals: storage and sync** | Sync service, tick, watcher, SQLite authority database | `crates/agent-vitals-ingest/`, `crates/agent-vitals-data/` |
+| **Agent Vitals: metrics** | Pure rules, cost and billing, diagnostics | `crates/agent-vitals-domain/`, `crates/agent-vitals-billing/`, `crates/vitals-core/` |
+| **Agent Vitals: data interface** | Read-only queries for apps, the Data MCP server, the CLI and exports | `crates/agent-vitals-query/src/query/` (`app_harnesses.rs`, `export.rs`), `crates/agent-vitals-mcp/`, `apps/cli/` |
+| **Host bridge** | Checks which plugin may read which typed dataset, then calls the query layer | `apps/desktop/src-tauri/src/plugin_host.rs`, `typed_data.rs`, `plugin_projections.rs` |
+| **Plugin protocol** | Shared TypeScript types and transport | `packages/agent-vitals-app-sdk/` (`harness-data.ts`, `typed-data.ts`, `city-ui-projection.ts`) |
+| **Agent City** | Renderer, replay, flight and driving, photo and film export | `apps/agent-city/ui/`, registered in `apps/desktop/plugins.json` |
+| **Creator Studio** | Second official plugin: authoring and review tools for Cities and games | `apps/creator-studio/ui/`, registered in `apps/desktop/plugins.json` |
+
+City reaches Vitals only through the host: `City → SDK plugin_request → PluginHost → typed_data / plugin_projections → query crate → read-only database`. City never opens the database, never gets SQL, and never sees log paths.
+
+How clean is the boundary? Partly clean.
+
+- **Shared boundary:** plugins do not access the authority database directly. Rust enforces descriptor-scoped typed-data queries and provides generic state/object/event/call and remote transport primitives; trusted TypeScript adapters own app/game projections. Old City saves are migrated through two migration-only datasets, `city-legacy-store:v1` and `city-asset-crosswalk:v1`, which are City-specific and not for other games.
+- **Data is granted per plugin, not by name:** the host no longer serves City-named projections. A `data.read` call for `city:v2` or `city:v3` returns `projection_unavailable`, and the `city:v3` query code is compiled only for tests. City builds its scene from typed datasets such as `harness-sessions:v3` and `usage-summary:v1`, and a plugin gets only the datasets in its own `typedDataGrants` and `dataProjections` (`harnesses:v1`). Session open uses the active plugin id as the handle scope (`app:{pluginId}:`). The resolver does not branch on `plugin_id == "city"`.
+- **Not one package:** "Agent Vitals" is the whole Rust workspace plus the CLI, the Python twin and the desktop workbench. No single crate is called "Vitals" (`vitals-core` is only the diagnostics core). The desktop workbench reads Vitals data through its own Tauri IPC commands in `apps/desktop/src-tauri/src/lib.rs`, not through the plugin interface.
+
+## How do the parts fit together?
+
+```mermaid
+flowchart LR
+  subgraph Disk["Your Mac (read-only inputs)"]
+    CC["~/.claude/projects/**/*.jsonl"]
+    CX["~/.codex/sessions + archived_sessions<br/>rollout-*.jsonl"]
+    DSH["$DSH_HOME or ~/.dsh/sessions"]
+    WB["~/.workbuddy/traces"]
+    MF["harnesses.d/&lt;slug&gt;/manifest.json<br/>(local manifest sources)"]
+  end
+  subgraph Core["Agent Vitals (crates/ + apps/cli)"]
+    H["agent-vitals-harnesses<br/>parsers + source registry"]
+    I["agent-vitals-ingest<br/>sync tick + watcher"]
+    DB[("agent-vitals.sqlite3<br/>authority DB")]
+    Q["agent-vitals-query<br/>read-only projections"]
+    M["agent-vitals-mcp<br/>Data MCP tools"]
+  end
+  subgraph App["Desktop app (Tauri 2) + Agent City"]
+    WBN["Workbench (React)"]
+    PH["PluginHost"]
+    CITY["Agent City plugin<br/>React + three.js"]
+  end
+  CC & CX & DSH & WB & MF --> H --> I --> DB
+  DB --> Q --> PH --> CITY
+  Q --> WBN
+  DB --> M --> AG["Your local AI agent<br/>(stdio MCP client)"]
+```
+
+In words: agent log folders on disk (Agent Vitals inputs) → harness parsers → sync service → SQLite authority database → read-only query layer → either the desktop UI (workbench and the Agent City plugin) or the local Data MCP server.
+
+## What are the Rust layers?
+
+The core is split into crates that may only depend on lower layers. `agent-vitals-runtime` is a facade that re-exports them.
+
+| Layer | Crate | What it does |
+| --- | --- | --- |
+| L0–L1 | `agent-vitals-runtime-core` | Data folder, clock, state files, pricing tables, logging |
+| L2–L3 | `agent-vitals-query` | Source registry, session lookups, read-only queries and projections |
+| L4 | `agent-vitals-billing` | Budgets, price discovery, quota reminders |
+| L5 | `agent-vitals-ingest` | Sync service, 5-minute tick, file watcher, findings evaluation, manifest install |
+| L5 | `agent-vitals-trust` | Trust / egress audit |
+| L6 | `agent-vitals-mcp` | Data MCP tools (the outbound face) |
+| — | `agent-vitals-harnesses` | Per-agent log parsing (Claude Code, Codex, DSH, WorkBuddy, generic manifests) |
+| — | `agent-vitals-domain`, `agent-vitals-data`, `vitals-core` | Pure rules, SQLite schema and writers, diagnostics core |
+
+## Where does each part live in the repo?
+
+| Path | Purpose |
+| --- | --- |
+| `apps/desktop/src-tauri/` | Tauri host: tray, IPC commands, `plugin_host.rs`, `typed_data.rs`, `plugin_projections.rs` |
+| `apps/desktop/ui-dev/` | React workbench (Overview, Usage, Sessions, Settings…) |
+| `apps/desktop/plugins.json` | Registry of official built-in plugins (currently Agent City and Creator Studio) |
+| `apps/agent-city/ui/` | City renderer, replay, flight/driving, photo and film export |
+| `apps/creator-studio/ui/` | Creator Studio frontend |
+| `packages/agent-vitals-app-sdk/` | Shared plugin protocol and UI transport |
+| `apps/cli/` | `agent-vitals` CLI, including `data-mcp serve` |
+| `crates/` | Rust core (table above) |
+| `packages/agent-vitals-python/` | Python compatibility implementation, kept byte-identical via golden tests |
+| `catalog/` | Official pricing catalog and (empty) source-manifest index |
+| `integrations/dsh/` | DeepSeek Harness skill bundle |
+| `website/landing/` | ohagent.ai landing page and synthetic City demo |
+
+## How is it built and tested?
+
+- **Rust:** `cargo test --release`, and `cargo clippy --release --all-targets -- -D warnings` as the CI lint gate. The desktop crate is its own workspace, so building the CLI does not build the app.
+- **Python parity:** `python3 tests/golden_runner.py --diff` checks byte-for-byte golden outputs; the same runner can compare the Rust binary against Python.
+- **City:** `npm --prefix apps/agent-city/ui run typecheck`, plus the `verify:city*` scripts in `apps/desktop/ui-dev/package.json`.
+- **macOS app:** `bash scripts/build-macos-app.sh`, then open the `.app` bundle. Never run the bare menubar binary.
+- **CI workflows** (`.github/workflows/`): `verify.yml`, `app-contracts.yml`, `desktop-platforms.yml` (Windows/Linux packages), `docs.yml`, `release-desktop.yml`, `release-platforms.yml`, `pricing-sync.yml` (daily at 03:17 UTC).
+
+## What does the website run?
+
+The landing page at ohagent.ai embeds a build of the real City frontend from `apps/agent-city/ui`, produced by `tools/build-city3d.mjs` into `website/landing/city3d/`. It only receives synthetic sessions and never reads local logs.
+
+## Design rules worth knowing
+
+- **Read, don't record.** Oh Agent installs no hooks or telemetry; it reads what agents already wrote.
+- **No upload.** Network use is limited to public price/FX catalogs, release checks and explicitly chosen official downloads, with no local data in requests.
+- **Raw text stays in the agents' logs.** The database stores anchors and counts, not full transcripts.
+- **Honest numbers.** Unknown prices stay "unresolved", never zero.
+- **Plugins never touch the database.** The host runs the query and returns only the typed datasets the plugin is granted.
+
+## Roadmap / 规划中
+
+Not in the code at `dev` `db296da4`. Listed so readers don't mistake plans for features.
+
+- **Partial:** MCP tools can get / preview / set / reset one session building model (`docs/CITY_BUILDING_MCP.md`). An open City window plays construction from a shared `CityEntityChanged` host event (`entity_kind=building`; road/vehicle handlers later). Successful `preview_building` shows a translucent ghost; compliance / detail-regression / design-coherence rejects flash the lot. Soft design issues return `data.warnings` without blocking. The same write path fans out a squad IM envelope; agents publish `chat`/`claim`/`release` via `im_publish` (`docs/CITY_SQUAD_IM.md`).
+- **Not yet:** Incremental hot update. City refreshes on its own after each sync, but it re-reads all its data and rebuilds the scene; sending only changed sessions and patching single buildings isn't implemented. See [Data pipeline](https://ohagent.ai/docs/architecture/data-pipeline#how-does-agent-city-update-when-new-sessions-arrive).
+- **Not yet:** A community gallery of cities (UGC). No code for this exists in the repo, and the README lists public distribution as roadmap work.
+- **Partial:** GitHub Releases lists `1.0.0-beta.3` and `1.0.0-beta.4` pre-releases, each with a macOS Apple Silicon `.dmg`, a Windows x64 installer and Linux x64 `.AppImage` and `.deb` packages. This page does not describe their signing; see [Install](https://ohagent.ai/docs/install).
+
+See [Integrations](https://ohagent.ai/docs/integrations) for the full list of what exists today.
+
+## Related
+
+- [Agent Vitals engine: crates, CLI, MCP tools, App SDK](https://ohagent.ai/docs/vitals/overview)
+- [Data pipeline: from session logs to the database](https://ohagent.ai/docs/architecture/data-pipeline)
+- [City model: how sessions become buildings](https://ohagent.ai/docs/architecture/city-model)
+- [Integrations and extension points](https://ohagent.ai/docs/integrations)
+- [What each building in Agent City means](https://ohagent.ai/docs/city-guide) · [Privacy and data](https://ohagent.ai/docs/privacy-and-data) · [Install](https://ohagent.ai/docs/install)
+
+---
+
 # Where does DeepSeek Harness (DSH) store sessions, and how does Oh Agent read them?
 URL: https://ohagent.ai/docs/data-sources/deepseek-harness/
 
@@ -521,6 +880,160 @@ In Agent City the district label for this harness is **WorkBuddy** (fixture `id:
 - [DeepSeek Harness data source](https://ohagent.ai/docs/data-sources/deepseek-harness)
 - [What each building in Agent City means](https://ohagent.ai/docs/city-guide)
 - [Install](https://ohagent.ai/docs/install) · [FAQ](https://ohagent.ai/#faq)
+
+---
+
+# What can Oh Agent connect to? Integrations and extension points
+URL: https://ohagent.ai/docs/integrations/
+
+Oh Agent is built on the open-source Agent Vitals engine, and Agent City is its first app. The engine connects in two directions. **Data comes in** from agents' local session logs: four built-in sources, extra folders you add, and local manifest sources. **Data goes out** only through narrow local interfaces: a stdio Data MCP server for your own AI agent, permission-scoped typed datasets for built-in plugins such as Agent City and Creator Studio, and file exports you start by hand. Everything below exists in the code on the `dev` branch at commit `db296da4` unless it's in the Roadmap section.
+
+## What exists today
+
+| Integration | Direction | Who uses it | Status |
+| --- | --- | --- | --- |
+| [Claude Code](https://ohagent.ai/docs/data-sources/claude-code) | In | Everyone | Built in |
+| [Codex](https://ohagent.ai/docs/data-sources/codex) | In | Everyone | Built in |
+| [DeepSeek Harness (DSH)](https://ohagent.ai/docs/data-sources/deepseek-harness) | In | Everyone | Built in |
+| [WorkBuddy](https://ohagent.ai/docs/data-sources/workbuddy) | In | Everyone | Built in (usage; fewer behaviour checks) |
+| Extra folders | In | Users with logs in other places | Desktop Settings, for Claude Code, Codex and DSH |
+| Manifest sources | In | Users of agents without built-in support | CLI and desktop; local import only, official catalog empty |
+| Skill auditor | In (skills) | Users auditing installed Agent Skills | Agent skill, DSH bundle, CLI |
+| [Data MCP server](https://ohagent.ai/docs/vitals/mcp-tools) | Out | Your local AI agent (stdio MCP client) | `agent-vitals data-mcp serve` |
+| [Built-in plugins](https://ohagent.ai/docs/vitals/app-sdk) | Out (inside the app) | Contributors building views like City | Official (Agent City, Creator Studio), compiled in; no third-party install |
+| Data export | Out (files) | Users, for backup or analysis | `data-export-private` / `data-export-redacted` → one `<harness>.jsonl` per source |
+| City photo and film export | Out (files) | Users, for sharing | Native save dialog; stats overlay only, no excerpts |
+
+## Which adapters exist in code?
+
+Each folder in `crates/agent-vitals-harnesses/src/harnesses/` is one adapter:
+
+| Adapter folder | Sessions and usage (city district) | Behaviour findings | Skill audit | Docs |
+| --- | --- | --- | --- | --- |
+| `claude_code` | Yes | Yes | Yes | [Claude Code](https://ohagent.ai/docs/data-sources/claude-code) |
+| `codex` | Yes | Yes | Yes | [Codex](https://ohagent.ai/docs/data-sources/codex) |
+| `dsh` | Yes | Yes | Yes (agent/preset scopes) | [DeepSeek Harness](https://ohagent.ai/docs/data-sources/deepseek-harness) |
+| `workbuddy` | Yes | Not during sync | Yes | [WorkBuddy](https://ohagent.ai/docs/data-sources/workbuddy) |
+| `openclaw` (also covers Hermes) | No | No | Yes | Skill auditor |
+| `generic` (manifest sources) | Yes, usage only | No | No | Manifest sources |
+
+DSH has no `harnesses/dsh/skills/` folder; its skill scopes are described in `HARNESS_ADAPTER_CONTRACT.md`.
+
+## Which one should I use?
+
+- **You want your own AI agent to answer questions about your usage**: use the [Data MCP server](https://ohagent.ai/docs/vitals/mcp-tools).
+- **Your Claude Code, Codex or DSH logs live somewhere else**, such as a backup drive: add an extra folder in Desktop Settings.
+- **Your agent isn't supported** but writes JSONL logs with token usage: write a manifest. No code needed.
+- **You want full support for a new agent**, including behaviour checks: add a data source in Rust and open a PR.
+- **You want a new visual view** on top of Agent Vitals data: see [Built-in plugins](https://ohagent.ai/docs/vitals/app-sdk).
+
+## Older integrations still in the repo
+
+Before Agent City, the project shipped a skill auditor, and it's still in the repo: an agent skill (`SKILL.md`, packaged for ClawHub), a DSH bundle (`integrations/dsh/`), and CLI commands. OpenClaw and Hermes appear only there.
+
+## Roadmap / 规划中
+
+These items are still planned or only partly shipped on `dev` at `db296da4`.
+
+- **Partial: Agents that help build your city (MCP).** `get_building` / `preview_building` / `set_building_model` / `reset_building` persist a `session-kit/v1` override keyed by `asset_ref`. An open City window plays construction from a shared `CityEntityChanged` host event (`entity_kind=building`). Successful preview shows a ghost mesh; compliance / detail-regression / design-coherence rejects flash the lot. Soft design issues return `data.warnings`. Writes also fan out a squad IM envelope; agents publish `chat` / `claim` / `release` with `im_publish`. See `docs/CITY_BUILDING_MCP.md` and `docs/CITY_SQUAD_IM.md`.
+- **Not yet: Incremental hot update.** Today a data change makes City re-read all its data and rebuild the whole scene, with a stable layout and growth animation (see [Data pipeline](https://ohagent.ai/docs/architecture/data-pipeline#how-does-agent-city-update-when-new-sessions-arrive)). Sending only changed sessions and patching single buildings, Vite-style, isn't implemented.
+- **Not yet: City gallery (UGC).** Sharing and browsing other people's cities is not shipped. The README lists public distribution as roadmap work.
+- **In progress: Creator Studio and the map editor.** Creator Studio is in the `dev` tree as a second official built-in plugin. The README lists a full Story editor and complete end-to-end validation as still in development. A city "repair" editor exists (its first priorities, P0, were finished on 2026-10-12); the roadmap spec schedules map-edit import/export and productizing it for later (P3).
+- **Official manifest catalog.** The download channel and checks exist, but `catalog/index.json` has no entries yet.
+- **Not promised:** script adapters for manifests (P1.5), a manifest expression language (P2) and a community manifest catalog (P3) are design reservations, not commitments.
+- **Assessed, not built:** the repo has assessment notes for Cline, Pi and Hermes as session sources (`docs/*_HARNESS_ASSESSMENT.md`). This page does not give them a schedule.
+
+## Related
+
+- [Agent Vitals engine](https://ohagent.ai/docs/vitals/overview)
+- [Architecture overview](https://ohagent.ai/docs/architecture/overview)
+- [Data pipeline](https://ohagent.ai/docs/architecture/data-pipeline)
+
+---
+
+# "Agent Vitals App SDK: how Agent City and other plugins read Vitals data"
+URL: https://ohagent.ai/docs/vitals/app-sdk/
+
+Agent City is the first app built on the Agent Vitals engine, and it runs as a plugin of the Oh Agent desktop app. A plugin is a web frontend that runs in its own WebView inside the app window and calls fixed host interfaces through `plugin_request`. Rust owns local data authorization, typed DTOs, state/object storage, and transport primitives; the trusted TypeScript adapter owns City projections and game rules. Today plugins are official and compiled into the app. You add one by contributing to the repo, not by installing a package.
+
+## Key facts
+
+- **Registry:** `apps/desktop/plugins.json`. Agent City and Creator Studio are registered. Each declares typed-data datasets (`typedDataGrants`) and state/object/event/call grants. City also has two migration-only datasets for saves from older builds. The only entry in `dataProjections` is `harnesses:v1`.
+- **Isolation:** each plugin runs in a separate WebView in the same window (an iframe in the browser preview), and only one plugin is active at a time.
+- **Permissions:** `dataProjections` and `typedDataGrants` list what a plugin may read. The default is nothing.
+- **No database access:** plugins never get SQL, file paths, raw logs or unrestricted host IPC.
+- **Shared SDK:** `packages/agent-vitals-app-sdk/` (`@agent-vitals/app-sdk`) holds the protocol types and the UI transport.
+- **Compiled in:** the registry is embedded at build time, so changing it means rebuilding the app.
+
+## What is in the SDK?
+
+`@agent-vitals/app-sdk` (private, version `0.0.0`, not published to npm) exports:
+
+| Export | What it is |
+| --- | --- |
+| `PluginRequestV1` | `{version: 1, instanceId, requestId, method, payload}`, the only request envelope from plugin to host |
+| `PluginResponseV1` | `{version: 1, requestId, ok, result, error: {code, retryable}}` |
+| `PluginState*` types | A bounded private JSON store per plugin: up to 32 KiB per document, with revision-based optimistic writes |
+| `CityUiProjectionV2` | The structure City's adapter builds in the WebView from typed datasets, still labelled `city:v2`. The host does not serve it |
+| `CityProjectionV3`, `CitySnapshotV3`, `CityWindowV3`, `CitySessionV3`, `CityModuleV3` | Types of the retired paged `city:v3` projection, still exported: snapshot context, half-open window, session rows with `asset_ref`, and module states (`ready`, `empty`, `unsupported`, `unavailable`, `stale`) |
+| `validateCityProjectionV2`, `validateCityProjectionV3` | Runtime validators. City runs `validateCityProjectionV2` on the structure it builds: safe integers, token sums, at most 4,000 sessions, `sr_` snapshot handles. `validateCityProjectionV3` checks the retired paged form (500 sessions per page) |
+| `createTypedDataClient`, `createTypedObjectClient` | Helpers for `typed-data.read` requests (fixed datasets) and `typed-object.request` requests (generic objects) |
+| `HarnessPublicIdentityV1`, `HarnessListV1`, `HarnessSessionsV1` | The generic `harnesses:v1` types |
+| `createHarnessDataClient(instanceId, send)` | A helper for `list`, `sessions` and a consistent `snapshot` |
+| `negotiateProjection` | Picks a projection version both sides support |
+| `./ui-host` | Toolbar publishing, host commands, locale and health signals for the embedded page |
+
+Contract types are generated from JSON Schemas in `docs/schemas/` (`npm run generate:contracts`) and checked by `verify:contracts`.
+
+## How does Agent City use it?
+
+1. City's provider combines descriptor-authorized typed-data DTOs in its trusted TS adapter and maps them into the City scene model.
+2. The host validates plugin instance, dataset grants, fields, query bounds and response size before returning local data.
+3. Persistent City state and game objects use the generic state/object APIs; City-specific schema interpretation remains in TypeScript.
+4. Saves from older builds are matched to the new stable session refs through two migration-only datasets, `city-legacy-store:v1` and `city-asset-crosswalk:v1`. The old `city:v3` host route is retired.
+5. In the browser (website demo, standalone preview), the same provider returns a synthetic fixture with `source: "fixture"` and never calls a host.
+
+## What data interfaces can a plugin read?
+
+| Projection | Method | What it returns | Who uses it |
+| --- | --- | --- | --- |
+| `harnesses:v1` | `harnesses.list` | Sources: opaque id, display name, capabilities | Any plugin that declares it |
+| `harnesses:v1` | `harnesses.sessions` | Per-source session stats for a 7/30/90/366-day window, at most 500 sessions per source, no excerpts or cost | Any plugin that declares it |
+| Typed datasets | `typed-data.read` | Fixed, versioned datasets granted per plugin in `typedDataGrants`: sessions (`harness-sessions:v1` to `v5`), `usage-summary:v1`, `activity-summary:v1`, `model-usage:v1`, `time-coverage:v1`, `finding-summary:v1`, skill and workflow summaries, and per-session detail, excerpts and cost. Each grant fixes the allowed fields, windows (7/30/90/366 days) and row and byte limits | Plugins that declare the grant (City and Creator Studio today) |
+| Generic objects | `typed-object.request` | Descriptor-scoped objects, aliases and scopes (for example City's `city.asset:v1`) | Plugins that declare the grant |
+| `plugin.state` | `plugin.state.read/write` | Descriptor-scoped versioned state documents with revision/CAS and size limits | Plugins that declare the state key |
+
+Fixed typed-data datasets and `plugin.state/object/event/call` are reusable Rust boundaries for plugins. `city:v2` and `city:v3` are no longer served by the host: a `data.read` call for either ends in `projection_unavailable`. Game state belongs in the game's trusted TS adapter on the generic object/state interfaces.
+
+Reads take a consistent snapshot. If the data changes between `harnesses.list` and `harnesses.sessions`, the host returns `revision_changed` and the SDK retries up to three times.
+
+## What else can a plugin ask the host for?
+
+- **Open a session in the workbench** (`navigationTargets: ["session"]`). The plugin sends its opaque handle; Rust resolves it and only returns `{opened: true}`.
+- **Save a file** (`allowLocalExports: true`). The file is a blob download, and the user picks the destination in a native save dialog. No network downloads, no arbitrary file writes.
+- **Private state keys** (`stateKeys`), for example City's `flight-profile:v1`.
+
+## How do I add a new official plugin?
+
+The repo's guide (`docs/OFFICIAL_PLUGIN_INTEGRATION_GUIDE.md`) covers the full steps. In short:
+
+1. Create the frontend at `apps/<name>/ui/` with a `build` script and a dependency on `@agent-vitals/app-sdk`. Commit the lockfile.
+2. Add an entry to `apps/desktop/plugins.json` with `id`, `name`, `entry` (`plugins/<Name>.plugin/ui/index.html`), `commandNamespace`, `source` and `dataProjections`.
+3. If it needs data beyond `harnesses:v1`, it needs a fixed typed dataset: a grant under `typedDataGrants` in its entry, plus a dataset handler in `apps/desktop/src-tauri/src/typed_data.rs` backed by a query in `crates/agent-vitals-query`. `data.read` in `plugin_projections.rs` has no registered projections today, so a `dataProjections` entry other than `harnesses:v1` ends in `projection_unavailable`.
+4. Rebuild the desktop app. The registry is compiled in.
+
+`id` can't clash with host tabs such as `overview`, `usage`, `sessions`, `findings`, `trust`, `skills` or `settings`.
+
+## Can third parties publish plugins?
+
+Not today. The desktop plugin host loads only the official UI plugins compiled into the app from `plugins.json`. There are no third-party native plugins and no dynamic install. Independent or externally installed apps would need package signing, process identity, sandboxing and per-request data grants. The repo has specs for these (`docs/APP_PACKAGE_SIGNATURE_CONTRACT_V1.md`, `docs/AGENT_VITALS_EXTENSION_ARCHITECTURE_SPEC.md`), but the policy says it doesn't certify their implementation. A third-party plugin path is not available in the current product.
+
+## Related
+
+- [Agent Vitals engine overview](https://ohagent.ai/docs/vitals/overview)
+- [City model](https://ohagent.ai/docs/architecture/city-model)
+- [Architecture overview](https://ohagent.ai/docs/architecture/overview)
+- [Integrations overview](https://ohagent.ai/docs/integrations)
 
 ---
 
@@ -763,3 +1276,32 @@ The wasm crate is excluded from the default workspace build. Its docs mention a 
 - [WorkBuddy data source](https://ohagent.ai/docs/data-sources/workbuddy)
 - [What each building in Agent City means](https://ohagent.ai/docs/city-guide)
 - [Privacy and data](https://ohagent.ai/docs/privacy-and-data) · [Install](https://ohagent.ai/docs/install) · [FAQ](https://ohagent.ai/#faq)
+
+---
+
+# "Agent Vitals Python twin: the byte-for-byte compatible implementation"
+URL: https://ohagent.ai/docs/vitals/python/
+
+Next to the Rust engine, Agent Vitals keeps a Python implementation in `packages/agent-vitals-python/agent_vitals/`. It's a compatibility twin: for the same input, both must produce byte-identical output, which golden tests check in CI. It uses only the standard library, targets Python 3.9, and is what the ClawHub skill package runs through `scripts/scan.py`. The desktop app and Agent City use the Rust engine, not Python.
+
+## Key facts
+
+- **Location:** `packages/agent-vitals-python/agent_vitals/`, with `adapters/` (per agent), `agent/` (sessions, cost, usage facts, manifests, MCP) and `skills/` (skill audit).
+- **Entry point:** `python3 scripts/scan.py …` (a thin wrapper that puts the package on the path).
+- **Parity:** `python3 tests/golden_runner.py --diff` compares against `golden/`; with `AGENT_VITALS_BIN` set, it compares the Rust binary too.
+- **Python version:** 3.9 in CI.
+- **Not bundled** with the desktop app; manifest sources don't need Python either.
+
+## Which commands does it have?
+
+The Python CLI mirrors the skill-auditor and session-audit commands registered in `packages/agent-vitals-python/agent_vitals/cli.py`: `list`, `overlap`, `doctor`, `plan`, `explain`, `snapshot`, `diff`, `behavior`, `duration-audit`, `harnesses`, `codex-evidence`, `codex-session`, `claude-session`, `claude-sync`, `claude-usage-facts`, `manifest-validate`, `workbuddy-usage-facts`, `codex-usage-facts`, `dsh-usage-facts`, `workbuddy-session`, `sessions` (with `list`, `read` and `navigation`), `oneline`, `calendar`, `state` and `budget`. The Rust `agent-vitals` CLI (`apps/cli/`) adds commands the Python twin does not have, such as `data-mcp serve` and `data-export-private`.
+
+## Why keep two implementations?
+
+The Python version came first and is the reference ("oracle") for output contracts. Keeping both in lockstep means a contract change shows up as a golden diff that has to be reviewed. Golden files must never be refreshed just to silence a failure.
+
+## Related
+
+- [Agent Vitals engine overview](https://ohagent.ai/docs/vitals/overview) · [CLI](https://ohagent.ai/docs/vitals/cli) · [Data MCP tools](https://ohagent.ai/docs/vitals/mcp-tools) · [App SDK](https://ohagent.ai/docs/vitals/app-sdk)
+- [What each building in Agent City means](https://ohagent.ai/docs/city-guide)
+- [Does Oh Agent upload my sessions?](https://ohagent.ai/docs/privacy-and-data)
