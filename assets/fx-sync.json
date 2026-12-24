@@ -2,8 +2,8 @@
   "schema_version": 1,
   "kind": "fx_reference_rates",
   "base": "USD",
-  "rate_date": "2026-12-22",
-  "captured_at": "2026-12-23T10:09:05Z",
+  "rate_date": "2026-12-23",
+  "captured_at": "2026-12-24T10:27:35Z",
   "meaning": "1 USD = rate × 目标币种。公开参考汇率（欧央行参考价），不是银行结算汇率，也不是用户实际支付汇率。",
   "policy": "两个独立公开 JSON 源一致（相对差 ≤0.5%）才采用；不一致或仅单源的币种不发布；相对上一份已发布快照偏差 >25% 或日期倒退时整份不发布。",
   "sources": [
@@ -20,129 +20,127 @@
   ],
   "rates": {
     "AUD": {
-      "rate": "1.5396",
+      "rate": "1.5393",
+      "cross_check": 0
+    },
+    "BRL": {
+      "rate": "5.652",
       "cross_check": 0
     },
     "CAD": {
-      "rate": "1.4355",
+      "rate": "1.4381",
       "cross_check": 0
     },
     "CHF": {
-      "rate": "0.86501",
+      "rate": "0.86617",
       "cross_check": 0
     },
     "CNY": {
-      "rate": "6.7065",
+      "rate": "6.703",
       "cross_check": 0
     },
     "CZK": {
-      "rate": "22.858",
+      "rate": "22.916",
       "cross_check": 0
     },
     "DKK": {
-      "rate": "6.9932",
+      "rate": "7.0009",
       "cross_check": 0
     },
     "EUR": {
-      "rate": "0.93545",
+      "rate": "0.9365",
       "cross_check": 0
     },
     "GBP": {
-      "rate": "0.78212",
+      "rate": "0.78357",
       "cross_check": 0
     },
     "HKD": {
-      "rate": "7.8343",
+      "rate": "7.8371",
       "cross_check": 0
     },
     "HUF": {
-      "rate": "342.89",
+      "rate": "343.54",
       "cross_check": 0
     },
     "IDR": {
-      "rate": "18430.0",
+      "rate": "18426.0",
       "cross_check": 0
     },
     "INR": {
-      "rate": "92.8",
+      "rate": "92.85",
       "cross_check": 0
     },
     "ISK": {
-      "rate": "127.22",
+      "rate": "127.18",
       "cross_check": 0
     },
     "JPY": {
-      "rate": "161.68",
+      "rate": "161.76",
       "cross_check": 0
     },
     "KRW": {
-      "rate": "1338.88",
+      "rate": "1338.7",
       "cross_check": 0
     },
     "MXN": {
-      "rate": "20.032",
+      "rate": "20.045",
       "cross_check": 0
     },
     "MYR": {
-      "rate": "4.1755",
+      "rate": "4.17",
       "cross_check": 0
     },
     "NOK": {
-      "rate": "9.9242",
+      "rate": "9.9504",
       "cross_check": 0
     },
     "NZD": {
-      "rate": "1.8587",
+      "rate": "1.8608",
       "cross_check": 0
     },
     "PHP": {
-      "rate": "64.225",
+      "rate": "64.236",
       "cross_check": 0
     },
     "PLN": {
-      "rate": "4.1476",
+      "rate": "4.1511",
       "cross_check": 0
     },
     "RON": {
-      "rate": "5.0037",
+      "rate": "5.0093",
       "cross_check": 0
     },
     "SEK": {
-      "rate": "10.529",
+      "rate": "10.5109",
       "cross_check": 0
     },
     "SGD": {
-      "rate": "1.3011",
+      "rate": "1.3012",
       "cross_check": 0
     },
     "THB": {
-      "rate": "34.095",
+      "rate": "34.04",
       "cross_check": 0
     },
     "TRY": {
-      "rate": "51.462",
+      "rate": "51.463",
       "cross_check": 0
     },
     "USD": {
       "rate": "1",
       "cross_check": 0
+    },
+    "ZAR": {
+      "rate": "17.7864",
+      "cross_check": 0
     }
   },
   "rejected": {
-    "BRL": {
-      "ecb": 5.6769,
-      "fawaz": 5.64331883,
-      "relative_diff": 0.0059
-    },
     "ILS": {
-      "ecb": 3.3508,
-      "fawaz": 3.32668487,
-      "relative_diff": 0.0072
-    },
-    "ZAR": {
-      "ecb": 17.8659,
-      "fawaz": 17.72228104,
-      "relative_diff": 0.008
+      "ecb": 3.3086,
+      "fawaz": 3.33556347,
+      "relative_diff": 0.0081
     }
   }
 }
