@@ -1,5 +1,5 @@
 ---
-draft: true
+lastUpdated: 2026-12-13
 title: How does Oh Agent turn agent session logs into data? The data pipeline
 description: Oh Agent finds Claude Code, Codex, DeepSeek Harness and WorkBuddy logs, parses only changed files every 5 minutes, and writes usage facts to a local SQLite database.
 head:
@@ -27,7 +27,7 @@ Oh Agent's data pipeline has four steps: **discover** each agent's log files, **
 - **Every fact has a stable ID**, so re-importing a file creates duplicates that are dropped, not double counts.
 - **One sync batch = one SQLite transaction**, so the database is never half-written.
 - **Default sync interval:** 300 seconds. The file watcher wakes the sync about 1.2 seconds after a log changes (at most 5 seconds while it keeps growing); it never writes to the database itself.
-- **City refreshes itself** after each sync that changes data, by reloading the full projection.
+- **City refreshes itself** after each sync that changes data, by re-reading its data and rebuilding the scene.
 - **The database stores counts and anchors, not transcripts.** Raw text stays in the agents' own log files.
 
 <!-- source: crates/agent-vitals-harnesses/src/sources/session_harnesses.rs (SESSION_HARNESSES order, "顺序即契约") -->
@@ -46,7 +46,7 @@ Oh Agent's data pipeline has four steps: **discover** each agent's log files, **
 | WorkBuddy | `workbuddy` | `trace_*.json` under `~/.workbuddy/traces/` |
 | Local manifest sources | `harness:<slug>` | Whatever the manifest in `harnesses.d/<slug>/manifest.json` declares |
 
-You can also add extra folders for Claude Code, Codex and DSH in Settings. See [Custom folders and manifest sources](/docs/integrations/custom-sources-and-manifests).
+You can also add extra folders for Claude Code, Codex and DSH in Settings.
 
 <!-- source: session_harnesses.rs (usage_source_roots: .claude/projects, .codex/sessions, .codex/archived_sessions, workbuddy_root, dsh_home/sessions) -->
 <!-- source: harnesses/claude_code/sources/mod.rs (claude_project_files_with_errors: .claude/projects, extension jsonl); harnesses/codex/sources/mod.rs (codex_rollout_files_with_errors: starts_with "rollout-" && ends_with ".jsonl") -->
@@ -70,7 +70,7 @@ sequenceDiagram
   S->>DB: one transaction: sync_runs, source_files, sessions, usage_facts
 ```
 
-<!-- TBD: same mermaid rendering note as on the overview page. -->
+<!-- note: the mermaid fence is emitted as a highlighted code block, as on the overview page. -->
 
 1. **Discover.** For each source in the registry, list its files under the default folder and under any custom folders you added.
 2. **Diff.** Skip files whose size and modification time match the last import. A lost fingerprint only causes a re-parse; duplicates are dropped by fact ID.
@@ -82,7 +82,7 @@ sequenceDiagram
 
 ## How does Agent City update when new sessions arrive?
 
-City refreshes on its own a few seconds after an agent writes to its log. It isn't an incremental, Vite-style hot patch yet: each refresh reloads the whole projection and rebuilds the city scene.
+City refreshes on its own a few seconds after an agent writes to its log. It isn't an incremental, Vite-style hot patch yet: each refresh re-reads all of City's data and rebuilds the city scene.
 
 ```mermaid
 flowchart LR
@@ -90,7 +90,7 @@ flowchart LR
   S --> R{"revision moved?"}
   R -- yes --> E["Invalidated event<br/>to the workbench"]
   E --> P["plugin_invalidate"]
-  P --> C["City refetches<br/>full city:v2"]
+  P --> C["City re-reads its<br/>typed datasets"]
   C --> B["Full scene rebuild<br/>stable layout, height animation"]
 ```
 
@@ -98,17 +98,17 @@ flowchart LR
 2. **Sync.** New facts are committed in one transaction, which moves the database revision forward.
 3. **Invalidate.** The desktop app emits one `Invalidated` event per new revision. A repeated revision is swallowed, so there's no time-based debounce here.
 4. **Notify City.** The workbench calls `plugin_invalidate`, which fires `__AV_PLUGIN_INVALIDATED__` in City's WebView. A City tab that was hidden gets the same call when you switch back.
-5. **Refetch.** City asks for `city:v3` overview plus the first page, then appends later pages from the same snapshot (up to 4,000 sessions). The landing host still serves `city:v2`. It doesn't fetch only the changed sessions.
-6. **Rebuild.** If the geography changed, City throws away the scene and builds it again. The previous layout is reused, so within one island tier existing buildings keep their lots. Paging appends and mid-load revision changes keep the current city on screen. Buildings you already saw keep their height; new ones grow from the ground.
+5. **Re-read.** City reads its typed-data datasets again: the session list 50 rows at a time (up to 4,000 sessions) and the whole-window summaries, all pinned to one data revision. It doesn't fetch only the changed sessions.
+6. **Rebuild.** If the geography changed, City throws away the scene and builds it again. The previous layout is reused, so within one island tier existing buildings keep their lots. The city already on screen stays visible while a reload runs or fails. Buildings you already saw keep their height; new ones grow from the ground.
 
-- **Paged default:** `city:v3` reads page by page from one snapshot. A data change during loading keeps the visible city and restarts the unread pages instead of mixing two versions. `?cityData=v2` forces the compatibility projection.
-- **Not implemented:** incremental diffs (only changed sessions) and patching single buildings. **TBD:** whether this is planned; see the [Roadmap](/docs/integrations#roadmap--规划中).
+- **One revision per read:** if the data changes while City is loading (`revision_changed`), City drops the pages it has and starts again, up to 5 attempts, instead of mixing two versions. The host no longer serves the old `city:v2` and `city:v3` projections.
+- **Not implemented:** incremental diffs (only changed sessions) and patching single buildings. See the [Roadmap](/docs/integrations#roadmap--规划中).
 
 <!-- source: crates/agent-vitals-ingest/src/ingest/watch.rs (DEBOUNCE = 1_200 ms; MAX_DEBOUNCE = 5 s; "正确性仍由 tick 指纹对账保证") -->
 <!-- source: apps/desktop/src-tauri/src/lib.rs (InvalidationPublisher: "权威 revision 严格前进才向 webview 发 Invalidated … 取代了 FoldCompleted + 200ms 去抖"; publish_invalidation) -->
 <!-- source: apps/desktop/ui-dev/react/src/app/plugins/usePlugin.tsx (listenAppEvents: Invalidated | SourceDataDeleted → plugin_invalidate; resume → plugin_invalidate); apps/desktop/src-tauri/src/plugin_host.rs (plugin_invalidate → __AV_PLUGIN_INVALIDATED__) -->
 <!-- source: apps/agent-city/ui/src/CityApp.tsx (listener → setRefresh → getProjection; signature compare; engine.applyModel); apps/agent-city/ui/src/engine/CityEngine.ts (parts.dispose + new CityParts; layoutCity(model, previous…); displaySnapshot "回访的楼保持高度…新到的楼从 0 长入"); apps/agent-city/ui/src/engine/cityLayout.ts ("档位内刷新/分页不改地图") -->
-<!-- source: apps/agent-city/ui/src/data/provider.ts (cityDataProtocol; v3 onPartial + v2 fallback; revision_changed retry); dev bf7196a -->
+<!-- source: apps/agent-city/ui/src/data/provider.ts (cityDataProtocol returns "typed"; readTypedProjection; fallback: "none"); data/projectionRetry.ts (revision_changed, maxAttempts 5); data/typedCitySessionAdapter.ts (PAGE_SIZE = 50; MAX_SESSIONS = 4_000); apps/agent-city/ui/src/CityApp.tsx (keeps the rendered city on error) -->
 
 ## Where do session titles come from?
 
@@ -125,9 +125,9 @@ Titles are scrubbed and length-bounded before they reach the City view.
 
 ## How are costs kept honest?
 
-Costs are estimated separately from the city. When the provider or route of a request can't be proven, usage is kept and marked as a **metered estimate** with `has_unresolved = true`, never silently dropped or counted as zero. City shows each session's estimated cost and its status (estimated, subscription, unpriced or unavailable), but cost never changes a building's height.
+Costs are estimated separately from the city. When the provider or route of a request can't be proven, usage is kept and marked as a **metered estimate** with `has_unresolved = true`, never silently dropped or counted as zero. City reads a session's estimated cost and its status (estimated, subscription, unpriced or unavailable) when you open that building, and cost never changes a building's height.
 
-<!-- source: AGENTS.md (Billing fallback rule; Data Integrity Watchlist); dev: crates/agent-vitals-query/src/query/app_local.rs (cost_minor / cost_status per session); apps/agent-city/ui/src/CityExperience.tsx (costLabel) -->
+<!-- source: AGENTS.md (Billing fallback rule; Data Integrity Watchlist); apps/agent-city/ui/src/data/provider.ts (cost_status load_on_demand; session-cost:v1 read on open); apps/agent-city/ui/src/data/sessionCostLabel.ts -->
 
 ## What is never stored?
 
@@ -139,11 +139,11 @@ Costs are estimated separately from the city. When the provider or route of a re
 
 ## Where is the data folder?
 
-`~/.agent-vitals/` by default, or the folder in `AGENT_VITALS_HOME`. The database is `agent-vitals.sqlite3` inside it. Plugin state such as the City seed lives in `state/plugins/city.json`. Custom folders are listed in `state/custom-sources.json`.
+`~/.agent-vitals/` by default, or the folder in `AGENT_VITALS_HOME`. The database is `agent-vitals.sqlite3` inside it. Plugin state such as the City seed lives under `state/plugins/city/state/` (the seed is `city-seed-v1.json`). Custom folders are listed in `state/custom-sources.json`.
 
-<!-- source: crates/agent-vitals-runtime-core/src/core/home.rs; crates/agent-vitals-data/src/authority.rs; docs/CITY_LOCAL_DATA_PROJECTION.md (state/plugins/city.json); crates/agent-vitals-query/src/sources/custom_sources.rs (state/custom-sources.json) -->
+<!-- source: crates/agent-vitals-runtime-core/src/core/home.rs; crates/agent-vitals-data/src/authority.rs; apps/desktop/src-tauri/src/plugin_state.rs (state_path: state/plugins/{plugin_id}/state/{key with ':' → '-'}.json); apps/agent-city/ui/src/data/seed.ts (city-seed:v1); crates/agent-vitals-query/src/sources/custom_sources.rs (state/custom-sources.json) -->
 
-**How long is data kept?** 13 months by default; you can set 1 to 60 months in Settings. **TBD:** confirm in the UI that pruning also removes old sessions from the City window (366 days fits inside the default).
+**How long is data kept?** 13 months by default; you can set 1 to 60 months in Settings. City can show a 366-day window, which fits inside the default retention.
 
 <!-- source: crates/agent-vitals-runtime-core/src/core/retention.rs (DEFAULT_RETENTION_MONTHS = 13, MIN 1, MAX 60, retention-config.json); apps/desktop/src-tauri/src/lib.rs (retention_config / save_retention_config IPC) -->
 
@@ -152,4 +152,3 @@ Costs are estimated separately from the city. When the provider or route of a re
 - [Architecture overview](/docs/architecture/overview)
 - [City model: how sessions become buildings](/docs/architecture/city-model)
 - [Claude Code data source](/docs/data-sources/claude-code) · [Codex data source](/docs/data-sources/codex)
-- [Add a new data source](/docs/contributing/adding-a-data-source)

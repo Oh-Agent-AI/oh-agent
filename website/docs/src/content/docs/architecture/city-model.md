@@ -1,7 +1,7 @@
 ---
-draft: true
+lastUpdated: 2026-12-13
 title: How does Agent City turn sessions into buildings? The city model
-description: Agent City reads up to 4,000 recent sessions, with tokens, models and cost estimates, from the Agent Vitals data interface. Height follows total tokens on a log curve, and public buildings open data panels.
+description: Agent City reads up to 4,000 recent sessions, with tokens and models, from fixed typed-data datasets of the Agent Vitals host. Cost loads when you open a building. Height follows total tokens on a log curve, and public buildings open data panels.
 head:
   - tag: script
     attrs:
@@ -18,63 +18,64 @@ head:
       }
 ---
 
-Agent City is the game layer on top of Agent Vitals. It asks the host for a paged `city:v3` snapshot by default (the landing host and `?cityData=v2` still use `city:v2`), which holds up to 4,000 of your most recent sessions in the chosen time window. A pure TypeScript model (`cityModel.ts`) maps each session to one building. Then the planner and renderer lay out the island and draw it with three.js. This page covers the data side. For what each building looks like, see [What each building means](/docs/city-guide).
+Agent City is the game layer on top of Agent Vitals. It reads fixed, permission-scoped typed-data datasets from the host (up to 4,000 of your most recent sessions in the chosen time window, plus whole-window summaries), and a trusted TypeScript adapter inside City combines them. A pure TypeScript model (`cityModel.ts`) maps each session to one building. Then the planner and renderer lay out the island and draw it with three.js. This page covers the data side. For what each building looks like, see [What each building means](/docs/city-guide).
 
 ## Key facts
 
-- **Time windows:** 7, 30, 90 or 366 days, rolling. `city:v2` uses UTC; `city:v3` uses your declared time zone.
+- **Time windows:** 7, 30, 90 or 366 days, rolling and pinned to one data revision. Daily activity is bucketed in your computer's time zone.
 - **Session cap:** 4,000 per window. The most recent ones by last activity are kept, then ordered oldest first so the city grows outward.
 - **1 session = 1 building.** The render cap is also 4,000, so every loaded session gets its own building.
 - **Height = total tokens**: uncached input + cache read + cache write + output.
 - **Height curve:** `clamp(0.75 × (log10(tokens) − 1)^2.2, 2.6, 48)`, so about 3.4 units at 1K tokens, 15.8 at 100K and 38.6 at 10M.
 - **Island tier:** `ceil(windowSessions / 400)`, from 1 to 10, using the full window count so later pages do not retier the island. Each tier plans `ceil(400 × tier × 1.35)` lots.
 - **Districts = sources** (Claude Code, Codex, …), ordered by total tokens.
-- **Cost is shown as an estimate.** v3 building cards ask you to open details for the estimate (`load_on_demand`); v2 still ships a cost on the list row. When a session can't be priced in full, City shows the reason instead of a number. Cost never affects height.
+- **Cost is shown as an estimate, and loads on demand.** List rows carry no cost: their status is `unavailable` with reason `load_on_demand`, and the building card tells you to open details. Opening a building reads `session-cost:v1`. When a session can't be priced in full, City shows the reason instead of a number. Cost never affects height.
 - **Data facilities:** some public buildings open data panels (city overview, activity and models, findings, skills).
 
-<!-- source: crates/agent-vitals-query/src/query/app_local.rs (dev bf7196a: matches!(days, 7|30|90|366); SESSION_CAP = 4_000; selection "window_last_event_desc_session_key_asc", order "window_first_event_asc_session_key_asc"; window timezone "UTC"; cost via city_v3::cost_breakdown) -->
-<!-- source: crates/agent-vitals-query/src/query/city_v3.rs (overview: timezone, calendar_mode rolling, half-open window) -->
+<!-- source: apps/desktop/plugins.json (city typedDataGrants: windowDays [7,30,90,366]; harness-sessions maxTotalRows 4000); apps/agent-city/ui/src/data/typedCitySessionAdapter.ts (PAGE_SIZE = 50; MAX_SESSIONS = 4_000); crates/agent-vitals-data/src/session_statistics.rs (session_page_for_keys: ORDER BY last DESC; layout_order = ROW_NUMBER by first event ASC) -->
+<!-- source: apps/agent-city/ui/src/data/provider.ts (timezone = Intl.DateTimeFormat().resolvedOptions().timeZone passed to activity-summary; cost_status load_on_demand) -->
 <!-- source: apps/agent-city/ui/src/cityModel.ts (RENDER_CAP = 4_000; tokensToHeight; harnessIds sorted by tokens desc) -->
 <!-- source: apps/agent-city/ui/src/engine/scaleTier.ts (SESSIONS_PER_TIER = 400; MAX_TIER = 10; scaleTierFor; targetParcels) -->
-<!-- source: apps/agent-city/ui/src/CityExperience.tsx (costLabel: estimated → amount; otherwise status reason); apps/agent-city/ui/src/CityApp.tsx (cost_minor / cost_status mapped from projection) -->
+<!-- source: apps/agent-city/ui/src/data/sessionCostLabel.ts (load_on_demand → "Open details for estimate"; estimated → amount; otherwise status reason) -->
 
-## What is in the City projection?
+## What data does City read?
 
-By default City reads one JSON object (`protocol: "city:v2"`) per window:
+The host serves fixed, versioned datasets, and a plugin can read only the ones its entry in `plugins.json` grants (`typedDataGrants`). City sends `typed-data.read` requests through `plugin_request`, and a trusted TypeScript adapter (`data/provider.ts`) assembles the answers into the in-memory structure the model uses. That structure still carries the label `city:v2` inside the WebView, but the host no longer serves a `city:v2` projection (see below). City reads sessions 50 at a time, up to 4,000.
 
-| Field | Meaning |
+| Dataset | What City uses it for |
 | --- | --- |
-| `harnesses` | Public source identities: id, display name, capabilities |
-| `sessions[]` | Per session: an opaque `id`, `harness`, bounded `title` and `title_source`, first and last event time, `event_count`, `tokens {input, uncached_input, cache_read, cache_write, output, total}`, `model_ids`, `cost_minor`, `cost_breakdown` (per currency and billing basis), `cost_complete`, `cost_status {state, reason, has_unresolved}`, up to 2 `task_excerpts` |
-| `summary` | Totals for the whole window (session count, usage events, tokens), not just the loaded sessions |
-| `models`, `model_coverage` | Model IDs seen in the whole window, plus counts of usage with an unknown model or legacy data |
-| `activity` | Per-day active sessions, usage rows and tokens, and the busiest day |
-| `findings[]` | Open findings counted per source and severity (not per session) |
-| `coverage` | `total`, `returned`, `truncated`, unknown-time counts, and the selection and order rules |
-| `window`, `generated_at`, `data_revision`, `status` | Snapshot metadata; `status` is `ready` or `empty` |
+| `harnesses:v1` (`harnesses.list`) | Public source identities: id, display name, capabilities |
+| `harness-sessions:v3` | Session rows: an opaque `id`, source, bounded `title` and `title_source`, window and lifetime first/last event times, `window_order`, event count, token split (`input`, `uncached_input`, `cache_read`, `cache_write`, `output`, `total`), `model_ids` |
+| `harness-sessions:v4` | A per-session `stable_ref` (`srp_` + 32 hex) |
+| `usage-summary:v1` | Totals for the whole window (sessions, usage events, tokens), not just the loaded sessions |
+| `activity-summary:v1` | Per-day active sessions, usage rows and tokens, in your time zone, and the busiest day |
+| `model-usage:v1` | Model IDs seen in the whole window, plus counts of usage with an unknown model or legacy data |
+| `time-coverage:v1` | How many sessions have unknown or mixed timestamps |
+| `finding-summary:v1` | Open findings counted per source and severity (not per session) |
+| `harness-session-detail:v1`, `session-excerpts:v1`, `session-cost:v1` | One building's details, up to 2 excerpts, and its cost, read when you open it |
+| `skill-usage-summary:v1`, `workflow-activity-summary:v1` | The Skills and Workflow data panels, up to 200 rows each |
 
-- **Session IDs are one-way.** Each is a salted handle (`sr_` + 32 hex), scoped to City. The plugin never sees native session IDs, paths or database keys.
-- **Costs are estimates.** `cost_status.state` is `estimated`, `subscription`, `unpriced` or `unavailable`. Mixed currencies and partly priced sessions get no single total.
-- **Excerpts are short and filtered.** At most 2 per session: the first up to 200 characters, a later one up to 120. System wrappers, bare file paths and one-word replies such as "ok" or "继续" are skipped.
-- **No fake fallback.** If real data fails, City shows "unavailable"; it doesn't switch to synthetic data.
+The adapter's output also has `coverage` (`total`, `returned`, `truncated`, unknown-time counts), `window`, `data_revision` and a `status` of `ready` or `empty`.
 
-<!-- source: app_local.rs (dev: city_projection json! output; clean_excerpts → make_presentation_excerpt, out.len()==2; session_ref(&salt, "app:city:{key}")) -->
-<!-- source: crates/agent-vitals-domain/src/domain/enrichment.rs (make_presentation_excerpt: <system / <environment_context / <command … prefixes; "ok" | "继续" …; bare path) -->
-<!-- source: packages/agent-vitals-app-sdk/src/city-ui-projection.ts (CityUiProjectionV2 fields; cost_status states) -->
-<!-- source: docs/CITY_LOCAL_DATA_PROJECTION.md (首次最多 200 字符，后续最多 120 字符; 真实数据失败显示不可用) -->
+- **Session IDs are one-way.** Each is a salted handle (`sr_` + 32 hex), scoped to the plugin. The plugin never sees native session IDs, paths or database keys.
+- **Costs are estimates.** When you open a building, `cost_status.state` is `estimated`, `subscription`, `unpriced` or `unavailable`. Mixed currencies and partly priced sessions get no single total.
+- **Excerpts are short and filtered.** At most 2 per session, read when you open a building and covering the whole session, not only the window: the first up to 200 characters, a later one up to 120. System wrappers, bare file paths and one-word replies such as "ok" or "继续" are skipped.
+- **Reads are consistent.** Every page carries the same window and data revision. If the data changes mid-read (`revision_changed`) or the plugin instance isn't ready yet, City retries up to 5 times with a growing delay. Other errors fail immediately.
+- **No fake fallback for real data.** If the host read fails, City shows "unavailable" and keeps a city that was already drawn. The website demo and browser preview, which have no host, use a synthetic fixture and label it as such.
 
-### What does `city:v3` add?
+<!-- source: apps/agent-city/ui/src/data/provider.ts (readTypedProjection: sessions, harnesses.list, stable refs, promoteCityTypedWindowValues; validateCityProjectionV2 label "city:v2"; fixture for standalone/preview; fallback: "none") -->
+<!-- source: apps/desktop/plugins.json (city typedDataGrants and maxRows: skill-usage-summary:v1 200, workflow-activity-summary:v1 200, session-excerpts:v1 2); packages/agent-vitals-app-sdk/src/typed-data.ts (typed-data.read dataset names) -->
+<!-- source: apps/agent-city/ui/src/data/projectionRetry.ts (RETRYABLE: plugin_instance_unavailable, plugin_instance_mismatch, revision_changed; maxAttempts 5); apps/agent-city/ui/src/CityApp.tsx (keeps rendered city on error) -->
+<!-- source: crates/agent-vitals-query/src/query/session_ref.rs ("sr_" + hex(HMAC(salt, key)[..16])); crates/agent-vitals-domain/src/domain/enrichment.rs (excerpt limits 200 / 120; make_presentation_excerpt) -->
 
-`city:v3` is a paged, snapshot-based version of the same data, with five operations (see [App SDK](/docs/vitals/app-sdk)). The packaged City plugin loads through v3 by default (the plugin WebView has no query string) and falls back to `city:v2` if v3 errors or exhausts snapshot retries. The website landing host only answers v2; `?cityData=v2` remains an explicit override. Findings, skills, and session details use v3 on demand. It adds:
+### What happened to `city:v2` and `city:v3`?
 
-- **`asset_ref`:** a stable, random City asset ID per session, kept in a separate registry under `~/.agent-vitals/state/plugins/city-assets/`. It holds no title, excerpt, path or native ID.
-- **`layout_order`, `usage_event_count`, `title_state`**, and separate window and lifetime first/last event times.
-- **Lazy details:** `session.detail` returns one building's cost breakdown and excerpts, scoped to the whole session.
+Earlier builds read City through two host projections: `city:v2` (one JSON object) and a paged `city:v3`. On current `dev` the host serves neither. A `data.read` call for `city:v2` or `city:v3` ends in `projection_unavailable`, the City entry in `plugins.json` lists only `harnesses:v1` under `dataProjections`, and the `city:v3` code stays in the query crate only for in-crate regression tests.
 
-The first page is enough to render; later pages append into a stable island planned for the full window. Native click-through on a macOS bundle is still a separate acceptance.
+What remains of `city:v3` is a one-way migration of old saves. Bookmarks and building overrides made on older builds used a City asset ID (`ca_` + 32 hex). City reads them from two migration-only datasets, `city-legacy-store:v1` and `city-asset-crosswalk:v1`, and maps each old asset ID onto the new session `stable_ref`. From then on City keeps its asset IDs as generic `city.asset:v1` objects in the plugin object store. New code should not use the migration datasets.
 
-<!-- source: crates/agent-vitals-query/src/query/city_v3.rs; city_assets.rs ("No title, excerpt, path, native id or reward is persisted here"; home.join("state/plugins/city-assets")); apps/agent-city/ui/src/data/provider.ts (cityDataProtocol: landing/cityData=v2 → v2, else v3 with v2 fallback; onPartial first page; readCityModule) -->
-<!-- source: docs/CITY_PROJECTION_DATA_COMPLETION_SPEC.md §12 (v3 default; landing stays v2; packaged fallback) -->
+<!-- source: apps/desktop/src-tauri/src/plugin_projections.rs (read_for_plugin: "Err(projection_unavailable)"; test "The retired City projection is unavailable even if a stale descriptor still names it"); crates/agent-vitals-query/src/query/mod.rs (city_v3 "no longer dispatched by the desktop host", #[cfg(test)]) -->
+<!-- source: apps/desktop/plugins.json (city: dataProjections ["harnesses:v1"], legacyDataGrants city-legacy-store:v1 / city-asset-crosswalk:v1, objectGrants city.asset:v1); apps/agent-city/ui/src/data/provider.ts (cityDataProtocol returns "typed"; readTypedProjectionWithLegacyMigration; resolveCityAssetRefsByStableRef) -->
 
 ## Which buildings open data panels?
 
@@ -84,13 +85,13 @@ Public buildings are entry points to data, not extra sessions or game income. Ea
 | --- | --- | --- | --- |
 | City Hall · Overview (`overview`) | `civic-hall` | Whole-window statistics and loading coverage | Live data |
 | Observatory · Activity & models (`activity`) | `observation-tower` | Daily active sessions, usage rows and tokens; model IDs seen | Live data |
-| Diagnostics · Findings (`findings`) | `hospital` | Current open backlog and findings new in the window, by source and severity | Loaded on demand (`module.read`) |
-| Academy · Skills (`skills`) | `school` | Skill invocations with recorded evidence: count, sessions, outcomes, last used | Loaded on demand (`module.read`); up to 200 rows |
-| Station · Workflow (`workflow`) | `station` | Tool execution and outcomes | Not available yet: shown as unsupported |
+| Diagnostics · Findings (`findings`) | `hospital` | Current open backlog and findings new in the window, by source and severity | Loaded on demand (`finding-summary:v1`) |
+| Academy · Skills (`skills`) | `school` | Skill invocations with recorded evidence: count, sessions, outcomes, last used | Loaded on demand (`skill-usage-summary:v1`); up to 200 rows |
+| Station · Workflow (`workflow`) | `station` | Observed workflow events: counts, sessions, failures, last event time per type | Loaded on demand (`workflow-activity-summary:v1`); up to 200 rows |
 
 If a building doesn't exist yet because the city is small, its panel still opens from the **Data facilities** list in the city summary.
 
-<!-- source: apps/agent-city/ui/src/cityDataPlaces.ts (CITY_DATA_PLACES; cityDataPlaceForDecor); apps/agent-city/ui/src/CityDataFacility.tsx; city_v3.rs (module.read: skills → stats::skill_activity, truncate(200); findings → current_backlog / window_new; others → invalid_module) -->
+<!-- source: apps/agent-city/ui/src/cityDataPlaces.ts (CITY_DATA_PLACES; cityDataPlaceForDecor); apps/agent-city/ui/src/CityDataFacility.tsx; apps/agent-city/ui/src/data/provider.ts (readCityModule: findings, skills, workflow read from typed datasets); apps/desktop/plugins.json (maxRows 200) -->
 <!-- source: docs/CITY_DATA_FACILITIES_PRESENTATION_SPEC.md (§2 table; "当前规模尚未生成该设施"); commits 3405a36, d4479f2 -->
 
 ## How is a building computed?
@@ -107,16 +108,17 @@ For each session row, `buildCityModel` computes:
 | `busyness` | Recent tokens per hour, which drives crane animation on active sites |
 | `startedAt` | First event time, which decides when the building appears during replay |
 
-**TBD:** `cityModel.ts` only sets an initial archetype. The building guide says the final form follows land value (towers on prime lots, slabs and blocks on cheaper ones), and that is decided later in layout. Confirm which file owns the final choice before documenting it in detail.
+**Final form follows land value.** `cityModel.ts` only sets the initial archetype. When the city is drawn, `formOf` in `engine/cityParts.ts` ranks lots by land value within each district: the top 25% become towers, the bottom 30% become slabs or blocks (chosen by seed), and the middle keeps the archetype from the model. Landmarks stay landmarks. Height is unchanged, so tokens still decide size.
 
 <!-- source: cityModel.ts (buildCityModel: landmarkThreshold = percentile(1 − 12/n); finalHeight = height × 1.12; hashSeed FNV-1a; archetypeFor; isActiveToday; builtFraction clamp 0.08–0.92; busyness) -->
+<!-- source: apps/agent-city/ui/src/engine/cityParts.ts (formOf: district landValue percentile >= 0.75 tower, < 0.3 slab/block by seed < 0.5) -->
 <!-- source: apps/agent-city/ui/src/i18n.tsx ("区内地价最高 … 长成玻璃幕墙塔楼"; "形态只随地价变化，楼高仍由 token 决定") -->
 
 ## What if there are more than 4,000 sessions?
 
-The host returns only the most recent 4,000 and sets `coverage.truncated = true`. The model has a fallback for more rows than the render cap: it splits 4,000 building slots among districts by session share, and merges the rest into 2 to 26 low-detail "aggregated blocks" per district. Because the host cap equals the render cap, that path doesn't run with real data today.
+The host serves at most 4,000 sessions per window (the grant's `maxTotalRows`), most recent first. When the window holds more, City's `coverage.truncated` is true. The model has a fallback for more rows than the render cap: it splits 4,000 building slots among districts by session share, and merges the rest into 2 to 26 low-detail "aggregated blocks" per district. Because the host cap equals the render cap, that path doesn't run with real data today.
 
-<!-- source: cityModel.ts (quotaOf largest-remainder; fillerCount = min(26, max(2, round(overflow/24)))); app_local.rs (truncated: total > returned) -->
+<!-- source: cityModel.ts (quotaOf largest-remainder; fillerCount = min(26, max(2, round(overflow/24)))); apps/agent-city/ui/src/data/provider.ts (coverage.total / returned / truncated from the typed session read) -->
 
 ## How does replay work?
 
@@ -128,7 +130,7 @@ Each building grows from its first to its last event. The model has no per-event
 
 Findings are only counted per source, so they appear as a district anomaly marker, not on single buildings. The list is partial: an empty list doesn't prove there were no problems. Findings cover Claude Code, Codex and DSH only. For more detail, open the Diagnostics panel (hospital).
 
-<!-- source: cityModel.ts header ("finding 只到 harness 粒度，因此在 harness 区上标记"); app_local.rs (findings_state: "partial"; FACT_HARNESSES filter); session_harnesses.rs (with_findings = claude-code, codex, dsh); dev app_local.rs: filter is now capability-based (identities…id.findings) -->
+<!-- source: cityModel.ts header ("finding 只到 harness 粒度，因此在 harness 区上标记"); provider.ts (coverage.findings_state: "partial"); session_harnesses.rs (findings evaluators: claude-code, codex, dsh; workbuddy None) -->
 
 ## Where does the rendering happen?
 
